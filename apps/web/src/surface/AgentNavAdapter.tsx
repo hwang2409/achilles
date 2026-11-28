@@ -108,6 +108,27 @@ export function timeLabel(value: string) {
   return label;
 }
 
+// chats that share a title (case aside) each get a second line that tells them apart: the page when only this twin is on
+// it, else the page and the time, else the page and the full date and time
+export function twinDetails(chats: readonly Chat[]) {
+  const byTitle = new Map<string, Chat[]>();
+  for (const chat of chats) { const key = titleOf(chat).toLowerCase(); byTitle.set(key, [...(byTitle.get(key) ?? []), chat]); }
+  const ladder = [
+    (chat: Chat) => chat.page_title,
+    (chat: Chat) => `${chat.page_title} · ${timeLabel(chat.updated_at)}`,
+    (chat: Chat) => `${chat.page_title} · ${new Date(chat.updated_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`,
+  ];
+  const details = new Map<string, string>();
+  for (const twins of byTitle.values()) {
+    if (twins.length < 2) continue;
+    for (const chat of twins) {
+      const step = ladder.find((label) => twins.filter((other) => label(other) === label(chat)).length === 1) ?? ladder.at(-1)!;
+      details.set(chat.session_id, step(chat));
+    }
+  }
+  return details;
+}
+
 // the one GET /api/chats loader: the sidebar list and the palette each own a list over it
 const chatPage = (include: () => string | null) => async (search: string, before: string | null, signal: AbortSignal | undefined, limit = 50) => {
   const params = new URLSearchParams({ limit: String(limit) });
@@ -294,9 +315,10 @@ export function useAgentNavAdapter({ parked = [], sessionId, waiting, canWrite, 
     },
     recent: (close: () => void, builds: readonly BuildRow[], onScreen: (id: string, shown: boolean) => void) => {
       const projectedBuild = (chat: Chat) => chat.purpose === "page_build" ? builds.find((row) => row.chat.session_id === chat.session_id) : undefined;
+      const twins = twinDetails(chats);
       return <section ref={chatListElement} className="chat-list" id="chat-search-results" tabIndex={0} aria-label="chat list" data-list-state={listStatus(chatList)} data-loaded-count={chats.length} onKeyDown={chatListKey}>
         <div className="list-head"><span>recent chats</span></div>
-        {chatList.error ? <div className="page-list-error"><span>could not load chats</span><button onClick={() => void chatListOwner.current!.reload(search)}>retry</button></div> : chatList.items === null ? <SidebarSkeleton /> : search ? <div className="chat-group"><h2>{chats.length} results</h2>{chats.map((chat, index) => <ChatRow key={chat.session_id} chat={chat} build={projectedBuild(chat)} onScreen={onScreen} parked={parked.find((row) => row.session_id === chat.session_id)} current={chat.session_id === sessionId} active={index === activeResult} index={index} query={search} onSelect={onSelectChat ? (chat) => select(chat, close) : undefined} onRename={canWrite && chat.session_id !== heldChatId ? onRenameChat : undefined} onRenameRefused={chat.session_id === heldChatId ? onHeldRename : undefined} onRenameStart={startRowRename} onRenameEnd={returnRowFocus} />)}</div> : groups.map(([label, rows]) => <div className="chat-group" key={label}><h2>{label}</h2>{rows.map((chat) => <ChatRow key={chat.session_id} chat={chat} build={projectedBuild(chat)} onScreen={onScreen} parked={parked.find((row) => row.session_id === chat.session_id)} current={chat.session_id === sessionId} active={false} query="" onSelect={onSelectChat ? (chat) => select(chat, close) : undefined} onRename={canWrite && chat.session_id !== heldChatId ? onRenameChat : undefined} onRenameRefused={chat.session_id === heldChatId ? onHeldRename : undefined} onRenameStart={startRowRename} onRenameEnd={returnRowFocus} />)}</div>)}
+        {chatList.error ? <div className="page-list-error"><span>could not load chats</span><button onClick={() => void chatListOwner.current!.reload(search)}>retry</button></div> : chatList.items === null ? <SidebarSkeleton /> : search ? <div className="chat-group"><h2>{chats.length} results</h2>{chats.map((chat, index) => <ChatRow key={chat.session_id} chat={chat} twin={twins.get(chat.session_id)} build={projectedBuild(chat)} onScreen={onScreen} parked={parked.find((row) => row.session_id === chat.session_id)} current={chat.session_id === sessionId} active={index === activeResult} index={index} query={search} onSelect={onSelectChat ? (chat) => select(chat, close) : undefined} onRename={canWrite && chat.session_id !== heldChatId ? onRenameChat : undefined} onRenameRefused={chat.session_id === heldChatId ? onHeldRename : undefined} onRenameStart={startRowRename} onRenameEnd={returnRowFocus} />)}</div> : groups.map(([label, rows]) => <div className="chat-group" key={label}><h2>{label}</h2>{rows.map((chat) => <ChatRow key={chat.session_id} chat={chat} twin={twins.get(chat.session_id)} build={projectedBuild(chat)} onScreen={onScreen} parked={parked.find((row) => row.session_id === chat.session_id)} current={chat.session_id === sessionId} active={false} query="" onSelect={onSelectChat ? (chat) => select(chat, close) : undefined} onRename={canWrite && chat.session_id !== heldChatId ? onRenameChat : undefined} onRenameRefused={chat.session_id === heldChatId ? onHeldRename : undefined} onRenameStart={startRowRename} onRenameEnd={returnRowFocus} />)}</div>)}
         {chatList.next && <button className="load-older" onClick={(event) => void loadOlderChats(event.currentTarget)}>load 50 older</button>}
       </section>;
     },
@@ -310,7 +332,7 @@ export function useAgentNavAdapter({ parked = [], sessionId, waiting, canWrite, 
   };
 }
 
-function ChatRow({ chat, build, parked, onScreen, current, active, index, query, onSelect, onRename, onRenameRefused, onRenameStart, onRenameEnd }: { chat: Chat; build?: BuildRow; parked?: ParkedRow; onScreen?: (id: string, shown: boolean) => void; current: boolean; active: boolean; index?: number; query: string; onSelect?: (chat: Chat) => void; onRename?: (chat: Chat, title: string) => void; onRenameRefused?: () => void; onRenameStart: (id: string) => void; onRenameEnd: () => void }) {
+function ChatRow({ chat, twin, build, parked, onScreen, current, active, index, query, onSelect, onRename, onRenameRefused, onRenameStart, onRenameEnd }: { chat: Chat; twin?: string; build?: BuildRow; parked?: ParkedRow; onScreen?: (id: string, shown: boolean) => void; current: boolean; active: boolean; index?: number; query: string; onSelect?: (chat: Chat) => void; onRename?: (chat: Chat, title: string) => void; onRenameRefused?: () => void; onRenameStart: (id: string) => void; onRenameEnd: () => void }) {
   const rename = useInlineRename();
   const seen = useOnScreen(chat.purpose === "page_build" ? chat.session_id : undefined, onScreen);
   const rowId = index === undefined ? undefined : `chat-result-${index}`;
@@ -330,6 +352,7 @@ function ChatRow({ chat, build, parked, onScreen, current, active, index, query,
       <strong aria-hidden="true">{titleOf(chat)}</strong>
       <input className="chat-row-edit" aria-label={`rename ${titleOf(chat)}`} {...rename.bind()} />
       {meta}
+      {twin && <span className="chat-row-twin">{twin}</span>}
     </div>;
   }
   // F2 or the pencil both start a rename the same way, so focus returns to the row either way (onRenameStart marks it)
@@ -344,6 +367,7 @@ function ChatRow({ chat, build, parked, onScreen, current, active, index, query,
   return <a ref={seen} tabIndex={-1} id={rowId} data-chat-id={chat.session_id} className={rowClass} href={chatHref(chat)} onClick={onSelect && ((event) => { event.preventDefault(); onSelect(chat); })} onKeyDown={(event) => { if (event.key === "F2") startRename(event); }} aria-keyshortcuts={onRename ? "F2" : undefined} aria-current={current ? "page" : undefined}>
     <strong title={titleOf(chat)}><Highlight value={titleOf(chat)} query={query} /></strong>
     {meta}
+    {twin && <span className="chat-row-twin">{twin}</span>}
     {onRename && <button type="button" tabIndex={-1} aria-hidden="true" className="chat-row-rename" data-write-surface={WRITE_SURFACE.sidebarRename} title="rename (F2)" onClick={startRename}>✎</button>}
   </a>;
 }
