@@ -79,7 +79,9 @@ export function BackgroundTasks({ client, sessionId, list, opener, onClose }: {
     // a canceled row loses its cancel button; keep focus in the list instead of on the page body
     requestAnimationFrame(() => {
       const dialog = body.current?.closest("dialog");
-      if (!dialog?.contains(document.activeElement)) dialog?.querySelector<HTMLElement>(".dialog-title")?.focus();
+      const title = dialog?.querySelector<HTMLElement>(".dialog-title");
+      // the title takes focus from code only, never from Tab
+      if (title && !dialog!.contains(document.activeElement)) { title.tabIndex = -1; title.focus(); }
     });
   };
   // the chip that opened the list goes away when nothing runs; the dialog then hands focus to the control beside it

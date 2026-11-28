@@ -24,7 +24,6 @@ function returnPath(opener: Opener | undefined) {
 // the one modal: a native <dialog> opened with showModal() (focus trap, Esc, top layer), one title bar
 // (title left, actions, close right), the token scrim, Esc and scrim click close, and focus back to the opener.
 // `opener` is optional: a parent that already returns focus (the shell's layer stack) leaves it out.
-// the title takes focus from code only (tabIndex -1), for a dialog whose focused control went away.
 // `motion` is for mouse-opened dialogs; the palette and the shortcuts sheet open from the keyboard, so they pass false.
 export function Dialog({ open = true, title, label, describedBy, actions, onClose, onEscape = onClose, closeDisabled, opener, motion = true, className, onKeyDown, children, ...data }: {
   open?: boolean; title: ReactNode; label?: string; describedBy?: string; actions?: ReactNode; onClose(): void; onEscape?(): void; closeDisabled?: boolean;
@@ -62,7 +61,7 @@ export function Dialog({ open = true, title, label, describedBy, actions, onClos
     onKeyDown={(event) => { onKeyDown?.(event); if (!event.defaultPrevented) wrapTab(event, event.currentTarget); }}
   >
     <header className="dialog-bar">
-      {label ? <div className="dialog-title">{title}</div> : <h2 id={titleId} className="dialog-title" tabIndex={-1}>{title}</h2>}
+      {label ? <div className="dialog-title">{title}</div> : <h2 id={titleId} className="dialog-title">{title}</h2>}
       {actions && <div className="dialog-actions">{actions}</div>}
       <button type="button" className="dialog-close" disabled={closeDisabled} onClick={onClose}>Close{fine && <kbd aria-hidden="true">esc</kbd>}</button>
     </header>
