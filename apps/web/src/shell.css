@@ -85,7 +85,7 @@
 /* min-width: 0, not a 160px floor: the floor let a long title overflow past .chat-heading's own
    allocated box (narrow viewport + sidebar + chat-actions leave .chat-heading under 160px) and
    visually overlap .chat-actions; ellipsis alone keeps the title readable at whatever room remains. */
-.chat-heading strong { order: 1; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.chat-heading .chat-title { order: 1; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .chat-actions { display: flex; align-items: center; gap: 12px; white-space: nowrap; font-size: inherit; }
 /* actions read as buttons (body text, hover fill) */
 .chat-actions button { min-height: var(--g1-control-height); color: var(--g1-fg); font-size: inherit; }
@@ -100,8 +100,9 @@
 .page-frame { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .page-frame > iframe { flex: 1 1 auto; width: 100%; min-height: 560px; border: 0; }
 .page-error { margin: 0; padding: var(--g1-space-2) var(--g1-space-4); border-bottom: 1px solid var(--fulcrum-border); color: var(--fulcrum-danger); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chat-heading strong[role="button"] { cursor: text; border-radius: 2px; line-height: 40px; }
-.chat-heading strong[role="button"]:focus-visible { outline: var(--g1-focus-ring); outline-offset: 2px; }
+/* the rename target is the title text only, not the empty bar around it */
+.chat-heading button.chat-title { min-height: 0; padding: 0; border: 0; cursor: text; line-height: 40px; text-align: start; }
+.chat-heading button.chat-title:focus-visible { outline: var(--g1-focus-ring); outline-offset: 2px; }
 .chat-title-edit { flex: 1 1 160px; min-width: 160px; min-height: 40px; margin-inline-start: -5px; padding: 2px 4px; border: 1px solid var(--fulcrum-accent); background: var(--fulcrum-bg); font: inherit; font-size: inherit; font-weight: 600; color: inherit; }
 /* iOS Safari zooms the page when it focuses an input under 16px */
 /* editing keeps the title where it was: the border and padding sit in a negative margin, the same weight, and the accent border as the only ring */
@@ -193,13 +194,13 @@
   .shell-header { display: block; position: relative; flex: none; }
   .menu-button { position: absolute; z-index: 2; top: 2px; left: 8px; display: block; width: 44px; height: 44px; font-size: 20px; }
   .skip-link:focus { top: 56px; }
-  .chat-heading strong { max-width: calc(100vw - 150px); }
+  .chat-heading .chat-title { max-width: calc(100vw - 150px); }
   .chat-heading > span { display: block; max-width: calc(100vw - 150px); margin-top: 2px; }
   /* the page crumb shrinks with the chat title (both flex-shrink: 1), so the page title (the middle part) takes the ellipsis instead of overflowing */
   .chat-heading > .page-crumb { flex-shrink: 1; }
   .chat-header { height: 48px; flex-basis: 48px; padding-inline: 60px 8px; }
   .chat-header > [role="alert"] { top: 48px; }
-  .chat-heading strong[role="button"] { line-height: 44px; }
+  .chat-heading button.chat-title { line-height: 44px; }
   .chat-title-edit { min-width: 0; min-height: 44px; }
   .chat-actions button { min-height: 44px; min-width: 44px; }
   .page-chat-docked .transcript [data-part="timeline"] { padding-inline: 16px; }

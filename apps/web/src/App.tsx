@@ -32,6 +32,7 @@ import { HistoryDialog } from "./page/HistoryDialog";
 import { ArchivedBar, PageCrumbMenu } from "./page/PageArchive";
 import { PageFrame } from "./page/PageFrame";
 import { EmptyChat } from "./EmptyChat";
+import { ModuleState } from "./surface/ModuleState";
 import { isEditableTarget, keyboardFocusToComposer, returnFocusToComposer, userTyping, useModalFocus } from "./keyboard";
 import { useSettings } from "./settings";
 import { createApprovalDecider } from "./zeta/approvals";
@@ -443,6 +444,8 @@ export function AgentSurface({ connection, childControls, childSend, client, con
     : activeComposerProps(connected && Boolean(client), active.toggleBlocked, turn, send, () => { if (ready) void client?.request("abort", { session_id: ready.sessionId }); }, placeholder);
   // mirrors the final branch of `content` below: whichever states skip the composer must also relabel the skip link.
   const hasComposer = observerBanner ? Boolean(activePage) : !active.creationError && active.state.phase !== "missing" && active.state.phase !== "error" && !(failure && !lost) && Boolean(activePage) && Boolean(activeStore);
+  // the content below falls through to ChatLoading: the header bar stands in place while the chat attaches
+  const loadingChat = !active.creationError && active.state.phase !== "missing" && active.state.phase !== "error" && !busyPage && !(failure && !lost) && (!activePage || !activeStore);
   // rows typed in the new-chat box that no chat took (a refused create): the page opens another chat, so say they wait
   const unsentNew = ready ? chatQueues.unsent(`new:${ready.page.id}`).length : 0;
   // a failed create keeps the message typed for it in the page's new-chat box: show it, so the user sees it is safe
@@ -532,7 +535,7 @@ export function AgentSurface({ connection, childControls, childSend, client, con
       : active.state.phase === "error" ? <div className="full-state"><p role="alert">{active.state.error}</p></div>
       : busyPage ? <>{hasSurface(busyPage.page) && <PageSurface page={busyPage.page} credential={busyPage.credential} />}</>
       : failure && !lost ? <ConnectionBanner state={connectionState} connection={connection} />
-      : !activePage || !activeStore ? <div className="full-state"><p role="status">{active.attachSlow ? "still connecting to this chat" : "loading chat…"}</p>{active.attachSlow && <button className="primary" type="button" onClick={active.retryAttachment}>Retry</button>}</div>
+      : !activePage || !activeStore ? <ChatLoading slow={active.attachSlow} retry={active.retryAttachment} />
       : <RunProvider store={activeStore} loadMedia={loadMedia}>
         <div className={hasPageSurface ? "page-view docked" : "page-view"}>
         {hasPageSurface && <PageSurface page={activePage} credential={(ready ?? empty)!.credential} />}
@@ -565,12 +568,23 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   return renderShell({ current: place, nav, connectionStatus, banner: observerBanner, hasComposer: !landing && hasComposer,
     newChat: { available: canWrite && (!landing || active.state.phase === "empty"), pending: active.startingChat, run: () => void active.newChat() },
     workspace: landing ? undefined : { canWrite, serverForcesAsk, createMode },
-    header: !landing && activePage && <ChatHeader page={activePage} docked={hasPageSurface} sessionId={ready?.sessionId ?? null} title={title} state={state} stateLabel={stateLabel} onRename={!chatCanWrite ? undefined : ready ? (id, text) => { void active.rename(id, text); } : undefined} onRenameRefused={ready?.controlledElsewhere ? refuseRename : undefined} onHistory={(opener) => { historyOpener.current = opener; setHistoryOpen(true); }} onAgents={ready ? (opener) => setAgents({ sessionId: ready.sessionId, opener }) : undefined} onPageChanged={pageChanged}
+    header: !landing && (loadingChat ? <header className="chat-header" aria-hidden="true" /> : activePage && <ChatHeader page={activePage} docked={hasPageSurface} sessionId={ready?.sessionId ?? null} title={title} state={state} stateLabel={stateLabel} onRename={!chatCanWrite ? undefined : ready ? (id, text) => { void active.rename(id, text); } : undefined} onRenameRefused={ready?.controlledElsewhere ? refuseRename : undefined} onHistory={(opener) => { historyOpener.current = opener; setHistoryOpen(true); }} onAgents={ready ? (opener) => setAgents({ sessionId: ready.sessionId, opener }) : undefined} onPageChanged={pageChanged}
       tasks={ready && backgroundTasks.running > 0 ? { count: backgroundTasks.running, open: (opener) => setTasksOpen({ sessionId: ready.sessionId, opener }) } : undefined}
 
-      branch={ready && branches.supported && <BranchSwitcher branches={branches.branches} disabledReason={branchOff} pending={branches.pending} onSelect={branches.select} />} />,
+      branch={ready && branches.supported && <BranchSwitcher branches={branches.branches} disabledReason={branchOff} pending={branches.pending} onSelect={branches.select} />} />),
     children: (activity) => landing ? <CreateLanding build={active.build} nav={nav} activity={activity} client={client} /> : content,
   });
+}
+
+/**
+ * A chat that is still attaching: the header bar, the transcript with a skeleton, and the composer box already stand
+ * where the loaded chat puts them, so nothing moves when it arrives. the composer box is an empty frame, not a field.
+ */
+function ChatLoading({ slow, retry }: { slow: boolean; retry: () => void }) {
+  return <div className="page-view"><div className="page-chat"><div className="page-chat-surface">
+    <section className="transcript chat-loading"><ModuleState kind="loading" title={slow ? "still connecting to this chat" : "loading chat…"} action={slow ? { label: "Retry", run: retry } : undefined} /></section>
+    <div data-part="composer" data-state="read-only" aria-hidden="true"><div data-part="composer-field" /><div data-part="composer-bar" /></div>
+  </div></div></div>;
 }
 
 /**
@@ -721,7 +735,7 @@ function StableText({ text, reserve }: { text: string; reserve: string[] }) {
 
 function ChatHeader({ page, docked, sessionId, title, state, stateLabel, onRename, onRenameRefused, onHistory, onAgents, tasks, onPageChanged, branch }: { page: Page; docked: boolean; sessionId: string | null; title: string; state: string; stateLabel: string; onRename?: (sessionId: string, title: string) => void; onRenameRefused?: () => void; onHistory: (opener: HTMLElement | null) => void; onAgents?: (opener: HTMLElement | null) => void; tasks?: { count: number; open: (opener: HTMLElement | null) => void }; onPageChanged: () => void; branch?: ReactNode }) {
   const rename = useInlineRename();
-  const titleControl = useRef<HTMLElement>(null);
+  const titleControl = useRef<HTMLButtonElement>(null);
   const startRename = () => { if (!onRename) return onRenameRefused?.(); if (sessionId) rename.start(title === "new chat" ? "" : title, (value) => onRename(sessionId, value)); };
   // enter or esc unmounts the editor and drops focus to <body>; hand it back to the title. deferred past the focus
   // change, so a blur commit by a click elsewhere keeps the clicked control's focus.
@@ -747,7 +761,8 @@ function ChatHeader({ page, docked, sessionId, title, state, stateLabel, onRenam
   }, [onRename, onRenameRefused, rename.editing, sessionId, title]);
   const titleNode = rename.editing
     ? <input className="chat-title-edit" aria-label="chat title" {...rename.bind()} />
-    : <strong ref={titleControl} title={title} aria-label={title} data-write-surface={WRITE_SURFACE.headerRename} data-session-id={sessionId ?? undefined} role={onRename ? "button" : undefined} tabIndex={onRename ? 0 : undefined} onClick={startRename} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); startRename(); } }}>{title}</strong>;
+    : onRename ? <button type="button" ref={titleControl} className="chat-title" title={title} aria-label={`Rename chat: ${title}`} data-write-surface={WRITE_SURFACE.headerRename} data-session-id={sessionId ?? undefined} onClick={startRename}>{title}</button>
+    : <strong className="chat-title" title={title} data-write-surface={WRITE_SURFACE.headerRename} data-session-id={sessionId ?? undefined} onClick={startRename}>{title}</strong>;
   const routeLabel = page.route === "/" ? "Home" : page.title;
   // the running count of this chat's background tasks; it opens their list. the name starts with the visible words
   const taskWords = tasks && `${tasks.count} ${tasks.count === 1 ? "task" : "tasks"}`;
