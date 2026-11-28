@@ -100,30 +100,39 @@ function groupLabel(value: string) {
   return date.toLocaleDateString(undefined, { month: "long", year: date.getFullYear() === now.getFullYear() ? undefined : "numeric" }).toLowerCase();
 }
 
-// use the locale’s time and date casing.
+// use the locale’s time and date casing. one formatter per format: creating one per call is slow on long lists
+const clock = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
+const weekday = new Intl.DateTimeFormat([], { weekday: "short" });
+const dayOfMonth = new Intl.DateTimeFormat([], { month: "short", day: "numeric" });
+const fullTime = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 export function timeLabel(value: string) {
-  const date = new Date(value);
   const group = groupLabel(value);
-  const label = group === "today" ? date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : group === "yesterday" || group === "this week" ? date.toLocaleDateString([], { weekday: "short" }) : date.toLocaleDateString([], { month: "short", day: "numeric" });
-  return label;
+  return (group === "today" ? clock : group === "yesterday" || group === "this week" ? weekday : dayOfMonth).format(new Date(value));
 }
 
 // chats that share a title (case aside) each get a second line that tells them apart: the page when only this twin is on
-// it, else the page and the time, else the page and the full date and time
+// it, else the time and the page, else the full date and time and the page. the time leads, so an ellipsis cuts the
+// page and not the part that differs. each step labels every twin once and counts the labels, so this stays linear
 export function twinDetails(chats: readonly Chat[]) {
   const byTitle = new Map<string, Chat[]>();
-  for (const chat of chats) { const key = titleOf(chat).toLowerCase(); byTitle.set(key, [...(byTitle.get(key) ?? []), chat]); }
+  for (const chat of chats) { const key = titleOf(chat).toLowerCase(); const twins = byTitle.get(key); if (twins) twins.push(chat); else byTitle.set(key, [chat]); }
   const ladder = [
     (chat: Chat) => chat.page_title,
-    (chat: Chat) => `${chat.page_title} · ${timeLabel(chat.updated_at)}`,
-    (chat: Chat) => `${chat.page_title} · ${new Date(chat.updated_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`,
+    (chat: Chat) => `${timeLabel(chat.updated_at)} · ${chat.page_title}`,
+    (chat: Chat) => `${fullTime.format(new Date(chat.updated_at))} · ${chat.page_title}`,
   ];
   const details = new Map<string, string>();
   for (const twins of byTitle.values()) {
     if (twins.length < 2) continue;
-    for (const chat of twins) {
-      const step = ladder.find((label) => twins.filter((other) => label(other) === label(chat)).length === 1) ?? ladder.at(-1)!;
-      details.set(chat.session_id, step(chat));
+    let left = twins;
+    for (const [step, label] of ladder.entries()) {
+      const labels = left.map(label);
+      const counts = new Map<string, number>();
+      for (const text of labels) counts.set(text, (counts.get(text) ?? 0) + 1);
+      // the last step labels everyone left, unique or not
+      const last = step === ladder.length - 1;
+      left = left.filter((chat, index) => { const done = last || counts.get(labels[index]!) === 1; if (done) details.set(chat.session_id, labels[index]!); return !done; });
+      if (!left.length) break;
     }
   }
   return details;
@@ -222,6 +231,7 @@ export function useAgentNavAdapter({ parked = [], sessionId, waiting, canWrite, 
     for (const chat of chats ?? []) { const group = groupLabel(chat.updated_at); values.set(group, [...(values.get(group) ?? []), chat]); }
     return [...values];
   }, [chats]);
+  const twins = useMemo(() => twinDetails(chats), [chats]);
   const select = (chat: Chat, close: () => void) => {
     close();
     if (onSelectChat) onSelectChat(chat);
@@ -315,7 +325,6 @@ export function useAgentNavAdapter({ parked = [], sessionId, waiting, canWrite, 
     },
     recent: (close: () => void, builds: readonly BuildRow[], onScreen: (id: string, shown: boolean) => void) => {
       const projectedBuild = (chat: Chat) => chat.purpose === "page_build" ? builds.find((row) => row.chat.session_id === chat.session_id) : undefined;
-      const twins = twinDetails(chats);
       return <section ref={chatListElement} className="chat-list" id="chat-search-results" tabIndex={0} aria-label="chat list" data-list-state={listStatus(chatList)} data-loaded-count={chats.length} onKeyDown={chatListKey}>
         <div className="list-head"><span>recent chats</span></div>
         {chatList.error ? <div className="page-list-error"><span>could not load chats</span><button onClick={() => void chatListOwner.current!.reload(search)}>retry</button></div> : chatList.items === null ? <SidebarSkeleton /> : search ? <div className="chat-group"><h2>{chats.length} results</h2>{chats.map((chat, index) => <ChatRow key={chat.session_id} chat={chat} twin={twins.get(chat.session_id)} build={projectedBuild(chat)} onScreen={onScreen} parked={parked.find((row) => row.session_id === chat.session_id)} current={chat.session_id === sessionId} active={index === activeResult} index={index} query={search} onSelect={onSelectChat ? (chat) => select(chat, close) : undefined} onRename={canWrite && chat.session_id !== heldChatId ? onRenameChat : undefined} onRenameRefused={chat.session_id === heldChatId ? onHeldRename : undefined} onRenameStart={startRowRename} onRenameEnd={returnRowFocus} />)}</div> : groups.map(([label, rows]) => <div className="chat-group" key={label}><h2>{label}</h2>{rows.map((chat) => <ChatRow key={chat.session_id} chat={chat} twin={twins.get(chat.session_id)} build={projectedBuild(chat)} onScreen={onScreen} parked={parked.find((row) => row.session_id === chat.session_id)} current={chat.session_id === sessionId} active={false} query="" onSelect={onSelectChat ? (chat) => select(chat, close) : undefined} onRename={canWrite && chat.session_id !== heldChatId ? onRenameChat : undefined} onRenameRefused={chat.session_id === heldChatId ? onHeldRename : undefined} onRenameStart={startRowRename} onRenameEnd={returnRowFocus} />)}</div>)}

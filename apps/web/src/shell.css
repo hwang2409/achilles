@@ -22,7 +22,7 @@
 /* the title keeps at least half the row: a long build label ("last known building · zeta offline") ellipsizes instead of taking it */
 .chat-row-meta { overflow: hidden; min-width: 0; color: var(--g1-muted); font: calc(1em - 1px) / 16px var(--achilles-code-font, var(--g1-font-mono)); white-space: nowrap; text-overflow: ellipsis; }
 /* twins (chats with the same title) carry a second line that tells them apart: the page, or the page and time */
-.chat-row-twin { grid-column: 1; min-width: 0; overflow: hidden; color: var(--g1-muted); font-size: var(--g1-type-xs); line-height: var(--g1-space-4); white-space: nowrap; text-overflow: ellipsis; }
+.chat-row-twin { grid-column: 1 / -1; min-width: 0; overflow: hidden; color: var(--g1-muted); font-size: var(--g1-type-xs); line-height: var(--g1-space-4); white-space: nowrap; text-overflow: ellipsis; }
 /* the state rail is a short straight bar, so it stays straight inside the rounded row */
 .chat-row::before { content: ""; position: absolute; top: 8px; bottom: 8px; left: 0; width: var(--g1-selection-width); border-radius: 1px; background: var(--row-state, transparent); }
 .chat-row.state-running { --row-state: var(--g1-ok); }

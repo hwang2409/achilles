@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { AppShell } from "../AppShell";
 import { ShellDockSlot } from "./ModuleState";
 import { chatsRoute } from "./routes";
-import { useAgentNavAdapter, type Chat } from "./AgentNavAdapter";
+import { timeLabel, twinDetails, useAgentNavAdapter, type Chat } from "./AgentNavAdapter";
 // react-dom/client reads `window` once when it loads, so it loads after the DOM above exists
 const { act, cleanup, render } = await import("@testing-library/react");
 
@@ -74,18 +74,22 @@ test("date groups read as one list: a label and a 1px rule between groups, no ca
   ]);
 });
 
-test("chats with the same title show a second line that differs: the page, else the page and time", async () => {
+test("chats with the same title show a second line that differs: the page, else the time and the page", async () => {
   const sidebar = await mountSidebar(chats, null);
   const rows = [...sidebar.querySelectorAll(".chat-row")];
   const twins = rows.filter((row) => row.querySelector("strong")?.textContent === twin).map(rowText);
   expect(twins).toHaveLength(3);
   expect(new Set(twins).size).toBe(3);
-  // the only twin on its page shows the page; the two on "Home" add their time
-  expect(twins[1]).toBe(`${twin} | Reading`);
-  expect(twins.filter((text) => text.startsWith(`${twin} | Home · `))).toHaveLength(2);
-  // titles that differ only in case are twins too
+  // the only twin on its page shows the page; the two on "Home" lead with their time, so an ellipsis cuts the page
+  expect(twins).toEqual([
+    `${twin} | ${timeLabel(chats[0]!.updated_at)} · Home`,
+    `${twin} | Reading`,
+    `${twin} | ${timeLabel(chats[2]!.updated_at)} · Home`,
+  ]);
+  // titles that differ only in case are twins too: both are on "Habits", so each leads with its time or date
   const habits = rows.filter((row) => row.querySelector("strong")?.textContent?.toLowerCase() === "habit log").map(rowText);
-  expect(new Set(habits).size).toBe(2);
+  expect(habits).toEqual([expect.stringMatching(/^Habit log \| .+ · Habits$/), expect.stringMatching(/^habit log \| .+ · Habits$/)]);
+  expect(new Set(habits.map((text) => text.split(" | ")[1])).size).toBe(2);
   // a title with no twin keeps one line
   expect(rows.filter((row) => row.querySelector("strong")?.textContent === "Draft the release notes").map(rowText)).toEqual(["Draft the release notes"]);
 });
@@ -95,7 +99,27 @@ test("many twins on one page in the same minute still each show a second line", 
   const sidebar = await mountSidebar(same, null);
   const lines = [...sidebar.querySelectorAll(".chat-row")].map((row) => row.querySelector(".chat-row-twin")?.textContent);
   expect(lines).toHaveLength(4);
-  expect(lines.every((line) => line?.startsWith("Home · "))).toBe(true);
+  expect(lines.every((line) => line?.endsWith(" · Home"))).toBe(true);
+});
+
+test("the twin line spans the whole row under the title", async () => {
+  const sidebar = await mountSidebar(chats, null);
+  const line = sidebar.querySelector(".chat-row-twin")!;
+  expect({ parent: line.parentElement?.className.includes("chat-row"), after: line.previousElementSibling?.tagName, column: getComputedStyle(line).gridColumn }).toEqual({ parent: true, after: "STRONG", column: "1 / -1" });
+});
+
+test("telling twins apart reads each chat a bounded number of times, not once per pair", () => {
+  // 120 untitled chats on one page in one minute: every step ties until the last one
+  let reads = 0;
+  const stamp = ago(hour);
+  const many = Array.from({ length: 120 }, (_, index) => {
+    const row = { ...chat(`u-${index}`, "", "Home", hour), title: null, message_sent: true };
+    return Object.defineProperty(row, "updated_at", { get: () => { reads++; return stamp; } }) as Chat;
+  });
+  const details = twinDetails(many);
+  expect(details.size).toBe(120);
+  // two dated steps, one read each per chat; a pairwise scan reads about 120 * 120 times per step
+  expect(reads).toBeLessThanOrEqual(2 * many.length);
 });
 
 test("an open chat is the one selection: its row is filled and the Chats place is not", async () => {
