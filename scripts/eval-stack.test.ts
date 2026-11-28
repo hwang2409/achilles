@@ -12,6 +12,7 @@ function processRows() {
     const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/); return match ? [{ pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]), executable: match[4], command: match[5] }] : [];
   });
 }
+const pidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 function descendants(root: number, rows: ProcessRow[]) {
   const ids = new Set([root]); let changed = true;
   while (changed) { changed = false; for (const row of rows) if (ids.has(row.ppid) && !ids.has(row.pid)) { ids.add(row.pid); changed = true; } }
@@ -65,25 +66,46 @@ test("address collision retries the complete start attempt", async () => {
   expect(result).toBe("started"); expect(calls).toBe(2);
 });
 
-test("a setup child that exits but leaves its output open fails with a named error, not a silent hang", async () => {
+test("a setup child that exits but leaves a background process returns at once and the cleanup proof names the leftover", async () => {
   if (!Bun.which("uv")) return; // The web job reruns eval tests after installing uv.
-  const marker = await mkdtemp(join("/tmp", "achilles-eval-stall-")); const pidFile = join(marker, "holder.pid"); const path = process.env.PATH; const controller = new AbortController();
-  // `uv sync` exits at once but its background child keeps the output pipe open, as a stuck descendant would
-  await writeFile(join(marker, "uv"), `#!/bin/sh\n[ "$1" = sync ] && { sleep 600 & echo $! > ${JSON.stringify(pidFile)}; exit 0; }\nexec ${JSON.stringify(Bun.which("uv")!)} "$@"\n`); await chmod(join(marker, "uv"), 0o755);
+  const marker = await mkdtemp(join("/tmp", "achilles-eval-leftover-")); const path = process.env.PATH;
+  // `uv sync` exits at once but leaves a background child on its stdout, as a stuck descendant would; achilles serve then fails,
+  // so the stack closes and returns its cleanup proof
+  await writeFile(join(marker, "uv"), `#!/bin/sh\n[ "$1 $2" = "sync --inexact" ] && { echo synced; (sleep 30) & exit 0; }\n[ "$1 $2" = "run --no-sync" ] && exit 1\nexec ${JSON.stringify(Bun.which("uv")!)} "$@"\n`); await chmod(join(marker, "uv"), 0o755);
   process.env.PATH = `${marker}:${path}`;
   try {
-    const start = startEvalStack({ model: "ollama/qwen3:4b", signal: controller.signal }).then(() => "started", (error: Error) => error);
-    for (let i = 0; i < 1500 && !await Bun.file(pidFile).exists(); i++) await Bun.sleep(100); // a cold cache clones zeta first
-    const holder = Number(await Bun.file(pidFile).text());
-    const outcome = await Promise.race([start, Bun.sleep(15_000).then(() => "still waiting")]);
-    expect(String(outcome), "the stalled stage must fail within its bound").toMatch(/uv sync --project exited but its output stayed open for 5s; last output: \(none\)/);
-    expect(() => process.kill(holder, 0), "the stalled child's process group must be killed").toThrow();
+    const outcome = await startEvalStack({ model: "ollama/qwen3:4b", accountHome: marker }).then(() => "started", (error: Error & { cleanup?: { leftovers?: Array<{ command: string; processes: string[] }> } }) => error);
+    expect(String(outcome), "the sync must return at once, so setup reaches achilles serve").toContain("achilles exited during startup");
+    const leftovers = (outcome as { cleanup: { leftovers: Array<{ command: string; processes: string[] }> } }).cleanup.leftovers;
+    const leftover = leftovers.find(row => row.command === "uv sync --inexact");
+    expect(leftover?.processes.some(row => row.includes("sleep 30")), `the cleanup proof must name the background process: ${JSON.stringify(leftovers)}`).toBe(true);
+    for (const row of leftover!.processes) expect(() => process.kill(Number(row.split(" ")[0]), 0), `leftover ${row} must be killed`).toThrow();
   } finally {
-    process.env.PATH = path; controller.abort();
-    const holder = Number(await Bun.file(pidFile).text().catch(() => "0")); if (holder) { try { process.kill(holder, "SIGKILL"); } catch {} }
+    process.env.PATH = path;
     await rm(marker, { recursive: true, force: true });
   }
 }, 180_000);
+
+test("run() keeps its exit code, output, and deadline while bun's event loop is blocked", async () => {
+  if (!Bun.which("uv")) return; // The web job reruns eval tests after installing uv.
+  const marker = await mkdtemp(join("/tmp", "achilles-eval-blocked-")); const pidFile = join(marker, "sleep.pid");
+  const stack = await startEvalStack({ model: "ollama/qwen3:4b", accountHome: marker });
+  let sleeper = 0;
+  try {
+    const done = stack.run("sh", ["-c", "echo out; echo err >&2; exit 3"]);
+    const late = stack.run("sh", ["-c", `sleep 60 & echo $! > ${JSON.stringify(pidFile)}; wait`], undefined, 2_000).then(() => "returned", (error: Error) => error.message);
+    for (let i = 0; i < 200 && !await Bun.file(pidFile).exists(); i++) await Bun.sleep(25);
+    sleeper = Number(await Bun.file(pidFile).text());
+    // a sync busy loop in a timer holds bun's event loop for 3 s, past the 2 s deadline; checked before the loop runs again
+    const alive = await new Promise<boolean>(resolveBlock => setTimeout(() => { const end = Date.now() + 3_000; while (Date.now() < end) {} resolveBlock(pidAlive(sleeper)); }, 0));
+    expect(alive, "the 2 s deadline must kill the child while bun's event loop is blocked").toBe(false);
+    expect(await done).toEqual({ exitCode: 3, stdout: "out\n", stderr: "err\n" });
+    expect(await late).toMatch(/timed out after 2s/);
+  } finally {
+    if (sleeper) { try { process.kill(sleeper, "SIGKILL"); } catch {} }
+    await stack.close(); await rm(marker, { recursive: true, force: true });
+  }
+}, 240_000);
 
 test("a SIGKILLed eval leaves no child of its stack alive", async () => {
   if (!Bun.which("uv")) return; // The web job reruns eval tests after installing uv.
@@ -127,8 +149,8 @@ test("a setup command that is not installed fails with its own cause", async () 
 test("a lock release that fails after the locked work failed keeps the first error", async () => {
   if (!Bun.which("uv")) return; // The web job reruns eval tests after installing uv.
   const marker = await mkdtemp(join("/tmp", "achilles-eval-release-")); const path = process.env.PATH;
-  // the lock holder ignores release (stdin EOF), and the achilles sync it guards fails
-  await writeFile(join(marker, "uv"), `#!/bin/sh\n[ "$1 $2" = "run --no-project" ] && { echo $$ > ${JSON.stringify(join(marker, "holder.pid"))}; echo locked; exec sleep 600; }\n[ "$1 $2" = "sync --inexact" ] && { echo sync-broke >&2; exit 3; }\nexec ${JSON.stringify(Bun.which("uv")!)} "$@"\n`); await chmod(join(marker, "uv"), 0o755);
+  // the lock holder never exits on its own, and the achilles sync it guards fails
+  await writeFile(join(marker, "uv"), `#!/bin/sh\n[ "$1 $2" = "run --no-project" ] && { echo $$ > ${JSON.stringify(join(marker, "holder.pid"))}; for last; do :; done; echo locked > "$last"; exec sleep 600; }\n[ "$1 $2" = "sync --inexact" ] && { echo sync-broke >&2; exit 3; }\nexec ${JSON.stringify(Bun.which("uv")!)} "$@"\n`); await chmod(join(marker, "uv"), 0o755);
   process.env.PATH = `${marker}:${path}`;
   try {
     const outcome = await startEvalStack({ model: "ollama/qwen3:4b" }).then(() => "started", (error: Error) => String(error));
