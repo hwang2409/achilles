@@ -52,7 +52,7 @@ test("every token is written once: dark values live beside the light ones, not i
 
 test("the token layer names type, weight, motion, stacking, state strength and the scrim", () => {
   const names = ["--g1-type-xs", "--g1-type-sm", "--g1-type-md", "--g1-type-lg", "--g1-type-xl", "--g1-type-input", "--g1-weight-regular", "--g1-weight-strong",
-    "--g1-ease-out", "--g1-ease-in-out", "--g1-ease-drawer", "--g1-dur-press", "--g1-dur-popover", "--g1-dur-sheet",
+    "--g1-ease-out", "--g1-ease-in-out", "--g1-ease-drawer", "--g1-dur-press", "--g1-dur-popover", "--g1-dur-sheet", "--g1-dur-exit",
     "--g1-z-sticky", "--g1-z-drawer", "--g1-z-popover", "--g1-z-modal", "--g1-z-toast", "--g1-hover", "--g1-selected", "--g1-selected-bar", "--g1-muted-on-selected", "--g1-scrim"];
   expect(Object.fromEntries(names.map((name) => [name, token(name)[0]]))).toEqual({
     "--g1-type-xs": "calc(var(--g1-type-md) - 3px)",
@@ -69,6 +69,7 @@ test("the token layer names type, weight, motion, stacking, state strength and t
     "--g1-dur-press": "120ms",
     "--g1-dur-popover": "160ms",
     "--g1-dur-sheet": "240ms",
+    "--g1-dur-exit": "120ms",
     "--g1-z-sticky": "2",
     "--g1-z-drawer": "10",
     "--g1-z-popover": "20",
@@ -78,7 +79,7 @@ test("the token layer names type, weight, motion, stacking, state strength and t
     "--g1-selected": "color-mix(in srgb, var(--g1-fg) 12%, transparent)",
     "--g1-selected-bar": "var(--g1-selection-width) solid var(--g1-selection)",
     "--g1-muted-on-selected": "light-dark(#5C5C5C, #BABABA)",
-    "--g1-scrim": "transparent",
+    "--g1-scrim": "rgb(0 0 0 / .2)",
   });
 });
 

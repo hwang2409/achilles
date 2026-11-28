@@ -66,7 +66,7 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   await checkSavedMono();
   if (await theme(page) !== "g1-light") throw new Error("g1-light did not apply live");
   await assertAppearance("light");
-  await page.getByRole("button", { name: "esc" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
   if (screenshots) await page.screenshot({ path: `${screenshots}/12-g1-light-plex-sans.png` });
 
   await page.reload();
@@ -105,10 +105,10 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   if (await focused() !== "auto-approve default") throw new Error(`confirming auto-approve dropped focus to ${await focused()}`);
   await page.getByRole("option", { name: "Light", exact: true }).click();
   await resetKeeps(true);
-  await page.getByRole("button", { name: "esc" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.keyboard.press(appShortcut("Comma"));
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  const desktopDialog = page.getByRole("dialog", { name: "settings", exact: true });
+  const desktopDialog = page.getByRole("dialog", { name: "Settings", exact: true });
   const roleDialogs = await desktopDialog.evaluateAll((dialogs) => dialogs.map((dialog) => {
     const labelledBy = dialog.getAttribute("aria-labelledby")?.split(/\s+/).map((id) => document.getElementById(id)?.textContent?.trim() ?? "").join(" ") ?? null;
     return { tagName: dialog.tagName, ariaLabel: dialog.getAttribute("aria-label"), labelledBy, open: dialog instanceof HTMLDialogElement ? dialog.open : null, hidden: dialog.hidden || dialog.getAttribute("aria-hidden"), outerHTML: dialog.outerHTML.slice(0, 150) };
@@ -269,7 +269,7 @@ export async function gateCreationApprovalDefaults(page: Page, frames: () => Fra
   const approvalDefault = page.getByRole("switch", { name: "auto-approve default" });
   if (await approvalDefault.getAttribute("aria-checked") !== "true") throw new Error("auto-approve default was not on after reset");
   await approvalDefault.click();
-  await page.getByRole("button", { name: "esc" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
 
   await page.locator("button.new-chat").click();
   await gateWait.playwright(page, "waitForFunction", (previous) => document.querySelector("[data-session-id]")?.getAttribute("data-session-id") !== previous, allowId);
@@ -285,7 +285,7 @@ export async function gateCreationApprovalDefaults(page: Page, frames: () => Fra
   await page.getByRole("switch", { name: "auto-approve default" }).click();
   await settingsDialog.getByRole("group").getByRole("button", { name: "allow without asking" }).click();
   await gateWait.playwright(page.locator('[role="switch"][aria-label="auto-approve default"][aria-checked="true"]'), "waitFor");
-  await page.getByRole("button", { name: "esc" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
   const writesBeforeReopen = settingsWrites(frames(), askId);
   await page.reload();
   await gateWait.playwright(page.getByRole("textbox", { name: "message" }), "waitFor", { timeout: 20_000 });

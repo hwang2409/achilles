@@ -1,0 +1,179 @@
+import "../test-dom";
+// @ts-expect-error Bun supplies this module at test time; the web project does not install Bun types.
+import { afterEach, expect, test } from "bun:test";
+import { useRef, useState, type ReactNode } from "react";
+import { ChatAgents } from "../agents/ChatAgents";
+import { BackgroundTasks } from "../chat/BackgroundTasks";
+import { CommandPalette, ShortcutsSheet } from "../CommandPalette";
+import { HistoryDialog } from "../page/HistoryDialog";
+import { SettingsDialog } from "../SettingsDialog";
+import { AggregateView } from "../telemetry/AggregateViews";
+import { Confirmation, reviewText } from "./Confirmation";
+const { act, cleanup, fireEvent, render } = await import("@testing-library/react");
+
+const originalFetch = globalThis.fetch;
+const originalMatchMedia = window.matchMedia;
+afterEach(() => {
+  cleanup();
+  document.body.replaceChildren();
+  globalThis.fetch = originalFetch;
+  window.matchMedia = originalMatchMedia;
+});
+
+// a pointer that answers "(pointer: fine)" and "(pointer: coarse)" like a phone or a desktop
+function pointer(kind: "fine" | "coarse") {
+  window.matchMedia = ((query: string) => ({ matches: query.includes(kind), media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+}
+
+const text = reviewText;
+const noSearch = async () => ({ items: [], next: null, done: true }) as never;
+const tasks = { tasks: [], running: 0, replace() {} };
+const toolData = {
+  tab: "tools", ask: {}, total: 1, totals: { tool_calls: 1 },
+  page: { items: [{ tool_name: "read_file", tool_type: "builtin", calls: 1, errors: 0, p50_ns: 1, p95_ns: 1, argument_bytes: 1, result_bytes: 1, last_ns: 1 }], next_cursor: null },
+} as never;
+
+type Close = () => void;
+// each dialog the way its owner opens it: `open` is the control that opens it, the dialog then returns focus to it
+const owned: Array<[string, (opener: HTMLElement | null, ref: { current: HTMLElement | null }, close: Close) => ReactNode]> = [
+  ["history", (_, ref, close) => <HistoryDialog pageId="p1" credential="c" opener={ref} onClose={close} onChanged={() => {}} />],
+  ["chat agents", (opener, _, close) => <ChatAgents client={null} store={null} sessionId="a" title="chat" controls={{} as never} send={{} as never} opener={opener} onClose={close} />],
+  ["background tasks", (opener, _, close) => <BackgroundTasks client={null} sessionId="a" list={tasks} opener={opener} onClose={close} />],
+];
+
+function Owner({ dialog }: { dialog: (opener: HTMLElement | null, ref: { current: HTMLElement | null }, close: Close) => ReactNode }) {
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const ref = useRef<HTMLElement | null>(null);
+  return <main>
+    <button type="button" onClick={(event) => { ref.current = event.currentTarget; setOpener(event.currentTarget); }}>open</button>
+    {opener && dialog(opener, ref, () => setOpener(null))}
+  </main>;
+}
+
+const scrimClick = (dialog: Element) => { fireEvent.pointerDown(dialog); fireEvent.click(dialog); };
+const escape = (dialog: Element) => fireEvent(dialog, new Event("cancel", { cancelable: true }));
+
+// opens with the opener focused, closes one way, and reports where focus went
+async function closeBy(ui: ReturnType<typeof render>, how: (dialog: Element) => void, open = () => ui.getByRole("button", { name: "open" })) {
+  const opener = open();
+  opener.focus();
+  await act(async () => { fireEvent.click(opener); });
+  const dialog = document.querySelector("dialog");
+  expect(dialog?.open).toBe(true);
+  // focus sits inside the open dialog, as in a browser (Happy DOM's showModal moves none)
+  dialog!.querySelector<HTMLElement>("button, input")!.focus();
+  await act(async () => { how(dialog!); });
+  return { closed: document.querySelector("dialog") === null || !document.querySelector("dialog")!.open, focus: document.activeElement === opener };
+}
+
+for (const [name, dialog] of owned) {
+  test(`${name}: Esc and a scrim click close it and focus returns to the opener`, async () => {
+    globalThis.fetch = (async () => Response.json({ code: [], tools: [] })) as typeof fetch;
+    const ui = render(<Owner dialog={dialog} />);
+    expect([await closeBy(ui, escape), await closeBy(ui, scrimClick)]).toEqual([{ closed: true, focus: true }, { closed: true, focus: true }]);
+  });
+}
+
+test("confirmation: Esc and a scrim click keep the state, write nothing, and focus returns to its trigger", async () => {
+  const writes: string[] = [];
+  const ui = render(<Confirmation level={2} surface="test" title={text("cancel paper?")} action={text("cancel run")} keep={text("keep running")}
+    effect={text("stops the run")} scope={text("child of lead")} current={text("running")} after={text("cancelled")} undo={text("work in progress can be lost")}
+    proof={{ kind: "scope" }} execute={async () => { writes.push("execute"); return { status: "committed", receipt: text("done") }; }}
+    checkResult={async () => ({ status: "unknown" })} />);
+  const trigger = () => ui.getByRole("button", { name: "cancel run" });
+  expect([await closeBy(ui, escape, trigger), await closeBy(ui, scrimClick, trigger)]).toEqual([{ closed: true, focus: true }, { closed: true, focus: true }]);
+  expect(writes).toEqual([]);
+});
+
+test("full name: Esc and a scrim click close it and focus returns to the name that opened it", async () => {
+  const ui = render(<AggregateView data={toolData} reads={{} as never} bucket="hour" label="24h" open={() => {}} empty={null} />);
+  const name = () => ui.getByRole("button", { name: "full tool name: read_file" });
+  expect([await closeBy(ui, escape, name), await closeBy(ui, scrimClick, name)]).toEqual([{ closed: true, focus: true }, { closed: true, focus: true }]);
+});
+
+// the shell's layer stack returns focus for these three (AppAuthority.test.ts covers that); here they close on Esc and on the scrim
+const shell: Array<[string, (close: Close) => ReactNode]> = [
+  ["settings", (close) => <SettingsDialog open onClose={close} canWrite />],
+  ["command palette", (close) => <CommandPalette commands={[]} pages={[]} searchChats={noSearch} onClose={close} />],
+  ["keyboard shortcuts", (close) => <ShortcutsSheet onClose={close} />],
+];
+for (const [name, dialog] of shell) {
+  test(`${name}: Esc and a scrim click ask the shell to close it`, async () => {
+    const closes: string[] = [];
+    const ui = render(<>{dialog(() => closes.push("close"))}</>);
+    const node = ui.baseElement.querySelector("dialog")!;
+    expect(node.open).toBe(true);
+    escape(node);
+    scrimClick(node);
+    expect(closes).toEqual(["close", "close"]);
+  });
+}
+
+const every: Array<[string, () => ReactNode]> = [
+  ...owned.map(([name, dialog]): [string, () => ReactNode] => [name, () => dialog(null, { current: null }, () => {})]),
+  ...shell.map(([name, dialog]): [string, () => ReactNode] => [name, () => dialog(() => {})]),
+];
+
+// the shortcuts sheet still lists the Esc key in its table: that is content, not a control
+test("on a touch screen no control says esc; every dialog has one close control, named Close, at the end of its title bar", () => {
+  globalThis.fetch = (async () => Response.json({ code: [], tools: [] })) as typeof fetch;
+  pointer("coarse");
+  const bars = every.map(([name, dialog]) => {
+    const ui = render(<>{dialog()}</>);
+    const node = ui.baseElement.querySelector("dialog")!;
+    const esc = [...node.querySelectorAll("button")].filter((control) => /\besc\b/i.test(control.textContent ?? "")).length;
+    const closes = [...node.querySelectorAll("button")].filter((button) => /^close$/i.test(button.textContent?.trim() ?? "") || /^close/i.test(button.getAttribute("aria-label") ?? ""));
+    const row = [name, esc, closes.map((button) => button.textContent), closes[0] === node.querySelector("header")?.lastElementChild];
+    cleanup();
+    return row;
+  });
+  expect(bars).toEqual(every.map(([name]) => [name, 0, ["Close"], true]));
+});
+
+test("with a fine pointer the close control shows an esc hint that screen readers skip", () => {
+  pointer("fine");
+  const ui = render(<SettingsDialog open onClose={() => {}} canWrite />);
+  const close = ui.getByRole("button", { name: "Close", hidden: true });
+  expect([close.textContent, close.querySelector("kbd")?.getAttribute("aria-hidden")]).toEqual(["Closeesc", "true"]);
+});
+
+test("mouse-opened dialogs carry the enter motion; the keyboard palette and shortcuts sheet open with none", () => {
+  globalThis.fetch = (async () => Response.json({ code: [], tools: [] })) as typeof fetch;
+  const motion = every.map(([name, dialog]) => {
+    const ui = render(<>{dialog()}</>);
+    const row = [name, ui.baseElement.querySelector("dialog")?.hasAttribute("data-motion")];
+    cleanup();
+    return row;
+  });
+  expect(motion).toEqual(every.map(([name]) => [name, name !== "command palette" && name !== "keyboard shortcuts"]));
+});
+
+test("a text drag that starts inside and ends on the scrim does not close the dialog", async () => {
+  const closes: string[] = [];
+  const ui = render(<SettingsDialog open onClose={() => closes.push("close")} canWrite />);
+  const node = ui.baseElement.querySelector("dialog")!;
+  fireEvent.pointerDown(node.querySelector("h2")!);
+  fireEvent.click(node);
+  expect(closes).toEqual([]);
+});
+
+test("background tasks: when the opener left while the list was open, focus goes to the control beside it, with no header markup", async () => {
+  function Header() {
+    const [opener, setOpener] = useState<HTMLElement | null>(null);
+    const [chip, setChip] = useState(true);
+    return <div>
+      {chip && <button type="button" onClick={(event) => setOpener(event.currentTarget)}>1 task</button>}
+      <button type="button">Agents</button>
+      <button type="button" onClick={() => setChip(false)}>finish</button>
+      {opener && <BackgroundTasks client={null} sessionId="a" list={tasks} opener={opener} onClose={() => setOpener(null)} />}
+    </div>;
+  }
+  const ui = render(<Header />);
+  await act(async () => { fireEvent.click(ui.getByRole("button", { name: "1 task" })); });
+  // the last task ends: the chip goes while the list stays open
+  await act(async () => { fireEvent.click(ui.getByRole("button", { name: "finish", hidden: true })); });
+  const dialog = document.querySelector("dialog")!;
+  dialog.querySelector("button")!.focus();
+  await act(async () => { escape(dialog); });
+  expect(document.activeElement?.textContent).toBe("Agents");
+});

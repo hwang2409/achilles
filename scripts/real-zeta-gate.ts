@@ -2938,7 +2938,7 @@ with _database() as db:
   }
   await observerPage.setViewportSize({ width: 1440, height: 900 });
   await observerPage.keyboard.press(appShortcut("Comma"));
-  const observerSettings = observerPage.getByRole("dialog", { name: "settings", exact: true });
+  const observerSettings = observerPage.getByRole("dialog", { name: "Settings", exact: true });
   await gateWait.playwright(observerSettings.getByText("only a tab that controls zeta can change auto-approve or reset.", { exact: true }), "waitFor", { state: "visible" });
   for (const control of [observerSettings.getByRole("switch", { name: "auto-approve default", exact: true }), observerSettings.getByRole("button", { name: "reset to defaults", exact: true })]) {
     if (!await control.isDisabled()) throw new Error("observer could edit new-chat defaults or reset them");
@@ -2948,7 +2948,7 @@ with _database() as db:
     if (!await buttons.count() || (await buttons.evaluateAll((elements) => elements.some((button) => button.matches(":disabled"))))) throw new Error(`observer display preference ${id} was absent or locked`);
   }
   if (screenshotDir) await observerPage.screenshot({ path: join(screenshotDir, "observer-settings-1440x900.png") });
-  await observerSettings.getByRole("button", { name: "esc", exact: true }).click();
+  await observerSettings.getByRole("button", { name: "Close", exact: true }).click();
   await observerPage.keyboard.press(appShortcut("k"));
   const palette = observerPage.getByRole("dialog", { name: "command palette" });
   await gateWait.playwright(palette, "waitFor", { state: "visible" });

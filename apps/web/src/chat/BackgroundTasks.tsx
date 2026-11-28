@@ -1,10 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { useNow } from "../agents/AgentRunDetail";
 import { displayControl, duration } from "../agents/childControls";
-import { wrapTab } from "../keyboard";
+import { Dialog } from "../surface/Dialog";
 import { onRunEnd, onTaskUpdate } from "../zeta/turnEnd";
-import "../settings-dialog.css";
 import "./background-tasks.css";
 
 export const RUN_WORK_FEATURE = "run_work";
@@ -61,18 +60,11 @@ export function useBackgroundTasks(client: ZetaClient | null, sessionId: string 
 export function BackgroundTasks({ client, sessionId, list, opener, onClose }: {
   client: ZetaClient | null; sessionId: string; list: ReturnType<typeof useBackgroundTasks>; opener: HTMLElement | null; onClose(): void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState("");
   const tasks = list.tasks ?? [];
   const mono = useNow(tasks.some(live)).mono;
-  useLayoutEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    // the chip that opened the list goes away when nothing runs; focus then returns to the header's first action
-    return () => { node?.close(); (opener?.isConnected ? opener : document.querySelector<HTMLElement>(".chat-header .chat-actions > button"))?.focus(); };
-  }, []);
   const cancel = async (task: Task) => {
     if (!client || pending) return;
     setPending(task.id);
@@ -85,16 +77,14 @@ export function BackgroundTasks({ client, sessionId, list, opener, onClose }: {
       setError(`could not cancel: ${(failure as Error)?.message || "zeta did not answer"}`);
     } finally { setPending(null); }
     // a canceled row loses its cancel button; keep focus in the list instead of on the page body
-    requestAnimationFrame(() => { if (!dialog.current?.contains(document.activeElement)) heading.current?.focus(); });
+    requestAnimationFrame(() => {
+      const dialog = body.current?.closest("dialog");
+      if (!dialog?.contains(document.activeElement)) dialog?.querySelector<HTMLElement>(".dialog-title")?.focus();
+    });
   };
-  return <dialog ref={dialog} className="settings-dialog chat-tasks" aria-labelledby="chat-tasks-title"
-    onCancel={(event) => { event.preventDefault(); onClose(); }}
-    onClick={(event) => { if (event.target === dialog.current) onClose(); }}
-    onKeyDown={(event) => wrapTab(event, event.currentTarget)}>
-    <div className="settings-panel">
-      <div className="settings-titlebar"><div><span className="settings-mark" /><h2 id="chat-tasks-title" ref={heading} tabIndex={-1}>background tasks in this chat</h2></div>
-        <div><button type="button" onClick={onClose}>close</button></div></div>
-      <div className="settings-content">
+  // the chip that opened the list goes away when nothing runs; the dialog then hands focus to the control beside it
+  return <Dialog className="chat-tasks" title="Background tasks in this chat" opener={opener} onClose={onClose}>
+      <div ref={body} className="dialog-content">
         {error && <p role="alert">{error}</p>}
         {tasks.length ? <ul className="chat-tasks-rows">{tasks.map((task) => {
           const command = displayControl(task.command, 200);
@@ -107,6 +97,5 @@ export function BackgroundTasks({ client, sessionId, list, opener, onClose }: {
           </li>;
         })}</ul> : <p>no background tasks in this chat.</p>}
       </div>
-    </div>
-  </dialog>;
+  </Dialog>;
 }

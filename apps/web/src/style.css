@@ -15,7 +15,7 @@ html, body, #root { height: 100%; overflow: hidden; }
 /* the app shell never rubber-bands or pulls to refresh; panes scroll inside it. only the vertical axis, so trackpad swipe back and forward still work */
 html, body { overscroll-behavior-y: none; }
 body { margin: 0; }
-/* the scrim behind a modal dialog is a token (transparent today: no dimming) */
+/* the scrim behind a modal dialog is a token: flat, no blur */
 ::backdrop { background: var(--g1-scrim); }
 /* one size for body text, one for titles */
 h1, h2, h3, h4 { font-size: var(--g1-type-title); }
@@ -201,10 +201,9 @@ fieldset[disabled] { min-width: 0; border: 0; margin: 0; padding: 0; }
   .connection-state h1 { margin: 8px 0; font-size: 26px; }
 }
 
-/* the page history list reuses the settings dialog frame */
-.history-dialog { width: min(600px, calc(100vw - 32px)); }
-.history-dialog .settings-panel { scroll-padding-top: 60px; }
-.history-dialog .settings-titlebar { position: sticky; top: 0; z-index: 1; background: var(--fulcrum-bg); }
+/* the page history list */
+.history-dialog { --dialog-width: 600px; }
+@media (max-width: 680px) { .history-saved { display: none; } }
 .history-note { min-height: 1.5em; margin: 14px 0 0; color: var(--fulcrum-muted); }
 .history-note:focus { outline: none; }
 .history-note:empty { min-height: 0; margin: 0; }

@@ -1607,7 +1607,7 @@ test("the chat header counts running background tasks and its list cancels one: 
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     expect(select(app, '[data-part="timeline"]').textContent).not.toContain("background_task_updated");
     await click(chip);
-    const dialog = await app.findByRole("dialog", { name: "background tasks in this chat" });
+    const dialog = await app.findByRole("dialog", { name: "Background tasks in this chat" });
     const rows = () => [...dialog.querySelectorAll("li")].map((row) => [row.querySelector("code")?.textContent, row.querySelector(".chat-tasks-meta")?.textContent, row.querySelector("button")?.textContent ?? null]);
     expect(rows()).toEqual([["sleep 600", "running · 1m 5s", "cancel"], ["sleep 1", "done · 1s", null]]);
     await click(within(dialog).getByRole("button", { name: "cancel sleep 600" }));
@@ -1617,8 +1617,8 @@ test("the chat header counts running background tasks and its list cancels one: 
     expect(tasksChip(app)?.textContent ?? null).toBeNull();
     expect(writes.filter((write) => write === "background_task_cancel")).toHaveLength(1);
     // the cancel button and the chip are gone: focus stays in the list, then returns to the header, never the body
-    await waitFor(() => expect(document.activeElement?.textContent).toBe("background tasks in this chat"));
-    await click(within(dialog).getByRole("button", { name: "close" }));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Background tasks in this chat"));
+    await click(within(dialog).getByRole("button", { name: "Close" }));
     expect(document.activeElement?.textContent).toBe("Agents");
   });
 });
@@ -1771,4 +1771,27 @@ test("the first message of a fresh page chat keeps the narrow page chat sheet op
     expect(select(app, "#page-chat-sheet").getAttribute("role")).toBe("dialog");
     expect(document.activeElement?.closest("#page-chat-sheet #message-composer") ?? null, `focus: ${document.activeElement?.outerHTML.slice(0, 120)}`).not.toBeNull();
   });
+});
+
+test("the palette, the shortcuts sheet and settings close on Esc and on a scrim click, and focus returns to the opener each time", async () => {
+  // the shell returns focus only to a control on screen; Happy DOM has no layout, so every element gets a small box here
+  const rect = spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(1, 1, 10, 10));
+  try { await withApp("controller", { attached: true }, async (app) => {
+    const opener = select(app, ".palette-button") as HTMLElement;
+    const open = { palette: () => click(opener), shortcuts: () => act(async () => { fireEvent.keyDown(opener, { key: "?" }); }),
+      settings: () => act(async () => { fireEvent.keyDown(opener, { key: ",", metaKey: isMac, ctrlKey: !isMac }); }) };
+    const ways = { escape: () => act(async () => { fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" }); }),
+      scrim: (dialog: HTMLDialogElement) => act(async () => { fireEvent.pointerDown(dialog); fireEvent.click(dialog); }) };
+    const seen: string[] = [];
+    for (const [name, show] of Object.entries(open)) for (const [way, close] of Object.entries(ways)) {
+      opener.focus();
+      await show();
+      const dialog = [...document.querySelectorAll("dialog")].find((node) => node.open)!;
+      // focus sits inside the open dialog, as in a browser
+      dialog.querySelector<HTMLElement>("input, button")!.focus();
+      await close(dialog);
+      seen.push(`${name} ${way}: ${[...document.querySelectorAll("dialog")].some((node) => node.open) ? "open" : "closed"}, focus ${document.activeElement === opener ? "opener" : document.activeElement?.tagName}`);
+    }
+    expect(seen).toEqual(Object.keys(open).flatMap((name) => Object.keys(ways).map((way) => `${name} ${way}: closed, focus opener`)));
+  }); } finally { rect.mockRestore(); }
 });

@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { errorShare } from "./errorShare";
 import { errorKey, modelKey, toolKey } from "./aggregates";
 import { formatBytes, formatCount, formatDuration, formatFullTime, formatHour, formatLatency, formatPercent, formatTime, formatTokens, shortId } from "./format";
 import { TrendChart } from "./Overview";
 import type { AggregateLoaded, useTelemetryReads } from "./reads";
 import { OPERATIONS, type ErrorRow, type Operation, type ModelSeriesPoint } from "./telemetry-types";
+import { Dialog } from "../surface/Dialog";
 import "./aggregates.css";
 
 type Reads = ReturnType<typeof useTelemetryReads>;
@@ -55,15 +56,12 @@ function Name({ name, kind, reveal, compact }: { name: string; kind: string; com
 
 function useFullName(kind: string) {
   const [name, setName] = useState<string | null>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => { if (name !== null) dialog.current?.showModal(); }, [name]);
   return {
     reveal(value: string, anchor: HTMLButtonElement) { trigger.current = anchor; setName(value); },
-    panel: name !== null && <dialog ref={dialog} className="tm-ag-name-pane" aria-label={`full ${kind} name`} onClose={() => { setName(null); trigger.current?.focus(); }}>
-      <header><h2>full {kind} name</h2><button type="button" className="tm-button" onClick={() => dialog.current?.close()}>close</button></header>
-      <p>{name}</p>
-    </dialog>,
+    panel: name !== null && <Dialog className="tm-ag-name-pane" title={`Full ${kind} name`} opener={trigger} onClose={() => setName(null)}>
+      <p className="dialog-content">{name}</p>
+    </Dialog>,
   };
 }
 
