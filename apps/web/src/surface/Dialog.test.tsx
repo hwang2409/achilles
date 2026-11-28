@@ -9,6 +9,8 @@ import { HistoryDialog } from "../page/HistoryDialog";
 import { SettingsDialog } from "../SettingsDialog";
 import { AggregateView } from "../telemetry/AggregateViews";
 import { Confirmation, reviewText } from "./Confirmation";
+import { Dialog } from "./Dialog";
+import { createPortal } from "react-dom";
 const { act, cleanup, fireEvent, render } = await import("@testing-library/react");
 
 const originalFetch = globalThis.fetch;
@@ -176,4 +178,14 @@ test("background tasks: when the opener left while the list was open, focus goes
   dialog.querySelector("button")!.focus();
   await act(async () => { escape(dialog); });
   expect(document.activeElement?.textContent).toBe("Agents");
+});
+
+test("Esc in a dialog opened over another (a review portalled out of the chat agents dialog) closes only the top one", async () => {
+  const closes: string[] = [];
+  const ui = render(<Dialog title="Agents in this chat" onClose={() => closes.push("agents")}>
+    {createPortal(<Dialog title="spawn an agent" onClose={() => closes.push("review")}><p>review</p></Dialog>, document.body)}
+  </Dialog>);
+  const review = ui.getByRole("dialog", { name: "spawn an agent" });
+  await act(async () => { escape(review); });
+  expect(closes).toEqual(["review"]);
 });

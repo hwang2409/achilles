@@ -79,7 +79,7 @@ test("the token layer names type, weight, motion, stacking, state strength and t
     "--g1-selected": "color-mix(in srgb, var(--g1-fg) 12%, transparent)",
     "--g1-selected-bar": "var(--g1-selection-width) solid var(--g1-selection)",
     "--g1-muted-on-selected": "light-dark(#5C5C5C, #BABABA)",
-    "--g1-scrim": "rgb(0 0 0 / .2)",
+    "--g1-scrim": "light-dark(rgb(0 0 0 / .2), rgb(0 0 0 / .5))",
   });
 });
 

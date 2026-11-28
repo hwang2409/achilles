@@ -1,6 +1,6 @@
 import type { Page } from "../apps/web/node_modules/playwright";
 
-// the Dialog primitive in real chromium: the scrim darkens the page behind an open dialog (light and dark), a mouse-style
+// the Dialog primitive in real chromium: the scrim darkens the page behind an open dialog (20% light, 50% dark), a mouse-style
 // dialog enters with opacity and scale but only fades under reduced motion, and the keyboard palette opens with no motion
 export async function gateDialog(page: Page, origin: string, chatId: string) {
   const viewport = page.viewportSize();
@@ -39,7 +39,8 @@ export async function gateDialog(page: Page, origin: string, chatId: string) {
   const failed: string[] = [];
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    for (const theme of ["g1-light", "g1-dark"]) {
+    // the scrim is flat black: 20% over the light page, 50% over the dark one
+    for (const [theme, alpha] of [["g1-light", .2], ["g1-dark", .5]] as const) {
       await page.goto(`${origin}/?chat=${chatId}&theme=${theme}`);
       await field.waitFor({ timeout: 20_000 });
       const without = await corner();
@@ -47,7 +48,8 @@ export async function gateDialog(page: Page, origin: string, chatId: string) {
       await settings.waitFor({ timeout: 10_000 });
       await page.waitForTimeout(400);
       const behind = await corner();
-      if (!(behind < without - 1)) failed.push(`${theme}: the scrim does not darken the page (luminance ${without.toFixed(1)} without a dialog, ${behind.toFixed(1)} behind one)`);
+      const expected = without * (1 - alpha);
+      if (Math.abs(behind - expected) > 2) failed.push(`${theme}: the scrim is not ${alpha * 100}% black (luminance ${without.toFixed(1)} without a dialog, ${behind.toFixed(1)} behind one, expected ${expected.toFixed(1)})`);
       console.log(`dialog scrim ${theme}: luminance ${without.toFixed(1)} -> ${behind.toFixed(1)}`);
       await close(settings);
     }

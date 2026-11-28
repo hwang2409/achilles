@@ -54,7 +54,8 @@ export function Dialog({ open = true, title, label, describedBy, actions, onClos
     aria-label={label}
     aria-describedby={describedBy}
     {...data}
-    onCancel={(event) => { event.preventDefault(); onEscape(); }}
+    // React carries cancel up the component tree, through portals too: Esc in a review opened over this dialog closes only the review
+    onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onEscape(); }}
     // the scrim is the dialog box itself: close only when the press started there too, so a text drag that ends outside stays open
     onPointerDown={(event) => { pressed.current = event.target === dialog.current; }}
     onClick={(event) => { if (event.target === dialog.current && pressed.current && !closeDisabled) onClose(); pressed.current = false; }}
