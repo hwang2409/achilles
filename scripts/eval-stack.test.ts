@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { retryAddressInUse, startEvalStack } from "./eval-stack";
+import { fetchDeadline, retryAddressInUse, startEvalStack } from "./eval-stack";
 
 type ProcessRow = { pid: number; ppid: number; pgid: number; executable: string; command: string };
 function processRows() {
@@ -161,3 +161,15 @@ test("a lock release that fails after the locked work failed keeps the first err
     await rm(marker, { recursive: true, force: true });
   }
 }, 180_000);
+
+test("fetchDeadline ignores the user's ~/.curlrc", async () => {
+  const home = await mkdtemp(join("/tmp", "achilles-eval-curlrc-")); const previous = process.env.HOME;
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("missing page", { status: 404 }) });
+  try {
+    await writeFile(join(home, ".curlrc"), "fail\noutput = /dev/null\ninclude\n");
+    process.env.HOME = home;
+    const response = await fetchDeadline(`http://127.0.0.1:${server.port}/`);
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("missing page");
+  } finally { process.env.HOME = previous; server.stop(true); await rm(home, { recursive: true, force: true }); }
+}, 30_000);

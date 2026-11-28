@@ -35,3 +35,14 @@ test("a slow command that keeps printing is not killed", async () => {
   expect(code, output).toBe(0);
   expect(output).toBe("tick 1\ntick 2\ntick 3\ntick 4\ntick 5\n");
 }, 30_000);
+
+test("gaps under the silence limit never fire it, and one gap over it does", async () => {
+  // scaled: setup stages print a progress line before each child, so no legitimate gap exceeds one child's bound
+  const steady = await watch(3, ["sh", "-c", "for i in 1 2 3 4; do echo stage $i; sleep 1.5; done"]);
+  expect(steady.code, steady.output).toBe(0);
+  expect(steady.output).toBe("stage 1\nstage 2\nstage 3\nstage 4\n");
+  const stalled = await watch(3, ["sh", "-c", "echo stage 1; sleep 1.5; echo stage 2; sleep 6; echo stage 3"]);
+  expect(stalled.code, stalled.output).toBe(124);
+  expect(stalled.output).toStartWith("stage 1\nstage 2\n");
+  expect(stalled.output, "the step must be killed before its next stage").not.toMatch(/^stage 3$/m);
+}, 30_000);

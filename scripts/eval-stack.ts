@@ -35,7 +35,7 @@ export type EvalStackConfig = { achillesDir?: string; zetaRev?: string; model?: 
 export type EvalStack = { achillesOrigin: string; zetaOrigin: string; achillesDir: string; achillesSha: string; zetaSha: string; provider: string; model: string; root: string; accountHome: string; toolPolicy: string; cleanup?: CleanupProof; run(command: string, args: string[], cwd?: string, timeoutMs?: number): Promise<{ exitCode: number; stdout: string; stderr: string }>; restartZeta(): Promise<{ killed_pid: number; started_pid: number }>; close(): Promise<CleanupProof> };
 
 // an http request as one curl child (see the invariant at WATCHDOG); curl reads its options from an unlinked config
-// file, so a bearer header never shows in `ps`
+// file, so a bearer header never shows in `ps`; -q first, so a ~/.curlrc cannot change what it prints
 export async function fetchDeadline(input: string | URL, init: RequestInit = {}, signal?: AbortSignal, timeoutMs = HTTP_TIMEOUT_MS) {
   signal?.throwIfAborted();
   const quote = (value: string) => `"${value.replace(/[\\"]/g, match => `\\${match}`).replace(/\n/g, "\\n").replace(/\r/g, "\\r")}"`;
@@ -46,11 +46,12 @@ export async function fetchDeadline(input: string | URL, init: RequestInit = {},
   const owner = new ProcessOwner(signal);
   try {
     // the 5 s past curl's own --max-time only backs up a curl that ignores it
-    const result = await owner.run("curl", ["-K", "-"], undefined, timeoutMs + 5_000, config.fd);
+    const result = await owner.run("curl", ["-q", "-K", "-"], undefined, timeoutMs + 5_000, config.fd);
     signal?.throwIfAborted();
     if (result.exitCode === 28) throw new Error(`${input} timed out after ${timeoutMs / 1000}s`);
     if (result.exitCode) throw new Error(`fetch ${input} failed (curl exit ${result.exitCode}): ${result.stderr.trim()}`);
     const split = result.stdout.lastIndexOf("\n");
+    // shortcut: no redirects and no response headers (no eval endpoint redirects, no caller reads headers); add `location` and `include` parsing when one does
     return new Response(result.stdout.slice(0, split), { status: Number(result.stdout.slice(split + 1)) });
   } finally { config.close(); await owner.close(); }
 }
@@ -142,7 +143,7 @@ export class ProcessOwner {
   })(); }
 }
 // curl exit 7: nothing accepted the connection
-const portClosed = (port: number) => shellWait('curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$1/"; [ $? -eq 7 ]', String(port));
+const portClosed = (port: number) => shellWait('curl -q -s -o /dev/null --max-time 1 "http://127.0.0.1:$1/"; [ $? -eq 7 ]', String(port));
 async function gitSha(owner: ProcessOwner, dir: string) { const result = await owner.run("git", ["-C", dir, "rev-parse", "HEAD"]); if (result.exitCode) throw new Error(`${dir} is not a git checkout`); return result.stdout.trim(); }
 async function selectedModel(owner: ProcessOwner, zeta: string, sourceHome: string, override?: string) {
   let value = override;
@@ -162,18 +163,18 @@ function childEnvironment(root: string, accountHome: string, ollamaBaseUrl?: str
 async function prepareTargetWeb(owner: ProcessOwner, achillesDir: string) {
   const cache = join(achillesDir, ".cache", "fulcrum");
   if (!await readFile(join(cache, ".git/HEAD"), "utf8").then(() => true, () => false)) {
-    const clone = await owner.run("git", ["clone", "https://github.com/hwang2409/fulcrum", cache], achillesDir, 120_000);
+    progress("fulcrum clone"); const clone = await owner.run("git", ["clone", "https://github.com/hwang2409/fulcrum", cache], achillesDir, 120_000);
     if (clone.exitCode) throw new Error(`target web setup failed; run: make eval (${clone.stderr.trim()})`);
-    const checkout = await owner.run("git", ["-C", cache, "checkout", "--detach", (await readFile(join(achillesDir, "fulcrum.rev"), "utf8")).trim()], achillesDir, 120_000);
+    progress("fulcrum checkout"); const checkout = await owner.run("git", ["-C", cache, "checkout", "--detach", (await readFile(join(achillesDir, "fulcrum.rev"), "utf8")).trim()], achillesDir, 120_000);
     if (checkout.exitCode) throw new Error(`target web setup failed; run: make eval (${checkout.stderr.trim()})`);
   }
   if (!await Bun.file(join(cache, "node_modules/.bin/tsc")).exists()) {
-    const install = await owner.run("bun", ["install", "--frozen-lockfile"], cache, 120_000);
+    progress("fulcrum install"); const install = await owner.run("bun", ["install", "--frozen-lockfile"], cache, 120_000);
     if (install.exitCode) throw new Error(`target web setup failed; run: cd ${cache} && bun install --frozen-lockfile`);
   }
-  const setup = await owner.run("env", [`FULCRUM_DIR=${cache}`, "bun", "scripts/fulcrum.ts", "--prepare-web"], achillesDir, 120_000);
+  progress("fulcrum prepare web"); const setup = await owner.run("env", [`FULCRUM_DIR=${cache}`, "bun", "scripts/fulcrum.ts", "--prepare-web"], achillesDir, 120_000);
   if (setup.exitCode) throw new Error(`target web setup failed; run: FULCRUM_DIR=${cache} bun scripts/fulcrum.ts --prepare-web`);
-  const build = await owner.run("bun", ["run", "build"], join(achillesDir, "apps/web"), 120_000);
+  progress("target web build"); const build = await owner.run("bun", ["run", "build"], join(achillesDir, "apps/web"), 120_000);
   if (build.exitCode) throw new Error(`target web setup failed; run: cd ${join(achillesDir, "apps/web")} && bun run build`);
 }
 
@@ -198,7 +199,7 @@ async function withTargetWebLock(owner: ProcessOwner, achillesDir: string, work:
 // inexact, so a developer checkout keeps its test group (pytest, ruff) in .venv
 async function syncTarget(owner: ProcessOwner, achillesDir: string) {
   await withTargetWebLock(owner, achillesDir, async () => {
-    const sync = await owner.run("uv", ["sync", "--inexact", "--project", achillesDir], undefined, 120_000);
+    progress("achilles uv sync"); const sync = await owner.run("uv", ["sync", "--inexact", "--project", achillesDir], undefined, 120_000);
     if (sync.exitCode) throw new Error(`could not sync achilles: ${sync.stderr.trim()}`);
   });
 }
@@ -222,7 +223,7 @@ const STARTUP_TIMEOUT_MS = 30_000;
 async function waitForAchilles(owner: ProcessOwner, origin: string, process: ChildProcess, root: string, signal?: AbortSignal) {
   // another eval's achilles can answer on a port freePort handed out twice; uvicorn logs this line only after its own bind,
   // and startAttempt truncates the log, so a line from a lost earlier attempt cannot count
-  const script = 'until grep -q "Uvicorn running on" "$1" 2>/dev/null && curl -sf -o /dev/null --max-time 1 "$2"; do kill -0 "$3" 2>/dev/null || exit 3; /bin/sleep 0.1; done';
+  const script = 'until grep -q "Uvicorn running on" "$1" 2>/dev/null && curl -q -sf -o /dev/null --max-time 1 "$2"; do kill -0 "$3" 2>/dev/null || exit 3; /bin/sleep 0.1; done';
   const ready = await owner.run("/bin/sh", ["-c", script, "sh", join(root, "achilles-home/serve.log"), `${origin}/api/pages/home`, String(process.pid ?? 0)], undefined, STARTUP_TIMEOUT_MS).catch((error: Error) => error);
   signal?.throwIfAborted();
   if (ready instanceof Error) { if (/timed out/.test(ready.message)) await startupFailure(root, "timed out waiting for achilles"); throw ready; }
@@ -287,10 +288,10 @@ async function zetaCheckout(owner: ProcessOwner, achillesDir: string, requested?
   const harnessRoot = resolve(new URL("..", import.meta.url).pathname); const pin = (await readFile(join(achillesDir, "zeta.rev"), "utf8")).trim(); const revision = requested ?? pin;
   const zeta = join(harnessRoot, ".cache", `zeta-${revision}`);
   if (!await readFile(join(zeta, ".git/HEAD"), "utf8").then(() => true, () => false)) {
-    const clone = await owner.run("git", ["clone", "https://github.com/hwang2409/zeta", zeta], undefined, 120_000); if (clone.exitCode) throw new Error(`could not clone zeta override: ${clone.stderr.trim()}`);
-    const checkout = await owner.run("git", ["-C", zeta, "checkout", "--detach", revision], undefined, 120_000); if (checkout.exitCode) throw new Error(`could not checkout zeta override: ${checkout.stderr.trim()}`);
+    progress("zeta clone"); const clone = await owner.run("git", ["clone", "https://github.com/hwang2409/zeta", zeta], undefined, 120_000); if (clone.exitCode) throw new Error(`could not clone zeta override: ${clone.stderr.trim()}`);
+    progress("zeta git checkout"); const checkout = await owner.run("git", ["-C", zeta, "checkout", "--detach", revision], undefined, 120_000); if (checkout.exitCode) throw new Error(`could not checkout zeta override: ${checkout.stderr.trim()}`);
   }
-  { const sync = await owner.run("uv", ["sync", "--project", zeta, "--frozen"], undefined, 120_000); if (sync.exitCode) throw new Error(`could not sync zeta override: ${sync.stderr.trim()}`); }
+  { progress("zeta uv sync"); const sync = await owner.run("uv", ["sync", "--project", zeta, "--frozen"], undefined, 120_000); if (sync.exitCode) throw new Error(`could not sync zeta override: ${sync.stderr.trim()}`); }
   const expected = (await owner.run("git", ["-C", zeta, "rev-parse", revision])).stdout.trim(); const actual = await gitSha(owner, zeta);
   if (!expected || actual !== expected) throw new Error(`zeta checkout mismatch: requested ${revision}, got ${actual}`); return { zeta, sha: actual };
 }

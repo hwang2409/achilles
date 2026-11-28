@@ -90,6 +90,8 @@ jobs:
           EVAL_BACKEND=scripted EVAL_SETUP_ONLY=1 BASE=none REPORT_DIR=.cache/eval-ci-setup scripts/eval-watchdog.sh 120 bun scripts/eval.ts
           status=$?
           set -e
+          # a watchdog kill writes no report: fail as the stall it is, not as a missing report.json
+          if [ "$status" -eq 124 ]; then exit 124; fi
           STATUS=$status python - <<'PY'
           import json, os
           from pathlib import Path
