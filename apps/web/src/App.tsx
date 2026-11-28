@@ -32,6 +32,7 @@ import { HistoryDialog } from "./page/HistoryDialog";
 import { ArchivedBar, PageCrumbMenu } from "./page/PageArchive";
 import { PageFrame } from "./page/PageFrame";
 import { EmptyChat } from "./EmptyChat";
+import { ModuleState } from "./surface/ModuleState";
 import { isEditableTarget, keyboardFocusToComposer, returnFocusToComposer, userTyping, useModalFocus } from "./keyboard";
 import { useSettings } from "./settings";
 import { createApprovalDecider } from "./zeta/approvals";
@@ -443,6 +444,8 @@ export function AgentSurface({ connection, childControls, childSend, client, con
     : activeComposerProps(connected && Boolean(client), active.toggleBlocked, turn, send, () => { if (ready) void client?.request("abort", { session_id: ready.sessionId }); }, placeholder);
   // mirrors the final branch of `content` below: whichever states skip the composer must also relabel the skip link.
   const hasComposer = observerBanner ? Boolean(activePage) : !active.creationError && active.state.phase !== "missing" && active.state.phase !== "error" && !(failure && !lost) && Boolean(activePage) && Boolean(activeStore);
+  // the content below falls through to ChatLoading: the header bar stands in place while the chat attaches
+  const loadingChat = !active.creationError && active.state.phase !== "missing" && active.state.phase !== "error" && !busyPage && !(failure && !lost) && (!activePage || !activeStore);
   // rows typed in the new-chat box that no chat took (a refused create): the page opens another chat, so say they wait
   const unsentNew = ready ? chatQueues.unsent(`new:${ready.page.id}`).length : 0;
   // a failed create keeps the message typed for it in the page's new-chat box: show it, so the user sees it is safe
@@ -532,7 +535,7 @@ export function AgentSurface({ connection, childControls, childSend, client, con
       : active.state.phase === "error" ? <div className="full-state"><p role="alert">{active.state.error}</p></div>
       : busyPage ? <>{hasSurface(busyPage.page) && <PageSurface page={busyPage.page} credential={busyPage.credential} />}</>
       : failure && !lost ? <ConnectionBanner state={connectionState} connection={connection} />
-      : !activePage || !activeStore ? <div className="full-state"><p role="status">{active.attachSlow ? "still connecting to this chat" : "loading chat…"}</p>{active.attachSlow && <button className="primary" type="button" onClick={active.retryAttachment}>Retry</button>}</div>
+      : !activePage || !activeStore ? <ChatLoading slow={active.attachSlow} retry={active.retryAttachment} />
       : <RunProvider store={activeStore} loadMedia={loadMedia}>
         <div className={hasPageSurface ? "page-view docked" : "page-view"}>
         {hasPageSurface && <PageSurface page={activePage} credential={(ready ?? empty)!.credential} />}
@@ -565,12 +568,23 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   return renderShell({ current: place, nav, connectionStatus, banner: observerBanner, hasComposer: !landing && hasComposer,
     newChat: { available: canWrite && (!landing || active.state.phase === "empty"), pending: active.startingChat, run: () => void active.newChat() },
     workspace: landing ? undefined : { canWrite, serverForcesAsk, createMode },
-    header: !landing && activePage && <ChatHeader page={activePage} docked={hasPageSurface} sessionId={ready?.sessionId ?? null} title={title} state={state} stateLabel={stateLabel} onRename={!chatCanWrite ? undefined : ready ? (id, text) => { void active.rename(id, text); } : undefined} onRenameRefused={ready?.controlledElsewhere ? refuseRename : undefined} onHistory={(opener) => { historyOpener.current = opener; setHistoryOpen(true); }} onAgents={ready ? (opener) => setAgents({ sessionId: ready.sessionId, opener }) : undefined} onPageChanged={pageChanged}
+    header: !landing && (loadingChat ? <header className="chat-header" aria-hidden="true" /> : activePage && <ChatHeader page={activePage} docked={hasPageSurface} sessionId={ready?.sessionId ?? null} title={title} state={state} stateLabel={stateLabel} onRename={!chatCanWrite ? undefined : ready ? (id, text) => { void active.rename(id, text); } : undefined} onRenameRefused={ready?.controlledElsewhere ? refuseRename : undefined} onHistory={(opener) => { historyOpener.current = opener; setHistoryOpen(true); }} onAgents={ready ? (opener) => setAgents({ sessionId: ready.sessionId, opener }) : undefined} onPageChanged={pageChanged}
       tasks={ready && backgroundTasks.running > 0 ? { count: backgroundTasks.running, open: (opener) => setTasksOpen({ sessionId: ready.sessionId, opener }) } : undefined}
 
-      branch={ready && branches.supported && <BranchSwitcher branches={branches.branches} disabledReason={branchOff} pending={branches.pending} onSelect={branches.select} />} />,
+      branch={ready && branches.supported && <BranchSwitcher branches={branches.branches} disabledReason={branchOff} pending={branches.pending} onSelect={branches.select} />} />),
     children: (activity) => landing ? <CreateLanding build={active.build} nav={nav} activity={activity} client={client} /> : content,
   });
+}
+
+/**
+ * A chat that is still attaching: the header bar, the transcript with a skeleton, and the composer box already stand
+ * where the loaded chat puts them, so nothing moves when it arrives. the composer box is an empty frame, not a field.
+ */
+function ChatLoading({ slow, retry }: { slow: boolean; retry: () => void }) {
+  return <div className="page-view"><div className="page-chat"><div className="page-chat-surface">
+    <section className="transcript chat-loading"><ModuleState kind="loading" title={slow ? "still connecting to this chat" : "loading chat…"} action={slow ? { label: "Retry", run: retry } : undefined} /></section>
+    <div data-part="composer" data-state="read-only" aria-hidden="true"><div data-part="composer-field" /><div data-part="composer-bar" /></div>
+  </div></div></div>;
 }
 
 /**

@@ -101,6 +101,8 @@
   .main-pane [data-part="composer"] { width: calc(100% - 24px); margin-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .main-pane [data-part="composer"] :is([data-part="composer-submit"], [data-part="composer-stop"]) { min-width: 44px; min-height: 44px; }
   .main-pane [data-part="composer"] [data-part="composer-mode"] { height: 44px; min-height: 44px; }
+  /* the bar is as tall as its 44px controls even when empty, so the loading frame and the loaded composer match */
+  .main-pane [data-part="composer-bar"] { min-height: var(--g1-touch-height); }
   .main-pane [data-part="composer"] [data-part="composer-mode"]::after { display: none; }
 }
 /* held (a swap is pending): the field looks off, a small label beside send says why, and send shows as off. the look
