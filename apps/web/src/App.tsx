@@ -730,7 +730,7 @@ function StableText({ text, reserve }: { text: string; reserve: string[] }) {
 
 function ChatHeader({ page, docked, sessionId, title, state, stateLabel, onRename, onRenameRefused, onHistory, onAgents, tasks, onPageChanged, branch }: { page: Page; docked: boolean; sessionId: string | null; title: string; state: string; stateLabel: string; onRename?: (sessionId: string, title: string) => void; onRenameRefused?: () => void; onHistory: (opener: HTMLElement | null) => void; onAgents?: (opener: HTMLElement | null) => void; tasks?: { count: number; open: (opener: HTMLElement | null) => void }; onPageChanged: () => void; branch?: ReactNode }) {
   const rename = useInlineRename();
-  const titleControl = useRef<HTMLElement>(null);
+  const titleControl = useRef<HTMLButtonElement>(null);
   const startRename = () => { if (!onRename) return onRenameRefused?.(); if (sessionId) rename.start(title === "new chat" ? "" : title, (value) => onRename(sessionId, value)); };
   // enter or esc unmounts the editor and drops focus to <body>; hand it back to the title. deferred past the focus
   // change, so a blur commit by a click elsewhere keeps the clicked control's focus.
@@ -756,7 +756,8 @@ function ChatHeader({ page, docked, sessionId, title, state, stateLabel, onRenam
   }, [onRename, onRenameRefused, rename.editing, sessionId, title]);
   const titleNode = rename.editing
     ? <input className="chat-title-edit" aria-label="chat title" {...rename.bind()} />
-    : <strong ref={titleControl} title={title} aria-label={title} data-write-surface={WRITE_SURFACE.headerRename} data-session-id={sessionId ?? undefined} role={onRename ? "button" : undefined} tabIndex={onRename ? 0 : undefined} onClick={startRename} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); startRename(); } }}>{title}</strong>;
+    : onRename ? <button type="button" ref={titleControl} className="chat-title" title={title} aria-label={`Rename chat: ${title}`} data-write-surface={WRITE_SURFACE.headerRename} data-session-id={sessionId ?? undefined} onClick={startRename}>{title}</button>
+    : <strong className="chat-title" title={title} data-write-surface={WRITE_SURFACE.headerRename} data-session-id={sessionId ?? undefined} onClick={startRename}>{title}</strong>;
   const routeLabel = page.route === "/" ? "Home" : page.title;
   // the running count of this chat's background tasks; it opens their list. the name starts with the visible words
   const taskWords = tasks && `${tasks.count} ${tasks.count === 1 ? "task" : "tasks"}`;

@@ -1,8 +1,8 @@
-import { createContext, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CommandPalette, ShortcutsSheet, type PaletteEntry } from "./CommandPalette";
 import { SettingsDialog } from "./SettingsDialog";
 import { updateSettings, useSettings } from "./settings";
-import { firstFocusable, hasAppModifier, isEditableTarget, modKey, restorableFocus, useFocusAfterCommit, useModalFocus } from "./keyboard";
+import { hasAppModifier, isEditableTarget, modKey, restorableFocus, useFocusAfterCommit, useModalFocus } from "./keyboard";
 import { PageChatCatalog, titleOf, type useAgentNavAdapter } from "./surface/AgentNavAdapter";
 import { WRITE_SURFACE } from "./writeSurfaces";
 
@@ -53,6 +53,8 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
   const [narrow, setNarrow] = useState(() => matchMedia(DRAWER_MEDIA).matches);
   const menuButton = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
+  // the drawer starts on its close button, never the search field: focusing a field opens a phone keyboard over the nav
+  const drawerStart = useMemo(() => ({ get current() { return sidebar.current?.querySelector<HTMLElement>(".drawer-close") ?? null; } }), []);
   const settingsOpener = useRef<Element>(null);
   const paletteOpener = useRef<Element | null>(null);
   const shortcutsOpener = useRef<Element | null>(null);
@@ -74,7 +76,7 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
   const focusBack = (opener: { current: Element | null }) => requestFocus(() => {
     const target = restorableFocus(
       opener.current,
-      drawer ? firstFocusable(sidebar.current) : null,
+      drawer ? drawerStart.current : null,
       document.querySelector(".main-pane textarea[aria-label='message']"),
       menuButton.current,
     );
@@ -112,7 +114,7 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
     document.addEventListener("keydown", escape, true);
     return () => document.removeEventListener("keydown", escape, true);
   }, [drawer, query, settingsOpen, shortcutsOpen, paletteOpen]);
-  useModalFocus(narrow && drawer, sidebar);
+  useModalFocus(narrow && drawer, sidebar, drawerStart);
   useEffect(() => {
     // capture on window runs before the composer (CodeMirror vim too) sees app shortcuts.
     const key = (event: KeyboardEvent) => {
