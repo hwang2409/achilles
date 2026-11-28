@@ -758,6 +758,99 @@ def test_page_patch_needs_same_origin_and_a_known_page() -> None:
     assert client.get("/api/pages/home").json()["title"] == "home"
 
 
+def _page_with_workspace(store: PageStore, page_id: str) -> Path:
+    with store.transaction() as db:
+        db.execute(
+            "INSERT INTO page(id,route,title,created_at,updated_at) VALUES(?,?,?,?,?)",
+            (page_id, f"/{page_id}", page_id, "2025-01-01", "2025-01-01"),
+        )
+    workspace = store.root / "pages" / page_id / "workspace"
+    workspace.mkdir(mode=0o700, parents=True)
+    return workspace
+
+
+def test_page_instructions_read_disk_write_atomically_and_blank_deletes(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    reading, other = _page_with_workspace(store, "reading"), _page_with_workspace(store, "other")
+    client = chat_client()
+    empty = {"text": "", "exists": False, "updated_at": None}
+    first = client.get("/api/pages/reading/instructions")
+    assert first.status_code == 200
+    assert first.json() == empty
+    assert first.headers["cache-control"] == "no-store"
+
+    saved = client.put("/api/pages/reading/instructions", json={"text": "answer in french\n"})
+    assert saved.status_code == 200
+    assert saved.json()["text"] == "answer in french\n"
+    assert saved.json()["exists"] is True
+    assert saved.json()["updated_at"]
+    assert (reading / "AGENTS.md").read_text() == "answer in french\n"
+    assert (reading / "AGENTS.md").stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in reading.iterdir()] == ["AGENTS.md"], "no temp file stays behind"
+    assert client.get("/api/pages/other/instructions").json() == empty
+    assert not (other / "AGENTS.md").exists()
+
+    # the page's agent edits the file in its cwd: the next read shows the disk, not a copy
+    (reading / "AGENTS.md").write_text("edited by the agent\n")
+    (reading / "AGENTS.md").chmod(0o644)
+    assert client.get("/api/pages/reading/instructions").json()["text"] == "edited by the agent\n"
+    client.put("/api/pages/reading/instructions", json={"text": "kept mode"})
+    assert (reading / "AGENTS.md").stat().st_mode & 0o777 == 0o644
+
+    for blank in ("  \n\t", ""):
+        cleared = client.put("/api/pages/reading/instructions", json={"text": blank})
+        assert cleared.status_code == 200
+        assert cleared.json() == empty
+        assert not (reading / "AGENTS.md").exists()
+
+    # home has its own workspace (pages/home/workspace), so it has instructions too
+    assert client.put("/api/pages/home/instructions", json={"text": "home"}).status_code == 200
+    assert (store.root / "pages/home/workspace/AGENTS.md").read_text() == "home"
+
+
+def test_page_instructions_refuse_bad_requests_and_unsafe_paths(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    reading = _page_with_workspace(store, "reading")
+    client = chat_client()
+    url = "/api/pages/reading/instructions"
+    evil = {"origin": "http://evil.test"}
+    assert client.get(url, headers=evil).status_code == 403
+    assert client.put(url, json={"text": "x"}, headers=evil).status_code == 403
+    assert not (reading / "AGENTS.md").exists()
+    for method in ("get", "put"):
+        missing = client.request(method, "/api/pages/missing/instructions", json={"text": "x"})
+        assert (missing.status_code, missing.text) == (404, "page not found")
+    for body in ({}, {"text": 1}, {"text": "x", "mode": 511}):
+        bad = client.put(url, json=body)
+        assert (bad.status_code, bad.text) == (400, "provide only text, a string")
+    big = client.put(url, json={"text": "x" * (64 * 1024 + 1)})
+    assert (big.status_code, big.text) == (413, "text must be at most 65536 bytes")
+    assert client.put(url, json={"text": "x" * 64 * 1024}).status_code == 200
+
+    outside = tmp_path / "outside.md"
+    outside.write_text("not achilles")
+    (reading / "AGENTS.md").unlink()
+    (reading / "AGENTS.md").symlink_to(outside)
+    for method in ("get", "put"):
+        refused = client.request(method, url, json={"text": "overwrite"})
+        assert (refused.status_code, refused.text) == (409, "AGENTS.md is not a plain file")
+    assert outside.read_text() == "not achilles"
+
+    (reading / "AGENTS.md").unlink()
+    (reading / "AGENTS.md").write_bytes(b"\xff\xfe")
+    refused = client.get(url)
+    assert (refused.status_code, refused.text) == (409, "AGENTS.md is not UTF-8 text")
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    shutil.rmtree(reading)
+    reading.symlink_to(elsewhere)
+    refused = client.put(url, json={"text": "escape"})
+    assert refused.status_code == 409
+    assert refused.text == "the page workspace is not inside the achilles home"
+    assert list(elsewhere.iterdir()) == []
+
+
 def test_chat_list_orders_pages_and_uses_stable_cursor(tmp_path: Path) -> None:
     store = PageStore(tmp_path / "achilles")
     with store.transaction() as db:

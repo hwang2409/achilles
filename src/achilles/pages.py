@@ -341,6 +341,13 @@ def _suggest_filter_field(
     )
 
 
+INSTRUCTIONS_MAX_BYTES = 64 * 1024
+
+
+class InstructionsRefused(Exception):
+    """The page's AGENTS.md is not a plain file inside its workspace, or is not editable text."""
+
+
 class RecordExists(Exception):
     """An insert named a record_id this collection already has."""
 
@@ -575,6 +582,48 @@ class PageStore:
                 "SELECT * FROM page WHERE credential_hash=?",
                 (hashlib.sha256(token.encode()).hexdigest(),),
             ).fetchone()
+
+    def _instructions_path(self, page_id: str) -> Path:
+        with self._connect() as db:
+            if db.execute("SELECT 1 FROM page WHERE id=?", (page_id,)).fetchone() is None:
+                raise KeyError(page_id)
+        workspace = self.root / "pages" / page_id / "workspace"
+        # a symlink anywhere below the home would let a write land outside it
+        if workspace.resolve() != self.root.resolve() / "pages" / page_id / "workspace":
+            raise InstructionsRefused("the page workspace is not inside the achilles home")
+        path = workspace / "AGENTS.md"
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise InstructionsRefused("AGENTS.md is not a plain file")
+        return path
+
+    def instructions(self, page_id: str) -> dict[str, Any]:
+        """The page workspace's AGENTS.md as it is on disk now: the page's agent may edit it too."""
+        path = self._instructions_path(page_id)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return {"text": "", "exists": False, "updated_at": None}
+        with os.fdopen(fd, "rb") as stream:
+            raw = stream.read(INSTRUCTIONS_MAX_BYTES + 1)
+            mtime = os.fstat(stream.fileno()).st_mtime
+        if len(raw) > INSTRUCTIONS_MAX_BYTES:
+            raise InstructionsRefused(f"AGENTS.md is larger than {INSTRUCTIONS_MAX_BYTES} bytes")
+        try:
+            text = raw.decode()
+        except UnicodeDecodeError as exc:
+            raise InstructionsRefused("AGENTS.md is not UTF-8 text") from exc
+        updated = datetime.fromtimestamp(mtime, UTC).isoformat()
+        return {"text": text, "exists": True, "updated_at": updated}
+
+    def save_instructions(self, page_id: str, text: str) -> dict[str, Any]:
+        """Replaces AGENTS.md atomically, keeping its mode; blank text deletes it."""
+        path = self._instructions_path(page_id)
+        if not text.strip():
+            path.unlink(missing_ok=True)
+        else:
+            mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+            atomic_private_write(path, text.encode(), mode)
+        return self.instructions(page_id)
 
     def page(self, key: str) -> sqlite3.Row | None:
         with self._connect() as db:
