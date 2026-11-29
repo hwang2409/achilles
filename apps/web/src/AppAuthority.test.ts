@@ -1848,3 +1848,142 @@ test("at 390 opening the drawer focuses its close button, not a text field", asy
     happyDOM.setViewport(viewport);
   }
 });
+
+// ux U7 M1: a chat picked in the sidebar used to leave the shown chat's title and transcript up until the new one loaded
+test("switching chats clears the shown chat at once to the loading frame, with the opening chat's title and crumb", async () => {
+  const other = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+  await withApp("controller", { attached: true, extraChat: other, joined: { messages: [userMessage] }, rpc: {
+    // the opening chat's history never answers: everything below is before it resolves
+    session_history_and_subscribe: (params) => params.session_id === "other" ? new Promise(() => {}) as never : undefined,
+  } }, async (app) => {
+    await app.findByText("Fixture history title", {}, { timeout: 3000 });
+    const header = () => select(app, ".shell-header > .chat-header");
+    expect(header().textContent).toContain("Fixture chat");
+    await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+    expect(header().textContent, "the old title stays in the header").not.toContain("Fixture chat");
+    expect(app.queryByText("Fixture history title"), "the old transcript stays on screen").toBeNull();
+    expect(app.container.querySelector('[data-part="timeline"]'), "the old timeline stays mounted").toBeNull();
+    expect(app.getByText("loading chat…")).toBeTruthy();
+    expect(app.container.querySelector(".transcript .module-skeleton"), "transcript skeleton").not.toBeNull();
+    expect(app.container.querySelector('.page-chat-surface > [data-part="composer"][aria-hidden="true"]'), "composer frame").not.toBeNull();
+    // the header the loaded chat will show, without its actions yet
+    expect([...header().querySelectorAll(".chat-heading > *")].map((part) => part.textContent)).toEqual(["Home", "/", "Other fixture chat"]);
+    expect(header().querySelector(".chat-actions")).toBeNull();
+  });
+});
+
+test("a cold open shows the crumb the address already names in the loading header", async () => {
+  await withApp("controller", { attached: true, rpc: { resume: () => new Promise(() => {}) } }, async (app) => {
+    expect(app.getByText("loading chat…")).toBeTruthy();
+    const heading = select(app, ".shell-header > .chat-header .chat-heading");
+    expect([...heading.children].map((part) => part.textContent)).toEqual(["Home", "/", "Fixture chat"]);
+  });
+});
+
+// ux U7 m1: a chat held in another tab showed its title as a mouse-only click target
+test("a chat held in another tab shows its title as plain text: no click target, no tab stop", async () => {
+  const realWait = controlledRetry.wait;
+  controlledRetry.wait = async () => {};
+  try {
+    const refusal = { error: { code: -32014, message: "session is controlled by another client", data: { code: "session_controlled", session_id: "session" } } };
+    await withApp("controller", { attached: true, rpc: { resume: () => refusal } }, async (app) => {
+      await app.findByText("this chat is open or kept running in another tab. you can read it here.", {}, { timeout: 3000 });
+      const title = select(app, ".chat-header .chat-title");
+      expect(title.tagName).toBe("STRONG");
+      await click(title);
+      expect(app.queryByText("rename this chat in the tab that has it open.", { ignore: '[aria-hidden="true"]' }), "a click on plain text answers like a control").toBeNull();
+      expect(title.getAttribute("tabindex")).toBeNull();
+    });
+  } finally { controlledRetry.wait = realWait; }
+});
+
+// ux U7 M2: at 390 the rename field was 106 px wide, beside the crumb and the actions
+test("at 390 the rename field takes the whole header: the crumb and actions step aside while it is open", async () => {
+  const happyDOM = (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM;
+  const viewport = { width: innerWidth, height: innerHeight };
+  // happy-dom matches no comma-separated media list; a browser matches when any part does, here the width
+  const styles = await Promise.all(["tokens.css", "shell.css"].map(async (file) => {
+    const style = document.createElement("style");
+    style.textContent = (await Bun.file(new URL(`./${file}`, import.meta.url)).text()).replaceAll("(max-width: 760px), (max-height: 500px)", "(max-width: 760px)");
+    document.head.append(style);
+    return style;
+  }));
+  happyDOM.setViewport({ width: 390, height: 844 });
+  // happy-dom keeps an element's computed style across a :has() change in a sibling: read a fresh copy of the header
+  const display = (header: Element) => {
+    const copy = header.cloneNode(true) as HTMLElement;
+    header.after(copy);
+    try { return [copy.querySelector(".chat-actions"), ...copy.querySelectorAll(".chat-heading > span")].map((part) => `${part?.textContent}: ${getComputedStyle(part!).display}`); }
+    finally { copy.remove(); }
+  };
+  try {
+    await withApp("controller", { attached: true }, async (app) => {
+      const header = select(app, ".shell-header > .chat-header");
+      expect(display(header), "the crumb and actions show at rest").toEqual(["idleAgentsHistory: flex", "Home: block", "/: block"]);
+      await click(app.getByRole("button", { name: "Rename chat: Fixture chat" }));
+      expect(getComputedStyle(select(app, ".chat-title-edit")).flexGrow).toBe("1");
+      expect(display(header), "the crumb and actions keep their room").toEqual(["idleAgentsHistory: none", "Home: none", "/: none"]);
+    });
+  } finally {
+    styles.forEach((style) => style.remove());
+    happyDOM.setViewport(viewport);
+  }
+});
+
+// ux U7 M1 timing: an in-app switch to a chat another tab holds waited out the reload-race retry (4 resumes, 1.5 s)
+describe("an in-app switch and the reload-race retry", () => {
+  const realWait = controlledRetry.wait;
+  let waits = 0;
+  beforeEach(() => { waits = 0; controlledRetry.wait = async () => { waits++; }; });
+  afterEach(() => { controlledRetry.wait = realWait; });
+  const refusal = (id: string) => ({ error: { code: -32014, message: "session is controlled by another client", data: { code: "session_controlled", session_id: id } } });
+  const other = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+  const resumes = (log: string[], id: string) => log.filter((entry) => entry === id).length;
+
+  test("a chat picked in the sidebar that another tab holds opens read-only on the first refusal, with no wait", async () => {
+    const log: string[] = [];
+    await withApp("controller", { attached: true, extraChat: other, rpc: {
+      resume: (params) => { log.push(String(params.session_id)); return params.session_id === "other" ? refusal("other") : undefined; },
+    } }, async (app) => {
+      await waitFor(() => select(app, '[data-part="composer"] textarea'));
+      await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+      await app.findByText("this chat is open or kept running in another tab. you can read it here.", {}, { timeout: 3000 });
+      expect(resumes(log, "other"), "resumes of the held chat").toBe(1);
+      expect(waits, "retry pauses").toBe(0);
+    });
+  });
+
+  test("a page load that names a held chat keeps its reload-race retries: 4 resumes, 3 pauses", async () => {
+    const log: string[] = [];
+    await withApp("controller", { attached: true, rpc: { resume: (params) => { log.push(String(params.session_id)); return refusal("session"); } } }, async (app) => {
+      await app.findByText("this chat is open or kept running in another tab. you can read it here.", {}, { timeout: 3000 });
+      expect(resumes(log, "session")).toBe(4);
+      expect(waits).toBe(3);
+    });
+  });
+
+  // zeta answers one socket's requests in order, and refuses a resume only for another client's chat: model that, and
+  // switch A -> B -> A before B's history answers. this tab must end on A as its controller, never read-only
+  test("a quick A -> B -> A switch ends on A, attached and writable", async () => {
+    const log: string[] = [];
+    let held: string | null = "session";
+    let answer: (() => void) | null = null;
+    await withApp("controller", { attached: true, extraChat: other, joined: { messages: [userMessage] }, rpc: {
+      // this socket holds one chat at a time; its own resume of any chat is never refused
+      resume: (params) => { log.push(String(params.session_id)); held = String(params.session_id); return undefined; },
+      session_history_and_subscribe: (params) => params.session_id === "other" ? new Promise<object>((resolve) => { answer = () => resolve({ result: { messages: [], next_before: null, status: { session: { session_id: "other" }, state: "idle" } } }); }) as never : undefined,
+    } }, async (app) => {
+      await app.findByText("Fixture history title", {}, { timeout: 3000 });
+      await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+      await waitFor(() => expect(log).toContain("other"));
+      await click(select(app, 'a[data-chat-id="session"]'));
+      await act(async () => answer?.());
+      await app.findByText("Fixture history title", {}, { timeout: 3000 });
+      expect(held).toBe("session");
+      expect(log.at(-1)).toBe("session");
+      expect(app.queryByText("this chat is open or kept running in another tab. you can read it here.")).toBeNull();
+      expect(select(app, '[data-part="composer"]').getAttribute("data-state")).not.toBe("read-only");
+      expect(waits).toBe(0);
+    });
+  });
+});

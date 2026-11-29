@@ -4,9 +4,12 @@ import React from "react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, render } from "@testing-library/react";
-import { RunProvider, type ToolItem } from "@fulcrum/react";
+import { RunProvider, Timeline, type ToolItem } from "@fulcrum/react";
 import { createRunStore } from "@fulcrum/core";
-import { CompactTool } from "./CompactTool";
+import { act } from "react";
+import { CompactTool, ToolDisclosure } from "./CompactTool";
+import { ModuleState } from "../surface/ModuleState";
+import { focusable } from "../focusable";
 
 // the app's real sheets, so these read the cascade the browser applies (happy-dom resolves media queries and var())
 const sheets = ["tokens.css", "style.css", "chat/tool-summary.css", "chat/transcript.css"];
@@ -49,4 +52,59 @@ test("empty-chat starters carry the secondary button hairline", () => {
   // a plain color for the token: happy-dom does not resolve light-dark()
   const { container } = render(React.createElement("div", { className: "chat-starters", style: { "--g1-border": "rgb(1, 2, 3)" } }, React.createElement("button", { type: "button" }, "make a page")));
   expect(getComputedStyle(container.querySelector("button")!).borderTopColor).toBe("rgb(1, 2, 3)");
+});
+
+// ux U7 m3: fulcrum's virtual row and the tool's summary were two tab stops on the same box
+test("each tool row in the virtual transcript is one tab stop; arrow keys still reach the row", async () => {
+  const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get() { return this.matches('[data-part="timeline-scroll"]') ? 600 : height?.get?.call(this) ?? 0; } });
+  try {
+    const store = createRunStore((job) => job());
+    for (const id of ["first", "second"]) {
+      const call = { id, name: "bash", arguments: { command: `echo ${id}` } };
+      store.dispatch({ type: "tool_start", tool_call: call });
+      store.dispatch({ type: "tool_end", tool_call: call, tool_result: { tool_call_id: id, content: id, is_error: false } });
+    }
+    const { container } = render(React.createElement(RunProvider, { store }, React.createElement(ToolDisclosure, { sessionId: "fixture" }, React.createElement(Timeline, { virtual: true, renderers: { tool: CompactTool } }))));
+    await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+    const rows = [...container.querySelectorAll<HTMLElement>("[data-virtual-id]")];
+    expect(rows.length).toBe(2);
+    for (const row of rows) {
+      const stops = [row, ...row.querySelectorAll<HTMLElement>("*")].filter((element) => element.matches(focusable));
+      expect(stops.map((element) => element.tagName), "tab stops in one tool row").toEqual(["SUMMARY"]);
+      // still focusable by script, so fulcrum's arrow keys move to it
+      expect(row.tabIndex).toBe(-1);
+    }
+  } finally {
+    if (height) Object.defineProperty(HTMLElement.prototype, "clientHeight", height);
+    else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+  }
+});
+
+// ux U7 m5: the skeleton sat 24 px (16 px at 390) inside the transcript column, under a 20 px heading
+test("the chat skeleton starts on the transcript column's edge, with body-size copy", () => {
+  const style = document.createElement("style");
+  style.textContent = readFileSync(join(import.meta.dir, "..", "surface/surface.css"), "utf8");
+  document.head.prepend(style);
+  try {
+    const { container } = render(React.createElement("section", { className: "transcript chat-loading" }, React.createElement(ModuleState, { kind: "loading", title: "loading chat…" })));
+    const state = getComputedStyle(container.querySelector(".module-state")!);
+    // happy-dom keeps padding-inline as written, not as left and right
+    expect(state.getPropertyValue("padding-inline"), "the skeleton's own side inset").toBe("0");
+    expect(getComputedStyle(container.querySelector(".module-state h2")!).fontSize, "the first message's size, not the 20 px title").toBe("15px");
+  } finally { style.remove(); }
+});
+
+// ux U7 m6: at 390 a starter without a tag was 60 px tall with an empty second row
+test("at 390 a starter without a tag is one touch-height line; one with a tag keeps its second line", () => {
+  happyDOM.setViewport({ width: 390, height: 844 });
+  // happy-dom matches no comma-separated media list; a browser matches when any part does, here the width
+  for (const style of styles) style.textContent = style.textContent!.replaceAll("(max-width: 760px), (max-height: 500px)", "(max-width: 760px)");
+  const { container } = render(React.createElement("div", { className: "chat-starters" },
+    React.createElement("button", { type: "button", id: "plain" }, React.createElement("span", null, "make a page")),
+    React.createElement("button", { type: "button", id: "tagged" }, React.createElement("span", null, "continue"), React.createElement("i", null, "1 waiting"))));
+  const plain = getComputedStyle(container.querySelector("#plain")!);
+  const tagged = getComputedStyle(container.querySelector("#tagged")!);
+  expect([plain.minHeight, plain.gridTemplateRows]).toEqual(["44px", ""]);
+  expect([tagged.minHeight, tagged.gridTemplateRows]).toEqual(["60px", "auto auto"]);
 });
