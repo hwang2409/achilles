@@ -1348,8 +1348,8 @@ with _database() as db:
         await reloadShell();
         await setupMobileSheet(page, 760);
         await page.getByRole("button", { name: "open menu" }).click();
-        const first = page.locator(".sidebar").locator("button:not(:disabled), a[href], input:not(:disabled)").first();
-        await waitFor(async () => await first.evaluate((element) => document.activeElement === element), "drawer first focusable focus");
+        const first = page.locator(".sidebar .drawer-close");
+        await waitFor(async () => await first.evaluate((element) => document.activeElement === element), "drawer close button focus");
         await assertActive("drawer open", first);
       },
     },

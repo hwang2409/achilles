@@ -188,7 +188,7 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   // hold the drawer at the first frame of its slide-in, so Tab is pressed while the drawer is still off screen.
   await sidebar.evaluate((element) => Promise.all(element.getAnimations().map(async (animation) => { animation.pause(); await animation.ready; animation.currentTime = 0; })));
   await gateWait.playwright(page, "waitForFunction", () => document.querySelector(".sidebar")?.contains(document.activeElement)).catch(() => { throw new Error("opening the drawer did not move focus into it"); });
-  const first = await page.evaluateHandle(() => document.activeElement);
+  const first = await sidebar.evaluateHandle((element, selector) => Array.from(element.querySelectorAll<HTMLElement>(selector)).filter((control) => control.tabIndex >= 0 && control.checkVisibility({ visibilityProperty: true })).at(0)!, focusable);
   const last = await sidebar.evaluateHandle((element, selector) => Array.from(element.querySelectorAll<HTMLElement>(selector)).filter((control) => control.tabIndex >= 0 && control.checkVisibility({ visibilityProperty: true })).at(-1)!, focusable);
   await last.focus();
   await page.keyboard.press("Tab");

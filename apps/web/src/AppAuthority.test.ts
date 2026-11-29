@@ -862,7 +862,7 @@ const rows: Record<WriteSurfaceId, Row> = {
   "missing.new-chat": button(tag("missing.new-chat"), "new_session", { attached: true, http: (path) => path.startsWith("/api/chats?") ? Response.json({ chats: [], next: null, approval_count: 0 }) : undefined }),
   "header.rename": { kind: "visible", absent: true, options: { attached: true }, check: async (app, authority, writes) => {
     const title = select(app, tag("header.rename"));
-    expect(title.getAttribute("role")).toBe(authority === "controller" ? "button" : null);
+    expect(title.tagName).toBe(authority === "controller" ? "BUTTON" : "STRONG");
     await click(title);
     if (authority === "controller") {
       const editor = select(app, ".chat-title-edit");
@@ -1794,4 +1794,57 @@ test("the palette, the shortcuts sheet and settings close on Esc and on a scrim 
     }
     expect(seen).toEqual(Object.keys(open).flatMap((name) => Object.keys(ways).map((way) => `${name} ${way}: closed, focus opener`)));
   }); } finally { rect.mockRestore(); }
+});
+
+// U7: the chat surface frame, its title, and the narrow drawer
+test("a chat that is still attaching shows the header bar, a transcript skeleton, and the composer frame", async () => {
+  await withApp("controller", { attached: true, rpc: { resume: () => new Promise(() => {}) } }, async (app) => {
+    expect(app.getByText("loading chat…")).toBeTruthy();
+    expect(app.container.querySelector(".shell-header > .chat-header"), "header bar").not.toBeNull();
+    expect(app.container.querySelector(".transcript .module-skeleton"), "transcript skeleton").not.toBeNull();
+    expect(app.container.querySelector('.page-chat-surface > [data-part="composer"]'), "composer frame").not.toBeNull();
+  });
+});
+
+test("the chat title is a rename button named for its action and sized to its text; the actions still start with Agents", async () => {
+  const style = document.createElement("style");
+  style.textContent = await Bun.file(new URL("./shell.css", import.meta.url)).text();
+  document.head.append(style);
+  try {
+    await withApp("controller", { attached: true }, async (app) => {
+      const title = app.getByRole("button", { name: "Rename chat: Fixture chat" });
+      expect(title.tagName).toBe("BUTTON");
+      expect(title.textContent).toBe("Fixture chat");
+      expect(getComputedStyle(title).flexGrow).toBe("0");
+      // BackgroundTasks falls back to the first header action on close
+      expect(app.container.querySelector(".chat-header .chat-actions > button")?.textContent).toBe("Agents");
+      await click(title);
+      expect(app.container.querySelector(".chat-title-edit")).not.toBeNull();
+    });
+  } finally { style.remove(); }
+});
+
+test("at 390 opening the drawer focuses its close button, not a text field", async () => {
+  const happyDOM = (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM;
+  const viewport = { width: innerWidth, height: innerHeight };
+  happyDOM.setViewport({ width: 390, height: 844 });
+  // happy-dom answers false for a comma-separated media list; a browser matches when any part matches
+  const nativeMatch = window.matchMedia;
+  window.matchMedia = (query: string) => {
+    const result = nativeMatch.call(window, query);
+    return Object.defineProperty(result, "matches", { value: query.split(",").some((part) => nativeMatch.call(window, part.trim()).matches) });
+  };
+  try {
+    await withApp("controller", { attached: true }, async (app) => {
+      expect(app.container.querySelector("#surface-sidebar")?.getAttribute("aria-label")).toBe("navigation menu");
+      await click(app.getByRole("button", { name: "open menu" }));
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      const focused = document.activeElement;
+      expect(focused?.matches("input, textarea, [contenteditable]"), `focus: ${focused?.outerHTML.slice(0, 120)}`).toBe(false);
+      expect(focused?.getAttribute("aria-label"), `focus: ${focused?.outerHTML.slice(0, 160)}; narrow ${matchMedia("(max-width: 760px)").matches}`).toBe("close navigation");
+    });
+  } finally {
+    window.matchMedia = nativeMatch;
+    happyDOM.setViewport(viewport);
+  }
 });
