@@ -434,12 +434,20 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             action = (store.instructions, page_id)
         else:
             body = await json_object(request)
-            text = body.get("text")
-            if set(body) != {"text"} or not isinstance(text, str):
-                raise HTTPException(400, "provide only text, a string")
-            if len(text.encode()) > INSTRUCTIONS_MAX_BYTES:
+            text, base = body.get("text"), body.get("base")
+            if (
+                set(body) != {"text", "base"}
+                or not isinstance(text, str)
+                or not isinstance(base, str | None)
+            ):
+                raise HTTPException(400, "provide text, a string, and base, the etag you loaded")
+            try:
+                size = len(text.encode())
+            except UnicodeEncodeError as exc:  # a lone surrogate such as "\ud800"
+                raise HTTPException(400, "text must be UTF-8") from exc
+            if size > INSTRUCTIONS_MAX_BYTES:
                 raise HTTPException(413, f"text must be at most {INSTRUCTIONS_MAX_BYTES} bytes")
-            action = (store.save_instructions, page_id, text)
+            action = (store.save_instructions, page_id, text, base)
         try:
             result = await anyio.to_thread.run_sync(*action)
         except KeyError as exc:

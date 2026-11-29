@@ -6,6 +6,7 @@ import os
 import secrets
 import shutil
 import sqlite3
+import stat
 import tempfile
 import time
 from contextlib import contextmanager
@@ -348,6 +349,10 @@ class InstructionsRefused(Exception):
     """The page's AGENTS.md is not a plain file inside its workspace, or is not editable text."""
 
 
+class InstructionsChanged(InstructionsRefused):
+    """AGENTS.md is not the version the editor loaded: the page's agent (say) wrote it since."""
+
+
 class RecordExists(Exception):
     """An insert named a record_id this collection already has."""
 
@@ -597,26 +602,38 @@ class PageStore:
         return path
 
     def instructions(self, page_id: str) -> dict[str, Any]:
-        """The page workspace's AGENTS.md as it is on disk now: the page's agent may edit it too."""
+        """The page workspace's AGENTS.md as it is on disk now: the page's agent may edit it too.
+
+        etag: sha256 of the file bytes, None when there is no file. a save names it as its base.
+        """
         path = self._instructions_path(page_id)
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            # O_NONBLOCK: a FIFO swapped in after the checks must not hang the worker thread on open
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except FileNotFoundError:
-            return {"text": "", "exists": False, "updated_at": None}
+            return {"text": "", "exists": False, "updated_at": None, "etag": None}
         with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise InstructionsRefused("AGENTS.md is not a plain file")
             raw = stream.read(INSTRUCTIONS_MAX_BYTES + 1)
-            mtime = os.fstat(stream.fileno()).st_mtime
         if len(raw) > INSTRUCTIONS_MAX_BYTES:
             raise InstructionsRefused(f"AGENTS.md is larger than {INSTRUCTIONS_MAX_BYTES} bytes")
         try:
             text = raw.decode()
         except UnicodeDecodeError as exc:
             raise InstructionsRefused("AGENTS.md is not UTF-8 text") from exc
-        updated = datetime.fromtimestamp(mtime, UTC).isoformat()
-        return {"text": text, "exists": True, "updated_at": updated}
+        updated = datetime.fromtimestamp(info.st_mtime, UTC).isoformat()
+        etag = hashlib.sha256(raw).hexdigest()
+        return {"text": text, "exists": True, "updated_at": updated, "etag": etag}
 
-    def save_instructions(self, page_id: str, text: str) -> dict[str, Any]:
-        """Replaces AGENTS.md atomically, keeping its mode; blank text deletes it."""
+    def save_instructions(self, page_id: str, text: str, base: str | None) -> dict[str, Any]:
+        """Replaces AGENTS.md atomically, keeping its mode; blank text deletes it.
+
+        base is the etag the editor loaded; a file that changed since is left alone.
+        """
+        if self.instructions(page_id)["etag"] != base:
+            raise InstructionsChanged("AGENTS.md changed on disk")
         path = self._instructions_path(page_id)
         if not text.strip():
             path.unlink(missing_ok=True)
