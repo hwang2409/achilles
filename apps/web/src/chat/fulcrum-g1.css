@@ -54,7 +54,7 @@ summary[data-part="tool-header"] { cursor: pointer; }
 summary[data-part="tool-header"]:focus-visible { outline-offset: 2px; }
 /* a tool row has no fill at rest or on hover (orca): hover brightens its verb instead */
 [data-part="tool"] > summary[data-part="tool-header"]:hover { background: transparent; }
-[data-part="tool"] > summary[data-part="tool-header"]:hover > [data-part="tool-name"] { color: var(--g1-fg); }
+[data-part="tool"] > summary[data-part="tool-header"]:hover > [data-part="tool-phrase"] { color: var(--g1-fg); }
 /* an approval has no disclosure mark, so its empty mark column goes and 12px puts its verb on a tool row's verb x */
 [data-part="approval"] > [data-part="tool-header"] {
   grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
@@ -62,15 +62,12 @@ summary[data-part="tool-header"]:focus-visible { outline-offset: 2px; }
   background: color-mix(in srgb, var(--g1-warn-fill) 6%, var(--g1-bg));
 }
 [data-part="approval"] > [data-part="tool-header"]::before { display: none; }
-/* the verb is the same muted sans word in a tool row and an approval card */
+/* an approval's verb is the muted sans word a tool row's phrase uses (tool-summary.css) */
 :is([data-part="tool"], [data-part="approval"]) [data-part="tool-name"] { color: var(--g1-muted); font-family: var(--achilles-ui-font, var(--g1-font-ui)); font-weight: 400; }
 [data-part="tool-summary"] { color: var(--g1-muted); }
 /* the mono target and error line use the code size, so a mono face does not read wider than the sans verb beside it */
 [data-part="tool-header"] > :is([data-part="tool-summary"], .compact-tool-error) { font-size: .875em; }
-[data-part="tool"] [data-part="tool-summary"] { color: var(--g1-fg); }
 [data-part="tool-status"] { font-size: inherit; }
-/* a finished call is quiet: muted word, the green mark stays */
-[data-part="tool"][data-state="done"] > [data-part="tool-header"] > [data-part="tool-status"] { color: var(--g1-muted); }
 /* failed, denied, and needs-approval keep their color but not fulcrum's bold: the color and the mark carry the state */
 :is([data-part="tool"], [data-part="approval"])[data-state] > [data-part="tool-header"] > [data-part="tool-status"] { font-weight: 400; }
 /* a status is a word, not code: the ui font, like the verb */
