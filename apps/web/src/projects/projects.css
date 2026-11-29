@@ -26,7 +26,7 @@
 .projects-inbox-group { display: flex; flex-direction: column; gap: var(--g1-space-2); }
 .projects-inbox-group > h2 { margin: 0; font-size: inherit; font-weight: var(--g1-weight-strong); }
 /* the title is the row's one control: it reads as the title, and its hover and open fill run edge to edge */
-.projects .projects-opener { display: flex; justify-content: flex-start; width: calc(100% + 2 * var(--g1-space-2)); margin-inline: calc(-1 * var(--g1-space-2)); padding: var(--g1-space-1) var(--g1-space-2);
+.projects .projects-opener { display: flex; align-items: center; justify-content: flex-start; width: calc(100% + 2 * var(--g1-space-2)); margin-inline: calc(-1 * var(--g1-space-2)); padding: var(--g1-space-1) var(--g1-space-2);
   border-radius: 0; font-weight: inherit; text-align: start; white-space: normal; }
 .projects-opener[aria-expanded="true"] { background: var(--g1-selected); }
 .projects-inbox-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--g1-space-2); }
