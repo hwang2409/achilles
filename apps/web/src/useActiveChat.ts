@@ -742,6 +742,8 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
   }, [client]);
 
   const attachedSelection = useRef<string | null>(null);
+  // Back or Forward chose the selection: the attach it runs is in-app (see inAppSwitch)
+  const poppedSelection = useRef(false);
   // select "attached": the chat is attached under its own attempt (new chat), so the attach effect skips the selection
   const publishReady = useCallback((ready: ReadyState, token: number, readAt: number, replace = false, focus = false, select: boolean | "attached" = true) => {
     requireCurrent(owner.current, token);
@@ -761,6 +763,8 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
     const retrying = retryingCreation.current; retryingCreation.current = false;
     refusedCreate.current = null;
     const justPublished = attachedSelection.current; attachedSelection.current = null;
+    // read before the offline return too: a reconnect after Back is a new socket, and keeps the reload-race retries
+    const popped = poppedSelection.current; poppedSelection.current = false;
     if (!client || !connected) return;
     if (justPublished !== null && justPublished === selectedId && lastSnapshot.current?.ready.sessionId === selectedId) return;
     const landing = location.pathname === createPath;
@@ -780,8 +784,9 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
     const slowTimer = clock.setTimeout(() => { if (owner.current.current(token)) setAttachSlow(true); }, ATTACH_SLOW_MS);
     // a chat picked in this tab: zeta answers this socket's own resumes in order, so this tab never holds the chat it opens,
     // and a refusal names another tab at once. only a page load races its own old socket (closing after a reload), and
-    // zeta's refusal does not say which client holds the chat, so only that attach waits and asks again
-    const inAppSwitch = swap.current?.retry === "attach" && swap.current.target?.session_id === selectedId;
+    // zeta's refusal does not say which client holds the chat, so only that attach waits and asks again. Back and Forward
+    // stay in this page on the same socket: they are in-app too
+    const inAppSwitch = popped || (swap.current?.retry === "attach" && swap.current.target?.session_id === selectedId);
     // the url is the tab's chat: a default attach wrote ?chat= without selecting it, and a reconnect must reattach that chat
     void attachPage(client, key, landing || startFresh ? null : selectedId ?? selectedFromUrl(), owner.current, creation.current, token, false, !landing && canWrite ? applyPendingCreateMode : undefined, async (next) => {
       if (!owner.current.current(token)) throw new StaleAttachment();
@@ -835,7 +840,7 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
   }, [applyActive, applyPendingCreateMode, canWrite, client, clock, connected, createPath, homeAlias, openFresh, publishReady, refused, routeRefresh, selectedId, stopRetryFailed]);
 
   useEffect(() => {
-    const pop = () => { setSwap(null); leaveNotice(); owner.current.clear(); applyActive(owner.current.token(), { kind: "state", update: { phase: "loading" } }); setSelectedId(selectedFromUrl()); setRouteRefresh((value) => value + 1); };
+    const pop = () => { poppedSelection.current = true; setSwap(null); leaveNotice(); owner.current.clear(); applyActive(owner.current.token(), { kind: "state", update: { phase: "loading" } }); setSelectedId(selectedFromUrl()); setRouteRefresh((value) => value + 1); };
     addEventListener("popstate", pop);
     return () => removeEventListener("popstate", pop);
   }, [applyActive, leaveNotice, setSwap]);
@@ -922,12 +927,14 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
 
   const retrySaving = useCallback(() => { if (!canWrite) return; retryingCreation.current = true; setRouteRefresh((value) => value + 1); }, [canWrite]);
   const retryAttachment = useCallback(() => {
-    // the attach again replaces any pending swap (its token is dropped): the kept chat's composer is no longer held
-    setSwap(null);
+    // the attach again replaces any other pending swap (its token is dropped): the kept chat's composer is no longer held.
+    // a switch's own retry (the slow-attach Retry in its frame) keeps the switch: the kept chat stays off screen until
+    // the selected one is ready, and its attach is still in-app
+    if (!(swap.current?.retry === "attach" && swap.current.target?.session_id === selectedId)) setSwap(null);
     owner.current.clear();
     setAttachSlow(false);
     setRouteRefresh((value) => value + 1);
-  }, [setSwap]);
+  }, [selectedId, setSwap]);
   // "try again" on the too-many-chats screen repeats what failed: the new chat, or the attach of the url's chat
   const retryLimit = useCallback(() => {
     const replace = refusedCreate.current;

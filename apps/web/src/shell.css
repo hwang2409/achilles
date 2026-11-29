@@ -213,13 +213,15 @@
   .chat-heading > span { display: block; max-width: calc(100vw - 150px); margin-top: 2px; }
   /* the page crumb shrinks with the chat title (both flex-shrink: 1), so the page title (the middle part) takes the ellipsis instead of overflowing */
   .chat-heading > .page-crumb { flex-shrink: 1; }
-  .chat-header { height: 48px; flex-basis: 48px; padding-inline: 60px 8px; }
+  /* the title takes what the crumb and actions leave: tighter gaps and action padding give it about 30px more at 390 */
+  .chat-header { height: 48px; flex-basis: 48px; padding-inline: 60px 8px; gap: var(--g1-space-2); }
+  .chat-actions { gap: var(--g1-space-1); }
   .chat-header > [role="alert"] { top: 48px; }
   .chat-heading button.chat-title { line-height: 44px; }
   .chat-title-edit { min-width: 0; min-height: 44px; }
   /* renaming takes the whole bar: the crumb and the actions step aside until the field closes */
   .chat-header:has(.chat-title-edit) > .chat-actions, .chat-heading:has(> .chat-title-edit) > span { display: none; }
-  .chat-actions button { min-height: 44px; min-width: 44px; }
+  .chat-actions button { min-height: 44px; min-width: 44px; padding-inline: var(--g1-space-1); }
   .page-chat-docked .transcript [data-part="timeline"] { padding-inline: 16px; }
   .page-chat-docked .page-chat-surface [data-part="composer"] { width: calc(100% - 32px); }
 }

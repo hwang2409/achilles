@@ -18,9 +18,11 @@ type StateProps = {
   title: string;
   detail?: string;
   action?: { label: string; run: () => void };
+  // more than one action, or more to read: rendered under the copy
+  children?: ReactNode;
 };
 
-export function ModuleState({ kind, title, detail, action }: StateProps) {
+export function ModuleState({ kind, title, detail, action, children }: StateProps) {
   return <div className="module-state ui-empty" data-state={kind}>
     <div className="module-state-copy" role={kind === "failed" || kind === "offline" ? "alert" : "status"}>
       <h2>{title}</h2>
@@ -28,5 +30,6 @@ export function ModuleState({ kind, title, detail, action }: StateProps) {
     </div>
     {kind === "loading" && <div className="module-skeleton" aria-hidden="true"><i /><i /><i /></div>}
     {action && <button type="button" className="ui-button" onClick={action.run}>{action.label}</button>}
+    {children}
   </div>;
 }
