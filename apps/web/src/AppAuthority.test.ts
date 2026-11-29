@@ -2220,6 +2220,9 @@ describe("one failure frame for every chat that cannot open", () => {
       header: ["Home", "/", "Other fixture chat"], line: "Another chat is still running. Approve or stop it, then try again.", details: "none", actions: ["Try again"], focus: "notice", current: ["other"] },
     { name: "create: a new chat that could not be made keeps the message typed for it", options: { pending: true, unsentNew: true, http: blockedCreation },
       header: ["Home", "/", "New chat"], line: "This chat could not be created", details: "closed", actions: ["Try again", "Start over"], focus: "Try again", current: [], kept: ["fixture kept message"] },
+    // a reload resumes the pending create while the address still names the chat shown before it: the header names the new chat
+    { name: "create: the pending create resumed by a reload, with another chat in the address", options: { attached: true, pending: true, http: blockedCreation },
+      header: ["Home", "/", "New chat"], line: "This chat could not be created", details: "closed", actions: ["Try again", "Start over"], focus: "Try again", current: ["session"] },
   ];
   test.each(rows)("$name", async (row) => {
     await withApp("controller", row.options, async (app) => {
