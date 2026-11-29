@@ -47,10 +47,10 @@ const field = async (label: string) => {
   return (await screen.findByText(label, { selector: "dt" })).nextElementSibling as HTMLElement;
 };
 
-test("detail: zero open attention is plain text, more than zero links to the attention place", async () => {
+test("detail: zero open attention is not listed, more than zero links to the attention place", async () => {
   mount({ none: 0, some: 3 }, "/sessions/none");
-  const zero = await field("Attention");
-  expect([zero.textContent, !!within(zero).queryByRole("link")]).toEqual(["0", false]);
+  await field("Session id");
+  expect(screen.queryByText("Attention", { selector: "dt" })).toBeNull();
   cleanup();
   mount({ none: 0, some: 3 }, "/sessions/some");
   const link = within(await field("Attention")).getByRole("link", { name: "3 open" });
@@ -322,3 +322,88 @@ test("open attention shows in the summary without opening Details and links to t
   await screen.findByRole("button", { name: "Details" });
   expect(screen.queryByText(/Needs you:/)).toBeNull();
 });
+
+// ux-clarity n2: a pending approval is what needs the user, even with no attention item
+function mountApproval(open: number, chats: readonly object[] = []) {
+  const ask = { id: "c-9", name: "bash", arguments: { command: "npm test" } };
+  const rows = [
+    { id: "u-1", role: "user", content: [{ type: "text", text: "hello" }], tool_result: null },
+    { id: "a-1", role: "assistant", content: [{ type: "tool_use", tool_call: ask }], tool_result: null },
+    { event: "approval_request", request_id: "r-1", tool_call: ask, delegated: false },
+  ];
+  const client = {
+    features: ["list_sessions_paging", "state_read_v1", "session_history_read_v1"],
+    request: async (method: string, params: { session_id?: string; collection?: string }) => {
+      if (method === "list_sessions") return { sessions: [{ session_id: "s-1", name: "synthetic chat", project_id: null }], next_offset: null };
+      if (method === "state_sessions") return { items: [state("s-1", open, "approval")], next_cursor: null };
+      if (method === "state_session") return { collection: params.collection, session: state("s-1", open, "approval"), items: [], next_cursor: null };
+      if (method === "state_projects") return { items: [], next_cursor: null, as_of_ns: 1 };
+      if (method === "status") return { session: null };
+      if (method === "session_history_read") return { messages: rows, next_cursor: null };
+      throw new Error(`unexpected ${method}`);
+    },
+  } as unknown as ZetaClient;
+  history.replaceState(null, "", "/sessions/s-1");
+  return render(createElement(SessionsModule, { client, connecting: false, retry: () => {}, newChat: () => {}, chats: chats as never, continueSession: async () => null, advertised: () => true }));
+}
+
+test("a pending approval with no attention item gives one Needs you reason, never attention 0", () => withViewport(async () => {
+  mountApproval(0);
+  const needs = await screen.findByText(/^Needs you:/, { selector: ".sessions-needs" });
+  await screen.findByText("hello");
+  expect(needs.textContent).toBe("Needs you: Approve “Ran npm test”");
+  expect(document.querySelectorAll(".sessions-needs").length).toBe(1);
+  await field("Session id");
+  expect(screen.queryByText("Attention", { selector: "dt" })).toBeNull();
+  expect(detailPane().textContent).not.toMatch(/attention\s*0/i);
+}));
+
+test("Needs you stays in the summary while zeta is offline, as plain text", async () => {
+  const shown = mount({ some: 3 }, "/sessions/some");
+  await screen.findByRole("link", { name: "3 open · Review" });
+  const props = { connecting: false, retry: () => {}, newChat: () => {}, chats: [], continueSession: async () => null, advertised: () => true };
+  shown.rerender(createElement(SessionsModule, { ...props, client: null }));
+  const needs = await screen.findByText(/^Needs you:/, { selector: ".sessions-needs" });
+  expect([needs.textContent, within(needs).queryByRole("link")]).toEqual(["Needs you: 3 open", null]);
+});
+
+test("the reader says chat, never session, in its help and back link", async () => {
+  mount({ child: 0 }, "/sessions/child", { child: { parent_session_id: "parent" } });
+  expect((await screen.findByText(/sub-agent/, { selector: ".sessions-help" })).textContent).toBe("This is a sub-agent's chat. Open its parent chat to continue.");
+  cleanup();
+  mount({ some: 1 }, "/sessions/some/attention");
+  expect((await screen.findByRole("link", { name: "← Chat" })).getAttribute("href")).toBe("/sessions/some");
+});
+
+test("a title keeps double underscores inside words", async () => {
+  mount({ a: 0 }, "/", { a: { name: "fix __init__ import" } });
+  await screen.findByRole("region", { name: "session catalog" });
+  expect(catalogTitles()).toEqual(["fix __init__ import"]);
+});
+
+test("Load earlier messages keeps the reader's place at the message that was on top", () => withViewport(async () => {
+  const message = (n: number) => ({ id: `m-${n}`, role: "user", content: [{ type: "text", text: `synthetic message ${n}` }], tool_result: null });
+  const page = (from: number) => Array.from({ length: 40 }, (_, i) => message(from + i));
+  const client = {
+    features: ["list_sessions_paging", "state_read_v1", "session_history_read_v1"],
+    request: async (method: string, params: { session_id?: string; collection?: string; cursor?: string }) => {
+      if (method === "list_sessions") return { sessions: [{ session_id: "s-1", name: "synthetic chat", project_id: null }], next_offset: null };
+      if (method === "state_sessions") return { items: [state("s-1", 0)], next_cursor: null };
+      if (method === "state_session") return { collection: params.collection, session: state("s-1", 0), items: [], next_cursor: null };
+      if (method === "state_projects") return { items: [], next_cursor: null, as_of_ns: 1 };
+      if (method === "status") return { session: null };
+      if (method === "session_history_read") return params.cursor === "c-1" ? { messages: page(0), next_cursor: null } : { messages: page(40), next_cursor: "c-1" };
+      throw new Error(`unexpected ${method}`);
+    },
+  } as unknown as ZetaClient;
+  history.replaceState(null, "", "/sessions/s-1");
+  render(createElement(SessionsModule, { client, connecting: false, retry: () => {}, newChat: () => {}, chats: [], continueSession: async () => null, advertised: () => true }));
+  const shown = () => [...document.querySelector(".sessions-timeline")!.textContent!.matchAll(/synthetic message (\d+)/g)].map((match) => Number(match[1]));
+  await screen.findByText(/synthetic message 79$/);
+  (await screen.findByRole("button", { name: "Load earlier messages" })).click();
+  // the older page has no cursor: its button goes away once the page is read
+  for (let wait = 0; wait < 50 && screen.queryByRole("button", { name: "Load earlier messages" }); wait++) await settle();
+  await settle();
+  // the old top row (40) stays in view; the newest row (79), where a fresh read opens, is far below it
+  expect([shown().includes(40), shown().includes(79)]).toEqual([true, false]);
+}));

@@ -1022,10 +1022,10 @@ test.each(WRITE_SURFACES)("public authority: $id", async ({ id, visibility }) =>
 });
 
 test.each([
-  ["child", { parent_session_id: "parent" }, "child sessions cannot continue as top-level chats. open the parent session instead."],
+  ["child", { parent_session_id: "parent" }, "This is a sub-agent's chat. Open its parent chat to continue."],
   ["leased", { in_use: true, owner_pid: 999999 }, "this session is active in another zeta process. close it there, then try again."],
-  ["offline", {}, "connect to zeta to continue this session in chat."],
-  ["pending", {}, "opening this session in chat…"],
+  ["offline", {}, "Connect to zeta to continue this chat."],
+  ["pending", {}, "Opening this chat…"],
 ] as const)("session continuation detail: %s", async (name, metadata, reason) => {
   const sockets: EventTarget[] = [];
   const options = { ...sessionDetail(metadata), sockets };
