@@ -27,7 +27,7 @@ async function errorRow(message: string, code = "backend_error") {
 test.each([
   [rateLimited, "The model was rate-limited. Zeta stopped."],
   [serverError, "The model service returned an error."],
-])("a model service's HTTP error reads as one plain line; the raw reply waits behind a closed Details", async (message, line) => {
+])("a model service's HTTP error reads as one plain line; the raw reply waits behind a closed Details", async (message: string, line: string) => {
   const { row, done } = await errorRow(message);
   try {
     const details = row.querySelector("details")!;
