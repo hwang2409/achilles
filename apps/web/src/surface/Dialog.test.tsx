@@ -249,3 +249,81 @@ test("a native close of an unlocked dialog (the third Esc) asks its owner to clo
   ui.unmount();
   expect(closes).toEqual(["close"]);
 });
+
+// the computed cascade of the app's real sheets (happy-dom resolves media queries and var(); it does not resolve light-dark(),
+// so the colours under test are plain values set on a wrapper)
+const sheets = ["tokens.css", "style.css", "surface/dialog.css", "surface/confirmation.css", "command-palette.css", "agents/agents.css", "chat/background-tasks.css"];
+const happyDOM = (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM;
+async function cascade<T>(width: number, run: () => T | Promise<T>): Promise<T> {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const viewport = { width: innerWidth, height: innerHeight };
+  const styles = sheets.map((file) => document.head.appendChild(Object.assign(document.createElement("style"), { textContent: readFileSync(join(import.meta.dir, "..", file), "utf8") })));
+  happyDOM.setViewport({ width, height: 844 });
+  try { return await run(); } finally { styles.forEach((style) => style.remove()); happyDOM.setViewport(viewport); }
+}
+const px = (element: Element | null, ...properties: string[]) => properties.map((property) => getComputedStyle(element!).getPropertyValue(property));
+
+test("an enabled action in the title bar has the ink of Close; only status text in the bar is muted", async () => {
+  const colors = await cascade(1440, () => {
+    const ui = render(<div style={{ "--g1-fg": "rgb(1, 2, 3)", "--g1-muted": "rgb(4, 5, 6)" } as never}>
+      <Dialog title="Agents in this chat" actions={<><span>saved</span><button type="button" className="ui-button">Refresh</button></>} onClose={() => {}}><p>x</p></Dialog>
+    </div>);
+    const bar = ui.baseElement.querySelector(".dialog-actions")!;
+    return [px(bar.querySelector("button"), "color"), px(bar.querySelector("span"), "color"), px(ui.baseElement.querySelector(".dialog-close"), "color")];
+  });
+  expect(colors).toEqual([["rgb(1, 2, 3)"], ["rgb(4, 5, 6)"], ["rgb(1, 2, 3)"]]);
+});
+
+test("chat agents: Refresh is a secondary button, and + spawn agent starts on the content edge, not 24 px past it", async () => {
+  const [refresh, spawn] = await cascade(1440, () => {
+    const ui = render(<ChatAgents client={null} store={null} sessionId="a" title="chat" controls={{} as never} send={{} as never} opener={null} onClose={() => {}} />);
+    return [ui.getByRole("button", { name: "Refresh", hidden: true }).className, px(ui.baseElement.querySelector(".dialog-content > .agents-spawn"), "padding-inline")];
+  });
+  // happy-dom reports logical properties as declared (`padding-inline: 0`), not as resolved physical sides
+  expect([refresh, spawn]).toEqual(["ui-button", ["0"]]);
+});
+
+test("background tasks: the last row draws no rule of its own on the dialog's bottom edge", async () => {
+  const rows = await cascade(1440, () => {
+    const list = { ...tasks, tasks: [{ id: "1", command: "sleep 1", status: "exited", elapsed: 1, cancelable: false, at: 0 }, { id: "2", command: "sleep 2", status: "exited", elapsed: 2, cancelable: false, at: 0 }] };
+    const ui = render(<BackgroundTasks client={null} sessionId="a" list={list as never} opener={null} onClose={() => {}} />);
+    return [...ui.baseElement.querySelectorAll(".chat-tasks-rows li")].map((row) => px(row, "border-block-end")[0].split(" ")[0]);
+  });
+  expect(rows).toEqual(["1px", "0"]);
+});
+
+test("confirmation: the review body, proof and footer share the dialog's inset with the title bar, at 1440 and at 390", async () => {
+  const insets = [];
+  for (const width of [1440, 390]) insets.push(await cascade(width, async () => {
+    const ui = render(<Confirmation level={2} surface="test" title={text("cancel paper?")} action={text("cancel run")} keep={text("keep running")}
+      effect={text("stops the run")} scope={text("child of lead")} current={text("running")} after={text("cancelled")} undo={text("work in progress can be lost")}
+      proof={{ kind: "scope" }} execute={async () => ({ status: "unknown" })} checkResult={async () => ({ status: "unknown" })} />);
+    await act(async () => { fireEvent.click(ui.getByRole("button", { name: "cancel run" })); });
+    const node = document.querySelector("dialog")!;
+    const row = [width, ...[".dialog-bar", ".confirmation-body", ".confirmation-proof", "footer"].map((part) => px(node.querySelector(part), "padding-left", "padding-right").join(" "))];
+    cleanup();
+    return row;
+  }));
+  expect(insets).toEqual([[1440, "20px 20px", "20px 20px", "20px 20px", "20px 20px"], [390, "12px 12px", "12px 12px", "12px 12px", "12px 12px"]]);
+});
+
+test("at 390 the palette rows and the shortcuts groups start on the title bar's inset, and the Close ring draws inside the control", async () => {
+  const entries = [{ id: "new", label: "New chat", run() {} }];
+  const rows = await cascade(390, () => {
+    const palette = render(<CommandPalette commands={entries} pages={[]} searchChats={noSearch} onClose={() => {}} />);
+    const node = palette.baseElement.querySelector("dialog")!;
+    const option = node.querySelector(".palette-option")!;
+    const paletteRow = [px(node.querySelector(".dialog-bar"), "padding-left")[0], px(node.querySelector(".palette-results h2"), "padding-left")[0],
+      px(option, "margin-inline", "padding-inline").join(" ")];
+    cleanup();
+    const sheet = render(<ShortcutsSheet onClose={() => {}} />);
+    const close = sheet.baseElement.querySelector<HTMLElement>(".dialog-close")!;
+    close.focus();
+    const sheetRow = [px(sheet.baseElement.querySelector(".dialog-bar"), "padding-left")[0], px(sheet.baseElement.querySelector(".sheet-groups"), "padding-left")[0],
+      close.matches(":focus-visible") ? px(close, "outline-offset")[0] : "no :focus-visible"];
+    return [paletteRow, sheetRow];
+  });
+  // option: margin-inline then padding-inline as declared; the ring offset as declared (happy-dom does not evaluate calc())
+  expect(rows).toEqual([["12px", "12px", "0 12px"], ["12px", "12px", "calc(-1 * 4px)"]]);
+});
