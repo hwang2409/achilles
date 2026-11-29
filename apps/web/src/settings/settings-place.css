@@ -53,3 +53,26 @@
 
 .sp :is(.confirmation-trigger, .confirmation-row button) { min-height: var(--g1-control-height); border: 1px solid var(--g1-border); border-radius: var(--g1-radius-control); }
 @media (max-width: 760px), (pointer: coarse) { .sp :is(.confirmation-trigger, .confirmation-row button) { min-height: var(--g1-touch-height); } }
+
+/* the Settings place: its pages as a list on the left of the page, one row under the page title on a narrow screen.
+   the list is the U3 view tabs; the current page takes the selected fill, with firm 1px edges and no shadow */
+.settings-place { flex: 1; min-height: 0; display: grid; grid-template-columns: 176px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.settings-place > .module-frame { min-width: 0; min-height: 0; }
+.settings-nav { display: flex; flex-direction: column; min-height: 0; overflow: auto; border-inline-end: var(--g1-border-width) solid var(--g1-border); }
+.settings-nav-title { display: flex; flex: none; align-items: center; min-height: 44px; padding-inline: var(--g1-space-4); font-weight: var(--g1-weight-strong); border-bottom: var(--g1-border-width) solid var(--g1-border); }
+.settings-nav .ui-tabs { flex-direction: column; padding: var(--g1-space-2); }
+.settings-nav .ui-tabs a[href] { padding-inline: var(--g1-space-2); }
+
+/* keep in sync with the drawer breakpoint in AppShell.tsx and shell.css */
+@media (max-width: 760px), (max-height: 500px) {
+  /* the page frame's own parts sit in this column, so the row goes between the page title and the page */
+  .settings-place { display: flex; flex-direction: column; overflow: auto; }
+  .settings-place > .module-frame { display: contents; }
+  .settings-place > .module-frame > header { order: -2; }
+  .settings-nav { order: -1; flex: none; overflow: visible; border-inline-end: 0; border-bottom: var(--g1-border-width) solid var(--g1-border); }
+  .settings-nav-title { display: none; }
+  .settings-nav .ui-tabs { flex-direction: row; padding: var(--g1-space-1) var(--g1-page-gutter); }
+  .shell-header:has(+ .settings-place) { min-height: 0; }
+  /* the menu button sits at the start of the title row, as on every other place (surface.css) */
+  .shell-header + .settings-place > .module-frame > header { min-height: 56px; padding-inline-start: calc(2 * var(--g1-space-8)); }
+}

@@ -10,13 +10,12 @@ import {
   type Settings,
   type ThemeChoice,
   type UiFont,
-} from "./settings";
-import { allowNotifications, notificationsSupported } from "./notify";
-import "./surface/confirmation.css";
-import { Dialog } from "./surface/Dialog";
-import { Segmented } from "./surface/Tabs";
-import { WRITE_SURFACE } from "./writeSurfaces";
-import "./settings-dialog.css";
+} from "../settings";
+import { allowNotifications, notificationsSupported } from "../notify";
+import "../surface/confirmation.css";
+import { Segmented } from "../surface/Tabs";
+import { WRITE_SURFACE } from "../writeSurfaces";
+import "./browser-settings.css";
 
 const swatches = ["bg", "fg", "accent", "ok", "warn", "danger"];
 const uiFonts: Array<[UiFont, string]> = [["geist", "Geist"], ["system", "System"], ["jetbrains-mono", "JetBrains Mono"], ["ibm-plex-sans", "IBM Plex Sans"], ["inter", "Inter"]];
@@ -51,13 +50,13 @@ function Row({ title, description, children }: { title: string; description: str
 
 // turning the default on lets new chats run tools without asking, so it goes through a confirm; turning it off does not.
 // the switch stays mounted in both states, so focus stays on it; the confirm bar opens below it.
-function AutoApprove({ open, on, canWrite, serverForcesAsk }: { open: boolean; on: boolean; canWrite: boolean; serverForcesAsk: boolean }) {
+function AutoApprove({ on, canWrite }: { on: boolean; canWrite: boolean }) {
   const toggle = useRef<HTMLButtonElement>(null);
   const allow = useRef<HTMLButtonElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const [asking, setAsking] = useState(false);
   const effectId = useId();
-  useLayoutEffect(() => { if (!open || on) setAsking(false); }, [open, on]);
+  useLayoutEffect(() => { if (on) setAsking(false); }, [on]);
   // at 390 px the bar opens below the fold; bring "keep asking" into view too
   useLayoutEffect(() => { if (asking) { allow.current?.focus(); bar.current?.scrollIntoView({ block: "nearest" }); } }, [asking]);
   const close = (allowTools: boolean) => {
@@ -65,8 +64,8 @@ function AutoApprove({ open, on, canWrite, serverForcesAsk }: { open: boolean; o
     setAsking(false);
     toggle.current?.focus();
   };
-  const explanation = serverForcesAsk ? "the server forces ask mode, so new chats still ask for approval." : on ? "on. new chats allow tool calls by default." : "off. new chats ask before tool calls.";
-  const effect = serverForcesAsk ? "new chats allow tool calls without asking once the server stops forcing ask mode." : "new chats allow tool calls without asking.";
+  const explanation = on ? "on. new chats allow tool calls by default." : "off. new chats ask before tool calls.";
+  const effect = "new chats allow tool calls without asking.";
   return <div className="settings-auto-approve">
     <div className="setting-explanation"><Toggle ref={toggle} label="auto-approve default" checked={on} disabled={!canWrite} surface={WRITE_SURFACE.settingsAutoApprove} onChange={(next) => { if (!canWrite) return; if (next) setAsking(true); else updateSettings({ autoApproveDefault: false }); }} /><span>{explanation}</span></div>
     {asking && !on && canWrite && <div ref={bar} className="confirmation-inline"><div role="group" className="confirmation-bar" aria-labelledby={effectId}
@@ -101,11 +100,13 @@ function Notifications({ on }: { on: boolean }) {
   return <div className="setting-explanation"><Toggle label="notifications" checked={showing} disabled={!supported} surface={WRITE_SURFACE.settingsNotify} onChange={(next) => void change(next)} /><span>{explanation}</span></div>;
 }
 
-export function SettingsDialog({ open, onClose, serverForcesAsk = false, canWrite }: { open: boolean; onClose(): void; serverForcesAsk?: boolean; canWrite: boolean }) {
+/** This browser's display settings and the new chat default, on the Settings page. `canWrite`: this tab controls zeta. */
+export function BrowserSettings({ canWrite }: { canWrite: boolean }) {
   const settings = useSettings();
   // aria-disabled, not disabled, once reset is done: a disabled button would drop focus to the page
   const resetDone = JSON.stringify(settings) === JSON.stringify(resetTarget(settings));
-  return <Dialog open={open} className="settings-dialog" title="Settings" actions={<span className="settings-saved">Saved in this browser</span>} onClose={onClose}>
+  return <>
+    <p className="sp-dim">Saved in this browser</p>
     <div className="settings-content">
       <Row title="Theme" description="System follows your device’s light or dark appearance."><div data-write-surface={WRITE_SURFACE.settingsTheme}><ThemeList value={settings.theme} onChange={(theme) => updateSettings({ theme })} /></div></Row>
       <Row title="Fonts" description="Code uses a monospace font."><div className="font-options"><span>UI</span><Segments label="UI font" value={settings.uiFont} choices={uiFonts} surface={WRITE_SURFACE.settingsUiFont} onChange={(uiFont) => updateSettings({ uiFont })} /><span>Code</span><Segments label="code font" value={settings.codeFont} choices={codeFonts} surface={WRITE_SURFACE.settingsCodeFont} onChange={(codeFont) => updateSettings({ codeFont })} /></div></Row>
@@ -116,9 +117,9 @@ export function SettingsDialog({ open, onClose, serverForcesAsk = false, canWrit
     <section aria-label="new chat defaults and reset" aria-describedby={!canWrite ? "settings-lock-note" : undefined} className="settings-session">
       {!canWrite && <p id="settings-lock-note">only a tab that controls zeta can change auto-approve or reset.</p>}
       <div className="settings-content">
-        <Row title="Auto-approve" description="Default for new chats."><AutoApprove open={open} on={settings.autoApproveDefault} canWrite={canWrite} serverForcesAsk={serverForcesAsk} /></Row>
+        <Row title="Auto-approve" description="Default for new chats."><AutoApprove on={settings.autoApproveDefault} canWrite={canWrite} /></Row>
       </div>
-      <footer><span><button type="button" className="settings-link" data-write-surface={WRITE_SURFACE.settingsReset} onClick={() => { if (canWrite && !resetDone) resetSettings(); }} disabled={!canWrite} aria-disabled={resetDone || undefined}>reset to defaults</button> <span className="settings-reset-note">auto-approve is not reset.</span></span><span>keyboard shortcuts&nbsp;&nbsp;?</span></footer>
+      <footer><span><button type="button" className="settings-link" data-write-surface={WRITE_SURFACE.settingsReset} onClick={() => { if (canWrite && !resetDone) resetSettings(); }} disabled={!canWrite} aria-disabled={resetDone || undefined}>reset to defaults</button> <span className="settings-reset-note">auto-approve is not reset.</span></span></footer>
     </section>
-  </Dialog>;
+  </>;
 }
