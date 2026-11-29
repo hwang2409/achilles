@@ -108,3 +108,15 @@ test("at 390 a starter without a tag is one touch-height line; one with a tag ke
   expect([plain.minHeight, plain.gridTemplateRows]).toEqual(["44px", ""]);
   expect([tagged.minHeight, tagged.gridTemplateRows]).toEqual(["60px", "auto auto"]);
 });
+
+// ux U7b N4: the composer showed no focus at all (its textarea has no outline, and the box border did not change).
+// happy-dom matches no :focus-within and drops a border whose var() holds light-dark(), so this reads the rule the
+// browser applies from the sheet itself (chromium's computed value is in the slice's screenshots log)
+test("focus inside the composer darkens its 1px border to the control border, the same weight, no glow", () => {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(readFileSync(join(import.meta.dir, "..", "composer/composer.css"), "utf8"));
+  const rules = [...sheet.cssRules].filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule);
+  const focus = rules.filter((rule) => rule.selectorText.split(",").some((part) => part.trim() === '.main-pane [data-part="composer"]:focus-within'));
+  expect(focus.map((rule) => rule.style.getPropertyValue("border-color")), "the composer's focus rule").toEqual(["var(--g1-control-border)"]);
+  for (const property of ["border-width", "border-top-width", "border", "box-shadow", "outline", "filter", "backdrop-filter"]) expect(focus[0]!.style.getPropertyValue(property), `focus sets ${property}`).toBe("");
+});

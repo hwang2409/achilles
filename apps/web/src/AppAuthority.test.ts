@@ -1987,3 +1987,185 @@ describe("an in-app switch and the reload-race retry", () => {
     });
   });
 });
+
+// ux U7b N1: a chat that failed to open showed only zeta's raw error, with no header and no way on
+test("a chat that fails to open keeps the chat frame, says so plainly, hides the raw reason behind a toggle, and offers a way on", async () => {
+  const other = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+  const log: string[] = [];
+  await withApp("controller", { attached: true, extraChat: other, rpc: {
+    resume: (params) => { log.push(String(params.session_id)); return params.session_id === "other" ? { error: { code: -32603, message: "session not found: other" } } : undefined; },
+  } }, async (app) => {
+    await waitFor(() => select(app, '[data-part="composer"] textarea'));
+    await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+    const alert = await app.findByRole("alert", {}, { timeout: 3000 });
+    const header = select(app, ".shell-header > .chat-header");
+    expect([...header.querySelectorAll(".chat-heading > *")].map((part) => part.textContent), "the header keeps its crumb and title").toEqual(["Home", "/", "Other fixture chat"]);
+    expect(app.container.querySelector(".page-chat-surface > section.transcript"), "the transcript area stands").not.toBeNull();
+    expect(alert.textContent, "the plain sentence").toBe("This chat could not be opened");
+    const details = alert.closest(".module-state")?.querySelector("details");
+    expect(details?.querySelector("summary")?.textContent, "a toggle names the raw reason").toBe("Details");
+    expect(details?.textContent, "the raw reason sits behind the toggle").toContain("session not found: other");
+    expect(details?.open, "the raw reason starts closed").toBe(false);
+    const retry = app.getByRole("button", { name: "Try again" });
+    const fresh = app.getByRole("button", { name: "New chat" });
+    for (const control of [details!.querySelector("summary")!, retry, fresh]) {
+      expect(disabled(control as HTMLElement), `${control.textContent} is off`).toBe(false);
+      (control as HTMLElement).focus();
+      expect(document.activeElement === control, `${control.textContent} takes keyboard focus`).toBe(true);
+    }
+    const before = log.filter((id) => id === "other").length;
+    await click(retry);
+    await waitFor(() => expect(log.filter((id) => id === "other").length, "Try again opens the chat again").toBe(before + 1));
+  });
+});
+
+// ux U7b N3: the sidebar kept the old chat as current until the new one's history came back (~70 ms)
+test("right after a switch the sidebar marks only the chat being opened as current, before its history answers", async () => {
+  const other = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+  await withApp("controller", { attached: true, extraChat: other, joined: { messages: [userMessage] }, rpc: {
+    session_history_and_subscribe: (params) => params.session_id === "other" ? new Promise(() => {}) as never : undefined,
+  } }, async (app) => {
+    await app.findByText("Fixture history title", {}, { timeout: 3000 });
+    const current = () => [...app.container.querySelectorAll(".chat-row.current")].map((row) => row.getAttribute("data-chat-id"));
+    expect(current()).toEqual(["session"]);
+    await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+    expect(app.getByText("loading chat…"), "still before the history answers").toBeTruthy();
+    expect(current(), "the rows marked current").toEqual(["other"]);
+    expect(select(app, 'a[data-chat-id="other"]').getAttribute("aria-current")).toBe("page");
+    expect(select(app, 'a[data-chat-id="session"]').getAttribute("aria-current")).toBeNull();
+  });
+});
+
+// review U7b m3: the slow-attach Retry in the switch frame dropped the switch, so the old chat showed again
+test("the slow-attach Retry in the switch frame keeps the frame until the selected chat is ready", async () => {
+  const other = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+  const realTimeout = globalThis.setTimeout;
+  // the slow-attach mark (15 s) comes at once; every other timer is real
+  globalThis.setTimeout = ((handler: () => void, delay?: number, ...rest: unknown[]) => realTimeout(handler, delay === 15_000 ? 0 : delay, ...rest)) as typeof setTimeout;
+  const answers: Array<() => void> = [];
+  try {
+    await withApp("controller", { attached: true, extraChat: other, joined: { messages: [userMessage] }, rpc: {
+      resume: (params) => params.session_id === "other" ? new Promise<object>((resolve) => { answers.push(() => resolve({ result: { session: { session_id: "other" } } })); }) as never : undefined,
+      session_history_and_subscribe: (params) => params.session_id === "other" ? { result: { messages: [], next_before: null, status: { session: { session_id: "other" }, state: "idle" } } } : undefined,
+    } }, async (app) => {
+      await app.findByText("Fixture history title", {}, { timeout: 3000 });
+      const header = () => select(app, ".shell-header > .chat-header");
+      await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+      await click(await app.findByRole("button", { name: "Retry" }, { timeout: 3000 }));
+      await waitFor(() => expect(answers.length).toBe(2));
+      expect(app.queryByText("Fixture history title") === null, "the old transcript came back after Retry").toBe(true);
+      expect(header().textContent, "the old title came back after Retry").not.toContain("Fixture chat");
+      expect(app.container.querySelector(".transcript .module-skeleton"), "the switch frame stays").not.toBeNull();
+      await act(async () => answers.at(-1)!());
+      await waitFor(() => expect(header().textContent).toContain("Other fixture chat"));
+      expect(new URLSearchParams(location.search).get("chat")).toBe("other");
+    });
+  } finally { globalThis.setTimeout = realTimeout; }
+});
+
+// review U7b m4: Back/Forward to a chat another tab holds waited out the reload-race retries (4 resumes, ~1.5 s)
+describe("Back and Forward stay in-app: no reload-race retries", () => {
+  const realWait = controlledRetry.wait;
+  let waits = 0;
+  beforeEach(() => { waits = 0; controlledRetry.wait = async () => { waits++; }; });
+  afterEach(() => { controlledRetry.wait = realWait; });
+  const other = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+  const refusal = { error: { code: -32014, message: "session is controlled by another client", data: { code: "session_controlled", session_id: "other" } } };
+  const heldText = "this chat is open or kept running in another tab. you can read it here.";
+  // what the browser does on Back or Forward: the address changes, then popstate
+  const pop = (url: string) => act(async () => { history.replaceState({}, "", url); dispatchEvent(new PopStateEvent("popstate")); });
+
+  // Back: A -> held -> A, then Back to held. Forward: the same, Back to held, Back to A, then Forward to held
+  test.each([["Back", ["/?chat=other"]], ["Forward", ["/?chat=other", "/?chat=session", "/?chat=other"]]] as const)("%s to a held chat asks zeta once, with no pause", async (_way, steps) => {
+    const log: string[] = [];
+    await withApp("controller", { attached: true, extraChat: other, rpc: {
+      resume: (params) => { log.push(String(params.session_id)); return params.session_id === "other" ? refusal : undefined; },
+    } }, async (app) => {
+      await waitFor(() => select(app, '[data-part="composer"] textarea'));
+      await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+      await app.findByText(heldText, {}, { timeout: 3000 });
+      await click(select(app, 'a[data-chat-id="session"]'));
+      await waitFor(() => expect(app.queryByText(heldText)).toBeNull());
+      for (const url of steps.slice(0, -1)) {
+        await pop(url);
+        await waitFor(() => expect(log.at(-1)).toBe(new URLSearchParams(url.slice(1)).get("chat")!));
+        await waitFor(() => expect(Boolean(app.queryByText(heldText))).toBe(url.endsWith("other")), { timeout: 3000 });
+      }
+      waits = 0;
+      const before = log.filter((id) => id === "other").length;
+      await pop(steps.at(-1)!);
+      await app.findByText(heldText, {}, { timeout: 3000 });
+      expect(log.filter((id) => id === "other").length - before, "resumes of the held chat").toBe(1);
+      expect(waits, "retry pauses").toBe(0);
+    });
+  });
+});
+
+// review U7b m2: a refused switch brought the kept chat back by remount: its reading position went to the bottom and the
+// composer lost focus
+test("a refused switch gives the kept chat back where the reader was: scroll position and composer focus", async () => {
+  const other = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+  const messages = Array.from({ length: 80 }, (_, index) => ({ id: `message-${index}`, role: "user", content: [{ type: "text", text: `Fixture row ${index}` }] }));
+  const parkedLimit = { error: { code: -32004, message: "parked limit", data: { reason: "parked_limit", parked: ["parked"] } } };
+  await withApp("controller", { attached: true, extraChat: other, joined: { messages }, rpc: {
+    resume: (params) => params.session_id === "other" ? parkedLimit : undefined,
+  } }, async (app) => {
+    await app.findByText("Fixture row 79", {}, { timeout: 3000 });
+    const scroll = () => select(app, '[data-part="timeline-scroll"]');
+    const bottom = scroll().scrollTop;
+    expect(bottom, "the chat opens at its bottom").toBeGreaterThan(400);
+    // the reader scrolls up, then focuses the composer
+    await act(async () => { fireEvent.wheel(scroll(), { deltaY: -400 }); scroll().scrollTop = 200; fireEvent.scroll(scroll()); });
+    await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+    const read = scroll().scrollTop;
+    expect(read, "the reader's scroll stands").toBe(200);
+    const field = select(app, '[data-part="composer"] textarea');
+    await act(async () => field.focus());
+    await click(select(app, 'a[data-chat-id="other"]'));
+    await waitFor(() => select(app, ".limit-notice"), { timeout: 4000 });
+    expect(scroll().scrollTop, "the kept chat came back at its bottom, not where the reader was").toBe(read);
+    const back = select(app, '[data-part="composer"] textarea');
+    expect(document.activeElement === back, `focus is on ${document.activeElement?.tagName}, not the kept chat's composer`).toBe(true);
+  });
+});
+
+// ux U7b N2: at 390 the chat title showed 11-14 characters; the gaps and action padding took room the title can use
+test("at 390 the header gives the title more room: tighter gaps and action padding, touch targets kept, title still ellipsized", async () => {
+  const happyDOM = (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM;
+  const viewport = { width: innerWidth, height: innerHeight };
+  const styles = await Promise.all(["tokens.css", "shell.css"].map(async (file) => {
+    const style = document.createElement("style");
+    style.textContent = (await Bun.file(new URL(`./${file}`, import.meta.url)).text()).replaceAll("(max-width: 760px), (max-height: 500px)", "(max-width: 760px)");
+    document.head.append(style);
+    return style;
+  }));
+  happyDOM.setViewport({ width: 390, height: 844 });
+  try {
+    await withApp("controller", { attached: true }, async (app) => {
+      const header = getComputedStyle(select(app, ".shell-header > .chat-header"));
+      const actions = getComputedStyle(select(app, ".chat-header .chat-actions"));
+      const agents = getComputedStyle(app.getByRole("button", { name: "Agents" }));
+      const title = getComputedStyle(app.getByRole("button", { name: "Rename chat: Fixture chat" }));
+      expect([header.columnGap || header.gap, actions.columnGap || actions.gap], "header and action gaps").toEqual(["8px", "4px"]);
+      expect([agents.getPropertyValue("padding-inline") || `${agents.paddingLeft} ${agents.paddingRight}`, agents.minWidth, agents.minHeight], "action padding and touch target").toEqual(["4px", "44px", "44px"]);
+      expect([title.overflow, title.textOverflow, title.whiteSpace], "the title still ellipsizes").toEqual(["hidden", "ellipsis", "nowrap"]);
+    });
+  } finally {
+    styles.forEach((style) => style.remove());
+    happyDOM.setViewport(viewport);
+  }
+});
+
+// the gate's mcp setup check: achilles's own instruction for a failed open is read at once, not behind the toggle
+test("a chat that fails to open because zeta does not trust achilles shows the setup instruction in the alert, with no toggle", async () => {
+  const other = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+  await withApp("controller", { attached: true, extraChat: other, rpc: {
+    resume: (params) => params.session_id === "other" ? { error: { code: -32602, message: "MCP server is not a trusted global server: achilles" } } : undefined,
+  } }, async (app) => {
+    await waitFor(() => select(app, '[data-part="composer"] textarea'));
+    await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+    const alert = await app.findByRole("alert", {}, { timeout: 3000 });
+    expect(alert.textContent, "the instruction is read with the alert").toContain("add it to $ZETA_HOME/mcp.json, then restart zeta serve.");
+    expect(alert.closest(".module-state")?.querySelector("details") ?? null, "no toggle hides it").toBeNull();
+  });
+});

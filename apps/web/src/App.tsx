@@ -9,7 +9,7 @@ import { createHighlighter } from "@fulcrum/highlight";
 import { Markdown, type Fences, type MarkdownProps } from "@fulcrum/markdown/react";
 import { CodeFence } from "./chat/CodeFence";
 import { CompactTool, ToolDisclosure } from "./chat/CompactTool";
-import { Approval, Fallback, Message, Notification, RunProvider, SubAgentNavigationProvider, Timeline, useItem, type ComposerProps, type Renderers } from "@fulcrum/react";
+import { Approval, Fallback, Message, Notification, RunProvider, SubAgentNavigationProvider, Timeline, useItem, type ComposerProps, type Renderers, type TimelineViewport } from "@fulcrum/react";
 import { ChatAgents } from "./agents/ChatAgents";
 import { BackgroundTasks, RUN_WORK_FEATURE, useBackgroundTasks } from "./chat/BackgroundTasks";
 import type { ChildControls } from "./agents/childControls";
@@ -41,7 +41,7 @@ import { IMAGE_FEATURE, IMAGE_REQUEST } from "./composer/images";
 import { TOO_MANY_CHATS } from "./zeta/session";
 import { parkedRows, subscribeParked } from "./zeta/parked";
 import { keepRowWrites, subscribeRowWrites, verifyChatStates } from "./zeta/rowState";
-import { trackQueuedSteer, useActiveChat, type Page, type ParkedChat, type StopState } from "./useActiveChat";
+import { explainsItself, trackQueuedSteer, useActiveChat, type Page, type ParkedChat, type StopState } from "./useActiveChat";
 import { useInlineRename } from "./useInlineRename";
 import { watchJumpToLatest } from "./jumpToLatest";
 import "./style.css";
@@ -444,10 +444,11 @@ export function AgentSurface({ connection, childControls, childSend, client, con
     : activeComposerProps(connected && Boolean(client), active.toggleBlocked, turn, send, () => { if (ready) void client?.request("abort", { session_id: ready.sessionId }); }, placeholder);
   // mirrors the final branch of `content` below: whichever states skip the composer must also relabel the skip link.
   const hasComposer = observerBanner ? Boolean(activePage) : !active.creationError && active.state.phase !== "missing" && active.state.phase !== "error" && !(failure && !lost) && Boolean(activePage) && Boolean(activeStore);
-  // the content below falls through to ChatLoading: the header bar stands in place while the chat attaches
-  const loadingChat = !active.creationError && active.state.phase !== "missing" && active.state.phase !== "error" && !busyPage && !(failure && !lost) && (!activePage || !activeStore);
-  // a chat picked in this tab is opening: the shown chat's title and transcript go at once, and the cold-open frame stands in
-  const switching = Boolean(active.swapping && ready && active.selectedId && active.selectedId !== ready.sessionId);
+  // a chat that could not be opened, for a reason other than the ones with their own screen (gone, page gone, zeta full)
+  const openError = active.state.phase === "error" && active.state.error !== "page not found" && active.state.error !== TOO_MANY_CHATS ? active.state.error : null;
+  // the content below falls through to ChatLoading: the header bar stands in place while the chat attaches, and stays
+  // over a chat that could not be opened
+  const loadingChat = !active.creationError && (openError !== null || (active.state.phase !== "missing" && active.state.phase !== "error" && !busyPage && !(failure && !lost) && (!activePage || !activeStore)));
   // rows typed in the new-chat box that no chat took (a refused create): the page opens another chat, so say they wait
   const unsentNew = ready ? chatQueues.unsent(`new:${ready.page.id}`).length : 0;
   // a failed create keeps the message typed for it in the page's new-chat box: show it, so the user sees it is safe
@@ -458,7 +459,8 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   const parked = useSyncExternalStore(useCallback((listener: () => void) => client ? subscribeParked(client, listener) : () => {}, [client]), () => parkedRows(canWrite ? client : null));
   const nav = useAgentNavAdapter({
     parked,
-    sessionId: ready?.sessionId ?? null, waiting, canWrite, heldChatId: ready?.controlledElsewhere ? ready.sessionId : null, onHeldRename: refuseRename, onSelectChat: active.selectChat,
+    // the sidebar marks the chat being opened at once, as the loading header does, not the kept one until it lands
+    sessionId: active.swapping && active.selectedId ? active.selectedId : ready?.sessionId ?? null, waiting, canWrite, heldChatId: ready?.controlledElsewhere ? ready.sessionId : null, onHeldRename: refuseRename, onSelectChat: active.selectChat,
     onRenameChat: (chat, text) => { if (canWrite) void active.rename(chat.session_id, text); },
     refreshKey: active.listRefresh, pageRefreshKey: pageRefreshNonce,
   });
@@ -487,10 +489,16 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   const stateLabel = runStateLabel(state, composerActivity.queued, building);
   useApprovalIntent({ chatId: ready?.sessionId ?? null, approval: ready ? state === "approval" : null });
   const title = ready?.title ?? "new chat";
-  const openingChat = active.selectedId ? nav.catalog.chats.find((chat) => chat.session_id === active.selectedId) : undefined;
-  const openingTitle = openingChat ? titleOf(openingChat) : undefined;
-  // the crumb the loaded header will show: the shown page during a switch; on a cold open only home is known from the address
-  const loadingCrumb = switching && activePage ? `${hasPageSurface ? "Pages / " : ""}${pageLabel(activePage)}` : location.pathname === "/" || location.pathname === homeAlias ? "Home" : undefined;
+  const { switching, openingTitle, loadingCrumb } = openingChat(active, ready, activePage, hasPageSurface, nav.catalog.chats, homeAlias);
+  // a switch takes the shown chat's transcript off screen; a refused one brings it back by remount, so it opens where the
+  // reader was (its anchor row), not at the bottom. kept until another chat shows or the kept chat's reopen lands
+  const switchingNow = useRef(switching);
+  switchingNow.current = switching;
+  const keptView = useRef<{ sessionId: string; lease: unknown; viewport: TimelineViewport } | null>(null);
+  useEffect(() => {
+    const kept = keptView.current;
+    if (kept && !switching && (kept.sessionId !== ready?.sessionId || kept.lease !== ready.lease)) keptView.current = null;
+  }, [ready, switching]);
   const newPageChatReason = !connected ? "new chat is off until zeta is back" : !canWrite ? readOnlyReason
     : active.creatingChat ? "creating chat…" : ready?.controlledElsewhere ? undefined : empty || (ready && !ready.sent) ? ALREADY_NEW
     : undefined;
@@ -538,7 +546,7 @@ export function AgentSurface({ connection, childControls, childSend, client, con
       : active.state.phase === "missing" ? <div className="full-state"><p role="alert">this chat no longer exists</p><button className="primary" data-write-surface={WRITE_SURFACE.missingNewChat} onClick={active.newChat} disabled={!canWrite}>new chat</button></div>
       : active.state.phase === "error" && active.state.error === "page not found" ? <NotFoundState onNewChat={active.newChat} />
       : active.state.phase === "error" && active.state.error === TOO_MANY_CHATS ? <div className="full-state"><LimitNotice kind="resident" className="limit-state" parked={parked.map((row) => ({ sessionId: row.session_id, chat: nav.catalog.chats.find((chat) => chat.session_id === row.session_id) ?? null, finishing: false }))} stop={active.stop} chats={nav.catalog.chats} onOpen={active.selectChat} onStop={() => void active.stopAndRetry()} onRetry={active.retryLimit} onRetryStopped={active.retryStopped} onStay={stay} canWrite={canWrite} /></div>
-      : active.state.phase === "error" ? <div className="full-state"><p role="alert">{active.state.error}</p></div>
+      : openError !== null ? <ChatOpenFailed error={openError} retry={active.retryAttachment} newChat={active.newChat} canWrite={canWrite} />
       : busyPage ? <>{hasSurface(busyPage.page) && <PageSurface page={busyPage.page} credential={busyPage.credential} />}</>
       : failure && !lost ? <ConnectionBanner state={connectionState} connection={connection} />
       : !activePage || !activeStore ? <ChatLoading slow={active.attachSlow} retry={active.retryAttachment} />
@@ -553,7 +561,7 @@ export function AgentSurface({ connection, childControls, childSend, client, con
           onSelect={active.selectChat} newChat={newPageChatReason ? undefined : active.newChat} newReason={canWrite ? newPageChatReason : undefined}
           close={pageChatSheetOpen ? () => setMobileChatOpen(false) : undefined} closeRef={pageChatClose} />}
         {switching ? <ChatLoadingBody slow={active.attachSlow} retry={active.retryAttachment} /> : <>
-        <section ref={ready ? setTranscript : undefined} className="transcript" data-follow-request={followRequest}>{active.creatingChat ? <div className="full-state"><p role="status">creating chat…</p></div> : (!ready || Number(outlineLength) === 0) && <EmptyChat key={activePage.id} page={activePage} sessionId={ready?.sessionId ?? null} send={send} continueWaiting={active.continueWaitingChat} toggleCreateMode={createMode?.toggle ?? (async () => {})} credential={(ready ?? empty)!.credential} refreshKey={refreshKey} canWrite={chatCanWrite} />}{ready && <AuthRecoveryContext.Provider value={recovery}><BranchActionContext.Provider value={branchAction}><ToolDisclosure sessionId={ready.sessionId} cwd={ready.cwd}><SubAgentNavigationProvider value={agentNavigation}><Timeline renderers={appRenderers} virtual followRequest={followRequest} /></SubAgentNavigationProvider></ToolDisclosure></BranchActionContext.Provider></AuthRecoveryContext.Provider>}{ready && showJumpToLatest && <div data-part="jump-to-latest-lane" data-jump-owned="true"><button type="button" data-part="jump-to-latest" onMouseDown={(event) => event.preventDefault()} onClick={(event) => {
+        <section ref={ready ? setTranscript : undefined} className="transcript" data-follow-request={followRequest}>{active.creatingChat ? <div className="full-state"><p role="status">creating chat…</p></div> : (!ready || Number(outlineLength) === 0) && <EmptyChat key={activePage.id} page={activePage} sessionId={ready?.sessionId ?? null} send={send} continueWaiting={active.continueWaitingChat} toggleCreateMode={createMode?.toggle ?? (async () => {})} credential={(ready ?? empty)!.credential} refreshKey={refreshKey} canWrite={chatCanWrite} />}{ready && <AuthRecoveryContext.Provider value={recovery}><BranchActionContext.Provider value={branchAction}><ToolDisclosure sessionId={ready.sessionId} cwd={ready.cwd}><SubAgentNavigationProvider value={agentNavigation}><Timeline renderers={appRenderers} virtual followRequest={followRequest} initialViewport={ready && keptView.current?.sessionId === ready.sessionId ? keptView.current.viewport : undefined} onViewport={(viewport) => { if (switchingNow.current && ready) keptView.current = { sessionId: ready.sessionId, lease: ready.lease, viewport }; }} /></SubAgentNavigationProvider></ToolDisclosure></BranchActionContext.Provider></AuthRecoveryContext.Provider>}{ready && showJumpToLatest && <div data-part="jump-to-latest-lane" data-jump-owned="true"><button type="button" data-part="jump-to-latest" onMouseDown={(event) => event.preventDefault()} onClick={(event) => {
           // the button unmounts once the reader is at the bottom; a mouse click must not take focus from where it was (the composer)
           keyboardFocusToComposer(event);
           setFollowRequest((value) => value + 1);
@@ -582,6 +590,38 @@ export function AgentSurface({ connection, childControls, childSend, client, con
       branch={ready && branches.supported && <BranchSwitcher branches={branches.branches} disabledReason={branchOff} pending={branches.pending} onSelect={branches.select} />} />),
     children: (activity) => landing ? <CreateLanding build={active.build} nav={nav} activity={activity} client={client} /> : content,
   });
+}
+
+/**
+ * The chat being opened, from the selection alone (before it attaches): a chat picked in this tab switches, so the shown
+ * chat's title and transcript go at once and the cold-open frame stands in; the title and crumb its header will show
+ * (the crumb: the shown page during a switch; on a cold open only home is known from the address).
+ */
+function openingChat(active: { swapping: boolean; selectedId: string | null }, ready: { sessionId: string } | null, page: Page | null | undefined, docked: boolean, chats: readonly Chat[], homeAlias?: string) {
+  const switching = Boolean(active.swapping && ready && active.selectedId && active.selectedId !== ready.sessionId);
+  const chat = active.selectedId ? chats.find((row) => row.session_id === active.selectedId) : undefined;
+  return {
+    switching,
+    openingTitle: chat ? titleOf(chat) : undefined,
+    loadingCrumb: switching && page ? `${docked ? "Pages / " : ""}${pageLabel(page)}` : location.pathname === "/" || location.pathname === homeAlias ? "Home" : undefined,
+  };
+}
+
+/**
+ * A chat that could not be opened: the chat frame stays (the header above keeps its crumb and title), one plain sentence
+ * says so, zeta's raw reason waits behind a toggle (achilles's own instruction shows under the sentence), and both ways
+ * on are offered.
+ */
+function ChatOpenFailed({ error, retry, newChat, canWrite }: { error: string; retry: () => void; newChat: () => void; canWrite: boolean }) {
+  return <div className="page-view"><div className="page-chat"><div className="page-chat-surface"><section className="transcript chat-open-failed">
+    <ModuleState kind="failed" title="This chat could not be opened" detail={explainsItself(error) ? error : undefined}>
+      {!explainsItself(error) && <details><summary>Details</summary><p>{error}</p></details>}
+      <div className="module-state-actions">
+        <button type="button" className="ui-button" onClick={retry}>Try again</button>
+        <button type="button" className="ui-button" data-write-surface={WRITE_SURFACE.missingNewChat} onClick={newChat} disabled={!canWrite}>New chat</button>
+      </div>
+    </ModuleState>
+  </section></div></div></div>;
 }
 
 /**
