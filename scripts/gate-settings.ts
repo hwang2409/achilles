@@ -6,6 +6,8 @@ const theme = (page: Page) => page.locator("html").getAttribute("data-achilles-t
 const openSettings = async (page: Page, gateWait: GateWait) => {
   await page.keyboard.press(appShortcut("Comma"));
   await gateWait.playwright(page.getByRole("dialog", { name: "settings" }), "waitFor", { state: "visible" });
+  // the dialog grows from .98 as it enters: measure sizes once its own transition ends
+  await page.getByRole("dialog", { name: "settings" }).evaluate((dialog) => Promise.all(dialog.getAnimations().map((animation) => animation.finished)));
 };
 
 export async function gateSettings(page: Page, origin: string, gateWait: GateWait): Promise<void> {
