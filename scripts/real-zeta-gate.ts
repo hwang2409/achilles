@@ -452,7 +452,8 @@ try {
     await authPage.close();
   }
   await gateTwoChatsAtOnce(browser, origin, accountChatUrl);
-  await gateGraceContinue(browser, origin, screenshotDir);
+  const grace = await readDiscovery(authDiscovery);
+  await gateGraceContinue(browser, origin, { url: `ws://127.0.0.1:${grace.port}`, controller_token: grace.observer_token }, screenshotDir);
   await stop(authZeta);
   await stop(authApp);
   if (process.env.ACCOUNTS_PROOF_ONLY === "1") {
