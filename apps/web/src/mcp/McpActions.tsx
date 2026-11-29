@@ -1,7 +1,7 @@
 import { useState, type RefObject } from "react";
 import { Confirmation, reviewText, type ReviewText, type Result } from "../surface/Confirmation";
 import { WRITE_SURFACE } from "../writeSurfaces";
-import type { McpAttempt, McpOutcome, McpOwner } from "./mcpOwner";
+import { trustApplies, type McpAttempt, type McpOutcome, type McpOwner } from "./mcpOwner";
 import type { McpRow } from "./mcpReads";
 import { Button } from "../surface/Button";
 
@@ -74,7 +74,7 @@ export function McpActions({ owner, row, revision, online, heading }: {
           : reviewText(`new sessions can receive this configured server if it meets the trust and configuration requirements; ${running}`)}
         {...operation(owner, enable)} onCommitted={() => {}} />}
       <div className="mcp-review-actions">
-        {row.scope === "project" && <Button disabled={!available} data-write-surface={WRITE_SURFACE.mcpTrusted}
+        {trustApplies(row.scope) && <Button disabled={!available} data-write-surface={WRITE_SURFACE.mcpTrusted}
           onClick={(event) => start(event.currentTarget, "trusted")}>{row.trusted ? "Untrust" : "Trust"}</Button>}
         <Button variant="danger" disabled={!available} data-write-surface={WRITE_SURFACE.mcpRemove} onClick={(event) => start(event.currentTarget, "remove")}>Remove</Button>
       </div>
