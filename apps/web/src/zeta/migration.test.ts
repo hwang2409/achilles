@@ -173,7 +173,8 @@ test("a server that does not know serve's zeta home answers quietly, once per pa
   const connection = createConnection({
     origin: "http://localhost", discover: async () => discovery,
     connect: async (_d, _role, _opened, wanted) => { if (wanted) throw new Error("no migration socket expected"); return page() as never; },
-    setTimer: (callback, ms) => { if (ms === MOVE_DELAY_MS) callback(); else if (ms < 15_000) retries.push(callback); return 1; },
+    // deferred like a real timer, so the move timer is clear again before the reconnect
+    setTimer: (callback, ms) => { if (ms === MOVE_DELAY_MS) queueMicrotask(callback); else if (ms < 15_000) retries.push(callback); return 1; },
     clearTimer: () => {},
   });
   try {
