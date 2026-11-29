@@ -2,7 +2,16 @@
 
 zeta owns the move (`/project init` on each session); this side only reads files: it proves which
 zeta home serve uses, picks the chats from the chat table, and copies each session's meta.json
-once before the browser touches it.
+once before the browser touches it. Backups live in $ACHILLES_HOME/backups.
+
+Restore (undo the move by hand):
+1. stop zeta serve, so no session is resident.
+2. per chat, set `project_id` back to null in `<zeta home>/sessions/<id>/meta.json`, using
+   `$ACHILLES_HOME/backups/pre-project-migration-<utc>/<id>.meta.json`. copy the whole backup file
+   only for chats not used since the backup time; else reset only `project_id`.
+3. remove those chats' rows from `<zeta home>/projects/<pid>/sessions.jsonl`.
+4. delete `<zeta home>/projects/<pid>/transcript-index-v5.sqlite3*` (derived; zeta rebuilds it).
+5. delete `$ACHILLES_HOME/backups/project-migration-done.json`.
 """
 
 from __future__ import annotations
@@ -12,7 +21,7 @@ import os
 import re
 import stat
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -87,8 +96,16 @@ def _prove_home(zeta_home: Path, project_id: str, pages_root: Path) -> None:
             raise MigrationRefused(f"project {entry.name} is registered inside {pages_root}")
 
 
+def _fsync_directory(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _write_once(directory: Path, name: str, data: bytes) -> bool:
-    """Write `directory/name` atomically unless it exists; never replace the first copy."""
+    """Write `directory/name` atomically and durably unless it exists; never replace it."""
     fd, temporary = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -96,6 +113,7 @@ def _write_once(directory: Path, name: str, data: bytes) -> bool:
             handle.flush()
             os.fsync(handle.fileno())
         os.link(temporary, directory / name)
+        _fsync_directory(directory)  # the link survives a power loss before zeta's move does
         return True
     except FileExistsError:
         return False
@@ -115,6 +133,7 @@ def _backup_folder(backups: Path) -> Path:
         return existing[0]
     folder = backups / f"{BACKUP_PREFIX}{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
     folder.mkdir(mode=0o700, exist_ok=True)
+    _fsync_directory(backups)
     return folder
 
 
@@ -123,15 +142,18 @@ def prepare(
     zeta_home: Path | None,
     project_id: object,
     chat_session_ids: Callable[[], list[str]],
+    failed: Collection[str] = (),
 ) -> dict[str, Any]:
-    """Back up every old page chat's session metadata once, then name up to RUN_CAP of them.
+    """Back up every old page chat's session metadata once, then name up to RUN_CAP of them, the
+    `failed` ones (the browser could not move them before) last, so they cannot starve the rest.
 
     `{"done": true}` when no chat is left (and from then on, without reading anything);
+    `{"not_configured": ...}` when the launcher did not name serve's zeta home (reads nothing);
     `{"sessions": [...], "backup": <folder>}` otherwise. Raises MigrationRefused when the zeta home
-    is unknown or not serve's, so the browser moves nothing.
+    is not serve's, so the browser moves nothing.
     """
     if zeta_home is None:
-        raise MigrationRefused("ACHILLES_ZETA_HOME is not set: the zeta home of serve is unknown")
+        return {"not_configured": "ACHILLES_ZETA_HOME is not set"}
     if not isinstance(project_id, str) or not PROJECT_ID.fullmatch(project_id):
         raise MigrationRefused("project_id is not a zeta project id")
     backups = achilles_home / "backups"
@@ -153,6 +175,8 @@ def prepare(
                 meta = json.loads(raw)
             except ValueError:
                 continue
+            if not isinstance(meta, dict):
+                continue
             cwd = meta.get("cwd")
             if (
                 meta.get("session_id") == session_id
@@ -171,4 +195,7 @@ def prepare(
     folder = _backup_folder(backups)
     for session_id, raw in candidates.items():
         _write_once(folder, f"{session_id}.meta.json", raw)
-    return {"sessions": list(candidates)[:RUN_CAP], "backup": str(folder)}
+    ordered = sorted(
+        candidates, key=lambda session_id: session_id in failed
+    )  # stable: oldest first
+    return {"sessions": ordered[:RUN_CAP], "backup": str(folder)}

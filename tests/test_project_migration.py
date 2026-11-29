@@ -38,13 +38,14 @@ class Homes:
         document = {"project_id": project_id, "canonical_integration_root": str(root)}
         (folder / "project.json").write_text(json.dumps(document))
 
-    def session(self, session_id, *, cwd=None, project_id=None, chat=True) -> bytes:
+    def session(self, session_id, *, cwd=None, project_id=None, chat=True, title=None) -> bytes:
         folder = self.zeta / "sessions" / session_id
         folder.mkdir(parents=True, exist_ok=True)
         meta = {
             "session_id": session_id,
             "cwd": str(cwd or self.pages / "home" / "workspace"),
             "project_id": project_id,
+            "title": title,
         }
         raw = json.dumps(meta).encode()
         (folder / "meta.json").write_bytes(raw)
@@ -52,11 +53,10 @@ class Homes:
             self.store.register_chat("home", session_id)
         return raw
 
-    def post(self, project_id=PROJECT, token=True):
+    def post(self, project_id=PROJECT, token=True, failed=None):
         headers = {"x-achilles-shell": self.client.app.app.state.shell_token} if token else {}
-        response = self.client.post(
-            "/api/zeta/project-migration", json={"project_id": project_id}, headers=headers
-        )
+        body = {"project_id": project_id} | ({"failed": failed} if failed is not None else {})
+        response = self.client.post("/api/zeta/project-migration", json=body, headers=headers)
         assert response.status_code == 200, response.text
         assert response.headers["cache-control"] == "no-store"
         return response.json()
@@ -83,11 +83,12 @@ def test_old_page_chats_are_backed_up_once_and_named(tmp_path, monkeypatch) -> N
     [(folder, files)] = h.backups().items()
     assert folder.startswith("pre-project-migration-") and first["backup"].endswith(folder)
     assert files == {f"{sid(1)}.meta.json": old}
-    # zeta rewrites the metadata on resume: a later call keeps the first copy and the one folder
-    (h.zeta / "sessions" / sid(1) / "meta.json").write_text(json.dumps({"changed": True}))
+    # zeta rewrites the metadata on resume (the chat is still project-less, so still a candidate):
+    # a later call keeps the first copy and the one folder
+    assert h.session(sid(1), title="renamed", chat=False) != old
     h.session(sid(5))
     second = h.post()
-    assert second["backup"] == first["backup"] and second["sessions"] == [sid(5)]
+    assert second["backup"] == first["backup"] and second["sessions"] == [sid(1), sid(5)]
     assert h.backups()[folder][f"{sid(1)}.meta.json"] == old
     assert sorted(h.backups()[folder]) == [f"{sid(1)}.meta.json", f"{sid(5)}.meta.json"]
 
@@ -131,7 +132,8 @@ def test_unset_zeta_home_is_a_no_op_that_reads_no_file(tmp_path, monkeypatch) ->
     monkeypatch.setattr(
         migration.os, "open", lambda *a, **k: opened.append(a[0]) or real_open(*a, **k)
     )
-    assert "ACHILLES_ZETA_HOME" in h.post()["refused"]
+    # quiet: the browser treats it like done for this page load
+    assert h.post() == {"not_configured": "ACHILLES_ZETA_HOME is not set"}
     assert opened == []
     assert not (h.achilles / "backups").exists()
 
@@ -186,3 +188,39 @@ def test_chat_session_ids_lists_every_chat_oldest_first(tmp_path, monkeypatch) -
     with h.store.transaction() as db:
         db.execute("UPDATE chat SET message_sent=0 WHERE session_id=?", (sid(1),))  # unsent too
     assert h.store.chat_session_ids() == [sid(3), sid(1), sid(2)]
+
+
+def test_a_cwd_that_only_looks_inside_the_pages_root_is_not_a_candidate(
+    tmp_path, monkeypatch
+) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    h.session(sid(1), cwd=f"{h.pages}/../outside")
+    (h.pages / "home").mkdir(parents=True, exist_ok=True)
+    (h.pages / "home" / "link").symlink_to(outside)
+    h.session(sid(2), cwd=h.pages / "home" / "link")
+    h.session(sid(3))
+    assert h.post()["sessions"] == [sid(3)]
+    [files] = h.backups().values()
+    assert sorted(files) == [f"{sid(3)}.meta.json"]
+
+
+def test_a_meta_json_that_is_not_an_object_is_skipped(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    (h.zeta / "sessions" / sid(1) / "meta.json").write_text("[1, 2]")
+    h.session(sid(2))
+    assert h.post()["sessions"] == [sid(2)]
+
+
+def test_chats_the_browser_could_not_move_go_last(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    for n in range(1, 31):
+        h.session(sid(n))
+    assert h.post()["sessions"] == [sid(n) for n in range(1, 26)]
+    # these always fail: they must not keep the other chats out of the capped list
+    first = h.post(failed=[sid(n) for n in range(1, 26)] + ["not-an-id"])["sessions"]
+    assert first == [sid(n) for n in range(26, 31)] + [sid(n) for n in range(1, 21)]
+    # the server remembers them for this process: a later call without the report keeps the order
+    assert h.post()["sessions"] == first
