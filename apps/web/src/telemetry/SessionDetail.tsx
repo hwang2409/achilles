@@ -7,9 +7,10 @@ import { isApproval, isRetry, SpanInspector, spanLabel, spanModel, spanTone } fr
 import type { TelemetrySpan, TelemetryTrace } from "./telemetry-types";
 import "./session-detail.css";
 import { Button } from "../surface/Button";
+import { telemetryRoute } from "../surface/routes";
 
 export type SessionBack = (event: MouseEvent<HTMLAnchorElement>) => void;
-export const SESSION_LIST = "/telemetry/sessions";
+export const SESSION_LIST = `${telemetryRoute.path}/sessions`;
 
 export function SessionBackLink({ back }: { back: SessionBack }) {
   return <a className="td-back" href={SESSION_LIST} onClick={back}>‹ sessions</a>;

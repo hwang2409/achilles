@@ -14,17 +14,19 @@ import type { TelemetryStatus } from "./telemetry-types";
 import "./telemetry.css";
 import { Button, ButtonLink } from "../surface/Button";
 import { Tabs } from "../surface/Tabs";
+import { telemetryRoute } from "../surface/routes";
 
+const BASE = telemetryRoute.path;
 const TABS: { tab: Tab; href: string }[] = [
-  { tab: "overview", href: "/telemetry" },
-  { tab: "sessions", href: "/telemetry/sessions" },
-  { tab: "models", href: "/telemetry/models" },
-  { tab: "tools", href: "/telemetry/tools" },
-  { tab: "errors", href: "/telemetry/errors" },
+  { tab: "overview", href: BASE },
+  { tab: "sessions", href: SESSION_LIST },
+  { tab: "models", href: `${BASE}/models` },
+  { tab: "tools", href: `${BASE}/tools` },
+  { tab: "errors", href: `${BASE}/errors` },
 ];
-const tabOf = (path: string): Tab => (path.startsWith("/telemetry/sessions/") ? "sessions" : TABS.find((item) => item.href === path)?.tab ?? "overview");
-/** The session id of `/telemetry/sessions/:id`, else null. */
-const sessionOf = (path: string) => /^\/telemetry\/sessions\/([^/]+)$/.exec(path)?.[1] ?? null;
+const tabOf = (path: string): Tab => (path.startsWith(`${SESSION_LIST}/`) ? "sessions" : TABS.find((item) => item.href === path)?.tab ?? "overview");
+/** The session id of `<sessions>/:id`, else null. */
+const sessionOf = (path: string) => path.startsWith(`${SESSION_LIST}/`) && /^[^/]+$/.test(path.slice(SESSION_LIST.length + 1)) ? path.slice(SESSION_LIST.length + 1) : null;
 
 /** The telemetry pages: one read-only view of zeta's telemetry over the page's live connection. */
 export function TelemetryModule({ client, pathname, openTelemetrySettings }: {

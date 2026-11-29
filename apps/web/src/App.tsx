@@ -18,7 +18,7 @@ import type { ChildSendOwner } from "./agents/childSend";
 import { completePath, type ZetaClient } from "@fulcrum/zeta";
 import type { RenderShell } from "./surface/SurfaceRouter";
 import { chatHref, titleOf, useAgentNavAdapter, type Chat } from "./surface/AgentNavAdapter";
-import { surfaceHref, chatsRoute, createRoute, pagesRoute, type SurfaceRoute } from "./surface/routes";
+import { surfaceHref, chatsRoute, createRoute, pagesRoute, settingsHref, type SurfaceRoute } from "./surface/routes";
 import { CreateLanding } from "./create/CreateLanding";
 import type { CreateModeOwner } from "./create/createMode";
 import { AuthErrorRecovery } from "./chat/AuthErrorRecovery";
@@ -70,7 +70,7 @@ function ErrorRow({ id }: { id: string }) {
   const item = useItem(id);
   const code = item?.type === "error" && item.event.type === "error" ? item.event.error.code : undefined;
   if (recovery?.id === id) return <AuthErrorRecovery key={`${recovery.sessionId}:${id}:${recovery.canWrite}`} {...recovery} code={code} />;
-  return <><Fallback id={id} />{code === "auth_error" && <a href={surfaceHref("/accounts")}>/accounts</a>}</>;
+  return <><Fallback id={id} />{code === "auth_error" && <a href={settingsHref("accounts")}>Open accounts</a>}</>;
 }
 function ChatNotification({ id }: { id: string }) {
   const item = useItem(id);
@@ -595,7 +595,7 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   const place = landing ? createRoute : current === createRoute ? chatsRoute : onPage ? pagesRoute : current;
   return renderShell({ current: place, nav, connectionStatus, banner: observerBanner, hasComposer: !landing && hasComposer,
     newChat: { available: canWrite && (!landing || active.state.phase === "empty"), pending: active.startingChat, run: () => void active.newChat() },
-    workspace: landing ? undefined : { canWrite, serverForcesAsk, createMode },
+    workspace: landing ? undefined : { createMode },
     header: !landing && (loadingChat || switching ? <LoadingHeader crumb={loadingCrumb} title={openingTitle} /> : activePage && <ChatHeader page={activePage} docked={hasPageSurface} canWrite={canWrite} readOnlyReason={readOnlyReason} sessionId={ready?.sessionId ?? null} title={title} state={state} stateLabel={stateLabel} onRename={!chatCanWrite ? undefined : ready ? (id, text) => { void active.rename(id, text); } : undefined} onRenameRefused={ready?.controlledElsewhere ? refuseRename : undefined} onHistory={(opener) => { historyOpener.current = opener; setHistoryOpen(true); }} onAgents={ready ? (opener) => setAgents({ sessionId: ready.sessionId, opener }) : undefined} onPageChanged={pageChanged}
       tasks={ready && backgroundTasks.running > 0 ? { count: backgroundTasks.running, open: (opener) => setTasksOpen({ sessionId: ready.sessionId, opener }) } : undefined}
 
