@@ -36,8 +36,8 @@ type TestAttempt = { action: "test"; target: ReviewedMcpTarget };
 type TestReply = { status: "tested"; result: McpTestResult };
 export type McpTestOutcome = TestReply | McpOutcome;
 
-export function needsMcpTestTrust({ scope, config, trusted }: ReviewedMcpTarget) {
-  return scope === "project" && config.transport === "stdio" && !trusted;
+export function needsMcpTestTrust({ scope, trusted }: ReviewedMcpTarget) {
+  return scope === "project" && !trusted;
 }
 
 function projectTest(value: unknown): TestReply | null {

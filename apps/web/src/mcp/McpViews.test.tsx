@@ -53,3 +53,10 @@ test("a connection's Remove is the danger button and Trust is not", () => {
   const ui = render(<McpActions owner={{} as never} row={row} revision={"a".repeat(64)} online heading={{ current: null }} />);
   expect(["Trust", "Remove"].map((name) => ui.getByRole("button", { name }).className)).toEqual(["ui-button", "ui-button ui-button-danger"]);
 });
+
+// zeta #1667: a project HTTP definition is pending trust until trusted, so it needs the Trust action too
+test("a project HTTP connection offers Trust", () => {
+  const row = { ...listed(0), scope: "project", trusted: false, config: { ...listed(0).config, transport: "streamable-http" } } as McpRow;
+  const ui = render(<McpActions owner={{} as never} row={row} revision={"a".repeat(64)} online heading={{ current: null }} />);
+  expect(ui.getByRole("button", { name: "Trust" }).textContent).toBe("Trust");
+});
