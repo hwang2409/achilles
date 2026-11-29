@@ -278,3 +278,31 @@ test.each([[1440, 900], [390, 844]])("at %ipx the transcript fills the detail pa
     happyDOM.setViewport(size);
   }
 }));
+
+test("Load earlier messages at the top reads the next session_history_read page into the same transcript", () => withViewport(async () => {
+  const cursors: (string | undefined)[] = [];
+  const older = [{ id: "u-0", role: "user", content: [{ type: "text", text: "an older question" }], tool_result: null }];
+  const client = {
+    features: ["list_sessions_paging", "state_read_v1", "session_history_read_v1"],
+    request: async (method: string, params: { session_id?: string; collection?: string; cursor?: string }) => {
+      if (method === "list_sessions") return { sessions: [{ session_id: "s-1", name: "synthetic chat", project_id: null }], next_offset: null };
+      if (method === "state_sessions") return { items: [state("s-1", 0)], next_cursor: null };
+      if (method === "state_session") return { collection: params.collection, session: state("s-1", 0), items: [], next_cursor: null };
+      if (method === "state_projects") return { items: [], next_cursor: null, as_of_ns: 1 };
+      if (method === "status") return { session: null };
+      if (method === "session_history_read") {
+        cursors.push(params.cursor);
+        return params.cursor === "c-1" ? { messages: older, next_cursor: null } : { messages: historyRows, next_cursor: "c-1" };
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  } as unknown as ZetaClient;
+  history.replaceState(null, "", "/sessions/s-1");
+  render(createElement(SessionsModule, { client, connecting: false, retry: () => {}, newChat: () => {}, chats: [], continueSession: async () => null, advertised: () => true }));
+  await screen.findByText("hello");
+  (await screen.findByRole("button", { name: "Load earlier messages" })).click();
+  await screen.findByText("an older question");
+  expect(screen.getByText("hello")).toBeTruthy();
+  expect(cursors).toEqual([undefined, "c-1"]);
+  expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull();
+}));

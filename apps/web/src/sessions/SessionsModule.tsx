@@ -242,6 +242,7 @@ function SessionDetail({ row, reader, view, names, chat, follow, continueSession
       <p>{meta.map((part) => `${part} · `)}<StateTag state={state} held={row.inUse} /></p></div>
     <ContinueAction row={row} online={!!reader} run={continueSession}>
       <button type="button" className="sessions-transcript-action sessions-transcript-secondary" aria-expanded={open} aria-controls="sessions-details" onClick={() => setOpen(!open)}>Details</button>
+      {reader && view !== "attention" && <button type="button" className="sessions-transcript-action sessions-transcript-secondary" disabled={transcript.refreshing} onClick={transcript.latest}>Refresh</button>}
     </ContinueAction>
     {open && <SessionFacts row={row} reader={reader} snapshot={snapshot} agents={agents} tasks={tasks} transcript={transcript} chat={chat} follow={follow} />}
     {view === "attention" ? <SessionAttention row={row} reader={reader} /> : <SessionTranscript row={row} reader={reader} transcript={transcript} />}
@@ -340,19 +341,21 @@ function useTranscript(reader: SessionsReader | undefined, row: SessionRow) {
     return projection;
   }, [read.data]);
   useEffect(() => () => store.dispose(), [store]);
-  return { ...read, store, previous, setPrevious };
+  // a page of earlier messages makes a new store: it opens where the reader was, at the oldest message shown before
+  const anchor = useRef<TimelineViewport>(undefined);
+  const more = () => {
+    anchor.current = read.data?.next?.kind === "forward" ? undefined : { anchorId: store.getOutline()[0]?.id, offset: 0, following: false };
+    if (previous === read.data) read.refresh(); else setPrevious(read.data);
+  };
+  const latest = () => { anchor.current = undefined; if (previous) setPrevious(undefined); else read.refresh(); };
+  return { ...read, store, anchor: anchor.current, more, latest };
 }
 type TranscriptRead = ReturnType<typeof useTranscript>;
 
 function SessionTranscript({ row, reader, transcript }: { row: SessionRow; reader?: SessionsReader; transcript: TranscriptRead }) {
-  const { data, refreshing, error, refresh, store, previous, setPrevious } = transcript;
-  // a page of earlier messages makes a new store: it opens where the reader was, at the oldest message shown before
-  const anchor = useRef<TimelineViewport>(undefined);
-  const more = () => {
-    anchor.current = data?.next?.kind === "forward" ? undefined : { anchorId: store.getOutline()[0]?.id, offset: 0, following: false };
-    if (previous === data) refresh(); else setPrevious(data);
-  };
-  const latest = () => { anchor.current = undefined; if (previous) setPrevious(undefined); else refresh(); };
+  const { data, refreshing, error, refresh, store, anchor, more } = transcript;
+  const status = refreshing ? "Reading…" : !reader ? `Offline · showing messages from ${stamp(data?.reportedAt ?? 0)}`
+    : error ? `Could not refresh · ${readError(error)}` : data?.restarted ? "The conversation changed, so it was read again" : "";
   const moreButton = data?.next && <button className="sessions-more" type="button" disabled={!reader || refreshing} onClick={more}>
     {data.next.kind === "forward" ? "Load more messages" : "Load earlier messages"}</button>;
   return <div className="sessions-history">
@@ -362,13 +365,10 @@ function SessionTranscript({ row, reader, transcript }: { row: SessionRow; reade
       ? <ModuleState kind="failed" title="This conversation can't be opened here." detail="Zeta lists it but could not read its messages. Refresh the session list, or open it in zeta. Details has the error." />
       : <ModuleState kind={error instanceof ReadLimit ? "unsupported" : "failed"} title="Could not read this conversation" detail={readError(error)} action={error instanceof ReadLimit ? undefined : { label: "Try again", run: refresh }} />)}
     {data && <>
-      <div className="sessions-history-bar">
-        {data.next?.kind !== "forward" ? moreButton : <span />}
-        <span role="status">{refreshing ? "Reading…" : !reader ? `Offline · showing messages from ${stamp(data.reportedAt)}`
-          : error ? `Could not refresh · ${readError(error)}` : data.restarted ? "The conversation changed, so it was read again" : ""}</span>
-        {reader && <button type="button" disabled={refreshing} onClick={latest}>Refresh</button>}
-      </div>
-      {data.rows.length ? <div className="sessions-timeline"><ReadOnlyTranscript store={store} loadMedia={reader?.loadMedia} sessionId={row.id} cwd={row.cwd ?? null} initialViewport={anchor.current} /></div>
+      {(status || data.next?.kind === "backward" || data.next?.kind === "other") && <div className="sessions-history-bar">
+        {data.next?.kind !== "forward" && moreButton}<span role="status">{status}</span>
+      </div>}
+      {data.rows.length ? <div className="sessions-timeline"><ReadOnlyTranscript store={store} loadMedia={reader?.loadMedia} sessionId={row.id} cwd={row.cwd ?? null} initialViewport={anchor} /></div>
         : <ModuleState kind="empty" title="No messages yet" />}
       {data.next?.kind === "forward" && moreButton}
     </>}
