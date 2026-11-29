@@ -27,6 +27,7 @@ from .pages import (
     PageStore,
     RecordExists,
 )
+from .project_migration import RUN_CAP, SESSION_ID, MigrationRefused, prepare
 from .records import VersionConflict, call_record
 from .validation import ValidationError, error_document
 
@@ -174,6 +175,35 @@ def _discovery(request):
             status_code=503,
             headers={"cache-control": "no-store"},
         )
+
+
+async def _project_migration(request):
+    """Back up and name the old page chats the browser moves into the pages zeta project."""
+    if not _shell_authorized(request):
+        raise HTTPException(403, "same-origin request required")
+    try:
+        body = await request.json()
+        project_id, reported = body.get("project_id"), body.get("failed", [])
+    except (ValueError, AttributeError) as exc:
+        raise HTTPException(400, "body must be a JSON object with project_id") from exc
+    # chats the browser could not move: tried last from now on, in memory for this server process
+    failed = request.app.state.migration_failed
+    if isinstance(reported, list):
+        failed.update(
+            i for i in reported[:RUN_CAP] if isinstance(i, str) and SESSION_ID.fullmatch(i)
+        )
+    # set only by the launcher that started zeta serve with this home; never guessed
+    zeta_home = os.environ.get("ACHILLES_ZETA_HOME")
+    home = Path(zeta_home).resolve() if zeta_home else None
+    try:
+        store = request.app.state.store  # this handler lives outside create_app
+        ids = store.chat_session_ids
+        result = await anyio.to_thread.run_sync(
+            prepare, store.root, home, project_id, ids, frozenset(failed)
+        )
+    except (MigrationRefused, OSError) as exc:  # nothing moves without a full backup
+        result = {"refused": str(exc)}
+    return JSONResponse(result, headers={"cache-control": "no-store"})
 
 
 class PageAuthMiddleware(BaseHTTPMiddleware):
@@ -789,6 +819,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         lifespan=mcp_lifespan,
         routes=[
             Route("/api/zeta/discovery", _discovery),
+            Route("/api/zeta/project-migration", _project_migration, methods=["POST"]),
             Route("/api/pages", pages),
             Route("/api/chats", chats),
             Route("/api/chats/unsent", unsent_chats),
@@ -822,6 +853,8 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         ],
     )
     app.state.shell_token = shell_token
+    app.state.store = store
+    app.state.migration_failed = set()
     return PageAuthMiddleware(app, store)
 
 
