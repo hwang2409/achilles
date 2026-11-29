@@ -46,6 +46,7 @@ class BarrierBackend(FakeBackend):
                     "sb7 page stream",
                     "park chat b",
                     "image paste",
+                    "first home send",
                 }
             ),
             None,
@@ -70,6 +71,11 @@ class BarrierBackend(FakeBackend):
             # the image paste step's send_images turn, outside the main script's turn order
             "image paste": FakeBackend(
                 [ScriptedTurn(content=[TextContent("image received")])],
+                request_serializer=request_serializer,
+            ),
+            # home's first send (a page load makes no chat), outside the main script's turn order
+            "first home send": FakeBackend(
+                [ScriptedTurn(content=[TextContent("first home ready")])],
                 request_serializer=request_serializer,
             ),
             "sb7 page stream": FakeBackend(
@@ -445,6 +451,8 @@ def make_server() -> tuple[ZetaServer, Path, str]:
             marker = (
                 "page_open_request"
                 if opening_prompt == "open created page"
+                else "first_home_request"
+                if opening_prompt == "first home send"
                 else "allow_open_request"
             )
             document[marker] = True
