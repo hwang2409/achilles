@@ -484,7 +484,11 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             _chat_cursor(rows[-1]["updated_at"], rows[-1]["session_id"]) if has_more else None
         )
         approval_count = await anyio.to_thread.run_sync(store.approval_count)
-        return JSONResponse({"chats": rows, "next": next_cursor, "approval_count": approval_count})
+        result = {"chats": rows, "next": next_cursor, "approval_count": approval_count}
+        page = request.query_params.get("page")
+        if page is not None:
+            result["made_from"] = await anyio.to_thread.run_sync(store.page_creator, page)
+        return JSONResponse(result)
 
     async def unsent_chats(request):
         if not _same_origin(request):

@@ -2225,6 +2225,27 @@ def test_chat_list_filters_by_page_newest_first(tmp_path: Path) -> None:
     named = client.get("/api/chats?page=older&include=b000").json()["chats"]
     assert [row["session_id"] for row in named] == ["a002", "a001", "a000"]
     assert client.get("/api/chats?page=missing").json()["chats"] == []
+    assert client.get("/api/chats?page=missing").json()["made_from"] is None
+
+
+def test_page_chat_list_names_the_page_a_built_page_came_from(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    with store.transaction() as db:
+        db.execute(
+            "INSERT INTO page(id,route,title,created_at,updated_at,created_by_page_id) "
+            "VALUES('reading','/reading','reading list','2025-01-02','2025-01-02','home')"
+        )
+        # the chat that built it lives on home; the store does not record which chat built it
+        db.execute(
+            "INSERT INTO chat(session_id,page_id,title,created_at,updated_at,purpose) "
+            "VALUES('builder','home','make a reading list','2025-01-02','2025-01-02','page_build')"
+        )
+    client = chat_client()
+    listed = client.get("/api/chats?page=reading").json()
+    assert listed.get("made_from") == {"route": "/", "title": "home"}
+    assert listed["chats"] == []
+    assert client.get("/api/chats?page=home").json()["made_from"] is None
+    assert "made_from" not in client.get("/api/chats").json()
 
 
 def test_page_chat_list_pages_500_chats_by_cursor(tmp_path: Path) -> None:

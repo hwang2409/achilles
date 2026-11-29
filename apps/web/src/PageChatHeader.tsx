@@ -3,11 +3,13 @@ import { PageChatCatalog, timeLabel, titleOf, useOnScreen, type Chat } from "./s
 import { buildLabel, buildTone, type BuildRow } from "./create/buildActivity";
 import { restorableFocus } from "./keyboard";
 import { NavIcon } from "./surface/SurfaceNav";
+import { surfaceHref } from "./surface/routes";
+import { usePageChats } from "./page/pageChats";
 import { WRITE_SURFACE } from "./writeSurfaces";
 import { rowState } from "./zeta/rowState";
 import "./page-chat-header.css";
 
-// the open chat is already new: the empty chat below says so, so the disabled + keeps this only as its tooltip
+// the open chat is already new: the empty chat below says so, so the disabled "New chat" keeps this only as its tooltip
 export const ALREADY_NEW = "already in a new chat";
 
 export function PageChatHeader({ pageId, sessionId, title, state, stateLabel, onSelect, newChat, newReason, close, closeRef }: {
@@ -22,10 +24,16 @@ export function PageChatHeader({ pageId, sessionId, title, state, stateLabel, on
   close?: () => void;
   closeRef: Ref<HTMLButtonElement>;
 }) {
-  const catalog = useContext(PageChatCatalog)!;
   const shownReason = newReason === ALREADY_NEW ? undefined : newReason;
-  const chats = catalog.chats.filter((chat) => chat.page_id === pageId);
-  const count = `${chats.length} ${chats.length === 1 ? "chat" : "chats"}`;
+  const list = usePageChats(pageId, sessionId);
+  const chats = list.chats;
+  const earlier = chats.filter((chat) => chat.session_id !== sessionId).length;
+  // the server pages 20 at a time, so an unfinished list reads "20+"
+  const earlierLabel = `Earlier chats (${earlier}${list.next ? "+" : ""})`;
+  // the chat that built a page lives on the page it was typed on; the list says where when the page has none of its own
+  const madeFrom = earlier === 0 && !list.next ? list.madeFrom : null;
+  // a page with nothing earlier to show: "New chat" stands alone; a failed load keeps retry reachable
+  const showEarlier = list.error || earlier > 0 || Boolean(list.next) || Boolean(madeFrom);
   const [open, setOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const switcher = useRef<HTMLButtonElement>(null);
@@ -34,18 +42,14 @@ export function PageChatHeader({ pageId, sessionId, title, state, stateLabel, on
     if (restore) switcher.current?.focus();
     setOpen(false);
   };
-  const toggle = () => {
-    if (open) return dismiss(true);
-    catalog.clearSearch();
-    setOpen(true);
-  };
+  const toggle = () => open ? dismiss(true) : setOpen(true);
   useLayoutEffect(() => {
     if (!open || !panel.current) return;
     const items = rows();
     const first = items.find((item) => item.matches('[aria-selected="true"]'))
       ?? items.find((item) => !item.matches('[aria-disabled="true"]')) ?? items[0];
     if (!panel.current.contains(document.activeElement) || document.activeElement === panel.current) (first ?? panel.current).focus();
-  }, [open, chats.length, catalog.loading, catalog.error]);
+  }, [open, chats.length, list.loading, list.error]);
   useEffect(() => {
     if (!open) return;
     const outside = (event: Event) => {
@@ -79,22 +83,24 @@ export function PageChatHeader({ pageId, sessionId, title, state, stateLabel, on
   return <>
     <div className="page-chat-head" data-popup={open ? "chats" : undefined} onKeyDown={keys}>
       <div className="page-chat-title-row">
-        <button className="ui-button page-chat-switcher" type="button" ref={switcher} aria-label={`${title}, ${count}`} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? "page-chat-choices" : undefined} onClick={toggle}>
-          <strong id="page-chat-title" title={title}>{title}</strong><NavIcon d="M4 6l4 4 4-4" />
-        </button>
-        <button className="ui-icon-button page-chat-icon" type="button" aria-label="new page chat" data-write-surface={WRITE_SURFACE.pageChatNew} title={newReason ?? "new page chat"} aria-describedby={shownReason ? "page-chat-new-reason" : !newChat && !newReason ? "tab-authority-description" : undefined} disabled={!newChat} onClick={newChat}><span aria-hidden="true">+</span></button>
+        <strong id="page-chat-title" title={title}>{title}</strong>
+        {showEarlier && <button className="ui-button page-chat-action" type="button" ref={switcher} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? "page-chat-choices" : undefined} onClick={toggle}>
+          <NavIcon d="M8 4.5V8l2.5 1.5M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.2h2.2" />{earlierLabel}
+        </button>}
+        <button className="ui-button page-chat-action" type="button" data-write-surface={WRITE_SURFACE.pageChatNew} title={newReason} aria-describedby={shownReason ? "page-chat-new-reason" : !newChat && !newReason ? "tab-authority-description" : undefined} disabled={!newChat} onClick={newChat}><NavIcon d="M8 3v10M3 8h10" />New chat</button>
         {close && <button className="ui-icon-button page-chat-icon page-chat-close" type="button" ref={closeRef} aria-label="close page chat" onClick={close}><span aria-hidden="true">×</span></button>}
       </div>
       <div className={`page-chat-readouts ui-status state-${state}`} role="status" hidden={state === "idle"}>{stateLabel}</div>
       {open && <div className="page-chat-popup" data-kind="chats" ref={panel} tabIndex={-1}>
-        <div className="page-chat-popup-note" id="page-chat-count">{count} on this page</div>
-        <div role="listbox" id="page-chat-choices" aria-labelledby="page-chat-count" aria-busy={catalog.loading}>
+        <div className="page-chat-popup-note" id="page-chat-count">Chats on this page</div>
+        <div role="listbox" id="page-chat-choices" aria-labelledby="page-chat-count" aria-busy={list.loading}>
           {chats.map((chat) => <ChatChoice key={chat.session_id} chat={chat} current={chat.session_id === sessionId} onSelect={select} />)}
         </div>
-        {catalog.error ? <div className="page-chat-popup-note" role="status">could not load chats <button type="button" tabIndex={-1} data-popup-row onClick={catalog.reload}>retry</button></div>
-          : catalog.loading ? <div className="page-chat-popup-note" role="status">loading chats…</div>
-          : !chats.length && <div className="page-chat-popup-note" role="status">no chats for this page{newChat ? " · use + to start one" : ""}</div>}
-        {catalog.next && !catalog.loading && !catalog.error && <button className="page-chat-popup-note page-chat-more" type="button" tabIndex={-1} data-popup-row onClick={catalog.more}>load older chats</button>}
+        {list.error ? <div className="page-chat-popup-note" role="status">Could not load chats <button type="button" tabIndex={-1} data-popup-row onClick={list.reload}>Retry</button></div>
+          : list.loading && !list.ready ? <div className="page-chat-popup-note" role="status">Loading chats…</div>
+          : !chats.length && !madeFrom && <div className="page-chat-popup-note" role="status">No chats on this page yet</div>}
+        {madeFrom && !list.error && <div className="page-chat-popup-note">This page was made from a chat on <a href={surfaceHref(madeFrom.route)} tabIndex={-1} data-popup-row>{madeFrom.title}</a>. Its chats are listed there.</div>}
+        {list.next && !list.loading && !list.error && <button className="page-chat-popup-note page-chat-more" type="button" tabIndex={-1} data-popup-row onClick={list.more}>Load older</button>}
       </div>}
     </div>
     {shownReason && <div className="page-chat-new-reason" id="page-chat-new-reason">{shownReason}</div>}
@@ -108,7 +114,7 @@ function ChatChoice({ chat, current, onSelect }: { chat: Chat; current: boolean;
   const state = rowState(chat.last_state, parked && { from: "parked", row: parked }).shown;
   return <button ref={seen} type="button" className="page-chat-choice" role="option" data-popup-row tabIndex={-1} aria-selected={current} onClick={() => onSelect(chat)}>
     <span className="page-chat-choice-title" title={titleOf(chat)}>{titleOf(chat)}</span>
-    {chat.purpose === "page_build" ? <BuildState build={catalog.builds.find((row) => row.chat.session_id === chat.session_id)} /> : <span className={`page-chat-status state-${state ?? "idle"}`}>{state === "approval" ? "needs you" : state ?? "idle"}</span>}
+    {chat.purpose === "page_build" ? <BuildState build={catalog.builds.find((row) => row.chat.session_id === chat.session_id)} /> : state && state !== "idle" && <span className={`page-chat-status state-${state}`}>{state === "approval" ? "needs you" : state}</span>}
     <time dateTime={chat.updated_at}>{timeLabel(chat.updated_at)}</time>
   </button>;
 }

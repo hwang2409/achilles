@@ -1015,6 +1015,16 @@ class PageStore:
             ).fetchall()
         return [chat_row(row) for row in rows]
 
+    def page_creator(self, page_id: str) -> dict[str, str] | None:
+        # the page whose chat made this one; the chat itself is not recorded, so it is never guessed
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT creator.route,creator.title FROM page p "
+                "JOIN page creator ON creator.id=p.created_by_page_id WHERE p.id=?",
+                (page_id,),
+            ).fetchone()
+        return None if row is None else {"route": row["route"], "title": row["title"]}
+
     def unsent_chat_ids(self) -> list[str]:
         # the complement of the `chats()` rule: what the sidebar hides unless the caller names it
         with self._connect() as db:
