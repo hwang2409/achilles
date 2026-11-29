@@ -22,7 +22,7 @@ beforeEach(() => {
     return style;
   });
   // plain colors for the tokens: happy-dom does not resolve light-dark()
-  document.documentElement.style.cssText = "--g1-primary: rgb(1, 2, 3); --g1-primary-text: rgb(4, 5, 6); --g1-border: rgb(7, 8, 9)";
+  document.documentElement.style.cssText = "--g1-primary: rgb(1, 2, 3); --g1-primary-text: rgb(4, 5, 6); --g1-border: rgb(7, 8, 9); --g1-control-border: rgb(10, 11, 12)";
   happyDOM.settings.fetch.interceptor = { beforeAsyncRequest: async () => Response.json({ chats: [], next: null, approval_count: 0 }) };
 });
 afterEach(() => {
@@ -63,7 +63,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     const open = style(".build-receipt .build-open");
     expect([open.backgroundColor, open.color, open.textDecoration], "open page is the primary button").toEqual(["rgb(1, 2, 3)", "rgb(4, 5, 6)", "none"]);
     const dismiss = style(".build-receipt button");
-    expect([dismiss.borderTopWidth, dismiss.borderTopColor], "dismiss is the secondary button: one hairline").toEqual(["1px", "rgb(7, 8, 9)"]);
+    expect([dismiss.borderTopWidth, dismiss.borderTopColor], "dismiss is the secondary button: one control hairline").toEqual(["1px", "rgb(10, 11, 12)"]);
     expect(px(open.minHeight), "open page is as tall as dismiss").toBe(px(dismiss.minHeight));
     // the dock stacks a running build's status (at 390) above the receipt, with a gap, off the pane edge
     const dock = style(".build-dock");
