@@ -74,7 +74,7 @@ export function McpAuth({ owner, row, revision, online, heading }: {
   return <section className="mcp-auth" aria-label="OAuth sign-in">
     <p role="status" data-auth-state={state ?? "idle"}>{!online && ownPending ? "connection lost · sign-in result unknown until zeta reconnects" : captions[state ?? "idle"]}</p>
     <div className="mcp-auth-buttons">
-      {needsProjectTrust(row) ? <p>trust this project connection before signing in.</p>
+      {needsProjectTrust(row) ? <p>Trust this project connection before signing in.</p>
         : trigger("start", !online || tracking, WRITE_SURFACE.mcpAuthStart)}
       {trigger("logout", !online || (tracking && !ownPending && name === row.name), WRITE_SURFACE.mcpAuthLogout)}
       {ownPending && <button type="button" disabled={!online} onClick={() => void owner.auth.checkNow()}>check now</button>}

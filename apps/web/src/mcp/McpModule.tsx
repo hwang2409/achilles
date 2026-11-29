@@ -147,7 +147,7 @@ export function McpModule({ client, owner, pathname, connecting, retryConnection
 }
 
 const testAction = reviewText("test connection");
-const testTrust = reviewText("trust this project connection before testing it.");
+const testTrust = reviewText("Trust this project connection before testing it.");
 const testUnknown = reviewText("result unknown. close this review to start a new test. the request was not retried.");
 type TestReceipt = McpTestResult | { status: "unknown" };
 

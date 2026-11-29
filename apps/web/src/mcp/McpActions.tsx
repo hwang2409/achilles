@@ -1,7 +1,7 @@
 import { useState, type RefObject } from "react";
 import { Confirmation, reviewText, type ReviewText, type Result } from "../surface/Confirmation";
 import { WRITE_SURFACE } from "../writeSurfaces";
-import { trustApplies, type McpAttempt, type McpOutcome, type McpOwner } from "./mcpOwner";
+import { needsProjectTrust, trustApplies, type McpAttempt, type McpOutcome, type McpOwner } from "./mcpOwner";
 import type { McpRow } from "./mcpReads";
 import { Button } from "../surface/Button";
 
@@ -68,7 +68,9 @@ export function McpActions({ owner, row, revision, online, heading }: {
   const enable = row && revision && { action: "enabled", name: row.name, scope: row.scope, revision, value: !row.enabled } as const;
   return <>
     {row && <section className="mcp-actions" aria-label="configuration actions">
-      {enable && <Confirmation level={1} kind="mcpEnabled" label={reviewText("new sessions")} value={row.enabled ? yes : no}
+      {/* untrusted, no new session gets it whatever the stored flag says; Trust is the one next step, so no toggle */}
+      {needsProjectTrust(row) ? <div className="confirmation-row"><span>new sessions</span><span className="confirmation-current">Off until trusted</span></div>
+        : enable && <Confirmation level={1} kind="mcpEnabled" label={reviewText("new sessions")} value={row.enabled ? yes : no}
         action={row.enabled ? labels.disable : labels.enable} disabled={!available} surface={WRITE_SURFACE.mcpEnabled}
         keep={keep} effect={row.enabled ? reviewText(`new sessions will not receive this configured server; ${running}`)
           : reviewText(`new sessions can receive this configured server if it meets the trust and configuration requirements; ${running}`)}

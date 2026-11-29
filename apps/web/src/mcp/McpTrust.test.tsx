@@ -7,6 +7,7 @@ import { projectMcpList, type McpRow } from "./mcpReads";
 import { McpActions } from "./McpActions";
 import { McpAdd } from "./McpAdd";
 import { McpAuth } from "./McpAuthActions";
+import { ConnectionDetail } from "./McpViews";
 import * as mcpModule from "./McpModule";
 // bun links CommonJS react-dom before this file's imports run, so it loads only after the DOM above exists.
 const { act, cleanup, fireEvent, render, within } = await import("@testing-library/react");
@@ -23,7 +24,7 @@ const configs = {
   "sse+oauth": { url: "<redacted-url>", auth: { type: "oauth" } },
 } as const;
 type Kind = keyof typeof configs;
-const wire = (scope: "user" | "project", kind: Kind, trusted: boolean) => ({ name: "fixture", scope, enabled: true, trusted,
+const wire = (scope: "user" | "project", kind: Kind, trusted: boolean, enabled = true) => ({ name: "fixture", scope, enabled, trusted,
   status: kind.startsWith("sse") ? "malformed" : trusted ? "configured" : "pending trust", auth: "none", tool_count: null, config: configs[kind] });
 const listed = (...items: object[]) => ({ revision: b, data: { items } });
 
@@ -40,20 +41,24 @@ function owner() {
 }
 
 // expected per the rule: needs trust exactly when scope is project and the row is not trusted.
-type Detail = { trust: "Trust" | "Untrust" | null; test: "blocked" | "offered" | "absent"; signIn: "shown" | "hidden" | "absent" };
-const details: Array<[string, "user" | "project", Kind, boolean, Detail]> = [];
-for (const scope of ["user", "project"] as const) for (const kind of Object.keys(configs) as Kind[]) for (const trusted of [true, false]) {
+type Detail = { trust: "Trust" | "Untrust" | null; test: "blocked" | "offered" | "absent"; signIn: "shown" | "hidden" | "absent";
+  sessions: "Off until trusted" | "enabled" | "disabled"; toggle: "enable" | "disable" | null };
+const details: Array<[string, "user" | "project", Kind, boolean, boolean, Detail]> = [];
+for (const scope of ["user", "project"] as const) for (const kind of Object.keys(configs) as Kind[]) for (const trusted of [true, false]) for (const enabled of [true, false]) {
   const needs = scope === "project" && !trusted;
-  details.push([`${scope} ${kind} ${trusted ? "trusted" : "untrusted"}`, scope, kind, trusted, {
+  details.push([`${scope} ${kind} ${trusted ? "trusted" : "untrusted"} ${enabled ? "enabled" : "disabled"}`, scope, kind, trusted, enabled, {
     trust: scope === "project" ? trusted ? "Untrust" : "Trust" : null,
+    // untrusted, no new session gets the connection whatever its stored flag, so the state never reads "enabled" and has no toggle
+    sessions: needs ? "Off until trusted" : enabled ? "enabled" : "disabled",
+    toggle: needs ? null : enabled ? "disable" : "enable",
     // McpModule renders the test block only for a known transport, so a malformed sse row has none.
     test: kind.startsWith("sse") ? "absent" : needs ? "blocked" : "offered",
     signIn: !kind.includes("oauth") ? "absent" : needs ? "hidden" : "shown",
   }]);
 }
 
-for (const [name, scope, kind, trusted, expected] of details) test(`detail: ${name}`, () => {
-  const row = projectMcpList(listed(wire(scope, kind, trusted)), scope)![0] as McpRow;
+for (const [name, scope, kind, trusted, enabled, expected] of details) test(`detail: ${name}`, () => {
+  const row = projectMcpList(listed(wire(scope, kind, trusted, enabled)), scope)![0] as McpRow;
   const mcp = owner();
   const heading = { current: null };
   const ui = render(<>
@@ -62,8 +67,11 @@ for (const [name, scope, kind, trusted, expected] of details) test(`detail: ${na
   </>);
   const auth = ui.container.querySelector<HTMLElement>(".mcp-auth");
   const signIn = auth && within(auth).queryByRole("button", { name: "sign in" });
+  const actions = within(ui.getByRole("region", { name: "configuration actions" }));
+  expect(ui.container.querySelector(".mcp-actions .confirmation-row")!.textContent).toBe(`new sessions${expected.sessions}${expected.toggle ?? ""}`);
+  expect(actions.queryByRole("button", { name: /^(enable|disable)$/ })?.textContent ?? null).toBe(expected.toggle);
   expect(auth ? signIn ? "shown" : "hidden" : "absent").toBe(expected.signIn);
-  if (expected.signIn === "hidden") expect(auth!.textContent).toContain("trust this project connection before signing in.");
+  if (expected.signIn === "hidden") expect(auth!.textContent).toContain("Trust this project connection before signing in.");
   // a saved credential can still be deleted: zeta does not ask for trust to log out.
   if (auth) expect(within(auth).getByRole("button", { name: "delete saved sign-in" })).toBeTruthy();
   expect(ui.queryByRole("button", { name: /^(Trust|Untrust)$/ })?.textContent ?? null).toBe(expected.trust);
@@ -73,11 +81,11 @@ for (const [name, scope, kind, trusted, expected] of details) test(`detail: ${na
   cleanup();
   const test = render(<McpTest owner={mcp} row={row} revision={b} online heading={heading} last={null} setLast={() => {}} />);
   expect(test.queryByRole("button", { name: "test connection" }) ? "offered" : "blocked").toBe(expected.test);
-  if (expected.test === "blocked") expect(test.container.textContent).toContain("trust this project connection before testing it.");
+  if (expected.test === "blocked") expect(test.container.textContent).toContain("Trust this project connection before testing it.");
 });
 
 const effects = {
-  project: "a separate trust review is required before new sessions can use this connection. nothing runs now.",
+  project: "A separate trust review is required before new sessions can use this connection. Nothing runs now.",
   stdio: "new sessions can start this local process when enabled. nothing runs now.",
   http: "new sessions can contact this remote server when enabled. no network request is made now.",
 };
@@ -93,4 +101,12 @@ for (const scope of ["user", "project"] as const) for (const transport of ["stdi
   fireEvent.click(dialog.getByRole("checkbox"));
   await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "add connection" })); });
   expect(Boolean(ui.queryByRole("button", { name: "open connection to review trust" }))).toBe(scope === "project");
+});
+
+// the badge says what blocks a project definition; a trusted one reads as configured
+for (const trusted of [true, false]) test(`badge: project stdio ${trusted ? "trusted" : "untrusted"}`, () => {
+  const row = projectMcpList(listed(wire("project", "stdio", trusted)), "project")![0] as McpRow;
+  const ui = render(<ConnectionDetail row={row} detailOpen offline={false} heading={{ current: null }} shadows={() => null} detailList={null}
+    project go={() => {}} failure={() => null} tested={null} back="/connections"><></></ConnectionDetail>);
+  expect(ui.container.querySelector(".mcp-detail-meta .mcp-status")!.textContent).toBe(trusted ? "configured" : "Needs trust");
 });

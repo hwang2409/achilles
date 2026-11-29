@@ -9,7 +9,7 @@ import { Button } from "../surface/Button";
 
 const LIST = connectionsRoute.path;
 const labels = {
-  configured: "configured", disabled: "off", "pending trust": "needs trust",
+  configured: "configured", disabled: "off", "pending trust": "Needs trust",
   "skipped-missing-env": "missing configured environment", malformed: "invalid definition",
 };
 const statusOf = (row: McpRow) => row.status === "configured" && needsProjectTrust(row) ? "pending trust" : row.status;

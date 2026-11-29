@@ -182,7 +182,7 @@ export function McpAdd({ owner, snapshot, defaultScope, online, reviewTrust, clo
       scope={scopeLabel(attempt.scope)} current={attempt.existed ? reviewText("name already configured") : reviewText("no definition for this name")}
       after={reviewText("new definition on disk")} proof={{ kind: "scope", label: reviewText("i reviewed the scope for this connection") }}
       fields={reviewFields(attempt.config, attempt.enabled, review.clientId)}
-      effect={needsTrust ? reviewText("a separate trust review is required before new sessions can use this connection. nothing runs now.")
+      effect={needsTrust ? reviewText("A separate trust review is required before new sessions can use this connection. Nothing runs now.")
         : attempt.config.commandProvided ? reviewText("new sessions can start this local process when enabled. nothing runs now.")
         : reviewText("new sessions can contact this remote server when enabled. no network request is made now.")}
       undo={reviewText("remove the definition to undo this change. running sessions are unchanged.")}
