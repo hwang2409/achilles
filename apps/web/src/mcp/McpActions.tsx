@@ -3,6 +3,7 @@ import { Confirmation, reviewText, type ReviewText, type Result } from "../surfa
 import { WRITE_SURFACE } from "../writeSurfaces";
 import type { McpAttempt, McpOutcome, McpOwner } from "./mcpOwner";
 import type { McpRow } from "./mcpReads";
+import { Button } from "../surface/Button";
 
 const copy = {
   stale: "configuration changed elsewhere. nothing was written; review the refreshed configuration and confirm again.",
@@ -73,9 +74,9 @@ export function McpActions({ owner, row, revision, online, heading }: {
           : reviewText(`new sessions can receive this configured server if it meets the trust and configuration requirements; ${running}`)}
         {...operation(owner, enable)} onCommitted={() => {}} />}
       <div className="mcp-review-actions">
-        {row.scope === "project" && row.config.transport === "stdio" && <button type="button" disabled={!available} data-write-surface={WRITE_SURFACE.mcpTrusted}
-          className="ui-button" onClick={(event) => start(event.currentTarget, "trusted")}>{row.trusted ? labels.untrust : labels.trust}</button>}
-        <button type="button" disabled={!available} data-write-surface={WRITE_SURFACE.mcpRemove} className="ui-button mcp-remove" onClick={(event) => start(event.currentTarget, "remove")}>{labels.remove}</button>
+        {row.scope === "project" && row.config.transport === "stdio" && <Button disabled={!available} data-write-surface={WRITE_SURFACE.mcpTrusted}
+          onClick={(event) => start(event.currentTarget, "trusted")}>{row.trusted ? "Untrust" : "Trust"}</Button>}
+        <Button variant="danger" disabled={!available} data-write-surface={WRITE_SURFACE.mcpRemove} onClick={(event) => start(event.currentTarget, "remove")}>Remove</Button>
       </div>
     </section>}
     <div ref={setActivity} />

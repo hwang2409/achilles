@@ -2,6 +2,7 @@ import type { MouseEvent, ReactNode } from "react";
 import { EnumListbox } from "../page/EnumListbox";
 import { formatCount, formatDuration, formatFullTime, formatTime, formatTokens, shortId } from "./format";
 import type { Page, TelemetrySession } from "./telemetry-types";
+import { Button } from "../surface/Button";
 
 /** The cursor of every page from the first (`null`) to the shown one, and the filters they share. */
 export type SessionsQuery = { cursors: (string | null)[]; errorsOnly: boolean; profile: string | null; model: string | null };
@@ -70,8 +71,8 @@ export function Sessions({ page, total, query, shown, rangeLabel, profiles, mode
         <p>these {formatCount(page.items.length)} used <b className="tm-num">{formatTokens(sum("total_tokens"))}</b> tokens · in <b className="tm-num">{formatTokens(sum("input_tokens"))}</b> · out <b className="tm-num">{formatTokens(sum("output_tokens"))}</b></p>
         <div className="tm-pager-buttons">
           <span className="tm-num tm-dim">{from}–{to}{count && ` of ${formatCount(total)}`}</span>
-          <button type="button" className="tm-button" disabled={!previous} onClick={previous} aria-label="newer sessions">‹ newer</button>
-          <button type="button" className="tm-button" disabled={!next} onClick={next} aria-label="older sessions">older ›</button>
+          <Button disabled={!previous} onClick={previous} aria-label="newer sessions">‹ newer</Button>
+          <Button disabled={!next} onClick={next} aria-label="older sessions">older ›</Button>
         </div>
       </footer>}
     </div>
@@ -105,7 +106,7 @@ function SessionRow({ session, open }: { session: TelemetrySession; open: (event
       {cell("turns", formatCount(session.turn_count), "tm-num tm-turns", session.turn_count === 1 ? "turn" : "turns")}
       {cell("model calls", formatCount(session.model_count), "tm-num tm-calls", "model")}
       {cell("tool calls", formatCount(session.tool_count), "tm-num tm-toolcalls", "tool")}
-      {cell("errors", session.error_count > 0 ? <span className="tm-danger"><span aria-hidden="true" className="tm-narrow-only">▲ </span>{formatCount(session.error_count)}</span> : <span className="tm-dim">0</span>, "tm-num tm-errors", session.error_count === 1 ? "error" : "errors")}
+      {cell("errors", session.error_count > 0 ? <span className="tm-error"><span aria-hidden="true" className="tm-narrow-only">▲ </span>{formatCount(session.error_count)}</span> : <span className="tm-dim">0</span>, "tm-num tm-errors", session.error_count === 1 ? "error" : "errors")}
       {cell("tokens in / out", <span title={`${formatCount(session.input_tokens)} in, ${formatCount(session.output_tokens)} out`}>{formatTokens(session.input_tokens)} / {formatTokens(session.output_tokens)}</span>, "tm-num tm-inout", "tok")}
       <td className="tm-break" aria-hidden="true" />
     </tr>

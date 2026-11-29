@@ -2,6 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type Keyboard
 import { PageChatCatalog, timeLabel, titleOf, useOnScreen, type Chat } from "./surface/AgentNavAdapter";
 import { buildLabel, buildTone, type BuildRow } from "./create/buildActivity";
 import { restorableFocus } from "./keyboard";
+import { Button } from "./surface/Button";
 import { NavIcon } from "./surface/SurfaceNav";
 import { surfaceHref } from "./surface/routes";
 import { usePageChats } from "./page/pageChats";
@@ -87,10 +88,10 @@ export function PageChatHeader({ pageId, sessionId, title, state, stateLabel, on
         {close && <button className="ui-icon-button page-chat-icon page-chat-close" type="button" ref={closeRef} aria-label="close page chat" onClick={close}><span aria-hidden="true">×</span></button>}
       </div>
       <div className="page-chat-actions">
-        {showEarlier && <button className="ui-button page-chat-action" type="button" ref={switcher} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? "page-chat-choices" : undefined} onClick={toggle}>
+        {showEarlier && <Button className="page-chat-action" ref={switcher} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? "page-chat-choices" : undefined} onClick={toggle}>
           <NavIcon d="M8 4.5V8l2.5 1.5M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.2h2.2" />{earlierLabel}
-        </button>}
-        <button className="ui-button page-chat-action" type="button" data-write-surface={WRITE_SURFACE.pageChatNew} title={newReason} aria-describedby={shownReason ? "page-chat-new-reason" : !newChat && !newReason ? "tab-authority-description" : undefined} disabled={!newChat} onClick={newChat}><NavIcon d="M8 3v10M3 8h10" />New chat</button>
+        </Button>}
+        <Button className="page-chat-action" data-write-surface={WRITE_SURFACE.pageChatNew} title={newReason} aria-describedby={shownReason ? "page-chat-new-reason" : !newChat && !newReason ? "tab-authority-description" : undefined} disabled={!newChat} onClick={newChat}><NavIcon d="M8 3v10M3 8h10" />New chat</Button>
       </div>
       <div className={`page-chat-readouts ui-status state-${state}`} role="status" hidden={state === "idle"}>{stateLabel}</div>
       {open && <div className="page-chat-popup" data-kind="chats" ref={panel} tabIndex={-1}>
@@ -98,11 +99,11 @@ export function PageChatHeader({ pageId, sessionId, title, state, stateLabel, on
         <div role="listbox" id="page-chat-choices" aria-labelledby="page-chat-count" aria-busy={list.loading}>
           {chats.map((chat) => <ChatChoice key={chat.session_id} chat={chat} current={chat.session_id === sessionId} onSelect={select} />)}
         </div>
-        {list.error ? <div className="page-chat-popup-note" role="status">Could not load chats <button type="button" tabIndex={-1} data-popup-row onClick={list.reload}>Retry</button></div>
+        {list.error ? <div className="page-chat-popup-note" role="status">Could not load chats <Button variant="ghost" tabIndex={-1} data-popup-row onClick={list.reload}>Retry</Button></div>
           : list.loading && !list.ready ? <div className="page-chat-popup-note" role="status">Loading chats…</div>
           : !chats.length && !madeFrom && <div className="page-chat-popup-note" role="status">No chats on this page yet</div>}
         {madeFrom && !list.error && <div className="page-chat-popup-note">This page was made from a chat on <a href={surfaceHref(madeFrom.route)} tabIndex={-1} data-popup-row>{madeFrom.title}</a>. Its chats are listed there.</div>}
-        {list.next && !list.loading && !list.error && <button className="page-chat-popup-note page-chat-more" type="button" tabIndex={-1} data-popup-row onClick={list.more}>Load older</button>}
+        {list.next && !list.loading && !list.error && <Button variant="ghost" className="page-chat-popup-note page-chat-more" tabIndex={-1} data-popup-row onClick={list.more}>Load older</Button>}
       </div>}
     </div>
     {shownReason && <div className="page-chat-new-reason" id="page-chat-new-reason">{shownReason}</div>}
