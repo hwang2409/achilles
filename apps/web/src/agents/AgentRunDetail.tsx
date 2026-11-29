@@ -12,7 +12,7 @@ import { ChildComposer } from "./ChildComposer";
 import { childHistorySupported, createChildRunsController, newerHistory } from "./childRuns";
 import type { ChildSendOwner } from "./childSend";
 import { doingLine, retryText, span, taskText } from "./doing";
-import type { AgentRun, Retry } from "./reads";
+import { readRunOutcome, type AgentRun, type Retry } from "./reads";
 
 export const short = (id: string) => id.length > 12 ? `${id.slice(0, 7)}…${id.slice(-5)}` : id;
 export const stamp = (time: number) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
@@ -67,7 +67,7 @@ export function AgentRunDetail({ chosen, parent, title, id, invalid, back, follo
   return <section className="agents-detail" aria-label="agent detail">
     <div className="agents-detail-scroll">
       {back && (id || invalid) && <a className="agents-back" ref={back} href={surfaceHref("/agents")} data-back="true" onClick={follow}>‹ All agents</a>}
-      {chosen ? <RunDetail key={id} row={chosen} parent={parent} rootTitle={title!} details={details} setDetails={setDetails}
+      {chosen ? <RunDetail key={id} client={client} row={chosen} parent={parent} rootTitle={title!} details={details} setDetails={setDetails}
           actions={<>{!controls && <OpenChat sessionId={chosen.sessionId} />}{controls && <AgentCancel key={`cancel-${id}`} client={client} row={chosen} parent={parent} title={title} owner={controls} refresh={refresh} readOnly={readOnly} />}</>} />
         : <ModuleState kind="empty" title={id || invalid ? "This agent is not in the list" : "Select an agent"}
           detail={invalid ? "This link is not an agent address." : id ? "Clear the search or load more to find it." : "See what it is doing and what it found."} />}
@@ -79,14 +79,31 @@ export function AgentRunDetail({ chosen, parent, title, id, invalid, back, follo
 
 const time = (at: number | undefined) => at !== undefined && <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>{stamp(at)}</time>;
 
-function RunDetail({ row, parent, rootTitle, details, setDetails, actions }: {
-  row: AgentRun; parent?: AgentRun; rootTitle: string; details: boolean; setDetails: (open: boolean) => void; actions: ReactNode;
+// the outcome the chat's card shows; a run read without its chat's live row has none, so read it from the chat
+function useOutcome(client: ZetaClient | null, row: AgentRun) {
+  const [read, setRead] = useState<{ key: string; text?: string }>();
+  const key = JSON.stringify([row.sessionId, row.runId, row.status]);
+  const wanted = !!client && !row.reply && (row.status === "completed" || row.status === "failed");
+  useEffect(() => {
+    if (!wanted) return;
+    const abort = new AbortController();
+    // no outcome is fine: the line stays out and the activity still shows what the run did
+    void readRunOutcome(client!, row, abort.signal).then((text) => { if (!abort.signal.aborted) setRead({ key, text }); }, () => {});
+    return () => abort.abort();
+  }, [client, key, wanted]);
+  return row.reply ?? (read?.key === key ? read.text : undefined);
+}
+
+function RunDetail({ client, row, parent, rootTitle, details, setDetails, actions }: {
+  client: ZetaClient | null; row: AgentRun; parent?: AgentRun; rootTitle: string; details: boolean; setDetails: (open: boolean) => void; actions: ReactNode;
 }) {
-  const now = useNow(!!row.retry);
+  const outcome = useOutcome(client, row);
+  const now = useNow(!!row.retry || (ticking(row) && !paused(row)));
+  const worked = workTime(row, now.mono);
   const meta = [row.agentType, row.startedAt !== undefined && <>started <time dateTime={new Date(row.startedAt).toISOString()} title={new Date(row.startedAt).toLocaleString()}>{clock(row.startedAt)}</time></>,
-    <Elapsed row={row} />, row.retry && `paused for ${span(now.wall - row.retry.startedAt)}`].filter(Boolean);
+    worked && <span className="agents-elapsed">{worked}</span>, row.retry && `paused for ${span(now.wall - row.retry.startedAt)}`].filter(Boolean);
   // zeta's outcome text: a reply when it finished, the error the chat card shows when it failed
-  const error = row.status === "failed" ? row.reply : undefined;
+  const error = row.status === "failed" ? outcome : undefined;
   const fields: [string, ReactNode][] = [
     ["run id", <code>{row.runId}</code>],
     ["parent run", row.parentRunId ? <code title={parent?.agentType}>{row.parentRunId}</code> : undefined],
@@ -108,7 +125,7 @@ function RunDetail({ row, parent, rootTitle, details, setDetails, actions }: {
     {!!meta.length && <p className="agents-run-meta">{meta.map((part, index) => <Fragment key={index}>{index ? " · " : ""}{part}</Fragment>)}</p>}
     <div className="agents-run-actions">{actions}<Button variant="ghost" aria-expanded={details} onClick={() => setDetails(!details)}>Details</Button></div>
     {error && <p className="agents-run-error" role="note">{error}</p>}
-    {row.status === "completed" && row.reply && <div className="agents-run-reply"><ReadingMarkdown source={row.reply} /></div>}
+    {row.status === "completed" && outcome && <div className="agents-run-reply"><ReadingMarkdown source={outcome} /></div>}
     {details && <dl>{fields.filter(([, value]) => value !== undefined && value !== false && value !== "").map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
   </header>;
 }

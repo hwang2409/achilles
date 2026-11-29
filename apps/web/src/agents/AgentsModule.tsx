@@ -136,8 +136,9 @@ export function AgentsModule({ client, connecting, retry, readRuns = createAgent
           <div className="agents-filters">
             <input ref={search} type="search" aria-label="Search agents" placeholder="Search agents…" value={query} onChange={(event) => setQuery(event.target.value)} />
             <div>
+              {/* "finishing" is a moment of "Working": one choice per word */}
               <label>State <select value={filters.status ?? ""} disabled={!client} onChange={(event) => setFilters({ ...filters, status: (event.target.value || undefined) as AgentFilters["status"] })}>
-                <option value="">All</option>{statusChoices(report.source, !!client && supportsFeature(client, recoveryFeature)).map((state) => <option key={state} value={state}>{agentStateWord({ status: state })}</option>)}
+                <option value="">All</option>{statusChoices(report.source, !!client && supportsFeature(client, recoveryFeature)).filter((state) => state !== "finishing").map((state) => <option key={state} value={state}>{agentStateWord({ status: state })}</option>)}
               </select></label>
               {roots.length > 1 && report.source !== "attached" && <label>Chat <select value={filters.root ?? ""} disabled={!client} onChange={(event) => setFilters({ ...filters, root: event.target.value || undefined })}>
                 <option value="">All chats</option>{[...roots].sort((a, b) => rootTitle(a).localeCompare(rootTitle(b))).map((root) => <option key={root} value={root}>{rootTitle(root)}</option>)}
