@@ -1,6 +1,6 @@
 import "../test-dom";
 // @ts-expect-error Bun supplies this module at test time; the web project does not install Bun types.
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import { createRunStore } from "@fulcrum/core";
 import { fromZetaHistory } from "@fulcrum/zeta";
 const { act, cleanup, render } = await import("@testing-library/react");
@@ -34,4 +34,23 @@ test("a read-only transcript has no write controls: no branch from here, no appr
   expect(ui.container.querySelector("[data-part=approval-actions]")).toBeNull();
   expect(text.toLowerCase()).toContain("waiting for approval");
   store.dispose();
+});
+
+test("a sub-agent card opens the child's run on the agents page, never 'details unavailable'", async () => {
+  const store = createRunStore((flush) => flush());
+  store.dispatch({ type: "sub_agent", childRunId: "run-1", status: "done", name: "reviewer", task: "check the release", summary: "looks fine" });
+  const opened: string[] = [];
+  const assign = spyOn(location, "assign").mockImplementation((url: string | URL) => { opened.push(String(url)); });
+  try {
+    const ui = render(<div style={{ height: "600px", display: "flex" }}><ReadOnlyTranscript store={store} sessionId="s-1" cwd={null} /></div>);
+    await act(async () => {});
+    expect(ui.container.textContent).not.toContain("details unavailable");
+    const card = ui.container.querySelector<HTMLButtonElement>("button[data-part=sub-agent]")!;
+    expect(card).toBeTruthy();
+    act(() => card.click());
+    expect(opened).toEqual(["/agents/s-1/run-1"]);
+  } finally {
+    assign.mockRestore();
+    store.dispose();
+  }
 });

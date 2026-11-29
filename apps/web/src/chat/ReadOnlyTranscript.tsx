@@ -1,6 +1,7 @@
 import type { createRunStore } from "@fulcrum/core";
-import { Fallback, RunProvider, Timeline, useItem, type Renderers, type TimelineViewport } from "@fulcrum/react";
-import type { ComponentProps } from "react";
+import { Fallback, RunProvider, SubAgentNavigationProvider, Timeline, useItem, type Renderers, type TimelineViewport } from "@fulcrum/react";
+import { useMemo, type ComponentProps } from "react";
+import { surfaceHref } from "../surface/routes";
 import { ToolDisclosure } from "./CompactTool";
 import { renderers } from "./renderers";
 import "./transcript.css";
@@ -26,9 +27,14 @@ export function ReadOnlyTranscript({ store, loadMedia, sessionId, cwd, initialVi
   /** where a new store opens; without it, at the newest message */
   initialViewport?: TimelineViewport;
 }) {
+  // a sub-agent card opens that child's run on the agents page (the chat opens its agents dialog instead)
+  const agents = useMemo(() => ({
+    open: (run: string) => location.assign(surfaceHref(`/agents/${encodeURIComponent(sessionId)}/${encodeURIComponent(run)}`)),
+    unavailable: () => undefined,
+  }), [sessionId]);
   return <div className="transcript">
-    <RunProvider store={store} loadMedia={loadMedia}><ToolDisclosure sessionId={sessionId} cwd={cwd}>
+    <RunProvider store={store} loadMedia={loadMedia}><ToolDisclosure sessionId={sessionId} cwd={cwd}><SubAgentNavigationProvider value={agents}>
       <Timeline renderers={readRenderers} virtual initialViewport={initialViewport} aria-label="transcript" />
-    </ToolDisclosure></RunProvider>
+    </SubAgentNavigationProvider></ToolDisclosure></RunProvider>
   </div>;
 }
