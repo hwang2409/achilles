@@ -2,9 +2,16 @@
 const MAX = 90;
 // a sentence end this early is likely an abbreviation or a "Yes.", not the end of the title
 const MIN_SENTENCE = 24;
+// whole characters: an emoji sequence is one. A browser with no Intl.Segmenter (Firefox before 125) counts code points.
+const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter() : null;
+const graphemes = (text: string) => segmenter ? Array.from(segmenter.segment(text), ({ segment }) => segment) : Array.from(text);
 
 const plain = (markdown: string) => markdown
-  .replace(/^\s*(?:#+|[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "")
+  .split("\n")
+  // a line that is only a marker ("##", "-") or a rule ("---") has no title text
+  // the rule goes first: a spaced rule "- - -" starts like a list marker
+  .map((line) => line.replace(/^\s*(?:[-*_=]\s*){3,}$/, "").replace(/^\s*(?:#+|[-*+]|\d+\.)(?:\s+|$)(?:\[[ xX]\]\s+)?/, ""))
+  .join(" ")
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
   .replace(/[*~`]+/g, "")
   // `_` marks emphasis only at a word edge; inside a word it is part of a name like `agent_output`
@@ -17,5 +24,7 @@ export function memoryTitle(summary: string) {
   if (!text) return "(empty)";
   const end = text.slice(MIN_SENTENCE).search(/\. |; | — /);
   const sentence = end < 0 ? text : text.slice(0, MIN_SENTENCE + end + (text[MIN_SENTENCE + end] === "." ? 1 : 0));
-  return sentence.length <= MAX ? sentence : `${sentence.slice(0, MAX - 1).trimEnd()}…`;
+  // count and cut whole characters, so an emoji or an accent is never split
+  const chars = graphemes(sentence);
+  return chars.length <= MAX ? sentence : `${chars.slice(0, MAX - 1).join("").trimEnd()}…`;
 }

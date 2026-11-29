@@ -1,8 +1,8 @@
-import "./test-dom";
+import "../test-dom";
 // @ts-expect-error Bun supplies this module at test time; the web project does not install Bun types.
 import { afterEach, expect, test } from "bun:test";
-import { SettingsDialog } from "./SettingsDialog";
-import { resetSettings, updateSettings } from "./settings";
+import { BrowserSettings } from "./BrowserSettings";
+import { resetSettings, updateSettings } from "../settings";
 const { cleanup, render } = await import("@testing-library/react");
 
 const globals = globalThis as { Notification?: unknown };
@@ -22,7 +22,7 @@ function withPermission(permission: NotificationPermission) {
 test("a stored 'on' whose site permission was reset shows the switch off and says why", () => {
   withPermission("default");
   updateSettings({ notify: true });
-  const ui = render(<SettingsDialog open={false} onClose={() => {}} canWrite />);
+  const ui = render(<BrowserSettings canWrite />);
   const toggle = ui.getByRole("switch", { name: "notifications", hidden: true });
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   expect(toggle.parentElement?.textContent).toBe("off: the browser has no permission now. turn this on to ask again.");
@@ -31,6 +31,6 @@ test("a stored 'on' whose site permission was reset shows the switch off and say
 test("with the permission given, the stored 'on' shows on", () => {
   withPermission("granted");
   updateSettings({ notify: true });
-  const ui = render(<SettingsDialog open={false} onClose={() => {}} canWrite />);
+  const ui = render(<BrowserSettings canWrite />);
   expect(ui.getByRole("switch", { name: "notifications", hidden: true }).getAttribute("aria-checked")).toBe("true");
 });
