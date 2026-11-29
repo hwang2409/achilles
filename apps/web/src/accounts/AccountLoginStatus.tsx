@@ -1,6 +1,7 @@
 import { Confirmation, reviewText } from "../surface/Confirmation";
 import { WRITE_SURFACE } from "../writeSurfaces";
 import { loginIdentity, type createAccountLogin, type LoginTarget } from "./accountLogin";
+import { Button } from "../surface/Button";
 
 type Login = ReturnType<typeof createAccountLogin>;
 const resetTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -44,7 +45,7 @@ export function AccountLoginStatus({ attempt, login, available, canSignIn, signI
     effect={reviewText("cancel this pending browser sign-in? a credential commit already in progress may still finish.")}
     execute={async () => { await login.cancel(); return cancelledReview; }} checkResult={async () => cancelledReview} onCommitted={() => {}} />}
   {canSignIn && receipt && ["failed", "blocked", "idle", "contention"].includes(receipt.state)
-    && <button className="ui-button account-action" type="button" data-write-surface={WRITE_SURFACE.accountLogin}
-      onClick={event => signIn(receipt.target, event.currentTarget)}>Try again</button>}
+    && <Button className="account-action" data-write-surface={WRITE_SURFACE.accountLogin}
+      onClick={event => signIn(receipt.target, event.currentTarget)}>Try again</Button>}
 </section>;
 }

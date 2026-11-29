@@ -68,24 +68,19 @@ test("accountStatus: one label per shape, and Available only when every bar is c
   }
 });
 
-test("accountStatus: a sign-in newer than the usage reading drops zeta's stale auth error from the label", () => {
+test("accountStatus: zeta's auth error reads Sign-in expired however old the reading; without it the account is signed in", () => {
   const read = now - 19 * 24 * hour;
-  const expired = account("codex:x", { usage: usage(0, now + 24 * hour, read, SIGN_IN_FAILED) });
-  const label = (signedInAt?: number) => { const { label, signIn } = accountStatus(expired, now, signedInAt); return [label, signIn]; };
-  expect(label(now - 60_000)).toEqual(["Signed in", false]);
-  expect(label(read)).toEqual(["Sign-in expired", true]);
-  expect(label(read - 1)).toEqual(["Sign-in expired", true]);
-  expect(label()).toEqual(["Sign-in expired", true]);
-  // a sign-in does not hide a missing login
-  expect(accountStatus(account("codex:x", { available: false, usage: usage(0, now + 24 * hour, read, SIGN_IN_FAILED) }), now, now).label).toBe("Needs sign-in");
+  const label = (error: string | null) => { const { label, signIn } = accountStatus(account("codex:x", { usage: usage(0, now + 24 * hour, read, error) }), now); return [label, signIn]; };
+  expect(label(SIGN_IN_FAILED)).toEqual(["Sign-in expired", true]);
+  expect(label(null)).toEqual(["Signed in", false]);
+  expect(accountStatus(account("codex:x", { available: false, usage: usage(0, now + 24 * hour, read, SIGN_IN_FAILED) }), now).label).toBe("Needs sign-in");
 });
 
 test("accountStatus: the auth error lives only in the label; other refresh errors keep their line", () => {
   const read = now - 19 * 24 * hour;
-  const refreshError = (error: string, flags: Partial<Account> = {}, signedInAt?: number) =>
-    accountStatus(account("codex:x", { usage: usage(0, now + 24 * hour, read, error), ...flags }), now, signedInAt).refreshError;
+  const refreshError = (error: string, flags: Partial<Account> = {}) =>
+    accountStatus(account("codex:x", { usage: usage(0, now + 24 * hour, read, error), ...flags }), now).refreshError;
   expect(refreshError(SIGN_IN_FAILED)).toBeNull();
-  expect(refreshError(SIGN_IN_FAILED, {}, now)).toBeNull();
   expect(refreshError(SIGN_IN_FAILED, { available: false })).toBeNull();
   expect(refreshError("rate limited; retry later")).toBe("rate limited; retry later");
   expect(accountStatus(account("codex:x"), now).refreshError).toBeNull();
