@@ -68,8 +68,9 @@ async function mountSidebar(rows: Chat[], sessionId: string | null) {
 const clock = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
 const weekday = new Intl.DateTimeFormat([], { weekday: "short" });
 const weekdayAt = new Intl.DateTimeFormat([], { weekday: "short", hour: "numeric", minute: "2-digit" });
-const dayInMonth = new Intl.DateTimeFormat([], { weekday: "short", day: "numeric" });
-const dayInMonthAt = new Intl.DateTimeFormat([], { weekday: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+// a day in a month group reads "Tue 13", then "Tue 13, 9:30 AM"
+const dayInMonth = { format: (date: Date) => `${weekday.format(date)} ${date.getDate()}` } as Intl.DateTimeFormat;
+const dayInMonthAt = { format: (date: Date) => `${dayInMonth.format(date)}, ${clock.format(date)}` } as Intl.DateTimeFormat;
 const local = (...parts: [number, number, number, number]) => new Date(2026, ...parts);
 const at = (id: string, title: string, made: Date, updated = made): Chat => ({ ...chat(id, title, "Home", 0), created_at: made.toISOString(), updated_at: updated.toISOString() });
 

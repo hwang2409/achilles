@@ -110,14 +110,14 @@ export function timeLabel(value: string) {
 }
 
 // inside a date group a row says only what the group label does not: the time in today and yesterday, the weekday in
-// this week, the weekday and day in a month; `exact` adds the time to the last two
-const dayInMonth = new Intl.DateTimeFormat([], { weekday: "short", day: "numeric" });
-const dayInWeekAt = new Intl.DateTimeFormat([], { weekday: "short", hour: "numeric", minute: "2-digit" });
-const dayInMonthAt = new Intl.DateTimeFormat([], { weekday: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+// this week, the weekday and day of the month ("Mon 19") in a month; `exact` adds the time to the last two
+const weekdayAt = new Intl.DateTimeFormat([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 function inGroup(group: string, date: Date, exact: boolean) {
   if (group === "today" || group === "yesterday") return clock.format(date);
-  if (group === "this week") return (exact ? dayInWeekAt : weekday).format(date);
-  return (exact ? dayInMonthAt : dayInMonth).format(date);
+  if (group === "this week") return (exact ? weekdayAt : weekday).format(date);
+  // shortcut: weekday then day, English order (the UI is English); ICU's own weekday+day order differs between engines
+  const day = `${weekday.format(date)} ${date.getDate()}`;
+  return exact ? `${day}, ${clock.format(date)}` : day;
 }
 
 // chats that share a title (case aside) each get a second line that tells them apart: the page when only this twin is on
