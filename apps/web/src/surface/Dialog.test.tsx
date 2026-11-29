@@ -256,9 +256,8 @@ const sheets = ["tokens.css", "style.css", "surface/dialog.css", "surface/confir
 const happyDOM = (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM;
 async function cascade<T>(width: number, run: () => T | Promise<T>): Promise<T> {
   const { readFileSync } = await import("node:fs");
-  const { join } = await import("node:path");
   const viewport = { width: innerWidth, height: innerHeight };
-  const styles = sheets.map((file) => document.head.appendChild(Object.assign(document.createElement("style"), { textContent: readFileSync(join(import.meta.dir, "..", file), "utf8") })));
+  const styles = sheets.map((file) => document.head.appendChild(Object.assign(document.createElement("style"), { textContent: readFileSync(new URL(`../${file}`, import.meta.url), "utf8") })));
   happyDOM.setViewport({ width, height: 844 });
   try { return await run(); } finally { styles.forEach((style) => style.remove()); happyDOM.setViewport(viewport); }
 }
