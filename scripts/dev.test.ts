@@ -7,6 +7,7 @@ import { dirname, resolve } from "node:path";
 import { mcpDecision, ownedProcessMatches, processIdentity, serveDecision, webInstallDecision, zetaExecutable, zetaRemediationMessage, zetaRevisionDecision, zetaStoredFormatMessage, type ProcessIdentity } from "./dev";
 
 const root = resolve(new URL("..", import.meta.url).pathname);
+const agentShellWarning = "warning: this shell was started by an agent (ZETA_TOOL_SUBPROCESS is set). zeta will refuse project memory changes from the browser. start `make dev` from your own terminal to allow them.";
 const zetaCommand = "/usr/local/bin/zeta serve --port 43001 --ws 43003 --provider ollama --model 'test model'";
 
 async function freePort(): Promise<number> {
@@ -116,6 +117,13 @@ test("newer stored formats produce actionable startup messages", () => {
   expect(zetaStoredFormatMessage(log, "/tmp/home", false, "pinsha")).toBe("zeta serve cannot start for home /tmp/home: stored format 12 is newer than writer capability 11. achilles' zeta pin (zeta.rev pinsha) is older than this home (stored format 12); update achilles (git pull) or move zeta.rev to a zeta main commit with WRITER_EPOCH >= 12");
   expect(zetaStoredFormatMessage(log, "/tmp/home", true, "pinsha")).toBe("zeta serve cannot start for home /tmp/home: stored format 12 is newer than writer capability 11. your zeta is older than zeta.rev pinsha; run make dev without ACHILLES_USE_PATH_ZETA to use the pinned one");
   expect(zetaStoredFormatMessage("other failure", "/tmp/home", false, "pinsha")).toBeNull();
+});
+
+test("an agent-started shell gets one warning that zeta will refuse memory changes", async () => {
+  const { toolSubprocessWarning } = await import("./dev");
+  expect(toolSubprocessWarning({ ZETA_TOOL_SUBPROCESS: "1" })).toBe(agentShellWarning);
+  expect(toolSubprocessWarning({})).toBeNull();
+  expect(toolSubprocessWarning({ ZETA_TOOL_SUBPROCESS: "" })).toBeNull();
 });
 
 test("web dependencies install only when the web-deps stamp changed", () => {
@@ -263,6 +271,7 @@ test("the real dev entry preserves MCP wiring and owns its process lifecycle", a
   const achillesHome = resolve(temp, "achilles-home");
   const calls = resolve(temp, "zeta-calls.jsonl");
   const serverPids = resolve(temp, "server-pids.jsonl");
+  const serveEnv = resolve(temp, "serve-env.jsonl");
   const webStamp = resolve(testRoot, ".cache/web-build.stamp");
   const devCache = resolve(testRoot, ".cache/dev");
   const managed: ProcessIdentity[] = [];
@@ -309,6 +318,7 @@ if (args.includes("--help")) {
   process.exit(0);
 }
 if (args[0] === "serve") {
+  appendFileSync(process.env.FAKE_ZETA_ENV!, JSON.stringify(process.env.ZETA_TOOL_SUBPROCESS ?? null) + "\\n");
   const ws = Number(args[args.indexOf("--ws") + 1]);
   const origins = args.reduce<string[]>((values, arg, index) => arg === "--ws-origin" ? [...values, args[index + 1]] : values, []);
   const discovery = args[args.indexOf("--ws-discovery") + 1];
@@ -362,6 +372,8 @@ exec /usr/bin/git "$@"
     FAKE_ZETA_CALLS: calls,
     FAKE_GIT_CALLS: gitCalls,
     FAKE_SERVER_PIDS: serverPids,
+    FAKE_ZETA_ENV: serveEnv,
+    ZETA_TOOL_SUBPROCESS: "1",
     FAKE_PARENT_PID: String(process.pid),
   };
   const track = async (args: string[], options: Parameters<typeof Bun.spawn>[1]) => {
@@ -379,6 +391,8 @@ exec /usr/bin/git "$@"
     const first = await runDev();
     expect(first.exitCode, first.stderr).toBe(0);
     expect(first.stdout).toContain("mcp.json: unchanged");
+    expect(first.stderr, "an agent-started make dev must warn before it starts zeta serve").toContain(agentShellWarning);
+    expect((await readFile(serveEnv, "utf8")).trim().split("\n")[0], "make dev must pass ZETA_TOOL_SUBPROCESS to zeta serve unchanged").toBe('"1"');
     const callsAfterFirst = (await readFile(calls, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[]);
     const startedServe = callsAfterFirst.find((args) => args[0] === "serve" && !args.includes("--help"));
     expect(startedServe?.flatMap((arg, index) => arg === "--ws-origin" ? [startedServe[index + 1]] : [])).toEqual([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
