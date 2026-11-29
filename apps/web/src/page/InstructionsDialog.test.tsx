@@ -17,18 +17,23 @@ afterEach(() => {
 
 type Call = { url: string; method: string; body: unknown; cache?: string };
 
-// a fake achilles: one AGENTS.md per page id, read and written like the server does
+// a fake achilles: one AGENTS.md per page id, read and written like the server does,
+// with the file text standing in for its sha256 etag
+const etag = (text: string | undefined) => text === undefined ? null : `sha:${text}`;
 function fakeDisk(files: Record<string, string>) {
   const calls: Call[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
-    const body = init?.body ? JSON.parse(String(init.body)) as { text: string } : undefined;
+    const body = init?.body ? JSON.parse(String(init.body)) as { text: string; base: string | null } : undefined;
     calls.push({ url, method, body, cache: init?.cache });
     const id = decodeURIComponent(url.split("/")[3]);
-    if (method === "PUT") { if (body!.text.trim()) files[id] = body!.text; else delete files[id]; }
+    if (method === "PUT") {
+      if (body!.base !== etag(files[id])) return new Response("AGENTS.md changed on disk", { status: 409 });
+      if (body!.text.trim()) files[id] = body!.text; else delete files[id];
+    }
     const text = files[id];
-    return Response.json({ text: text ?? "", exists: text !== undefined, updated_at: text === undefined ? null : "2026-01-01T00:00:00+00:00" });
+    return Response.json({ text: text ?? "", exists: text !== undefined, updated_at: text === undefined ? null : "2026-01-01T00:00:00+00:00", etag: etag(text) });
   }) as typeof fetch;
   return calls;
 }
@@ -68,7 +73,7 @@ test("save sends the text with PUT, Cmd+Enter saves too, and the dialog says sav
   fireEvent.change(textarea(view), { target: { value: "be brief" } });
   await act(async () => { fireEvent.click(view.getByRole("button", { name: "Save" })); });
   await waitFor(() => expect(view.getByRole("status").textContent).toBe("Saved"), { timeout: 1000 });
-  expect(calls[1]).toEqual({ url: "/api/pages/reading/instructions", method: "PUT", body: { text: "be brief" }, cache: undefined });
+  expect(calls[1]).toEqual({ url: "/api/pages/reading/instructions", method: "PUT", body: { text: "be brief", base: null }, cache: undefined });
   expect(files.reading).toBe("be brief");
   fireEvent.change(textarea(view), { target: { value: "be very brief" } });
   await act(async () => { fireEvent.keyDown(textarea(view), { key: "Enter", metaKey: true }); });
@@ -85,7 +90,7 @@ test("empty text says it removes the file, and saving it deletes the file and sh
   expect(view.getByRole("note").textContent).toBe("Empty text removes the instructions.");
   await act(async () => { fireEvent.click(view.getByRole("button", { name: "Save" })); });
   await waitFor(() => expect(view.getByRole("status").textContent).toBe("Instructions removed"), { timeout: 1000 });
-  expect(calls[1].body).toEqual({ text: "  \n" });
+  expect(calls[1].body).toEqual({ text: "  \n", base: "sha:old rules" });
   expect(files).toEqual({});
   expect(textarea(view).value).toBe("");
   expect(view.queryByRole("note")).toBeNull();
@@ -139,4 +144,37 @@ test("a load error shows the server's reason instead of an editor", async () => 
   const { view } = await openDialog();
   await waitFor(() => expect(view.getByRole("alert").textContent).toBe("AGENTS.md is not a plain file"), { timeout: 1000 });
   expect(view.queryByRole("textbox", { name: "Instructions" })).toBeNull();
+});
+
+test("a save over a file the agent changed meanwhile shows a note, and Reload reads the disk again", async () => {
+  const files: Record<string, string> = { reading: "old rules" };
+  const calls = fakeDisk(files);
+  const { view } = await openDialog();
+  await waitFor(() => expect(textarea(view).value).toBe("old rules"), { timeout: 1000 });
+  files.reading = "the agent's rules";
+  fireEvent.change(textarea(view), { target: { value: "my rules" } });
+  await act(async () => { fireEvent.click(view.getByRole("button", { name: "Save" })); });
+  await waitFor(() => expect(view.getByRole("alert").textContent).toBe("The instructions changed on disk. Reload to see them."), { timeout: 1000 });
+  expect(calls[1].body).toEqual({ text: "my rules", base: "sha:old rules" });
+  expect(files.reading).toBe("the agent's rules");
+  expect(textarea(view).value).toBe("my rules");
+  // reload throws away the unsaved text, so it asks first; "no" keeps everything as it is
+  const asked: string[] = [];
+  window.confirm = (message?: string) => { asked.push(String(message)); return false; };
+  fireEvent.click(view.getByRole("button", { name: "Reload" }));
+  expect(asked).toEqual(["Discard your changes to the instructions?"]);
+  expect(calls.length).toBe(2);
+  expect(textarea(view).value).toBe("my rules");
+  window.confirm = () => true;
+  await act(async () => { fireEvent.click(view.getByRole("button", { name: "Reload" })); });
+  await waitFor(() => expect(textarea(view).value).toBe("the agent's rules"), { timeout: 1000 });
+  expect(calls.map((call) => call.method)).toEqual(["GET", "PUT", "GET"]);
+  expect(view.queryByRole("button", { name: "Reload" })).toBeNull();
+  expect(view.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(textarea(view));
+  // the reloaded version is the new base: the next save goes through
+  fireEvent.change(textarea(view), { target: { value: "merged rules" } });
+  await act(async () => { fireEvent.click(view.getByRole("button", { name: "Save" })); });
+  await waitFor(() => expect(files.reading).toBe("merged rules"), { timeout: 1000 });
+  expect(calls[3].body).toEqual({ text: "merged rules", base: "sha:the agent's rules" });
 });
