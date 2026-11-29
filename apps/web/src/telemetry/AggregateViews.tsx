@@ -9,6 +9,7 @@ import { Dialog } from "../surface/Dialog";
 import "./aggregates.css";
 import { Button } from "../surface/Button";
 import { Segmented } from "../surface/Tabs";
+import { SESSION_LIST } from "./SessionDetail";
 
 type Reads = ReturnType<typeof useTelemetryReads>;
 type Bucket = "hour" | "day";
@@ -187,7 +188,7 @@ function ErrorLine({ row, open }: { row: ErrorRow; open: Open }) {
   const target = row.model ?? row.tool_name ?? (row.operation === "mcp" ? [row.mcp_server, row.mcp_tool ?? row.mcp_method].filter(Boolean).join(" · ") : row.agent_name);
   // The detail projection accepts the root id even when the failing span belongs to a child agent.
   const root = row.session_id?.split(":", 1)[0];
-  const href = root && /^[0-9a-f]{32}$/.test(root) ? `/telemetry/sessions/${root}` : null;
+  const href = root && /^[0-9a-f]{32}$/.test(root) ? `${SESSION_LIST}/${root}` : null;
   return <div role="row">
     <Cell className="tm-ag-error-time tm-dim"><time title={formatFullTime(row.time_ns)}>{formatTime(row.time_ns)}</time></Cell>
     <Cell className="tm-ag-error-class tm-ag-ellipsis tm-error"><span title={row.error_type ?? undefined}>▲ {row.error_type ?? "unknown class"}</span></Cell>

@@ -54,7 +54,7 @@ export function AuthErrorRecovery({ client, chat, canWrite, onNewChat, code, log
         if (failed && target) openSwitch({ chat, from: failed.account, to: target.account, onCatalog: () => setRecovery(null) }, WRITE_SURFACE.authSwitch, event.currentTarget);
       }}>{target ? `switch this chat to ${target.account}` : "switch this chat to another account"}</button>}
       <button type="button" data-write-surface={WRITE_SURFACE.authNewChat} disabled={!canWrite} onClick={() => { if (canWrite) onNewChat(); }}>new chat</button>
-      <a href={surfaceHref("/accounts")}>/accounts</a>
+      <a href={surfaceHref("/settings/accounts")}>Open accounts</a>
     </div>
     {!canWrite ? <p id={reason}>{READ_ONLY_REASON}</p> : <>
       {!failed && !notice && <p>check the catalog to see which accounts need sign-in.</p>}
