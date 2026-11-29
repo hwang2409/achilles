@@ -40,9 +40,10 @@ import { createApprovalDecider } from "./zeta/approvals";
 import { backoff, historyImageLoader, supportsFeature, supportsRequest, type Connection, type ConnectionState } from "./zeta";
 import { IMAGE_FEATURE, IMAGE_REQUEST } from "./composer/images";
 import { TOO_MANY_CHATS } from "./zeta/session";
+import { ChatOpenFailure, failureTitle, openFailure, type OpenFailure } from "./chat/ChatOpenFailure";
 import { parkedRows, subscribeParked } from "./zeta/parked";
 import { keepRowWrites, subscribeRowWrites, verifyChatStates } from "./zeta/rowState";
-import { explainsItself, trackQueuedSteer, useActiveChat, type Page, type ParkedChat, type StopState } from "./useActiveChat";
+import { trackQueuedSteer, useActiveChat, type Page, type ParkedChat, type StopState } from "./useActiveChat";
 import { useInlineRename } from "./useInlineRename";
 import { watchJumpToLatest } from "./jumpToLatest";
 import "./style.css";
@@ -444,12 +445,36 @@ export function AgentSurface({ connection, childControls, childSend, client, con
     : active.swapping ? { state: "read-only", reason: "opening chat…", held: true, onSubmit: send, placeholder }
     : activeComposerProps(connected && Boolean(client), active.toggleBlocked, turn, send, () => { if (ready) void client?.request("abort", { session_id: ready.sessionId }); }, placeholder);
   // mirrors the final branch of `content` below: whichever states skip the composer must also relabel the skip link.
-  const hasComposer = observerBanner ? Boolean(activePage) : !active.creationError && active.state.phase !== "missing" && active.state.phase !== "error" && !(failure && !lost) && Boolean(activePage) && Boolean(activeStore);
-  // a chat that could not be opened, for a reason other than the ones with their own screen (gone, page gone, zeta full)
-  const openError = active.state.phase === "error" && active.state.error !== "page not found" && active.state.error !== TOO_MANY_CHATS ? active.state.error : null;
-  // the content below falls through to ChatLoading: the header bar stands in place while the chat attaches, and stays
-  // over a chat that could not be opened
-  const loadingChat = !active.creationError && (openError !== null || (active.state.phase !== "missing" && active.state.phase !== "error" && !busyPage && !(failure && !lost) && (!activePage || !activeStore)));
+  // a chat that cannot open (gone, page gone, zeta full, a failed create, any other error) shows ChatOpenFailure; while
+  // its Try again runs, the same frame stays (the pressed button keeps keyboard focus) until the chat opens or fails again
+  const [retryOf, setRetryOf] = useState<OpenFailure | null>(null);
+  // a Try again (or the slow-attach one) that opens the chat takes its button away: focus goes on to the composer
+  const retried = useRef(false);
+  useEffect(() => {
+    if (active.state.phase === "loading") return;
+    setRetryOf(null);
+    if (retried.current && active.state.phase === "ready" && document.activeElement === document.body) setPageChatFocusRequest((value) => value + 1);
+    retried.current = false;
+  }, [active.state.phase]);
+  useEffect(() => setRetryOf(null), [active.selectedId]);
+  // a new chat started during a retry takes the screen: the retried frame never comes back over it (or after its Start over)
+  useEffect(() => { if (active.creatingChat) setRetryOf(null); }, [active.creatingChat]);
+  const retryOpen = () => { retried.current = true; active.retryAttachment(); };
+  const openFailed = openFailure(active.state, active.creationError);
+  const openFrame = openFailed ?? (retryOf && active.state.phase === "loading" ? retryOf : null);
+  // a frame's Try again: the frame stays while it runs. a failed create's frame stays by itself (its error stays until
+  // the retry settles), so it never sets retryOf: a later Start over must not bring back a "Trying…" frame
+  const retryFrame = (frame: OpenFailure, run: () => void) => () => { if (frame.kind !== "create") { setRetryOf(frame); retried.current = true; } run(); };
+  // the refusal a busy frame's Try again took away (retryBusy clears it): its words stay, as "Trying…", until zeta answers
+  const lastBusy = useRef(active.busy);
+  if (active.busy) lastBusy.current = active.busy;
+  const frameBusy = active.busy ?? (openFailed ? null : lastBusy.current);
+  // the chat an open tried and failed on, when no chat is named (home's default attach): the header names it, its row is current
+  const failedId = openFrame?.kind === "error" ? openFrame.sessionId ?? null : null;
+  const hasComposer = observerBanner ? Boolean(activePage) : !openFrame && !(failure && !lost) && Boolean(activePage) && Boolean(activeStore);
+  // the header bar stands in place while the chat attaches (the content falls through to ChatLoading), and stays over a
+  // chat that could not be opened (a failed create's says New chat, not the chat it was started from)
+  const loadingChat = Boolean(openFrame) || (!(failure && !lost) && (!activePage || !activeStore));
   // rows typed in the new-chat box that no chat took (a refused create): the page opens another chat, so say they wait
   const unsentNew = ready ? chatQueues.unsent(`new:${ready.page.id}`).length : 0;
   // a failed create keeps the message typed for it in the page's new-chat box: show it, so the user sees it is safe
@@ -461,7 +486,8 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   const nav = useAgentNavAdapter({
     parked,
     // the sidebar marks the chat being opened at once, as the loading header does, not the kept one until it lands
-    sessionId: active.swapping && active.selectedId ? active.selectedId : ready?.sessionId ?? null, waiting, canWrite, heldChatId: ready?.controlledElsewhere ? ready.sessionId : null, onHeldRename: refuseRename, onSelectChat: active.selectChat,
+    // a chat that has not opened (loading, or failed to open) is marked from the address, so its row stays current
+    sessionId: (active.swapping || !ready) && active.selectedId ? active.selectedId : ready?.sessionId ?? failedId, waiting, canWrite, heldChatId: ready?.controlledElsewhere ? ready.sessionId : null, onHeldRename: refuseRename, onSelectChat: active.selectChat,
     onRenameChat: (chat, text) => { if (canWrite) void active.rename(chat.session_id, text); },
     refreshKey: active.listRefresh, pageRefreshKey: pageRefreshNonce,
   });
@@ -489,8 +515,9 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   const building = nav.catalog.chats.some((chat) => chat.session_id === ready?.sessionId && chat.purpose === "page_build");
   const stateLabel = runStateLabel(state, composerActivity.queued, building);
   useApprovalIntent({ chatId: ready?.sessionId ?? null, approval: ready ? state === "approval" : null });
-  const title = ready?.title ?? "new chat";
+  const title = ready?.title ?? "New chat";
   const { switching, openingTitle, loadingCrumb } = openingChat(active, ready, activePage, hasPageSurface, nav.catalog.chats, homeAlias);
+  const failedChat = failedId ? nav.catalog.chats.find((chat) => chat.session_id === failedId) : undefined;
   // a switch takes the shown chat's transcript off screen; a refused one brings it back by remount, so it opens where the
   // reader was (its anchor row), not at the bottom. kept until another chat shows or the kept chat's reopen lands
   const switchingNow = useRef(switching);
@@ -540,17 +567,20 @@ export function AgentSurface({ connection, childControls, childSend, client, con
     {activePage && active.toggleError && <div className="create-mode-alert" role="alert"><span>{active.toggleError}</span>{active.toggleRetryable && <button type="button" disabled={active.toggling} onClick={createMode?.toggle}>{active.toggling ? "retrying…" : "retry"}</button>}</div>}
     {lost && ready && failure && <ConnectionBanner state={connectionState} connection={connection} compact />}
     {unsentNew > 0 && <div className="create-mode-alert" role="status"><span>{unsentNew === 1 ? "1 unsent message" : `${unsentNew} unsent messages`} for a new chat</span><button type="button" onClick={active.openNewChat}>open</button></div>}
-    {ready?.controlledElsewhere && !switching && <div className="chat-held-notice" role="status"><p><StableText text={heldText} reserve={Object.values(HELD_TEXT)} /></p><span className="chat-held-actions"><button type="button" className="ui-button" onClick={() => void active.newChat()} disabled={!canWrite}>new chat</button><button type="button" className="ui-button" aria-disabled={retryingHeld || undefined} onClick={() => { if (retryingHeld) return; setRenameRefused(false); setHeldRetry({ sessionId: ready.sessionId, lease: ready.lease }); active.retryAttachment(); }}><StableText text={retryingHeld ? "trying…" : "try again"} reserve={["try again", "trying…"]} /></button></span></div>}
-    {active.busy?.limit ? <LimitNotice kind={active.busy.limit} className="chat-held-notice limit-notice" busy={active.busy} parked={active.busy.parked ?? []} stop={active.stop} chats={nav.catalog.chats} onScreen={Boolean(ready)} shownChat={ready ? nav.catalog.chats.find((chat) => chat.session_id === ready.sessionId) ?? null : null} onOpen={active.selectChat} onStop={() => void active.stopAndRetry()} onRetry={active.busy.limit === "resident" ? active.retryBusy : undefined} onRetryStopped={active.retryStopped} onStay={stay} canWrite={canWrite} />
-      : active.busy && <BusyNotice busy={active.busy} openSessionId={ready?.sessionId ?? null} onOpen={active.openBusyChat} onRetry={active.retryBusy} canWrite={canWrite} />}
-    {active.creationError ? <div className="full-state"><p role="alert">{active.creationError}</p>{keptNew.map((text, index) => <figure key={index} className="kept-message"><figcaption>kept, not sent</figcaption><blockquote>{text}</blockquote></figure>)}<div className="full-state-actions"><button className="primary" data-write-surface={WRITE_SURFACE.createRetry} autoFocus onClick={(event) => { event.currentTarget.focus(); if (canWrite) active.retrySaving(); }} disabled={!canWrite}>retry creating chat</button><button type="button" data-write-surface={WRITE_SURFACE.createDiscard} onClick={active.discardCreation} disabled={!canWrite}>start over</button></div></div>
-      : active.state.phase === "missing" ? <div className="full-state"><p role="alert">this chat no longer exists</p><button className="primary" data-write-surface={WRITE_SURFACE.missingNewChat} onClick={active.newChat} disabled={!canWrite}>new chat</button></div>
-      : active.state.phase === "error" && active.state.error === "page not found" ? <NotFoundState onNewChat={active.newChat} />
-      : active.state.phase === "error" && active.state.error === TOO_MANY_CHATS ? <div className="full-state"><LimitNotice kind="resident" className="limit-state" parked={parked.map((row) => ({ sessionId: row.session_id, chat: nav.catalog.chats.find((chat) => chat.session_id === row.session_id) ?? null, finishing: false }))} stop={active.stop} chats={nav.catalog.chats} onOpen={active.selectChat} onStop={() => void active.stopAndRetry()} onRetry={active.retryLimit} onRetryStopped={active.retryStopped} onStay={stay} canWrite={canWrite} /></div>
-      : openError !== null ? <ChatOpenFailed error={openError} retry={active.retryAttachment} newChat={active.newChat} canWrite={canWrite} />
-      : busyPage ? <>{hasSurface(busyPage.page) && <PageSurface page={busyPage.page} credential={busyPage.credential} />}</>
+    {ready?.controlledElsewhere && !switching && <div className="chat-held-notice" role="status"><p><StableText text={heldText} reserve={Object.values(HELD_TEXT)} /></p><span className="chat-held-actions"><button type="button" className="ui-button" onClick={() => void active.newChat()} disabled={!canWrite}>New chat</button><button type="button" className="ui-button" aria-disabled={retryingHeld || undefined} onClick={() => { if (retryingHeld) return; setRenameRefused(false); setHeldRetry({ sessionId: ready.sessionId, lease: ready.lease }); active.retryAttachment(); }}><StableText text={retryingHeld ? "Trying…" : "Try again"} reserve={["Try again", "Trying…"]} /></button></span></div>}
+    {/* over a working chat only: with none on screen, the refusal is the failure frame */}
+    {!openFrame && (active.busy?.limit ? <LimitNotice kind={active.busy.limit} className="chat-held-notice limit-notice" busy={active.busy} parked={active.busy.parked ?? []} stop={active.stop} chats={nav.catalog.chats} onScreen={Boolean(ready)} shownChat={ready ? nav.catalog.chats.find((chat) => chat.session_id === ready.sessionId) ?? null : null} onOpen={active.selectChat} onStop={() => void active.stopAndRetry()} onRetry={active.busy.limit === "resident" ? active.retryBusy : undefined} onRetryStopped={active.retryStopped} onStay={stay} canWrite={canWrite} />
+      : active.busy && <BusyNotice busy={active.busy} openSessionId={ready?.sessionId ?? null} onOpen={active.openBusyChat} onRetry={active.retryBusy} className="create-mode-alert" canWrite={canWrite} />)}
+    {openFrame ? <ChatOpenFailure failure={openFrame} canWrite={canWrite} trying={!openFailed} kept={keptNew}
+        onRetry={openFrame.kind === "create" ? active.retrySaving : retryFrame(openFrame, active.retryAttachment)}
+        onNewChat={() => void active.newChat()} onDiscard={active.discardCreation}
+        surface={busyPage && hasSurface(busyPage.page) ? <PageSurface page={busyPage.page} credential={busyPage.credential} /> : undefined}
+        notice={openFrame.kind === "busy" ? <BusyNotice className="limit-state" busy={frameBusy ?? { sessionId: openFrame.sessionId, chat: null, retry: "attach" }} openSessionId={null} onOpen={active.openBusyChat} onRetry={retryFrame(openFrame, active.retryBusy)} trying={!openFailed} canWrite={canWrite} />
+          : openFrame.kind !== "refused" ? null
+          : openFrame.limit === "parked" ? <LimitNotice kind="parked" className="limit-state" busy={frameBusy ?? undefined} parked={frameBusy?.parked ?? []} stop={active.stop} chats={nav.catalog.chats} onOpen={active.selectChat} onStop={() => void active.stopAndRetry()} onRetryStopped={active.retryStopped} onStay={stay} canWrite={canWrite} />
+          : <LimitNotice kind="resident" className="limit-state" parked={parked.map((row) => ({ sessionId: row.session_id, chat: nav.catalog.chats.find((chat) => chat.session_id === row.session_id) ?? null, finishing: false }))} stop={active.stop} chats={nav.catalog.chats} onOpen={active.selectChat} onStop={() => void active.stopAndRetry()} onRetry={retryFrame(openFrame, active.retryLimit)} trying={!openFailed} onRetryStopped={active.retryStopped} onStay={stay} canWrite={canWrite} />} />
       : failure && !lost ? <ConnectionBanner state={connectionState} connection={connection} />
-      : !activePage || !activeStore ? <ChatLoading slow={active.attachSlow} retry={active.retryAttachment} />
+      : !activePage || !activeStore ? <ChatLoading slow={active.attachSlow} retry={retryOpen} />
       : <RunProvider store={activeStore} loadMedia={loadMedia}>
         <div className={hasPageSurface ? "page-view docked" : "page-view"}>
         {hasPageSurface && <PageSurface page={activePage} credential={(ready ?? empty)!.credential} />}
@@ -561,7 +591,7 @@ export function AgentSurface({ connection, childControls, childSend, client, con
         {hasPageSurface && <PageChatHeader key={`${activePage.id}:${ready?.sessionId ?? "new"}:${pageChatSheetClosed}`} pageId={activePage.id} sessionId={ready?.sessionId ?? null} title={switching ? openingTitle ?? "" : ready ? title : "Page chat"} state={state} stateLabel={stateLabel}
           onSelect={active.selectChat} newChat={newPageChatReason ? undefined : active.newChat} newReason={canWrite ? newPageChatReason : undefined}
           close={pageChatSheetOpen ? () => setMobileChatOpen(false) : undefined} closeRef={pageChatClose} />}
-        {switching ? <ChatLoadingBody slow={active.attachSlow} retry={active.retryAttachment} /> : <>
+        {switching ? <ChatLoadingBody slow={active.attachSlow} retry={retryOpen} /> : <>
         <section ref={ready ? setTranscript : undefined} className="transcript" data-follow-request={followRequest}>{active.creatingChat ? <div className="full-state"><p role="status">creating chat…</p></div> : (!ready || Number(outlineLength) === 0) && <EmptyChat key={activePage.id} page={activePage} sessionId={ready?.sessionId ?? null} send={send} continueWaiting={active.continueWaitingChat} toggleCreateMode={createMode?.toggle ?? (async () => {})} credential={(ready ?? empty)!.credential} refreshKey={refreshKey} canWrite={chatCanWrite} />}{ready && <AuthRecoveryContext.Provider value={recovery}><BranchActionContext.Provider value={branchAction}><ToolDisclosure sessionId={ready.sessionId} cwd={ready.cwd}><SubAgentNavigationProvider value={agentNavigation}><Timeline renderers={appRenderers} virtual followRequest={followRequest} initialViewport={ready && keptView.current?.sessionId === ready.sessionId ? keptView.current.viewport : undefined} onViewport={(viewport) => { if (switchingNow.current && ready) keptView.current = { sessionId: ready.sessionId, lease: ready.lease, viewport }; }} /></SubAgentNavigationProvider></ToolDisclosure></BranchActionContext.Provider></AuthRecoveryContext.Provider>}{ready && showJumpToLatest && <div data-part="jump-to-latest-lane" data-jump-owned="true"><button type="button" data-part="jump-to-latest" onMouseDown={(event) => event.preventDefault()} onClick={(event) => {
           // the button unmounts once the reader is at the bottom; a mouse click must not take focus from where it was (the composer)
           keyboardFocusToComposer(event);
@@ -585,7 +615,7 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   return renderShell({ current: place, nav, connectionStatus, banner: observerBanner, hasComposer: !landing && hasComposer,
     newChat: { available: canWrite && (!landing || active.state.phase === "empty"), pending: active.startingChat, run: () => void active.newChat() },
     workspace: landing ? undefined : { createMode },
-    header: !landing && (loadingChat || switching ? <LoadingHeader crumb={loadingCrumb} title={openingTitle} /> : activePage && <ChatHeader page={activePage} docked={hasPageSurface} canWrite={canWrite} readOnlyReason={readOnlyReason} sessionId={ready?.sessionId ?? null} title={title} state={state} stateLabel={stateLabel} onRename={!chatCanWrite ? undefined : ready ? (id, text) => { void active.rename(id, text); } : undefined} onRenameRefused={ready?.controlledElsewhere ? refuseRename : undefined} onHistory={(opener) => { historyOpener.current = opener; setHistoryOpen(true); }} onAgents={ready ? (opener) => setAgents({ sessionId: ready.sessionId, opener }) : undefined} onPageChanged={pageChanged}
+    header: !landing && (loadingChat || switching ? <LoadingHeader crumb={loadingCrumb} title={openFrame?.kind === "create" ? failureTitle(openFrame) : openingTitle ?? (openFrame ? (failedChat && titleOf(failedChat)) ?? failureTitle(openFrame) : undefined)} /> : activePage && <ChatHeader page={activePage} docked={hasPageSurface} canWrite={canWrite} readOnlyReason={readOnlyReason} sessionId={ready?.sessionId ?? null} title={title} state={state} stateLabel={stateLabel} onRename={!chatCanWrite ? undefined : ready ? (id, text) => { void active.rename(id, text); } : undefined} onRenameRefused={ready?.controlledElsewhere ? refuseRename : undefined} onHistory={(opener) => { historyOpener.current = opener; setHistoryOpen(true); }} onAgents={ready ? (opener) => setAgents({ sessionId: ready.sessionId, opener }) : undefined} onPageChanged={pageChanged}
       tasks={ready && backgroundTasks.running > 0 ? { count: backgroundTasks.running, open: (opener) => setTasksOpen({ sessionId: ready.sessionId, opener }) } : undefined}
 
       branch={ready && branches.supported && <BranchSwitcher branches={branches.branches} disabledReason={branchOff} pending={branches.pending} onSelect={branches.select} />} />),
@@ -609,23 +639,6 @@ function openingChat(active: { swapping: boolean; selectedId: string | null }, r
 }
 
 /**
- * A chat that could not be opened: the chat frame stays (the header above keeps its crumb and title), one plain sentence
- * says so, zeta's raw reason waits behind a toggle (achilles's own instruction shows under the sentence), and both ways
- * on are offered.
- */
-function ChatOpenFailed({ error, retry, newChat, canWrite }: { error: string; retry: () => void; newChat: () => void; canWrite: boolean }) {
-  return <div className="page-view"><div className="page-chat"><div className="page-chat-surface"><section className="transcript chat-open-failed">
-    <ModuleState kind="failed" title="This chat could not be opened" detail={explainsItself(error) ? error : undefined}>
-      {!explainsItself(error) && <details><summary>Details</summary><p>{error}</p></details>}
-      <div className="module-state-actions">
-        <button type="button" className="ui-button" onClick={retry}>Try again</button>
-        <button type="button" className="ui-button" data-write-surface={WRITE_SURFACE.missingNewChat} onClick={newChat} disabled={!canWrite}>New chat</button>
-      </div>
-    </ModuleState>
-  </section></div></div></div>;
-}
-
-/**
  * A chat that is still attaching: the header bar, the transcript with a skeleton, and the composer box already stand
  * where the loaded chat puts them, so nothing moves when it arrives. the composer box is an empty frame, not a field.
  */
@@ -633,8 +646,13 @@ function ChatLoading({ slow, retry }: { slow: boolean; retry: () => void }) {
   return <div className="page-view"><div className="page-chat"><div className="page-chat-surface"><ChatLoadingBody slow={slow} retry={retry} /></div></div></div>;
 }
 function ChatLoadingBody({ slow, retry }: { slow: boolean; retry: () => void }) {
+  // the pressed Try again stays (aria-disabled, so it keeps keyboard focus) until the chat opens or is slow again
+  const [trying, setTrying] = useState(false);
+  useEffect(() => { if (slow) setTrying(false); }, [slow]);
   return <>
-    <section className="transcript chat-loading"><ModuleState kind="loading" title={slow ? "still connecting to this chat" : "loading chat…"} action={slow ? { label: "Retry", run: retry } : undefined} /></section>
+    <section className="transcript chat-loading"><ModuleState kind="loading" title={slow ? "still connecting to this chat" : "loading chat…"}>
+      {(slow || trying) && <button type="button" className="ui-button" aria-disabled={trying || undefined} onClick={() => { if (trying) return; setTrying(true); retry(); }}>{trying ? "Trying…" : "Try again"}</button>}
+    </ModuleState></section>
     <div data-part="composer" data-state="read-only" aria-hidden="true"><div data-part="composer-field" /><div data-part="composer-bar" /></div>
   </>;
 }
@@ -693,7 +711,7 @@ const graphemes = (text: string) => segmenter ? Array.from(segmenter.segment(tex
 // that hold the slots, and offer to stop the oldest (zeta's status order) and try the swap again, or to stay. the notice
 // is a choice, not an error; focus moves into it, so the keyboard reaches its buttons next. it stays while a stop and its
 // repeated swap run, and says so.
-function LimitNotice({ kind, className, busy, parked, stop, chats, onScreen = false, shownChat = null, onOpen, onStop, onRetry, onRetryStopped, onStay, canWrite }: { kind: "parked" | "resident"; className: string; busy?: { retry: "attach" | "new"; target?: Chat | null }; parked: ParkedChat[]; stop: StopState | null; chats: readonly Chat[]; onScreen?: boolean; shownChat?: Chat | null; onOpen: (chat: Chat) => void; onStop: () => void; onRetry?: () => void; onRetryStopped: () => void; onStay: () => void; canWrite: boolean }) {
+function LimitNotice({ kind, className, busy, parked, stop, chats, onScreen = false, shownChat = null, onOpen, onStop, onRetry, onRetryStopped, onStay, trying = false, canWrite }: { kind: "parked" | "resident"; className: string; busy?: { retry: "attach" | "new"; target?: Chat | null }; parked: ParkedChat[]; stop: StopState | null; chats: readonly Chat[]; onScreen?: boolean; shownChat?: Chat | null; onOpen: (chat: Chat) => void; onStop: () => void; onRetry?: () => void; onRetryStopped: () => void; onStay: () => void; trying?: boolean; canWrite: boolean }) {
   const element = useRef<HTMLDivElement>(null);
   // focus moves in when the notice shows, and back in after each change of it (a clicked button can go away) unless
   // the user is elsewhere (typing in the kept chat)
@@ -737,42 +755,44 @@ function LimitNotice({ kind, className, busy, parked, stop, chats, onScreen = fa
   // one line for the whole run, the stop and the repeated swap, until zeta answers
   const running = stop?.phase === "stopping" || stop?.phase === "retrying";
   const verb = kind === "resident" ? "try again" : busy?.retry === "new" ? "open new chat" : "switch";
-  const target = busy?.retry === "new" ? "open a new chat" : busy?.target ? `open ${nameOf(busy.target)}` : "open that chat";
-  const failed = stop?.phase === "failed" ? `${stop.error}. ` : "";
+  const target = busy?.retry === "new" ? "open a new chat" : busy?.target ? `open ${partsOf(busy.target, clipped).join("")}` : "open that chat";
+  const failed = stop?.phase === "failed" ? "The stop did not work. " : "";
   const list = <>{parked.map((entry, at) => <span key={entry.sessionId}>{at > 0 && ", "}{entry.chat ? anchor(entry.chat, name(entry.sessionId)) : name(entry.sessionId)}{entry.finishing && " (finishing)"}</span>)}</>;
-  // a refused swap after a stop: the stopped chat still holds work (it is parked), or zeta has not closed it yet
-  const text = running ? <>stopping {link(stop.sessionId)}…</>
-    : stuck ? stop.working ? <>{link(stop.sessionId)} is still finishing its background work. try again when it is done.</> : <>zeta has not freed {link(stop.sessionId)} yet. try again in a moment, or stay.</>
-    : kind === "parked" ? <>{failed}this tab already keeps {parked.length === 1 ? "1 chat" : `${parked.length} chats`} running: {list}. zeta allows 3 per tab. stop one to {target} here, or stay.</>
+  // one plain sentence, and the chats that hold the slots and zeta's rule behind Details
+  // (a refused swap after a stop: the stopped chat still holds work, it is parked, or zeta has not closed it yet)
+  const [text, detail] = running ? [<>Stopping {link(stop.sessionId)}…</>, null]
+    : stuck ? [stop.working ? <>{link(stop.sessionId)} is still finishing its work; try again when it is done.</> : <>{link(stop.sessionId)} is still closing; try again in a moment, or stay.</>, null]
+    : kind === "parked" ? [<>{failed}Too many chats are running in this tab: stop one to {target}, or stay.</>, <>Running here: {list}. Zeta keeps up to 3 chats running in each tab.</>]
     // resident: only this tab's own chats are named; the rest are other tabs' (or recently closed ones), which it cannot see
-    : parked.length > 0 ? <>{failed}zeta has no room for another open chat. this tab holds {onScreen ? "the chat on screen and " : ""}{list}. stop one to {target}, try again later, or stay.</>
-    : <>{failed}{TOO_MANY_CHATS}</>;
+    : parked.length > 0 ? [<>{failed}Too many chats are open: stop one to {target}, try again later, or stay.</>, <>Open in this tab: {onScreen ? "the chat on screen, " : ""}{list}. Zeta keeps only so many chats open at once.</>]
+    : [<>{failed}Too many chats are open: try again in a minute, or stay.</>, <>{TOO_MANY_CHATS}</>];
+  const failure = stop?.phase === "failed" ? stop.error : null;
   return <div ref={element} className={className} role="alert" tabIndex={-1}>
-    <p>{text}</p>
+    <div className="limit-text"><p>{text}</p>{(detail || failure) && <details><summary>Details</summary>{failure && <p>{failure}</p>}{detail && <p>{detail}</p>}</details>}</div>
     <span className="chat-held-actions">
-      {running ? <button type="button" className="ui-button" disabled>stopping…</button>
-        : stuck ? <button type="button" className="ui-button" onClick={() => onRetryStopped()}>try again</button>
-        : <>{onRetry && <button type="button" className="ui-button" onClick={onRetry}>try again</button>}
-          {canWrite && oldest && <button type="button" className="ui-button limit-stop" data-write-surface={WRITE_SURFACE.busyRetry} onClick={onStop}>stop {oldestName.join("")} and {verb}</button>}</>}
-      <button type="button" className="ui-button" onClick={onStay}>stay</button>
+      {running ? <button type="button" className="ui-button" disabled>Stopping…</button>
+        : stuck ? <button type="button" className="ui-button" onClick={() => onRetryStopped()}>Try again</button>
+        : <>{onRetry && <button type="button" className="ui-button" aria-disabled={trying || undefined} onClick={() => { if (!trying) onRetry(); }}>{trying ? "Trying…" : "Try again"}</button>}
+          {canWrite && oldest && <button type="button" className="ui-button limit-stop" data-write-surface={WRITE_SURFACE.busyRetry} onClick={onStop}>Stop {oldestName.join("")} and {verb}</button>}</>}
+      <button type="button" className="ui-button" onClick={onStay}>Stay</button>
     </span>
   </div>;
 }
 
-function BusyNotice({ busy, openSessionId, onOpen, onRetry, canWrite = false }: { busy: { sessionId: string | null; chat: { title: string | null; first_title?: string | null } | null; retry: "attach" | "new" }; openSessionId: string | null; onOpen: () => void; onRetry: () => void; canWrite?: boolean }) {
+function BusyNotice({ busy, openSessionId, onOpen, onRetry, className, trying = false, canWrite = false }: { busy: { sessionId: string | null; chat: { title: string | null; first_title?: string | null } | null; retry: "attach" | "new" }; openSessionId: string | null; onOpen: () => void; onRetry: () => void; className: string; trying?: boolean; canWrite?: boolean }) {
   const here = busy.sessionId !== null && busy.sessionId === openSessionId;
   const open = !here && busy.chat;
-  const running = open ? `"${titleOf(busy.chat!)}"` : "another chat";
-  const text = busy.retry === "new" && busy.sessionId ? `${running} is still running, so zeta cannot start a new chat yet. a message sent here stays unsent; retry it when that chat ends.`
-    : here ? "this chat is still running. approve or stop it, then try again."
-    : open ? `"${titleOf(busy.chat!)}" is still running. open it to approve or stop it, then try again.`
-    : busy.sessionId ? "another chat is still running. approve or stop it, then try again."
-    : "zeta was busy a moment ago and is ready now. try again.";
-  return <div className="create-mode-alert" role="alert"><span>{text}</span><span>{open && <button type="button" onClick={onOpen}>open it</button>}<button type="button" data-write-surface={WRITE_SURFACE.busyRetry} disabled={!canWrite} onClick={onRetry}>try again</button></span></div>;
-}
-
-function NotFoundState({ onNewChat }: { onNewChat: () => Promise<void> }) {
-  return <div className="full-state not-found-state"><p role="alert">page not found</p><div><a className="primary" href="/">go home</a><button className="primary" onClick={() => void onNewChat()}>new chat</button></div></div>;
+  const named = open ? `"${titleOf(busy.chat!)}"` : null;
+  const text = busy.retry === "new" && busy.sessionId ? `${named ?? "Another chat"} is still running, so a new chat can't start yet. A message sent here waits; send it again when that chat ends.`
+    : here ? "This chat is still running. Approve or stop it, then try again."
+    : named ? `${named} is still running. Open it to approve or stop it, then try again.`
+    : busy.sessionId ? "Another chat is still running. Approve or stop it, then try again."
+    : "Zeta was busy a moment ago and is ready now. Try again.";
+  // aria-disabled while trying, not disabled: a disabled button drops keyboard focus to the page body
+  return <div className={className} role="alert" tabIndex={-1}><div className="limit-text"><p>{text}</p></div><span className="chat-held-actions">
+    {open && <button type="button" className="ui-button" onClick={onOpen}>Open it</button>}
+    <button type="button" className="ui-button" data-write-surface={WRITE_SURFACE.busyRetry} disabled={!canWrite} aria-disabled={trying || undefined} onClick={() => { if (!trying) onRetry(); }}>{trying ? "Trying…" : "Try again"}</button>
+  </span></div>;
 }
 
 function runStateLabel(state: string, queued: number, building: boolean) {

@@ -5,7 +5,7 @@ import { AGENT_REFRESH_MS, readAttachedRoot } from "./reads";
 export const childHistorySupported = (client: ZetaClient) =>
   supportsFeature(client, "child_runs") && supportsFeature(client, "child_run_history") && supportsRequest(client, "child_run_history");
 export const newerHistory = "child details need a newer zeta.";
-const notAttached = "child history is readable only from the chat that started it.";
+const notAttached = "Open its chat to see what this agent did.";
 const historyError = (error: unknown) => {
   if (error instanceof ChildRunHistoryError) {
     if (error.kind === "owner_not_active") return notAttached;
