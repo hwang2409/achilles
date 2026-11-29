@@ -12,13 +12,16 @@ const { act, cleanup, fireEvent, render } = await import("@testing-library/react
 
 // the real sheets, so the computed styles are the ones the sidebar ships with
 // happy-dom resolves neither light-dark() nor color-mix(), and drops a declaration that reads such a token: pin each
-// light-dark() token to its light side, the selected fill to its light value (12% of #0A0A0A), and the control border
-// to its light value (53% of #0A0A0A over #FFFFFF, as chromium computes it)
+// light-dark() token to its light side, the selected fill to its light value (12% of #0A0A0A), the control border
+// to its light value (53% of #0A0A0A over #FFFFFF, as chromium computes it), and the group border likewise (32%)
 const sheets = ["tokens.css", "style.css", "surface/surface.css", "shell.css"].map((file) => readFileSync(join(import.meta.dir, "..", file), "utf8"));
 const lightSide = [...sheets[0]!.matchAll(/(--g1-[\w-]+):\s*light-dark\((#[0-9A-Fa-f]{6}),/g)].map((m) => `${m[1]}: ${m[2]};`).join(" ");
 const style = document.createElement("style");
-// happy-dom drops a media query list, so the drawer query keeps only its width half (the 390 tests)
-style.textContent = [...sheets.map((sheet) => sheet.replaceAll("@media (max-width: 760px), (max-height: 500px)", "@media (max-width: 760px)")), `:root { ${lightSide} --g1-selected: rgba(10, 10, 10, 0.12); --g1-control-border: rgb(125, 125, 125); }`].join("\n");
+// happy-dom drops a media query list, so the drawer query keeps only its width half (the 390 tests). it has no scroll-state
+// queries either, so it would take the Safari/Firefox fallback: an unmatched width query stands in for that block, so the sheet
+// here is chromium's; one test below adds the fallback back
+const noScrollState = "@supports not (container-type: scroll-state)";
+style.textContent = [...sheets.map((sheet) => sheet.replaceAll("@media (max-width: 760px), (max-height: 500px)", "@media (max-width: 760px)").replaceAll(noScrollState, "@media (min-width: 100000px)")), `:root { ${lightSide} --g1-selected: rgba(10, 10, 10, 0.12); --g1-control-border: rgb(125, 125, 125); --g1-border-group: rgb(177, 177, 177); }`].join("\n");
 document.head.append(style);
 // happy-dom reports an unset value as "" and a cleared fill as either spelling of transparent
 const px = (value: string) => value || "0px";
@@ -48,9 +51,9 @@ const chats = [
   chat("old", "Draft the release notes", "Notes", 40 * 24 * hour),
 ];
 
-async function mountSidebar(rows: Chat[], sessionId: string | null) {
+async function mountSidebar(rows: Chat[], sessionId: string | null, canWrite = false) {
   function Shell() {
-    const nav = useAgentNavAdapter({ sessionId, waiting: 0, canWrite: false, refreshKey: 0, pageRefreshKey: 0 });
+    const nav = useAgentNavAdapter({ sessionId, waiting: 0, canWrite, onRenameChat: () => {}, refreshKey: 0, pageRefreshKey: 0 });
     const activity = { rows: [], latestReceipt: null, building: 0, needsYou: 0, announcement: null, stale: false, markAnnounced: () => {}, onScreen: () => {}, refresh: () => {}, dismissReceipt: () => {} };
     return createElement(AppShell, { activity, current: chatsRoute, nav, newChat: { available: false, run: () => {} }, connectionStatus: { label: "zeta connected", connected: true } }, createElement(ShellDockSlot));
   }
@@ -89,8 +92,33 @@ test("date groups read as one list: a label and a 1px rule between groups, no ca
     { index: 1, left: "0px", right: "0px", bottom: "0px", top: "1px solid", fill: "transparent" },
     { index: 2, left: "0px", right: "0px", bottom: "0px", top: "1px solid", fill: "transparent" },
   ]);
-  // the rule is the control border (3:1 or more), not the faint surface border
-  expect(groups.slice(1).map((group) => getComputedStyle(group).borderTopColor)).toEqual(["rgb(125, 125, 125)", "rgb(125, 125, 125)"]);
+  // the rule is the quieter group border (about 2:1), not the control border of the frame
+  expect(groups.slice(1).map((group) => getComputedStyle(group).borderTopColor)).toEqual(["rgb(177, 177, 177)", "rgb(177, 177, 177)"]);
+});
+
+test("without scroll-state queries (Safari, Firefox) every date label carries the plain group rule under it, and no rule sits above a group", async () => {
+  const shell = sheets[3]!;
+  const start = shell.indexOf(noScrollState);
+  const fallback = document.createElement("style");
+  // the block as written (none: no fallback); happy-dom, like those engines, has no scroll-state, so it applies it
+  fallback.textContent = start < 0 ? "" : shell.slice(start, shell.indexOf("\n}", start) + 2);
+  document.head.append(fallback);
+  try {
+    const sidebar = await mountSidebar(chats, null);
+    const groups = [...sidebar.querySelectorAll(".chat-group")];
+    const label = (group: Element) => { const css = getComputedStyle(group.querySelector("h2")!); return `${px(css.borderBottomWidth)} ${css.borderBottomStyle} ${css.borderBottomColor}`; };
+    expect({ labels: groups.map(label), above: groups.map((group) => px(getComputedStyle(group).borderTopWidth)) })
+      .toEqual({ labels: Array(3).fill("1px solid rgb(177, 177, 177)"), above: ["0px", "0px", "0px"] });
+  } finally {
+    fallback.remove();
+  }
+});
+
+test("the sidebar's structural edges are its strongest lines: its edge and the search box at rest use the control border", async () => {
+  const sidebar = await mountSidebar(chats, null);
+  const edge = (node: Element, side: "Right" | "Top") => { const css = getComputedStyle(node); return `${px(css[`border${side}Width`])} ${css[`border${side}Style`] || "none"} ${css[`border${side}Color`]}`; };
+  expect({ edge: edge(sidebar.querySelector(".sidebar")!, "Right"), search: edge(sidebar.querySelector(".surface-search .chat-search")!, "Top") })
+    .toEqual({ edge: "1px solid rgb(125, 125, 125)", search: "1px solid rgb(125, 125, 125)" });
 });
 
 test("chats with the same title show a second line that differs: the page, else the time and the page", async () => {
@@ -140,8 +168,8 @@ test("inside a dated group a twin's second line says only what the group label d
   });
 });
 
-test("twins that still read the same inside one group say which of them they are, by when they were made", async () => {
-  // three of one title on one page updated in one minute, in each kind of group; made in the order b, c, a
+test("twins that still read the same inside one group say which of them they are, numbered in the order the list shows them", async () => {
+  // three of one title on one page updated in one minute, in each kind of group; listed a, b, c but made in the order b, c, a
   const kinds = { today: local(10, 25, 9, 30), yesterday: local(10, 24, 9, 30), week: local(10, 22, 9, 30), month: local(9, 13, 9, 30) };
   const rows = Object.entries(kinds).flatMap(([kind, updated]) => ["a", "b", "c"].map((id, index) => at(`${kind}-${id}`, `Same ${kind}`, new Date(updated.getTime() - [1, 3, 2][index]! * hour), updated)));
   // a twin in another group with the same time is told apart by its group, so it gets no number
@@ -149,9 +177,12 @@ test("twins that still read the same inside one group say which of them they are
   const sidebar = await mountSidebar(rows, null);
   const lines = Object.fromEntries([...sidebar.querySelectorAll(".chat-row")].map((row) => [row.getAttribute("data-chat-id"), row.querySelector(".chat-row-twin")?.textContent]));
   const of = (format: Intl.DateTimeFormat, kind: keyof typeof kinds, order: string[]) => Object.fromEntries(order.map((id, index) => [`${kind}-${id}`, `${format.format(kinds[kind])} · ${index + 1} of 3 · Home`]));
+  // read top to bottom, the numbers count up
+  const listed = [...sidebar.querySelectorAll(".chat-row-twin")].map((line) => line.textContent?.match(/(\d) of 3/)?.[1]).filter(Boolean);
+  expect(listed).toEqual(["1", "2", "3", "1", "2", "3", "1", "2", "3", "1", "2", "3"]);
   expect(lines).toEqual({
-    ...of(clock, "today", ["b", "c", "a"]), ...of(clock, "yesterday", ["b", "c", "a"]),
-    ...of(weekdayAt, "week", ["b", "c", "a"]), ...of(dayInMonthAt, "month", ["b", "c", "a"]),
+    ...of(clock, "today", ["a", "b", "c"]), ...of(clock, "yesterday", ["a", "b", "c"]),
+    ...of(weekdayAt, "week", ["a", "b", "c"]), ...of(dayInMonthAt, "month", ["a", "b", "c"]),
     "other-today": `${clock.format(kinds.today)} · Home`, "other-yesterday": `${clock.format(kinds.yesterday)} · Home`,
   });
 });
@@ -183,7 +214,7 @@ test("in search results, where no date group sits above a row, a twin's second l
   const rows = [
     at("today", "hi", local(10, 25, 9, 30)), at("yesterday", "hi", local(10, 24, 9, 30)), at("oct", "hi", local(9, 19, 9, 30)), at("jan", "hi", local(0, 19, 9, 30)),
     at("last-year", "hi again", new Date(2025, 0, 19, 9, 30)), at("morning", "hi again", local(10, 24, 9, 30)), at("evening", "hi again", local(10, 24, 17, 15)),
-    // made in the order b, a
+    // listed a, b; made in the order b, a
     at("same-a", "hi again", new Date(2026, 9, 19, 8), local(9, 19, 9, 30)), at("same-b", "hi again", new Date(2026, 9, 19, 7), local(9, 19, 9, 30)),
   ];
   const sidebar = await mountSidebar(rows, null);
@@ -191,6 +222,8 @@ test("in search results, where no date group sits above a row, a twin's second l
   const head = () => sidebar.querySelector(".chat-group h2")?.textContent;
   for (let i = 0; i < 100 && head() !== `${rows.length} results`; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
   expect(head()).toBe(`${rows.length} results`);
+  // the results come from all chats, not only recent ones: the section head says so
+  expect(sidebar.querySelector(".chat-list > .list-head")?.textContent).toBe("results");
   const lines = Object.fromEntries([...sidebar.querySelectorAll(".chat-row")].map((row) => [row.getAttribute("data-chat-id"), row.querySelector(".chat-row-twin")?.textContent]));
   const day = new Intl.DateTimeFormat([], { month: "short", day: "numeric" });
   const dayAt = { format: (date: Date) => `${day.format(date)}, ${clock.format(date)}` } as Intl.DateTimeFormat;
@@ -199,7 +232,7 @@ test("in search results, where no date group sits above a row, a twin's second l
   expect(lines).toEqual({
     today: when(day, "today"), yesterday: when(day, "yesterday"), oct: when(day, "oct"), jan: when(day, "jan"),
     "last-year": when(year, "last-year"), morning: when(dayAt, "morning"), evening: when(dayAt, "evening"),
-    "same-b": when(dayAt, "same-b", " · 1 of 2"), "same-a": when(dayAt, "same-a", " · 2 of 2"),
+    "same-a": when(dayAt, "same-a", " · 1 of 2"), "same-b": when(dayAt, "same-b", " · 2 of 2"),
   });
 });
 
@@ -244,6 +277,28 @@ test("the open chat's row carries the selected bar on its start edge, so a hover
   expect({ current: edge(current), next: edge(next), padding: getComputedStyle(current).paddingLeft }).toEqual({ current: "2px solid #0A0A0A", next: "0px none", padding: "calc(8px - 2px)" });
 });
 
+test("a running open chat shows one bar in one color: its state color takes the whole selected bar", async () => {
+  const sidebar = await mountSidebar(chats.map((row) => row.session_id === "open" ? { ...row, last_state: "running" as const } : row), "open");
+  const current = getComputedStyle(sidebar.querySelector(".chat-row.current")!);
+  // --g1-ok, light side (happy-dom computes no ::before, so the rail's `content: none` is checked in chromium: see the PR)
+  expect(`${current.borderLeftWidth} ${current.borderLeftStyle} ${current.borderLeftColor}`).toBe("2px solid #147638");
+});
+
+test("renaming the open chat: the field starts after the selected bar, not over it", async () => {
+  const sidebar = await mountSidebar(chats, "open", true);
+  const row = sidebar.querySelector<HTMLElement>(".chat-row.current")!;
+  await act(async () => { row.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true })); });
+  const field = sidebar.querySelector<HTMLElement>(".chat-row.current .chat-row-edit")!;
+  // the row's start padding is the inset less the bar, so a field pulled back by the inset less the bar ends at the bar
+  expect({ padding: getComputedStyle(field.parentElement!).paddingLeft, margin: getComputedStyle(field).marginLeft }).toEqual({ padding: "calc(8px - 2px)", margin: "calc(2px - 8px)" });
+});
+
+test("at 1440 one-line and two-line rows share one 4px vertical padding, so twin rows are not tighter than the rest", async () => {
+  const sidebar = await mountSidebar(chats, null);
+  const pad = (id: string) => { const css = getComputedStyle(sidebar.querySelector(`.chat-row[data-chat-id="${id}"]`)!); return `${css.paddingTop} ${css.paddingBottom}`; };
+  expect({ single: pad("old"), twin: pad("t2") }).toEqual({ single: "4px 4px", twin: "4px 4px" });
+});
+
 test("the Recent chats head reads as the section and the date labels as its groups", async () => {
   const sidebar = await mountSidebar(chats, null);
   const look = (node: Element) => { const css = getComputedStyle(node); return { weight: css.fontWeight, color: css.color }; };
@@ -269,13 +324,14 @@ test("ArrowDown or ArrowUp on the list itself lands on the open chat's row", asy
 const happyDOM = (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM;
 const wide = { width: innerWidth, height: innerHeight };
 
-test("at 390 the drawer opens with the open chat's row scrolled into view, in one step", async () => {
+test("at 390 the drawer opens with the open chat's row scrolled into view, one row above the bottom edge, in one step", async () => {
   happyDOM.setViewport({ width: 390, height: 844 });
   try {
     const sidebar = await mountSidebar(chats, "old");
     const box = sidebar.querySelector<HTMLElement>(".sidebar-destinations")!;
     const row = sidebar.querySelector<HTMLElement>('.chat-row[data-chat-id="old"]')!;
-    // the drawer box shows 0-700; the row sits at 900-944 until the box scrolls. set on the two elements, not a prototype:
+    // the drawer box shows 0-700; the row sits at 900-944 until the box scrolls, and ends one row (its own 44px: it is last in its
+    // group) above the box's bottom after. set on the two elements, not a prototype:
     // a spy restored on HTMLElement.prototype by an earlier file leaves an own method there that hides Element.prototype
     box.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 320, height: 700 });
     row.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 900 - box.scrollTop, width: 320, height: 44 });
@@ -284,7 +340,30 @@ test("at 390 the drawer opens with the open chat's row scrolled into view, in on
     Object.assign(box.style, { overflowY: "auto" });
     Object.assign(sidebar.querySelector<HTMLElement>(".chat-list")!.style, { overflowY: "visible" });
     await act(async () => { sidebar.querySelector<HTMLButtonElement>(".menu-button")!.click(); });
-    expect({ open: sidebar.querySelector(".app-shell")?.classList.contains("drawer-open"), scrollTop: box.scrollTop }).toEqual({ open: true, scrollTop: 244 });
+    expect({ open: sidebar.querySelector(".app-shell")?.classList.contains("drawer-open"), scrollTop: box.scrollTop }).toEqual({ open: true, scrollTop: 288 });
+  } finally {
+    happyDOM.setViewport(wide);
+  }
+});
+
+test("the open chat is revealed with its group's next row fully in view under it, so a twin that tells it apart shows too", async () => {
+  happyDOM.setViewport({ width: 390, height: 844 });
+  try {
+    const sidebar = await mountSidebar([...chats, chat("old-twin", "Draft the release notes", "Notes", 40 * 24 * hour + hour)], "old");
+    const box = sidebar.querySelector<HTMLElement>(".sidebar-destinations")!;
+    const row = sidebar.querySelector<HTMLElement>('.chat-row[data-chat-id="old"]')!;
+    const twinRow = sidebar.querySelector<HTMLElement>('.chat-row[data-chat-id="old-twin"]')!;
+    expect(row.nextElementSibling).toBe(twinRow);
+    // the box shows 0-700; the open row sits at 900-944 and its two-line twin at 944-1002 until the box scrolls
+    box.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 320, height: 700 });
+    row.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 900 - box.scrollTop, width: 320, height: 44 });
+    twinRow.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 944 - box.scrollTop, width: 320, height: 58 });
+    box.scrollTop = 0;
+    Object.assign(box.style, { overflowY: "auto" });
+    Object.assign(sidebar.querySelector<HTMLElement>(".chat-list")!.style, { overflowY: "visible" });
+    await act(async () => { sidebar.querySelector<HTMLButtonElement>(".menu-button")!.click(); });
+    // the twin ends on the box's bottom edge: 1002 - 700
+    expect({ scrollTop: box.scrollTop, twinBottom: twinRow.getBoundingClientRect().bottom }).toEqual({ scrollTop: 302, twinBottom: 700 });
   } finally {
     happyDOM.setViewport(wide);
   }

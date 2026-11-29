@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { Browser, Page } from "../apps/web/node_modules/playwright";
 import { sessionOwned } from "../apps/web/src/chat/continuation";
 import { connectEvalProtocol } from "./eval-protocol";
+import { closeAfter } from "./gate-diagnostics";
 
 export const graceArtifacts = ["grace-continue-1440.png", "grace-continue-390.png"];
 type Frame = { id?: unknown; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: unknown };
@@ -46,13 +47,12 @@ export async function gateGraceContinue(browser: Browser, origin: string, serve:
     const ended = () => sent.some(({ frame }) => frame.method === "event" && frame.params?.event === "agent_end" && frame.params.session_id === id);
     if (!id || !await until(ended, 20_000)) throw new Error(`grace: serve sent no agent_end for ${id} on the tab's socket in 20 s; events seen: ${JSON.stringify(sent.filter(({ frame }) => frame.method === "event").map(({ frame }) => [frame.params?.event, frame.params?.session_id]))}`);
     const observer = await connectEvalProtocol(serve, undefined, { role: "observer" });
-    try {
-      await observer.subscribe(id);
+    const session = id;
+    await closeAfter("grace: observer", async () => {
+      await observer.subscribe(session);
       let last: { state?: unknown } | undefined;
       if (!await until(async () => (last = await observer.status()).state === "idle", 20_000)) throw new Error(`grace: serve still reports the turn running 20 s after agent_end: ${JSON.stringify(last)}`);
-    } finally {
-      await observer.close();
-    }
+    }, () => observer.close());
   } finally {
     await a.close();
   }

@@ -158,6 +158,8 @@ def _discovery(request):
             {
                 "url": f"ws://127.0.0.1:{port}",
                 **{key: document[key] for key in ("controller_token", "observer_token", "origins")},
+                # every page workspace sits below it; the page registers it as one zeta project
+                "pages_root": str((_home() / "pages").resolve()),
             },
             headers={"cache-control": "no-store"},
         )
