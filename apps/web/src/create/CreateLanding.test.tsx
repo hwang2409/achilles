@@ -84,11 +84,33 @@ test("N6: made here lists every page made from Create in the loaded catalog", ()
   }
 });
 
-test("N6: empty lists say what to do", () => {
+test("N6: Try again keeps text the user typed in the box unless they choose to replace it", async () => {
+  const { view, starts } = mountLanding({ rows: [failed("b1", "2030-01-02T10:00:00Z")] });
+  try {
+    const box = view.getByRole("textbox", { name: "describe your page" }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "my own half-typed idea" } });
+    fireEvent.click(view.getByRole("button", { name: "Try again" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(box.value).toBe("my own half-typed idea");
+    expect(starts).toEqual([]);
+    fireEvent.click(view.getByRole("button", { name: "Keep my text" }));
+    expect(box.value).toBe("my own half-typed idea");
+    expect(document.activeElement).toBe(view.getByRole("button", { name: "Try again" }));
+    fireEvent.click(view.getByRole("button", { name: "Try again" }));
+    fireEvent.click(view.getByRole("button", { name: "Replace and try again" }));
+    await waitFor(() => expect(starts).toEqual(["a synthetic reading list"]), { timeout: 1000 });
+  } finally {
+    view.unmount();
+  }
+});
+
+// old builds started before build tracking stay plain chats, so an empty list must not claim no build ever ran
+test("N6: empty lists say what to do without claiming nothing was ever built", () => {
   const { view } = mountLanding();
   try {
-    expect(view.getByText(/^No builds yet\. Describe a page above/)).toBeTruthy();
-    expect(view.getByText("No pages made here yet. Pages you build appear here.")).toBeTruthy();
+    expect(view.getByText("Builds you start here appear here. Describe a page above and press build page.")).toBeTruthy();
+    expect(view.getByText("Pages you build appear here.")).toBeTruthy();
+    expect(view.container.textContent).not.toMatch(/No builds yet|No pages made/);
   } finally {
     view.unmount();
   }
