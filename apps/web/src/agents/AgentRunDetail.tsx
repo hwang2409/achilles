@@ -1,6 +1,5 @@
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type Ref } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type Ref } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
-import { ReadOnlyTranscript } from "../chat/ReadOnlyTranscript";
 import { Button, ButtonLink } from "../surface/Button";
 import { ModuleState } from "../surface/ModuleState";
 import { ReadingMarkdown } from "../surface/ReadingPanel";
@@ -14,6 +13,9 @@ import type { ChildSendOwner } from "./childSend";
 import { doingLine, retryText, span, taskText } from "./doing";
 import { readRunOutcome, type AgentRun, type Retry } from "./reads";
 
+// loaded on demand: a static import here puts the transcript's CSS ahead of the chat's own in the one bundle, and
+// fulcrum-g1.css then loses ties it must win (its "transitions off" rule turned the branch-from fade back on)
+const ReadOnlyTranscript = lazy(() => import("../chat/ReadOnlyTranscript").then((module) => ({ default: module.ReadOnlyTranscript })));
 export const short = (id: string) => id.length > 12 ? `${id.slice(0, 7)}…${id.slice(-5)}` : id;
 export const stamp = (time: number) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
 // "2:04 PM" today, "Nov 7, 2:04 PM" on another day
@@ -157,6 +159,6 @@ export function RunHistory({ client, row }: { client: ZetaClient; row: AgentRun 
     {(result.stale || !result.limited) && <p className="agents-activity-bar">{result.stale && <span role="status">This agent did more since · refresh to see it</span>}
       {!result.limited && <Button disabled={result.loading} onClick={() => void owner.refresh()}>Refresh activity</Button>}</p>}
     {result.result && !unwritten && (result.progress?.complete && result.progress.messages === 0 ? <p>{isTerminal(row.status) ? "No activity" : "No activity yet"}</p>
-      : <div className="agents-timeline"><ReadOnlyTranscript store={result.result.lease.store} sessionId={row.sessionId} cwd={null} /></div>)}
+      : <div className="agents-timeline"><Suspense><ReadOnlyTranscript store={result.result.lease.store} sessionId={row.sessionId} cwd={null} /></Suspense></div>)}
   </>;
 }
