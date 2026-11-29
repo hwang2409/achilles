@@ -57,6 +57,21 @@
   .create-split .build-status-nav { order: 1; flex-basis: 100%; min-height: 40px; border: 1px solid var(--fulcrum-border); }
 }
 
+/* the dock under the page header: a running build's status, then the finished build's receipt */
+.build-dock { flex: none; display: grid; gap: var(--g1-space-2); padding: var(--g1-space-2) var(--g1-page-gutter); }
+/* one message with its two actions: the text takes the row, the actions wrap under it together when it does not fit */
+.build-receipt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--g1-space-2); padding: var(--g1-space-2) var(--g1-space-3); border: var(--g1-border-width) solid var(--g1-border); border-radius: var(--g1-radius-container); background: var(--g1-panel); }
+.build-receipt > span { flex: 1 1 20em; min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+/* open page is the primary button, dismiss the secondary one (the shared .ui-button-primary and .ui-button looks) */
+.build-receipt .build-open { display: inline-flex; align-items: center; min-height: var(--g1-control-height); padding-inline: var(--g1-space-3); border: var(--g1-border-width) solid var(--g1-primary); border-radius: var(--g1-radius-control); background: var(--g1-primary); color: var(--g1-primary-text); text-decoration: none; white-space: nowrap; }
+.build-receipt button { border-color: var(--g1-border); padding-inline: var(--g1-space-3); white-space: nowrap; }
+@media (hover: hover) and (pointer: fine) {
+  .build-receipt .build-open:hover { background-color: color-mix(in srgb, var(--g1-primary) 88%, var(--g1-primary-text)); }
+}
+@media (max-width: 760px), (max-height: 500px) {
+  .build-dock { padding-inline: var(--g1-space-4); }
+}
+
 @media (max-width: 760px), (max-height: 500px), (pointer: coarse) {
   .create-landing button, .build-receipt :is(.build-open, button), .build-status a { min-width: 44px; min-height: 44px; }
 }
