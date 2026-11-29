@@ -23,7 +23,8 @@ export async function gateNoEmptyChat(browser: Browser, origin: string, discover
   try {
     for (const tab of [holder, visitor]) {
       tab.setDefaultTimeout(20_000);
-      await tab.route("**/api/zeta/discovery", (route) => route.fulfill({ json: discovery }));
+      // this gate's zeta, with achilles' own pages_root: the tab registers the pages project there, so chats get sessions.jsonl rows
+      await tab.route("**/api/zeta/discovery", async (route) => route.fulfill({ json: { ...await (await route.fetch()).json(), ...discovery } }));
     }
     const sessionsNow = () => zetaSessions(zetaHome);
     const expectSessions = async (expected: { folders: number; rows: number }, label: string) => {
