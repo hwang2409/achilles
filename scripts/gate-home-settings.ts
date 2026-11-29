@@ -20,7 +20,8 @@ export async function gateHomeSettings(browser: Browser, origin: string, zetaHom
   const tab = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
     await writeFile(file, seeded, { mode: 0o600 });
-    await tab.goto(`${origin}/settings#telemetry`);
+    // the telemetry row sits on the Settings place's General page (/settings#telemetry is an old address of the Telemetry page)
+    await tab.goto(`${origin}/settings`);
     const row = tab.locator("#telemetry");
     const turnOn = row.getByRole("button", { name: "turn on telemetry", exact: true });
     await waitFor(() => turnOn.isVisible(), "settings telemetry row (off)");

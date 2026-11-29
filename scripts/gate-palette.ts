@@ -10,7 +10,6 @@ export async function gatePalette(page: Page, chatId: string, waitFor: WaitFor, 
   await page.setViewportSize({ width: 1440, height: 900 });
   const palette = page.getByRole("dialog", { name: "command palette" });
   const sheet = page.getByRole("dialog", { name: "keyboard shortcuts" });
-  const settings = page.getByRole("dialog", { name: "settings" });
   const paletteInput = palette.getByRole("combobox");
   const field = page.getByRole("textbox", { name: "message", exact: true });
   const isFocused = async (locator: typeof field) => await locator.count() === 1 && await locator.evaluate((element) => element === document.activeElement);
@@ -71,16 +70,18 @@ export async function gatePalette(page: Page, chatId: string, waitFor: WaitFor, 
   await page.keyboard.press("Escape");
   await gateWait.playwright(sheet, "waitFor", { state: "hidden", timeout: 10_000 });
 
+  // the palette's settings entry goes to the Settings place; Back returns to the chat
+  const chatUrl = page.url();
   await page.keyboard.press("ControlOrMeta+k");
-  await runCommand("display settings", "display settings");
-  await gateWait.playwright(settings, "waitFor", { state: "visible", timeout: 10_000 });
-  await page.keyboard.press("?");
-  await gateWait.playwright(sheet, "waitFor", { state: "visible", timeout: 10_000 });
-  await page.keyboard.press("Escape");
-  await gateWait.playwright(sheet, "waitFor", { state: "hidden", timeout: 10_000 });
-  if (!(await settings.isVisible())) throw new Error("escape closed settings under the shortcuts sheet");
-  await page.keyboard.press("Escape");
-  await gateWait.playwright(settings, "waitFor", { state: "hidden", timeout: 10_000 });
+  await runCommand("settings", "settings");
+  await gateWait.playwright(page.getByRole("heading", { level: 1, name: "General", exact: true }), "waitFor", { state: "visible", timeout: 20_000 });
+  if (new URL(page.url()).pathname !== "/settings" || await page.locator("dialog[open]").count()) throw new Error(`the palette's settings entry did not open the place: ${page.url()}`);
+  await page.goBack();
+  await gateWait.playwright(field, "waitFor", { state: "visible", timeout: 20_000 });
+  if (page.url() !== chatUrl) throw new Error(`Back from settings went to ${page.url()}, not ${chatUrl}`);
+  // Back loads the chat again and the composer takes focus, where ? is text; the checks below start outside it, as before
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await waitFor(async () => !(await isFocused(field)), "focus is outside the composer after Back");
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.press("ControlOrMeta+k");

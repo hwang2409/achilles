@@ -90,6 +90,11 @@
 .projects-about .ui-reading-markdown > * { margin-block: 0 var(--g1-space-2); }
 .projects-select-entry { flex-shrink: 0; display: grid; place-items: center; width: 44px; }
 .projects-section > .projects-section-foot { padding-bottom: var(--g1-space-3); }
+/* one wrapping line per brief that waits for acceptance; the full entry opens on its own line below */
+.projects-brief-entry { display: flex; flex-wrap: wrap; align-items: center; gap: var(--g1-space-2); padding: 0 var(--g1-space-2) var(--g1-space-2); }
+.projects-brief-title { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+.projects-brief-entry > .projects-reveal { margin-top: 0; }
+.projects-brief-entry > .projects-reveal:has(> .projects-region) { flex-basis: 100%; }
 /* the tab fills the page, so the reading panel and its border run to the bottom */
 .projects { min-height: 100%; }
 .projects-tab { flex: 1; }

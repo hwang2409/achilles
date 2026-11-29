@@ -3,6 +3,7 @@ import { EnumListbox } from "../page/EnumListbox";
 import { formatCount, formatDuration, formatFullTime, formatTime, formatTokens, shortId } from "./format";
 import type { Page, TelemetrySession } from "./telemetry-types";
 import { Button } from "../surface/Button";
+import { SESSION_LIST } from "./SessionDetail";
 
 /** The cursor of every page from the first (`null`) to the shown one, and the filters they share. */
 export type SessionsQuery = { cursors: (string | null)[]; errorsOnly: boolean; profile: string | null; model: string | null };
@@ -94,7 +95,7 @@ function Choice({ label, value, options, set }: { label: string; value: string |
  * show the row as a three-line card; `unit` is the word printed after a number there, so every value keeps a label.
  */
 function SessionRow({ session, open }: { session: TelemetrySession; open: (event: MouseEvent<HTMLAnchorElement>, href: string) => void }) {
-  const href = `/telemetry/sessions/${encodeURIComponent(session.session_id)}`;
+  const href = `${SESSION_LIST}/${encodeURIComponent(session.session_id)}`;
   const cell = (label: string, content: ReactNode, className?: string, unit?: string) => <td data-label={label} data-unit={unit} className={className}>{content}</td>;
   return (
     <tr className="tm-row">
