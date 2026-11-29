@@ -10,17 +10,15 @@
 }
 .confirmation-dialog[data-proof="name"] { --confirmation-action: var(--g1-danger);
   --confirmation-action-text: var(--g1-bg); }
-/* the title bar keeps the review's 16px inset */
-.confirmation-dialog .dialog-bar { padding-inline: var(--g1-space-4); }
 .confirmation-dialog form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .confirmation-dialog footer {
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px;
+  padding: 10px var(--dialog-inset);
 }
-.confirmation-body { min-height: calc(3lh + 16px); overflow-y: auto; padding: 16px 16px 0; }
+.confirmation-body { min-height: calc(3lh + 16px); overflow-y: auto; padding: 16px var(--dialog-inset) 0; }
 .confirmation-body dl { margin: 0 0 12px; }
 .confirmation-body dl > div {
   display: grid;
@@ -32,7 +30,7 @@
 .confirmation-body dt, .confirmation-current { color: var(--g1-muted); }
 .confirmation-body dd { margin: 0; }
 .confirmation-dialog[data-proof="name"] .confirmation-body dl > div:last-child dd { color: var(--g1-warn); }
-.confirmation-proof { flex: none; min-height: calc(1lh + 8px); overflow-y: auto; padding: 0 16px 8px; }
+.confirmation-proof { flex: none; min-height: calc(1lh + 8px); overflow-y: auto; padding: 0 var(--dialog-inset) 8px; }
 .confirmation-proof p { margin: 0; color: var(--g1-muted); }
 .confirmation-name { display: grid; gap: 8px; }
 /* room for the 2px outset focus ring of the input above */
@@ -46,7 +44,7 @@
   min-height: calc(1lh + 16px);
   max-height: 50dvh;
   overflow-y: auto;
-  margin: 8px 16px;
+  margin: 8px var(--dialog-inset);
 }
 .confirmation-dialog footer { border-top: 1px solid var(--g1-rule); background: var(--g1-bg-subtle); }
 .confirmation-actions, .confirmation-row, .confirmation-activity {
@@ -130,7 +128,7 @@
 }
 
 @media (max-width: 18rem) {
-  .confirmation-dialog .dialog-bar, .confirmation-dialog footer { padding-inline: 8px; }
+  .confirmation-dialog { --dialog-inset: var(--g1-space-2); }
   .confirmation-step { display: none; }
   .confirmation-dialog footer button { padding-inline: 6px; }
 }

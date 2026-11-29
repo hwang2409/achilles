@@ -45,7 +45,7 @@ export function ChatAgents({ client, store, sessionId, title, controls, send, re
   const chosen = rows.find((row) => row.runId === chosenRun);
   const parent = chosen?.parentRunId ? rows.find((row) => row.runId === chosen.parentRunId) : undefined;
   return <Dialog className="chat-agents" title="Agents in this chat" opener={opener} onClose={onClose}
-    actions={<button type="button" disabled={!reader || refreshing} onClick={refresh}>{refreshing ? "Refreshing…" : "Refresh"}</button>}>
+    actions={<button type="button" className="ui-button" disabled={!reader || refreshing} onClick={refresh}>{refreshing ? "Refreshing…" : "Refresh"}</button>}>
       <div className="dialog-content">
         <AgentSpawn client={client} owner={controls} refresh={refresh} sessionId={sessionId} title={title} readOnly={readOnly} />
         {warning && <p role="status">{warning}</p>}
