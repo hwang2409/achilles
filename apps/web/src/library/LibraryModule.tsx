@@ -292,7 +292,7 @@ export function LibraryModule({ client, kind, reads, write = null }: { client: Z
         <div className="library-snapshot">
           <span data-live={reads.catalog || undefined}>{reads.catalog ? "Effective scope" : "Session snapshot may be stale"}</span>
           <Button aria-disabled={!catalog} onClick={refresh}>refresh</Button>
-          {write && !creating && !editing && <Button className="library-new" data-write-surface="library.create" aria-disabled={taking || !write.allowed || !write.controller}
+          {write && !creating && !editing && <Button variant="ghost" className="library-new" data-write-surface="library.create" aria-disabled={taking || !write.allowed || !write.controller}
             ref={newButton}
             aria-describedby={controlDescription(write.allowed, controlFeedback)} onClick={() => withControl(openCreate)}>{taking ? "taking control…" : `+ new ${noun}`}</Button>}
         </div>
