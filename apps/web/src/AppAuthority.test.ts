@@ -311,7 +311,7 @@ const accountFixture = (requests: { method: string; params: Record<string, unkno
 });
 
 async function proveSwitch(app: RenderResult, writes: string[]) {
-  const dialog = app.getByRole("dialog", { name: "review chat account switch" });
+  const dialog = app.getByRole("dialog", { name: "Review chat account switch" });
   const submit = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   expect(dialog.textContent).toContain("Fixture chat");
   expect(dialog.textContent).toContain(fromAccount);
@@ -381,7 +381,7 @@ test("chat account switch busy refusal permits one retry; a dropped reply is set
     await click(select(app, tag("auth.switch")));
     const submit = await proveSwitch(app, writes);
     await click(submit);
-    expect(app.getByText(/not changed. zeta is busy/)).toBeTruthy();
+    expect(app.getByText(/Not changed. Zeta is busy/)).toBeTruthy();
     expect(attempts).toBe(1);
     await click(submit);
     expect(await app.findByText(/current account confirmed as anthropic:fixture-ready/, {}, { timeout: 3_000 })).toBeTruthy();
@@ -477,7 +477,7 @@ function mcpAdd(): Row {
     expect(writes).toEqual([]);
     const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!;
     expect(confirm.disabled).toBe(true);
-    await click(app.getByRole("checkbox", { name: "i reviewed the scope for this connection" }));
+    await click(app.getByRole("checkbox", { name: "I reviewed the scope for this connection" }));
     expect(confirm.disabled).toBe(false);
     await act(async () => { fireEvent.submit(confirm.form!); });
     expect(command.value).toBe("");
@@ -508,14 +508,14 @@ function mcpWrite(id: "mcp.enabled" | "mcp.trusted" | "mcp.remove" | "mcp.test",
     await click(trigger);
     expect(writes).toEqual([]);
     expect(roles).toHaveLength(requestStart);
-    if (id === "mcp.test") await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
-    else if (id !== "mcp.enabled") await change(app.getByRole("textbox", { name: "type fixture-project to confirm" }), "fixture-project");
+    if (id === "mcp.test") await click(app.getByRole("checkbox", { name: "I reviewed the scope" }));
+    else if (id !== "mcp.enabled") await change(app.getByRole("textbox", { name: "Type fixture-project to confirm" }), "fixture-project");
     const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!;
     expect(confirm.disabled).toBe(false);
     if (id === "mcp.enabled") await click(confirm);
     else await act(async () => { fireEvent.submit(confirm.form!); });
     if (authority === "observer") {
-      expect(app.getByRole("alert").textContent).toContain("too many tabs control zeta");
+      expect(app.getByRole("alert").textContent).toContain("Too many tabs control zeta");
       expect(roles.slice(requestStart)).toEqual(["controller"]);
       expect(writes).toEqual([]);
     } else {
@@ -556,9 +556,9 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
     try {
       const startReview = async () => {
         await click(select(app, tag("mcp.auth-start")));
-        const dialog = app.getByRole("dialog", { name: "review OAuth sign-in" });
+        const dialog = app.getByRole("dialog", { name: "Review OAuth sign-in" });
         expect(disabled(dialog.querySelector("button[type=submit]")!)).toBe(true);
-        await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
+        await click(app.getByRole("checkbox", { name: "I reviewed the scope" }));
         edited = changed;
         await act(async () => {
           fireEvent.submit(dialog.querySelector("form")!);
@@ -568,8 +568,8 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
       const initial = roles.length;
       if (action === "logout") {
         await click(select(app, tag("mcp.auth-logout")));
-        const dialog = app.getByRole("dialog", { name: "review saved sign-in deletion" });
-        const proof = app.getByRole("textbox", { name: `type ${name} to confirm` });
+        const dialog = app.getByRole("dialog", { name: "Review saved sign-in deletion" });
+        const proof = app.getByRole("textbox", { name: `Type ${name} to confirm` });
         await change(proof, "not-the-name");
         expect(disabled(dialog.querySelector("button[type=submit]")!)).toBe(true);
         await change(proof, name);
@@ -581,7 +581,7 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
         await startReview();
       }
       if (authority === "observer") {
-        expect(app.getByRole("alert").textContent).toContain("too many tabs control zeta");
+        expect(app.getByRole("alert").textContent).toContain("Too many tabs control zeta");
         expect(roles.slice(initial)).toEqual(["controller"]);
         expect(writes).toEqual([]);
         expect(replacements).toEqual([]);
@@ -589,7 +589,7 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
       }
       if (changed) {
         expect(writes, `${action}: stale review must not send an OAuth write`).toEqual([]);
-        expect(app.getByRole("alert").textContent).toContain("configuration changed elsewhere");
+        expect(app.getByRole("alert").textContent).toContain("Configuration changed elsewhere");
         expect(roles.slice(initial)).toEqual([]);
         expect(replacements).toEqual([]);
         if (action === "start") expect(popup.closed).toBe(true);
@@ -674,8 +674,8 @@ function agentControl(id: "agents.spawn" | "agents.cancel"): Row {
     expect(writes.slice(written)).toEqual([]);
     const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!;
     expect(confirm.disabled).toBe(true);
-    if (spawning) await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
-    else await change(app.getByRole("textbox", { name: /type fixture-profile · ture-run to confirm/ }), "fixture-profile · ture-run");
+    if (spawning) await click(app.getByRole("checkbox", { name: "I reviewed the scope" }));
+    else await change(app.getByRole("textbox", { name: /Type fixture-profile · ture-run to confirm/ }), "fixture-profile · ture-run");
     expect(confirm.disabled).toBe(false);
     await act(async () => { fireEvent.submit(confirm.form!); });
     expect(await app.findByText(spawning ? /spawned fixture-profile:/ : /cancellation requested\./)).toBeTruthy();
@@ -834,7 +834,7 @@ const rows: Record<WriteSurfaceId, Row> = {
       return;
     }
     await run("/accounts");
-    expect(app.queryByRole("dialog", { name: "review chat account switch" })).toBeNull();
+    expect(app.queryByRole("dialog", { name: "Review chat account switch" })).toBeNull();
     expect(writes).not.toContain("account_switch");
     await run(`/accounts ${toAccount}`);
     await click(await proveSwitch(app, writes));
@@ -941,7 +941,7 @@ const rows: Record<WriteSurfaceId, Row> = {
     await click(app.getByRole("checkbox", { name: "i understand this applies to every zeta on this computer" }));
     await click(dialog.querySelector<HTMLElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
     if (authority === "observer") {
-      expect((await app.findByRole("alert")).textContent).toBe("not changed. too many tabs control zeta, or another app does. close one, then try again.");
+      expect((await app.findByRole("alert")).textContent).toBe("Not changed. Too many tabs control zeta, or another app does. Close one, then try again.");
       return;
     }
     // the time is its own element: match the receipt's whole text

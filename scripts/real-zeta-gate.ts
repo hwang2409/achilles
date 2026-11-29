@@ -338,7 +338,7 @@ try {
         socket.send(raw);
       });
     });
-    const review = authPage.getByRole("dialog", { name: "review chat account switch" });
+    const review = authPage.getByRole("dialog", { name: "Review chat account switch" });
     const capture = async (name: string, locator: Locator, device?: CDPSession) => {
       if (!screenshotDir) return;
       await locator.evaluate(async element => {
@@ -359,7 +359,7 @@ try {
     const confirm = async (account: string, chat: string) => {
       await review.waitFor({ timeout: 10_000 });
       if (!(await review.textContent())?.includes(chat)) throw new Error("account switch did not name the active chat");
-      const action = review.getByRole("button", { name: "switch chat account", exact: true });
+      const action = review.getByRole("button", { name: "Switch chat account", exact: true });
       if (await action.isEnabled()) throw new Error("switch review did not require the typed account id");
       await review.getByRole("textbox").fill(account);
       await action.click();

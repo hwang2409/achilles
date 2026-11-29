@@ -7,8 +7,8 @@ import type { McpOwner } from "./mcpOwner";
 import type { McpRow } from "./mcpReads";
 import { Button } from "../surface/Button";
 
-const actions = { start: reviewText("sign in"), cancel: reviewText("cancel sign-in"), logout: reviewText("delete saved sign-in") };
-const keep = reviewText("keep current state");
+const actions = { start: reviewText("Sign in"), cancel: reviewText("Cancel sign-in"), logout: reviewText("Delete saved sign-in") };
+const keep = reviewText("Keep current state");
 const unchecked = reviewText("OAuth configured (sign-in not checked)");
 const unverifiable = reviewText("zeta cannot verify saved sign-in state if the reply is lost.");
 const captions = {
@@ -40,9 +40,9 @@ export function McpPendingElsewhere({ owner, row, online }: { owner: McpOwner; r
 function resultOf(outcome: AuthOutcome): Result<{ status: "committed"; receipt: typeof unchecked; value: typeof unchecked }> {
   if (outcome.status === "auth") return { status: "committed", receipt: captions[outcome.state], value: captions[outcome.state] };
   if (outcome.status === "popup-blocked") return { status: "failed", reason: "not-applied", final: true,
-    message: reviewText("the sign-in popup could not open. allow popups and open a new sign-in review.") };
+    message: reviewText("The sign-in popup could not open. Allow popups and open a new sign-in review.") };
   if (outcome.status === "busy") return { status: "failed", reason: "not-applied", final: true,
-    message: reviewText("another OAuth attempt is in progress. this request was not applied.") };
+    message: reviewText("Another OAuth attempt is in progress. This request was not applied.") };
   return outcome.status === "committed" ? { status: "unknown" } : mcpFailure(outcome);
 }
 
@@ -97,7 +97,7 @@ function AuthReview({ review, operation, activity, close, fallback }: {
   const start = attempt.action === "start";
   return <Confirmation level={2} kind={start ? "mcpAuth" : "mcpAuthLogout"} action={actions[start ? "start" : "logout"]} keep={keep} activity={activity}
     external={{ onKeep: close, opener: () => origin.isConnected && !origin.disabled ? origin : fallback() }}
-    title={start ? reviewText("review OAuth sign-in") : reviewText("review saved sign-in deletion")}
+    title={start ? reviewText("Review OAuth sign-in") : reviewText("Review saved sign-in deletion")}
     scope={reviewText(attempt.scope)} current={start ? unchecked : reviewText("saved credential, if any")}
     after={start ? reviewText("complete sign-in in the browser on the zeta host") : reviewText("credential deleted · configuration kept")}
     effect={start ? reviewText("a popup opens zeta’s one-use loopback link, then redirects to the provider. achilles never receives a token.")

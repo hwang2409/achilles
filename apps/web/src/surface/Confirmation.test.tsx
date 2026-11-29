@@ -90,13 +90,13 @@ test("inline known failure keeps the old value and announces a safe failure", as
 test("name proof is exact, including case and whitespace; Escape before submit returns focus", () => {
   const execute = mock(async () => ({ status: "unknown" as const }));
   const { opener, modal, dialog } = review(execute);
-  const name = dialog.getByRole("textbox", { name: "type paper to confirm" });
+  const name = dialog.getByRole("textbox", { name: "Type paper to confirm" });
   const submit = dialog.getByRole("button", { name: "cancel run" });
   expect(document.activeElement).toBe(name);
   expect(dialog.getByText("provided")).toBeTruthy();
-  expect(dialog.getByText("now → after")).toBeTruthy();
+  expect(dialog.getByText("Now → after")).toBeTruthy();
   expect(dialog.getByText("running → cancelled")).toBeTruthy();
-  expect(dialog.getByText("review", { selector: "header span" })).toBeTruthy();
+  expect(dialog.getByText("Review", { selector: "header span" })).toBeTruthy();
   for (const value of ["", "Paper", "paper "]) {
     fireEvent.change(name, { target: { value } });
     expect(submit.hasAttribute("disabled")).toBe(true);
@@ -195,14 +195,14 @@ test("pending locks dismissal and duplicate submit; unknown sends nothing again;
 test("scope proof gates submit; a known failure leaves a recoverable dialog open", async () => {
   const execute = mock(async () => ({ status: "failed" as const, reason: "not-applied" as const }));
   const { modal, dialog, activity } = review(execute, { proof: { kind: "scope" } });
-  const scope = dialog.getByRole("checkbox", { name: "i reviewed the scope" });
+  const scope = dialog.getByRole("checkbox", { name: "I reviewed the scope" });
   const submit = dialog.getByRole("button", { name: "cancel run" });
   expect(document.activeElement).toBe(scope);
   expect(dialog.queryByRole("textbox")).toBeNull();
   expect(submit.hasAttribute("disabled")).toBe(true);
-  expect(dialog.getByText("check the box to continue.").id).toBe(submit.getAttribute("aria-describedby"));
+  expect(dialog.getByText("Check the box to continue.").id).toBe(submit.getAttribute("aria-describedby"));
   fireEvent.click(scope);
-  expect(dialog.queryByText("check the box to continue.")).toBeNull();
+  expect(dialog.queryByText("Check the box to continue.")).toBeNull();
   await click(submit);
   expect(execute).toHaveBeenCalledTimes(1);
   expect(modal.isConnected).toBe(true);
@@ -213,15 +213,15 @@ test("scope proof gates submit; a known failure leaves a recoverable dialog open
 });
 
 test("a refused failure says zeta is full, keeps the dialog open, and a message replaces the fixed copy", async () => {
-  const results = [{ status: "failed" as const, reason: "refused" as const }, { status: "failed" as const, reason: "not-applied" as const, message: text("not changed. zeta refused this change: fixture") }];
+  const results = [{ status: "failed" as const, reason: "refused" as const }, { status: "failed" as const, reason: "not-applied" as const, message: text("Not changed. Zeta refused this change: fixture") }];
   const execute = mock(async () => results.shift()!);
   const { modal, dialog } = review(execute, { proof: { kind: "scope", label: text("i understand the scope") } });
   fireEvent.click(dialog.getByRole("checkbox", { name: "i understand the scope" }));
   await click(dialog.getByRole("button", { name: "cancel run" }));
   expect(modal.isConnected).toBe(true);
-  expect(dialog.getByRole("alert").textContent).toBe("not changed. too many tabs control zeta, or another app does. close one, then try again.");
+  expect(dialog.getByRole("alert").textContent).toBe("Not changed. Too many tabs control zeta, or another app does. Close one, then try again.");
   await click(dialog.getByRole("button", { name: "cancel run" }));
-  expect(dialog.getByRole("alert").textContent).toBe("not changed. zeta refused this change: fixture");
+  expect(dialog.getByRole("alert").textContent).toBe("Not changed. Zeta refused this change: fixture");
   expect(execute).toHaveBeenCalledTimes(2);
 });
 
@@ -284,7 +284,7 @@ const kinds = [
 ] as const;
 type Ending = "reply ok" | "reply error" | "timeout" | "unknown";
 const endings: Ending[] = ["reply ok", "reply error", "timeout", "unknown"];
-const denied = "not changed. check your access before trying again.";
+const denied = "Not changed. Check your access before trying again.";
 // [open, locked, message, Close leaves it, requests sent, result checks]
 type Seen = [boolean, boolean, string, boolean, number, number];
 function expected(level: 1 | 2, where: string, ending: Ending): Seen {

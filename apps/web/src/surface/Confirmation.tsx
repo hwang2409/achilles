@@ -12,10 +12,10 @@ export function reviewText(text: string): ReviewText { return text as ReviewText
 
 type Failure = "changed" | "denied" | "not-applied" | "refused";
 const failureCopy: Record<Failure, string> = {
-  changed: "not changed. the state changed elsewhere; keep the current state and refresh before trying again.",
-  denied: "not changed. check your access before trying again.",
-  "not-applied": "not changed. the request did not apply; you can try again.",
-  refused: "not changed. too many tabs control zeta, or another app does. close one, then try again.",
+  changed: "Not changed. The state changed elsewhere; keep the current state and refresh before trying again.",
+  denied: "Not changed. Check your access before trying again.",
+  "not-applied": "Not changed. The request did not apply; you can try again.",
+  refused: "Not changed. Too many tabs control zeta, or another app does. Close one, then try again.",
 };
 
 // `message` replaces the fixed copy; build it with a display-safe projection in the adapter.
@@ -189,7 +189,7 @@ export function Confirmation(props: ConfirmationProps) {
 
   const feedback = <p ref={status} tabIndex={-1} className="confirmation-status" data-phase={phase} role={failure ? "alert" : "status"}>
       {phase === "pending" ? kindOf(attempt.kind).waiting ?? (attempt.level === 1 ? "Saving…" : "Finishing…")
-        : phase === "checking" ? "checking result…"
+        : phase === "checking" ? "Checking result…"
         : phase === "unknown" ? `We could not confirm this. Check ${kindOf(attempt.kind).where} before trying again.`
         : failure ? failure.message ?? failureCopy[failure.reason] : null}
     </p>;
@@ -228,8 +228,8 @@ export function Confirmation(props: ConfirmationProps) {
   </section>;
 
   if (props.level !== 2 || attempt.level !== 2) return null;
-  const step = phase === "pending" ? "confirming…" : phase === "checking" ? "checking…"
-    : phase === "unknown" ? "Result unknown" : failure ? "not changed" : "review";
+  const step = phase === "pending" ? "Confirming…" : phase === "checking" ? "Checking…"
+    : phase === "unknown" ? "Result unknown" : failure ? "Not changed" : "Review";
   return <>
     {!props.external && <Button ref={opener} className="confirmation-trigger" data-write-surface={props.surface} onClick={start}>{props.action}</Button>}
     {open && createPortal(<Dialog className="confirmation-dialog" data-proof={attempt.proof.kind} describedBy={`${id}-effect ${id}-undo`}
@@ -242,25 +242,25 @@ export function Confirmation(props: ConfirmationProps) {
       <form onSubmit={event => { event.preventDefault(); event.stopPropagation(); void run(false); }}>
         <div className="confirmation-body">
           <dl>
-            <div><dt>what</dt><dd id={`${id}-effect`}>{attempt.effect}</dd></div>
-            <div><dt>where</dt><dd>{attempt.scope}</dd></div>
-            <div><dt>now → after</dt><dd>{attempt.current} → {attempt.after}</dd></div>
+            <div><dt>What</dt><dd id={`${id}-effect`}>{attempt.effect}</dd></div>
+            <div><dt>Where</dt><dd>{attempt.scope}</dd></div>
+            <div><dt>Now → after</dt><dd>{attempt.current} → {attempt.after}</dd></div>
             {attempt.fields?.map(({ label, value }, index) => <div key={index}><dt>{label}</dt>
               <dd>{typeof value === "string" ? value : value.provided ? "provided" : "not provided"}</dd></div>)}
-            <div><dt>undo</dt><dd id={`${id}-undo`}>{attempt.undo}</dd></div>
+            <div><dt>Undo</dt><dd id={`${id}-undo`}>{attempt.undo}</dd></div>
           </dl>
         </div>
         <div className="confirmation-proof">
           {attempt.proof.kind === "name" ? <label className="confirmation-name">
-            <span>type <strong>{attempt.proof.name}</strong> to confirm</span>
+            <span>Type <strong>{attempt.proof.name}</strong> to confirm</span>
             <input ref={node => { initial.current = node; }} type="text" value={proof} onChange={event => setProof(event.currentTarget.value)}
               autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={phase !== "review"} />
           </label> : <label className="confirmation-scope">
             <input ref={node => { initial.current = node; }} type="checkbox" checked={proof === "checked"}
               onChange={event => setProof(event.currentTarget.checked ? "checked" : "")} disabled={phase !== "review"} />
-            {attempt.proof.label ?? "i reviewed the scope"}
+            {attempt.proof.label ?? "I reviewed the scope"}
           </label>}
-          {proofHint && <p id={proofHint}>{attempt.proof.kind === "scope" ? "check the box to continue." : "type the name exactly to continue."}</p>}
+          {proofHint && <p id={proofHint}>{attempt.proof.kind === "scope" ? "Check the box to continue." : "Type the name exactly to continue."}</p>}
         </div>
         {feedback}
         <footer className="confirmation-actions">

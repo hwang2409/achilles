@@ -66,7 +66,7 @@ async function until(operation: string, check: () => boolean | Promise<boolean>)
   throw new Error(`timed out: ${operation}`);
 }
 const trigger = (tab: Page) => tab.locator(`[data-write-surface="${WRITE_SURFACE.mcpTest}"]`);
-const dialog = (tab: Page) => tab.getByRole("dialog", { name: "review connection test" });
+const dialog = (tab: Page) => tab.getByRole("dialog", { name: "Review connection test" });
 async function review(tab: Page, expected: string) {
   await trigger(tab).click(opts);
   await dialog(tab).getByText(expected, { exact: false }).waitFor(opts);
@@ -147,7 +147,7 @@ export async function gateMcpTest(browser: Browser, origin: string, home: string
     // every tab is its own zeta controller, next to an open chat tab; the review itself sends nothing.
     if (!feature || methods.length || roles.join() !== "controller") throw new Error("probe opened without feature, not as a controller, or sent during review");
     await holder.close();
-    await dialog(tab).getByRole("button", { name: "keep without testing" }).click(opts);
+    await dialog(tab).getByRole("button", { name: "Keep without testing" }).click(opts);
     confirm = await review(tab, "starts the configured local child process");
     await capture(tab, mcpTestArtifacts[0]!);
     await confirm.click(opts);

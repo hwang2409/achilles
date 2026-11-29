@@ -23,7 +23,28 @@ const markup = () => [
   '<div class="library"><button type="button" class="ui-button" id="library-button">Refresh</button><nav class="ui-tabs" aria-label="library"><a id="library-tab" href="#c">Skills</a></nav></div>',
   '<div class="mcp-place"><button type="button" class="ui-button ui-button-danger" id="mcp-remove">Remove</button></div>',
   '<div class="ui-segmented settings-segments" role="radiogroup" aria-label="settings"><button id="settings-option" type="button" role="radio" aria-checked="true" tabindex="0">On</button></div>',
+  // a review dialog and an inline review row, as Dialog and Confirmation render them, with commits that wait for their proof
+  '<dialog class="dialog confirmation-dialog" id="dialog" open><header class="dialog-bar"><h2 class="dialog-title">Review</h2>'
+    + '<button type="button" class="dialog-close" id="dialog-close">Close</button></header><div class="dialog-body"><form><footer class="confirmation-actions">'
+    + '<button type="button" class="ui-button" id="dialog-keep">Keep</button><button type="submit" class="ui-button ui-button-primary" id="dialog-commit" disabled>Turn on</button>'
+    + '<button type="submit" class="ui-button ui-button-danger" id="dialog-danger" disabled>Remove</button></footer></form></div></dialog>',
+  '<div class="confirmation-inline"><div class="confirmation-bar"><button type="button" class="ui-button ui-button-primary" id="inline-commit" disabled>Turn off</button></div></div>',
 ].join("");
+
+// WCAG contrast of two computed rgb() colours; an alpha below 1 counts as a failure, since the result then depends on what is behind
+const contrast = (page: Page, a: string, b: string) => page.evaluate(([x, y]) => {
+  const parse = (value: string) => {
+    // rgb() channels are 0-255; color(srgb ...) channels are 0-1
+    const n = value.match(/[\d.]+/g)!.map(Number);
+    const scale = value.startsWith("color(srgb") ? 255 : 1;
+    return n.length > 3 && n[3] < 1 ? null : n.slice(0, 3).map((c) => c * scale);
+  };
+  const lum = (rgb: number[]) => { const [r, g, bl] = rgb.map((c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * bl; };
+  const p = parse(x), q = parse(y);
+  if (!p || !q) return 0;
+  const [hi, lo] = [lum(p), lum(q)].sort((m, n) => n - m);
+  return (hi + 0.05) / (lo + 0.05);
+}, [a, b] as const);
 
 type Look = { color: string; fill: string; edge: string };
 const ids = ["primary", "secondary", "ghost", "danger", "icon"] as const;
@@ -102,6 +123,31 @@ export async function gateButtonStyles(browser: Browser, dist: string) {
         check(`${id} focused ring`, seen, ring);
         const look = id === "mcp-remove" ? rest.danger : rest[id as (typeof ids)[number]];
         if (look) check(`${id} focused`, pick(seen), look);
+      }
+      // reviews: a firm frame (the visible group edge, the container radius, no shadow), secondary actions with an edge of at least 3:1
+      // against the dialog, and a disabled commit whose label still reads at 3:1 or more, with no fill and no fade
+      const frame = await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.color = "var(--g1-border-group)"; probe.style.borderRadius = "var(--g1-radius-container)";
+        const want = { edge: getComputedStyle(probe).color, radius: getComputedStyle(probe).borderTopLeftRadius };
+        probe.remove();
+        const style = getComputedStyle(document.getElementById("dialog")!);
+        return { want, edge: style.borderTopColor, width: style.borderTopWidth, radius: style.borderTopLeftRadius, shadow: style.boxShadow, bg: style.backgroundColor };
+      });
+      check("dialog frame", frame, { edge: frame.want.edge, width: "1px", radius: frame.want.radius, shadow: "none" });
+      if (Number.parseFloat(frame.radius) > 8) problems.push(`${theme} dialog radius ${frame.radius} is over 8px`);
+      for (const id of ["dialog-close", "dialog-keep"]) {
+        const edge = await page.evaluate((target) => { const style = getComputedStyle(document.getElementById(target)!); return `${style.borderTopStyle} ${style.borderTopWidth} ${style.borderTopColor}`; }, id);
+        const ratio = await contrast(page, edge.split(" ").slice(2).join(" "), frame.bg);
+        if (process.env.GATE_DEBUG) console.log(theme, id, edge, ratio.toFixed(2));
+        if (!edge.startsWith("solid 1px") || ratio < 3) problems.push(`${theme} ${id} edge ${edge} is ${ratio.toFixed(2)}:1 on the dialog, under 3:1`);
+      }
+      for (const id of ["dialog-commit", "dialog-danger", "inline-commit"]) {
+        const look = await page.evaluate((target) => { const style = getComputedStyle(document.getElementById(target)!); return { color: style.color, fill: style.backgroundColor, opacity: style.opacity, border: style.borderTopStyle }; }, id);
+        const ratio = await contrast(page, look.color, frame.bg);
+        if (process.env.GATE_DEBUG) console.log(theme, id, JSON.stringify(look), ratio.toFixed(2));
+        if (look.opacity !== "1" || look.fill !== t.none || look.border !== "dashed" || ratio < 3)
+          problems.push(`${theme} ${id} disabled: ${JSON.stringify(look)}, label ${ratio.toFixed(2)}:1 on the dialog (want no fill, no fade, a dashed edge, 3:1 or more)`);
       }
     } finally { await context.close(); }
   }

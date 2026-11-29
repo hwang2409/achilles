@@ -149,7 +149,7 @@ export function McpModule({ client, owner, pathname, connecting, retryConnection
 
 const testAction = reviewText("Test connection");
 const testTrust = reviewText("trust this project stdio connection before testing it.");
-const testUnknown = reviewText("result unknown. close this review to start a new test. the request was not retried.");
+const testUnknown = reviewText("Result unknown. Close this review to start a new test. The request was not retried.");
 type TestReceipt = McpTestResult | { status: "unknown" };
 
 function McpTest({ owner, row, revision, online, heading, last, setLast }: {
@@ -186,7 +186,7 @@ function McpTest({ owner, row, revision, online, heading, last, setLast }: {
       onClick={() => setReview((prior) => ({ id: (prior?.id ?? 0) + 1, target }))}>{testAction}</Button>}
     <div role="status">{last && <p data-test-result={last.status}>{testReceipt(last)}</p>}</div>
     {review && reviewed && <Confirmation key={review.id} level={2} kind="mcpTest" external={{ opener: () => opener.current?.disabled === false ? opener.current : heading.current }}
-      title={reviewText("review connection test")} action={testAction} keep={reviewText("keep without testing")}
+      title={reviewText("Review connection test")} action={testAction} keep={reviewText("Keep without testing")}
       scope={reviewText(reviewed.scope)} proof={{ kind: "scope" }}
       fields={[{ label: reviewText("connection"), value: reviewed.name as ReviewText }]}
       current={reviewText("configuration on disk")} after={reviewText("configuration unchanged")}
@@ -208,12 +208,12 @@ function testReceipt(result: TestReceipt) {
 
 function testFailure(status: string | undefined) {
   switch (status) {
-    case "refused": return reviewText("test not sent. too many tabs control zeta, or another app does. close one, then try again.");
-    case "unsupported": return reviewText("test not sent. update zeta to test connections here.");
-    case "busy": case "conflict": return reviewText("test not run. zeta or another connection action is busy; open a new review to try again.");
-    case "stale": return reviewText("test not sent. the configuration changed. close this review and review the current definition before testing.");
-    case "unavailable": return reviewText("zeta could not verify the current definition. read the configuration again before testing.");
-    case "invalid": return reviewText("zeta could not test the current definition. read the configuration again before testing.");
+    case "refused": return reviewText("Test not sent. Too many tabs control zeta, or another app does. Close one, then try again.");
+    case "unsupported": return reviewText("Test not sent. Update zeta to test connections here.");
+    case "busy": case "conflict": return reviewText("Test not run. Zeta or another connection action is busy; open a new review to try again.");
+    case "stale": return reviewText("Test not sent. The configuration changed. Close this review and review the current definition before testing.");
+    case "unavailable": return reviewText("Zeta could not verify the current definition. Read the configuration again before testing.");
+    case "invalid": return reviewText("Zeta could not test the current definition. Read the configuration again before testing.");
     default: return testUnknown;
   }
 }

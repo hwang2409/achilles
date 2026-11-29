@@ -98,7 +98,10 @@
   border-color: var(--confirmation-action);
 }
 :is(.confirmation-inline, .confirmation-dialog) button:is(.ui-button-primary, .ui-button-danger):hover:not(:disabled) { background: color-mix(in srgb, var(--confirmation-action) 89%, var(--confirmation-action-text)); }
-.confirmation-dialog button:is(.ui-button-primary, .ui-button-danger):disabled { border-style: dashed; color: var(--g1-muted); }
+/* a commit that waits for its proof is an empty dashed box whose label stays readable: no fill, no fade */
+:is(.confirmation-inline, .confirmation-dialog) button:is(.ui-button-primary, .ui-button-danger):disabled {
+  background: transparent; border-style: dashed; border-color: var(--g1-control-border); color: var(--g1-muted); opacity: 1;
+}
 :is(.confirmation-inline, .confirmation-dialog, .confirmation-activity) :focus-visible, .confirmation-trigger:focus-visible {
   outline: var(--g1-focus-ring);
   outline-offset: var(--g1-focus-offset);

@@ -52,7 +52,7 @@ export async function gateMcpWrites(browser: Browser, origin: string, home: stri
   }
   async function review(tab: Page, kind: "trusted" | "remove") {
     await action(tab, kind).click(wait);
-    const proof = tab.getByRole("textbox", { name: `type ${projectName} to confirm` });
+    const proof = tab.getByRole("textbox", { name: `Type ${projectName} to confirm` });
     await proof.waitFor(wait);
     if (await confirm(tab).isEnabled()) throw new Error("MCP level 2 confirm accepted empty proof");
     await proof.fill(projectName, wait);
@@ -89,7 +89,7 @@ export async function gateMcpWrites(browser: Browser, origin: string, home: stri
     await review(tab, "remove");
     await Bun.write(projectConfig, JSON.stringify({ ...projectDoc, changed_out_of_band: true }));
     await confirm(tab).click(wait);
-    await tab.getByText(/configuration changed elsewhere\. nothing was written/).waitFor(wait);
+    await tab.getByText(/Configuration changed elsewhere\. Nothing was written/).waitFor(wait);
     await capture(tab, mcpWriteArtifacts[3]);
     await tab.getByRole("button", { name: "Keep current config" }).click(wait);
     const zoom = await open(connection("project", projectName), true, zoomContext);

@@ -48,8 +48,8 @@ export function oauthFixture() {
 
 async function startReview(tab: Page) {
   await trigger(tab, WRITE_SURFACE.mcpAuthStart).click(options);
-  const dialog = tab.getByRole("dialog", { name: "review OAuth sign-in" });
-  const confirm = dialog.getByRole("button", { name: "sign in", exact: true });
+  const dialog = tab.getByRole("dialog", { name: "Review OAuth sign-in" });
+  const confirm = dialog.getByRole("button", { name: "Sign in", exact: true });
   if (await confirm.isEnabled(options)) throw new Error("OAuth start missed scope proof");
   await dialog.getByRole("checkbox").check(options);
   return confirm;
@@ -134,8 +134,8 @@ async function checkBlocked(tab: Page, wire: ReturnType<typeof observeWire>) {
 
 async function logout(tab: Page, dir: string | undefined) {
   await trigger(tab, WRITE_SURFACE.mcpAuthLogout).click(options);
-  const dialog = tab.getByRole("dialog", { name: "review saved sign-in deletion" });
-  const confirm = dialog.getByRole("button", { name: "delete saved sign-in" });
+  const dialog = tab.getByRole("dialog", { name: "Review saved sign-in deletion" });
+  const confirm = dialog.getByRole("button", { name: "Delete saved sign-in" });
   if (await confirm.isEnabled(options)) throw new Error("OAuth logout missed name proof");
   await dialog.getByRole("textbox").fill(name, options);
   await capture(tab, dir, 3);
@@ -152,7 +152,7 @@ async function cancel(tab: Page, dir: string | undefined) {
     const group = tab.getByRole("group", { name: /already started saving the credential/ });
     await group.waitFor(options);
     await capture(tab, dir, 2);
-    await group.getByRole("button", { name: "cancel sign-in" }).click(options);
+    await group.getByRole("button", { name: "Cancel sign-in" }).click(options);
     await state(tab, "cancelled").waitFor(options);
   } finally { await child.close(); }
 }
@@ -188,7 +188,7 @@ async function complete(tab: Page, fixture: ReturnType<typeof oauthFixture>, wir
   await capture(tab, dir, 0);
   // Close just this review; the actual confirmation is still exercised through the click/popup event.
   if (!await confirm.isEnabled(options)) throw new Error("review did not accept scope proof");
-  await tab.getByRole("button", { name: "keep current state" }).click(options);
+  await tab.getByRole("button", { name: "Keep current state" }).click(options);
   const child = await popup(tab);
   try {
     await capture(tab, dir, 1);
