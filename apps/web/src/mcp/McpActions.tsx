@@ -74,7 +74,7 @@ export function McpActions({ owner, row, revision, online, heading }: {
           : reviewText(`new sessions can receive this configured server if it meets the trust and configuration requirements; ${running}`)}
         {...operation(owner, enable)} onCommitted={() => {}} />}
       <div className="mcp-review-actions">
-        {row.scope === "project" && row.config.transport === "stdio" && <Button disabled={!available} data-write-surface={WRITE_SURFACE.mcpTrusted}
+        {row.scope === "project" && <Button disabled={!available} data-write-surface={WRITE_SURFACE.mcpTrusted}
           onClick={(event) => start(event.currentTarget, "trusted")}>{row.trusted ? "Untrust" : "Trust"}</Button>}
         <Button variant="danger" disabled={!available} data-write-surface={WRITE_SURFACE.mcpRemove} onClick={(event) => start(event.currentTarget, "remove")}>Remove</Button>
       </div>
