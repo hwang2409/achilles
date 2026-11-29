@@ -100,6 +100,8 @@ EDIT_PAGE_SCHEMA = {
 INSPECT_MAX_BYTES = 8 * 1024
 DETAIL_SUGGESTION_RECORD_LIMIT = 200
 
+# telemetry, accounts and connections are old app addresses: the web app redirects
+# them under /settings, so they stay reserved and no page takes a bookmark of one.
 _RESERVED_PAGE_ROUTE_SEGMENTS = (
     "chats",
     "pages",

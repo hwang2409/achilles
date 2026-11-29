@@ -13,7 +13,7 @@ export const NavIcon = ({ d }: { d: string }) => <svg width="16" height="16" vie
 
 function PlaceLink({ route, current, count }: { route: SurfaceRoute; current: SurfaceRoute; count?: PlaceCount }) {
   const waiting = count?.waiting || undefined;
-  return <a className="place-link" href={surfaceHref(route.path)} aria-current={current === route ? "page" : undefined} aria-label={route.label} aria-description={waiting ? `${waiting} waiting approvals` : undefined}>
+  return <a className="place-link" href={surfaceHref(route.path)} aria-current={current === route || current.parent === route.id ? "page" : undefined} aria-label={route.label} aria-description={waiting ? `${waiting} waiting approvals` : undefined}>
     <NavIcon d={route.icon} />
     <span>{route.label}</span>
     {waiting && <small aria-hidden="true" className="waiting-count">{waiting}</small>}
