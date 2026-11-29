@@ -71,13 +71,13 @@ test("a create save that lands after discard does not close or clear a form open
     for (const [label, value] of [["name", name], ["description", "synthetic draft"]] as const)
       await act(async () => { fireEvent.change(view.getByLabelText(label), { target: { value } }); });
   };
-  fireEvent.click(view.getByRole("button", { name: "+ new skill" }));
+  fireEvent.click(view.getByRole("button", { name: "+ New skill" }));
   await fill("fixture-first");
   await act(async () => { fireEvent.click(view.getByRole("button", { name: "save skill" })); });
   await act(async () => { fireEvent.click(view.getByRole("button", { name: "discard" })); });
   await act(async () => { fireEvent.click(view.getByRole("button", { name: "Discard changes" })); });
-  expect(document.activeElement?.textContent).toBe("+ new skill");
-  fireEvent.click(view.getByRole("button", { name: "+ new skill" }));
+  expect(document.activeElement?.textContent).toBe("+ New skill");
+  fireEvent.click(view.getByRole("button", { name: "+ New skill" }));
   await fill("fixture-second");
   await act(async () => land());
 
@@ -115,7 +115,7 @@ test.each([
   const props = { client, kind: "skills", reads: { catalog: true, read: true }, write } as const;
   const view = render(createElement(LibraryModule, props));
   await view.findByText("no skills found");
-  fireEvent.click(view.getByRole("button", { name: "+ new skill" }));
+  fireEvent.click(view.getByRole("button", { name: "+ New skill" }));
   if (scope === "project") fireEvent.click(await view.findByRole("radio", { name: "project · fixture-project" }));
   for (const [label, value] of [["name", "fixture-new"], ["description", "synthetic draft"]] as const)
     await act(async () => { fireEvent.change(view.getByLabelText(label), { target: { value } }); });
@@ -164,7 +164,7 @@ async function openEditor(zeta: ReturnType<typeof editZeta>, write: ReturnType<t
   const view = render(createElement(LibraryModule, { client: zeta.client(), kind: "skills", reads: { catalog: true, read: true }, write }));
   fireEvent.click(await view.findByRole("button", { name: /alpha/ }));
   fireEvent.click(view.getByRole("button", { name: "show skill text" }));
-  fireEvent.click(await view.findByRole("button", { name: "edit" }));
+  fireEvent.click(await view.findByRole("button", { name: "Edit" }));
   return view;
 }
 const type = (view: ReturnType<typeof render>, value: string) => act(async () => { fireEvent.change(textarea(view, /^alpha · file text/), { target: { value } }); });
@@ -245,7 +245,7 @@ test("discarding unsaved text asks first, and keep editing keeps it", async () =
   const zeta = editZeta({ document: fileText });
   const view = await openEditor(zeta);
   // an open edit holds control: "+ new" is not offered, so nothing can replace the edit or give the slot back.
-  expect(view.queryByRole("button", { name: "+ new skill" })).toBeNull();
+  expect(view.queryByRole("button", { name: "+ New skill" })).toBeNull();
   await type(view, `${fileText}more\n`);
   await press(view, "discard");
   expect(document.activeElement?.textContent).toBe("Keep editing");

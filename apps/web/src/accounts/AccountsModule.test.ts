@@ -145,6 +145,13 @@ test("the stale banner counts the accounts it means", async () => {
   expect(screen.getByText(/may be out of date/).textContent).toBe("Usage data for all 2 accounts may be out of date.");
 });
 
+// a signed-out row shows no usage, so the banner does not count it: it counts only the rows that show a number
+test("the stale banner leaves out a signed-out row that shows no usage", async () => {
+  mount([account("a", 5, "2026-11-29T09:59:00Z"), account("b", 5, "2026-11-29T09:59:00Z", { read: recent }), orchardRow()]);
+  await expectSignInExpired(await row("orchard", "codex"));
+  expect(screen.getByText(/may be out of date/).textContent).toBe("Usage data for 1 of 2 accounts may be out of date.");
+});
+
 test("coming back to the tab re-reads the clock at once and the accounts at most every 30 s", async () => {
   const { requests, control } = mount([account("soon", 100, new Date(now + 10 * 60_000).toISOString(), { read: recent })]);
   const soon = await row("soon");

@@ -913,7 +913,7 @@ const rows: Record<WriteSurfaceId, Row> = {
     // the edit control appears on a revealed file that zeta sent as a raw document; it takes control like "+ new".
     await click(await app.findByRole("button", { name: /fixture-skill/ }));
     await click(app.getByText("show skill text", { selector: "button", exact: true }));
-    await click(await app.findByText("edit", { selector: tag("library.edit"), exact: true }));
+    await click(await app.findByText("Edit", { selector: tag("library.edit"), exact: true }));
     if (authority === "observer") {
       expect(app.getByText(/^zeta is still full at .+\.$/)).toBeTruthy();
       expect(app.container.querySelector(".library-editor")).toBeNull();

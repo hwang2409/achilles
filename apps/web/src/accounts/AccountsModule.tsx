@@ -43,7 +43,9 @@ function staleBanner(stale: number, total: number) {
 
 function AccountRows({ accounts, now, stale, signIn }: { accounts: Account[]; now: number; stale: boolean; signIn?: (target: LoginTarget, opener: HTMLButtonElement) => void }) {
   const rows = accounts.map(account => ({ ...account, status: accountStatus(account, now) }));
-  const banner = staleBanner(rows.filter(({ status }) => status.windows.some(window => window.stale)).length, rows.length);
+  // count only the rows that show usage: a signed-out row shows its status and the sign-in action, no number
+  const shown = rows.filter(({ status }) => !status.signIn);
+  const banner = staleBanner(shown.filter(({ status }) => status.windows.some(window => window.stale)).length, shown.length);
   return <>{banner && <p className="account-stale">{banner}</p>}<ul className="account-rows" aria-label={stale ? "Last loaded accounts" : "Model accounts"} data-stale={stale}>
     {rows.map(({ account, label, current, default: isDefault, usage, status }) => <li key={account} data-tone={status.tone}>
       <div className="account-identity">
