@@ -15,8 +15,24 @@ export async function seedOldChat(discovery: { port: number; controller_token: s
     await client.hello(["multi_controller", "session_cwd"], "controller");
     const session = (await client.request("new_session", { cwd: workspace }) as { session?: { session_id?: unknown; project_id?: unknown } }).session;
     if (typeof session?.session_id !== "string" || session.project_id != null) throw new Error(`old chat was not created project-less: ${JSON.stringify(session?.project_id)}`);
+    // switch away, so zeta closes the old chat now instead of holding it for this socket's reconnect grace
+    await client.request("new_session", {});
     return session.session_id;
   }, () => client.close());
+}
+
+// the first tab moves the old chat in the background; wait for the server's done marker before the gates that count a
+// tab's sockets, so no later tab opens a migration socket
+export async function awaitOldChatMoved(browser: { newPage(): Promise<{ goto(url: string): Promise<unknown>; close(): Promise<void> }> }, origin: string, achillesHome: string) {
+  const marker = join(achillesHome, "backups", "project-migration-done.json");
+  const tab = await browser.newPage();
+  await closeAfter("old chat: tab", async () => {
+    await tab.goto(origin);
+    for (let waited = 0; !await Bun.file(marker).exists(); waited += 100) {
+      if (waited > 60_000) throw new Error(`the first tab did not move the old chat: no ${marker} after 60 s`);
+      await Bun.sleep(100);
+    }
+  }, () => tab.close());
 }
 
 // every tab that connected as controller (across achilles restarts) called project_init for the pages root:
@@ -36,7 +52,7 @@ export async function gatePagesProject(discovery: { port: number; controller_tok
       throw new Error(`project_init for ${root} did not return the existing project: ${JSON.stringify(again)}`);
     const session = (await client.request("state_session", { session_id: chatId, collection: "attention" }) as { session?: { project_id?: unknown } }).session;
     if (session?.project_id !== projectId) throw new Error(`page chat ${chatId} is in project ${JSON.stringify(session?.project_id)}, not ${projectId}`);
-    // the old chat moved: zeta was held by its creator's grace at first, so a later connect moved it
+    // the old chat moved before the other gates ran (awaitOldChatMoved)
     const old = (await client.request("state_session", { session_id: oldChatId, collection: "attention" }) as { session?: { project_id?: unknown } }).session;
     if (old?.project_id !== projectId) throw new Error(`old page chat ${oldChatId} is in project ${JSON.stringify(old?.project_id)}, not ${projectId}`);
     const backups = join(achillesHome, "backups");

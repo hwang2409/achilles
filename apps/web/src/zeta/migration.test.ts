@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { ZetaError, type ZetaDiscovery } from "@fulcrum/zeta";
-import { createConnection } from "./connection";
+import { createConnection, MOVE_DELAY_MS } from "./connection";
 
 // a page controller registers the pages project; old chats then move on their own controller socket
 const PROJECT = "p_" + "a".repeat(32);
@@ -34,6 +34,7 @@ async function flush(times = 60) {
 async function connectOnce(answer: Answer, { features = ["project_init_v1"], closeError = false } = {}) {
   const calls: Call[] = [];
   const opened: Array<readonly string[] | undefined> = [];
+  const delays: number[] = [];
   let closes = 0;
   const page = {
     features,
@@ -50,17 +51,20 @@ async function connectOnce(answer: Answer, { features = ["project_init_v1"], clo
   const connection = createConnection({
     origin: "http://localhost", discover: async () => discovery,
     connect: async (_d, _role, _opened, wanted) => { opened.push(wanted); return (opened.length === 1 ? page : migration) as never; },
+    // the move waits so the page opens its own chat first; run that pause at once
+    setTimer: (callback, ms) => { delays.push(ms); if (ms === MOVE_DELAY_MS) callback(); return delays.length; }, clearTimer: () => {},
   });
   await flush();
   connection.stop();
-  return { calls: calls.filter((call) => call.method !== "project_init"), opened, closes: () => closes };
+  return { calls: calls.filter((call) => call.method !== "project_init"), opened, delays, closes: () => closes };
 }
 
 const ok: Answer = (call) => call.method === "slash_run" ? joined(String(call.params.session_id)) : { session: {} };
 
 test("an old project-less page chat joins the pages project after the server backed it up", async () => {
   answers = [{ sessions: ["s1"], backup: "/b/pre-project-migration-x" }, { done: true }];
-  const { calls, opened, closes } = await connectOnce(ok);
+  const { calls, opened, delays, closes } = await connectOnce(ok);
+  expect(delays).toContain(MOVE_DELAY_MS);
   expect(calls).toEqual([
     { method: "resume", params: { session_id: "s1" } },
     { method: "slash_run", params: { session_id: "s1", text: "/project init" } },

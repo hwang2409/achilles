@@ -106,6 +106,9 @@ export type Connection = {
   stop(): void;
 };
 
+/** How long after a controller connects the old chats start to move into the pages project. */
+export const MOVE_DELAY_MS = 5_000;
+
 export const TELEMETRY_FEATURE = "telemetry_read_v1";
 // with it, zeta's history keeps a sent image as a handle the page reads back in chunks, not as a bare file row
 export const CONTENT_READ_FEATURE = "content_read";
@@ -181,6 +184,7 @@ export function createConnection({
   let stopped = false;
   let retainedObserver = false;
   let liveDiscovery: ZetaDiscovery | null = null;
+  let moveTimer: unknown = null;
   let takingControl = false;
   const listeners = new Set<() => void>();
   const send = (event: ConnectionEvent) => {
@@ -228,8 +232,11 @@ export function createConnection({
     const off = next.onClose(() => { dropped = true; });
     let projectId: string | null = null;
     try { projectId = await joinPagesProject(next, root); } finally { off(); }
-    // not awaited: the page connects now; old chats move on their own socket in the background
-    if (projectId && !dropped) void moveChats(projectId, () => connect(discovery, "controller", undefined, MIGRATION_FEATURES));
+    // in the background, after a pause: the page first opens its own chat (an old one too), and the move then skips it
+    if (projectId && !dropped && moveTimer === null) moveTimer = setTimer(() => {
+      moveTimer = null;
+      if (!stopped) void moveChats(projectId, () => connect(discovery, "controller", undefined, MIGRATION_FEATURES));
+    }, MOVE_DELAY_MS);
     return !dropped;
   };
   const adopt = (next: ZetaClient, discovery: ZetaDiscovery, authority: ZetaRole) => {
@@ -325,6 +332,7 @@ export function createConnection({
       stopped = true;
       generation++;
       if (timer !== null) clearTimer(timer);
+      if (moveTimer !== null) clearTimer(moveTimer);
       const open = client;
       client = null;
       open?.close();

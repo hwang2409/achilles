@@ -17,7 +17,7 @@ import { gateHomeSettings } from "./gate-home-settings";
 import { gateAgentControls, agentControlArtifacts } from "./gate-agent-controls";
 import { childRecoveryArtifacts, gateChildRecovery } from "./gate-child-recovery";
 import { gateParkedChats, parkArtifacts } from "./gate-park";
-import { gatePagesProject, seedOldChat } from "./gate-pages-project";
+import { awaitOldChatMoved, gatePagesProject, seedOldChat } from "./gate-pages-project";
 import { attentionArtifacts, gateAttention } from "./gate-attention";
 import { gateNotifications } from "./gate-notify";
 import { gateGraceContinue, graceArtifacts } from "./gate-grace";
@@ -532,6 +532,7 @@ with _database() as db:
     if (parent !== app.pid || !cwd.split("\n").includes(`n${root.replace(/\/$/, "")}`)) throw new Error("gate did not start the listener in this worktree");
     console.log(`verified worktree listener pid=${pid} port=${port}`);
   }
+  await awaitOldChatMoved(browser, origin, achillesHome);
   // every tab is its own zeta controller: the settings tab writes without borrowing a chat tab's control
   await gateHomeSettings(browser, origin, zetaHome, waitFor, screenshotDir);
   const mcpWriteSurfaceIds = await gateMcpWrites(browser, origin, zetaHome, cwd, screenshotDir);
