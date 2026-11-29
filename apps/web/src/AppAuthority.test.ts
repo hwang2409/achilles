@@ -2301,15 +2301,18 @@ const everySettingsPage: Options = { ...homeSettings, rpc: { ...homeSettings.rpc
     totals: zeroPoint, series: [zeroPoint], active_models: 1, active_tools: 1, next_cursor: null } }),
 } };
 test.each([
-  ["/settings", "Default model", "Settings · General"],
-  ["/settings/accounts", "Claude · default", "Settings · Accounts"],
-  ["/settings/telemetry", "Model calls", "Settings · Telemetry"],
-] as const)("%s shows no raw file names, keys, ids or addresses outside Details", async (path, loaded, title) => {
-  await withApp("controller", { ...everySettingsPage, path }, async (app) => {
-    await app.findAllByText(loaded);
-    expect(document.title).toBe(title);
+  ["/settings", "state_settings", "Default model", "Settings · General"],
+  ["/settings/accounts", "account_list", "Claude · default", "Settings · Accounts"],
+  ["/settings/telemetry", "telemetry_overview", "Model calls", "Settings · Telemetry"],
+] as const)("%s shows no raw file names, keys, ids or addresses outside Details", async (path, read, loaded, title) => {
+  await withApp("controller", { ...everySettingsPage, path }, async (app, _writes, requests) => {
+    // the page's read has landed and rendered, whatever words the page uses for it
+    await waitFor(() => expect(requests).toContain(read));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     const page = document.querySelector(".settings-place .module-frame")!;
     expect(visibleText(page).match(RAW_TOKENS)).toBeNull();
+    await app.findAllByText(loaded);
+    expect(document.title).toBe(title);
     // sentence case: every heading and button label starts with a capital (D2)
     const lower = [...page.querySelectorAll("h1, h2, h3, button, [role=switch], summary")].filter((node) => !node.closest("details") || node.tagName === "SUMMARY")
       .map((node) => node.getAttribute("aria-label") ?? node.textContent?.trim() ?? "").filter((text) => /^[a-z]/.test(text));
