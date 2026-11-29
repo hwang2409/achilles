@@ -3,6 +3,7 @@ import { draftStore } from "./draftStore";
 import { keyboardFocusToComposer } from "./keyboard";
 import type { Page } from "./useActiveChat";
 import { usePageTools, type PageTool } from "./page/usePageTools";
+import { Button } from "./surface/Button";
 import { READ_ONLY_REASON, WRITE_SURFACE } from "./writeSurfaces";
 
 type Starter = { text: string; detail?: string; tag?: string; onSelect: () => void | Promise<void> };
@@ -102,6 +103,6 @@ export function EmptyChat({ page, sessionId, send, continueWaiting, toggleCreate
   };
   return <div className="empty-chat">
     <h1 title={`New chat on ${page.title}`}>New chat on {page.title}</h1>
-    <div className="chat-starters" data-write-surface={WRITE_SURFACE.emptySend}>{starters.map((starter, index) => <button key={index} title={!canWrite ? disabledReason : undefined} aria-describedby={!canWrite ? "read-only-reason" : undefined} disabled={sending || !canWrite} onClick={(event) => { keyboardFocusToComposer(event); void select(starter.onSelect); }}><span title={starter.detail ?? starter.text}>{starter.text}</span>{starter.tag ? <i>{starter.tag}</i> : null}</button>)}</div>
+    <div className="chat-starters" data-write-surface={WRITE_SURFACE.emptySend}>{starters.map((starter, index) => <Button key={index} title={!canWrite ? disabledReason : undefined} aria-describedby={!canWrite ? "read-only-reason" : undefined} disabled={sending || !canWrite} onClick={(event) => { keyboardFocusToComposer(event); void select(starter.onSelect); }}><span title={starter.detail ?? starter.text}>{starter.text}</span>{starter.tag ? <i>{starter.tag}</i> : null}</Button>)}</div>
   </div>;
 }
