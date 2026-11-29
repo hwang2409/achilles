@@ -40,7 +40,7 @@ export async function gateVim(page: Page, control: string, waitFor: WaitFor, whi
       await dialog.getByRole("radiogroup", { name: "UI font" }).getByRole("radio", { name: "IBM Plex Sans" }).click();
       await dialog.getByRole("radiogroup", { name: "code font" }).getByRole("radio", { name: "IBM Plex Mono" }).click();
       await dialog.getByRole("radiogroup", { name: "font size" }).getByRole("radio", { name: "16" }).click();
-      await dialog.getByRole("option", { name: "Dark", exact: true }).click();
+      await dialog.getByRole("radio", { name: "Dark", exact: true }).click();
       await dialog.getByRole("button", { name: "Close", exact: true }).click();
       await gateWait.playwright(dialog, "waitFor", { state: "hidden", timeout: 10_000 });
       await gateWait.playwright(settingsPage, "waitForFunction", () => document.activeElement?.textContent === "Display settings");
