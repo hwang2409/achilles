@@ -2715,20 +2715,21 @@ with _database() as db:
   const headerGeometry = async () => {
     const dimensions = await dockHead(page).evaluate((head) => {
       const title = head.querySelector("strong")!;
-      const row = head.querySelector(".page-chat-title-row")!;
-      const rowBox = row.getBoundingClientRect();
-      const controls = [...row.querySelectorAll("button")];
+      // row 1: the title (and close in the sheet); row 2: "Earlier chats" and "New chat" side by side
+      const rows = [...head.querySelectorAll(".page-chat-title-row, .page-chat-actions")];
+      const controls = rows.flatMap((row) => [...row.querySelectorAll(":scope > button")].map((button) => ({ button, rowBox: row.getBoundingClientRect() })));
       return {
         height: head.getBoundingClientRect().height,
         overflow: head.scrollWidth > head.clientWidth,
         ellipsized: title.scrollWidth > title.clientWidth && title.clientHeight < 30 && getComputedStyle(title).textOverflow === "ellipsis",
-        oneBaseline: controls.every((button) => Math.abs(button.getBoundingClientRect().top + button.clientHeight / 2 + button.clientTop - (rowBox.top + rowBox.height / 2)) <= 1),
+        oneBaseline: controls.every(({ button, rowBox }) => Math.abs(button.getBoundingClientRect().top + button.clientHeight / 2 + button.clientTop - (rowBox.top + rowBox.height / 2)) <= 1),
         // desktop controls share the 32 px control height; narrow screens keep 44 px touch targets
         target: innerWidth <= 760 ? 44 : 32,
-        touchTargets: controls.length === (innerWidth <= 760 ? 3 : 2) && controls.every((button) => button.getBoundingClientRect().width >= (innerWidth <= 760 ? 44 : 32) && button.getBoundingClientRect().height === (innerWidth <= 760 ? 44 : 32)),
+        touchTargets: controls.length === (innerWidth <= 760 ? 3 : 2) && controls.every(({ button }) => button.getBoundingClientRect().width >= (innerWidth <= 760 ? 44 : 32) && button.getBoundingClientRect().height === (innerWidth <= 760 ? 44 : 32)),
       };
     });
-    if (dimensions.height !== dimensions.target + 9 || dimensions.overflow || !dimensions.ellipsized || !dimensions.oneBaseline || !dimensions.touchTargets) throw new Error(`page chat header geometry: ${JSON.stringify(dimensions)}`);
+    // two control rows, the actions row padded 4 px above and below, plus the head's 8 px padding and 1 px rule
+    if (dimensions.height !== 2 * dimensions.target + 17 || dimensions.overflow || !dimensions.ellipsized || !dimensions.oneBaseline || !dimensions.touchTargets) throw new Error(`page chat header geometry: ${JSON.stringify(dimensions)}`);
   };
   const popupBounds = async () => {
     if (!await dockHead(page).locator(".page-chat-popup").evaluate((node) => {
