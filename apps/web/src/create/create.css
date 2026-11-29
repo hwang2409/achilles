@@ -28,7 +28,7 @@
 .create-landing h2 { margin: 0; font-size: inherit; }
 .create-landing ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
 .create-landing li > a:hover { background: var(--g1-hover); }
-.create-landing li > a { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; }
+.create-landing li > a { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: var(--g1-space-3); }
 .create-landing li[data-state] { border-inline-start: var(--g1-selection-width) solid var(--g1-selection); background: var(--g1-selected); }
 .create-landing li[data-state="needs you"] { border-color: var(--fulcrum-warn); background: color-mix(in srgb, var(--fulcrum-warn) 9%, transparent); }
 .create-landing li[data-state="failed"] { border-color: var(--fulcrum-danger); }
@@ -36,7 +36,7 @@
 .create-landing li span + span { text-align: right; }
 .create-landing li b { font-size: inherit; white-space: nowrap; }
 /* a failed build: its reason, then "Try again", under the row link */
-.create-landing .build-why { display: flex; flex-wrap: wrap; align-items: center; gap: var(--g1-space-2); margin: 0; padding: 0 14px 12px; color: var(--fulcrum-fg); }
+.create-landing .build-why { display: flex; flex-wrap: wrap; align-items: center; gap: var(--g1-space-2); margin: 0; padding: 0 var(--g1-space-3) var(--g1-space-3); color: var(--fulcrum-fg); }
 .create-landing section ul > li { border-bottom: 1px solid var(--g1-rule); }
 .create-landing .build-meta, .create-made small { font-family: var(--achilles-code-font, var(--g1-font-mono)); }
 @media (max-width: 760px), (max-height: 500px) {

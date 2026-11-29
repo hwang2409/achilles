@@ -139,7 +139,7 @@ const baseline: Record<Category, Record<string, number>> = {
     "composer/path-completion.css": 5,
     "composer/slash-menu.css": 5,
     "composer/vim-composer.css": 2,
-    "create/create.css": 25,
+    "create/create.css": 23,
     "library/library.css": 68,
     "mcp/mcp.css": 29,
     "page-chat-header.css": 6,
