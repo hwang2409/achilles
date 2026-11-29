@@ -31,15 +31,18 @@ function page(createMode: boolean): Page {
   return { id: "page-1", route: "/", title: "home", zeta_session_id: null, workspace: "default", create_mode: createMode };
 }
 
+const readingPage: Page = { id: "page-2", route: "/reading", title: "Reading list", zeta_session_id: null, workspace: "default", create_mode: false };
+
 async function renderEmptyChat(props: {
   sessionId: string | null;
   send: (text: string, intent: { steer: boolean }, track: (id: string) => void) => Promise<void>;
   toggleCreateMode: () => Promise<void>;
   createMode?: boolean;
+  page?: Page;
 }) {
   stubFetch();
   const result = render(React.createElement(EmptyChat, {
-    page: page(props.createMode ?? false),
+    page: props.page ?? page(props.createMode ?? false),
     sessionId: props.sessionId,
     send: props.send,
     continueWaiting: async () => {},
@@ -70,6 +73,38 @@ test.each(textRows)("toolStarterText: %s", (_name, description, expected) => {
 });
 
 describe("EmptyChat starters", () => {
+  test("a page that is not home suggests things for that page, by name", async () => {
+    const result = await renderEmptyChat({ sessionId: "session-p", send: async () => {}, toggleCreateMode: async () => {}, page: readingPage });
+    const texts = result.getAllByRole("button").map((button) => button.textContent ?? "");
+
+    expect(texts.some((text) => /make a page/i.test(text))).toBe(false);
+    expect(texts.filter((text) => text.includes("Reading list")).length).toBeGreaterThanOrEqual(1);
+    expect(texts.length).toBeGreaterThanOrEqual(2);
+    expect(texts.length).toBeLessThanOrEqual(3);
+  });
+
+  test("home keeps the make-a-page starter", async () => {
+    const result = await renderEmptyChat({ sessionId: "session-h", send: async () => {}, toggleCreateMode: async () => {} });
+    const texts = result.getAllByRole("button").map((button) => button.textContent ?? "");
+
+    expect(texts).toContain("Make a page that tracks something you care about");
+  });
+
+  test("a page starter that changes the page turns create mode on first; explaining the page does not", async () => {
+    const calls: string[] = [];
+    const send = async (text: string) => { calls.push(`send:${text}`); };
+    const toggleCreateMode = async () => { calls.push("toggle"); };
+    const result = await renderEmptyChat({ sessionId: "session-c", send, toggleCreateMode, page: readingPage });
+    const buttons = result.getAllByRole("button");
+    const explain = buttons.find((button) => button.textContent?.startsWith("Explain"))!;
+    const change = buttons.find((button) => button.textContent?.startsWith("Change"))!;
+
+    await act(async () => { fireEvent.click(explain); await Promise.resolve(); await Promise.resolve(); });
+    expect(calls).toEqual(["send:Explain what Reading list shows"]);
+    await act(async () => { fireEvent.click(change); await Promise.resolve(); await Promise.resolve(); });
+    expect(calls).toEqual(["send:Explain what Reading list shows", "toggle", "send:Change how Reading list looks"]);
+  });
+
   test("keeps the starter's text as the composer draft when the toggle is already blocked and send rejects", async () => {
     const toggleCreateMode = async () => {}; // same shape as the ready-phase header toggle: resolves even though it left the send path blocked
     const send = async () => { throw new Error("send is off until page tools refresh. retry create mode."); };
@@ -79,7 +114,7 @@ describe("EmptyChat starters", () => {
     expect(draftStore.get("session-1")).toBe("");
     await act(async () => { fireEvent.click(button); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
 
-    expect(draftStore.get("session-1")).toBe("make a page that tracks something you care about");
+    expect(draftStore.get("session-1")).toBe("Make a page that tracks something you care about");
   });
 
   test("keeps text the user already typed when the toggle is already blocked and send rejects", async () => {
