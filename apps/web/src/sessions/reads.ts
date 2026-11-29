@@ -1,6 +1,7 @@
 import { fromZetaHistory, type ZetaClient } from "@fulcrum/zeta";
 import { historyImageLoader, supportsFeature, supportsRequest } from "../zeta/connection";
 import { HISTORY_READ_FEATURE, readOtherHistory, rpcCode } from "../zeta/historyRead";
+import { taskText } from "../agents/doing";
 
 const paging = "list_sessions_paging";
 const stateRead = "state_read_v1";
@@ -49,14 +50,7 @@ function collectionRow(v: unknown, kind: Collection, sessionId: string) {
 const runCatalog = ["agent_run_catalog_v1", "agent_run_catalog"] as const;
 function runTask(v: unknown) {
   if (!isObject(v) || !nonempty(v.run_id) || typeof v.description !== "string") return;
-  return { id: v.run_id, task: taskText(text(v.agent_type), v.description) };
-}
-// copy of agents/doing.ts taskText (#425): dedupe after #425 merges. the task without a leading profile word
-function taskText(profile: string | undefined, description: string) {
-  const task = description.trim();
-  if (!profile || !task) return task;
-  const escaped = profile.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return task.replace(new RegExp(`^${escaped}(?![\\w-])[:\\s-]*`, "i"), "") || task;
+  return { id: v.run_id, task: taskText({ agentType: text(v.agent_type), description: v.description }) };
 }
 
 // zeta's split (#1597): "action" lists open decisions and deferred items, "fyi" open answers and decided notes
