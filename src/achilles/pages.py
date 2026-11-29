@@ -6,6 +6,7 @@ import os
 import secrets
 import shutil
 import sqlite3
+import stat
 import tempfile
 import time
 from contextlib import contextmanager
@@ -341,6 +342,17 @@ def _suggest_filter_field(
     )
 
 
+INSTRUCTIONS_MAX_BYTES = 64 * 1024
+
+
+class InstructionsRefused(Exception):
+    """The page's AGENTS.md is not a plain file inside its workspace, or is not editable text."""
+
+
+class InstructionsChanged(InstructionsRefused):
+    """AGENTS.md is not the version the editor loaded: the page's agent (say) wrote it since."""
+
+
 class RecordExists(Exception):
     """An insert named a record_id this collection already has."""
 
@@ -575,6 +587,60 @@ class PageStore:
                 "SELECT * FROM page WHERE credential_hash=?",
                 (hashlib.sha256(token.encode()).hexdigest(),),
             ).fetchone()
+
+    def _instructions_path(self, page_id: str) -> Path:
+        with self._connect() as db:
+            if db.execute("SELECT 1 FROM page WHERE id=?", (page_id,)).fetchone() is None:
+                raise KeyError(page_id)
+        workspace = self.root / "pages" / page_id / "workspace"
+        # a symlink anywhere below the home would let a write land outside it
+        if workspace.resolve() != self.root.resolve() / "pages" / page_id / "workspace":
+            raise InstructionsRefused("the page workspace is not inside the achilles home")
+        path = workspace / "AGENTS.md"
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise InstructionsRefused("AGENTS.md is not a plain file")
+        return path
+
+    def instructions(self, page_id: str) -> dict[str, Any]:
+        """The page workspace's AGENTS.md as it is on disk now: the page's agent may edit it too.
+
+        etag: sha256 of the file bytes, None when there is no file. a save names it as its base.
+        """
+        path = self._instructions_path(page_id)
+        try:
+            # O_NONBLOCK: a FIFO swapped in after the checks must not hang the worker thread on open
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return {"text": "", "exists": False, "updated_at": None, "etag": None}
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise InstructionsRefused("AGENTS.md is not a plain file")
+            raw = stream.read(INSTRUCTIONS_MAX_BYTES + 1)
+        if len(raw) > INSTRUCTIONS_MAX_BYTES:
+            raise InstructionsRefused(f"AGENTS.md is larger than {INSTRUCTIONS_MAX_BYTES} bytes")
+        try:
+            text = raw.decode()
+        except UnicodeDecodeError as exc:
+            raise InstructionsRefused("AGENTS.md is not UTF-8 text") from exc
+        updated = datetime.fromtimestamp(info.st_mtime, UTC).isoformat()
+        etag = hashlib.sha256(raw).hexdigest()
+        return {"text": text, "exists": True, "updated_at": updated, "etag": etag}
+
+    def save_instructions(self, page_id: str, text: str, base: str | None) -> dict[str, Any]:
+        """Replaces AGENTS.md atomically, keeping its mode; blank text deletes it.
+
+        base is the etag the editor loaded; a file that changed since is left alone.
+        """
+        if self.instructions(page_id)["etag"] != base:
+            raise InstructionsChanged("AGENTS.md changed on disk")
+        path = self._instructions_path(page_id)
+        if not text.strip():
+            path.unlink(missing_ok=True)
+        else:
+            mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+            atomic_private_write(path, text.encode(), mode)
+        return self.instructions(page_id)
 
     def page(self, key: str) -> sqlite3.Row | None:
         with self._connect() as db:
