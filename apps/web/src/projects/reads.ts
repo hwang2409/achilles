@@ -16,6 +16,8 @@ export type MemoryRow = { id: string; kind: MemoryKind; automatic: boolean; acce
 const inboxStatuses = ["new", "claimed", "done"] as const;
 const inboxKinds = ["bug_report", "change_request", "question", "info", "reply"] as const;
 export type InboxRow = { id: string; kind: typeof inboxKinds[number]; status: typeof inboxStatuses[number]; sender: string; summary: string; createdNs: number; trusted: boolean; hasBody: boolean };
+/** A top-level chat of a project; `title` is null for a chat with no name. */
+export type ChatRow = { id: string; title: string | null; updated: number };
 export type Page<T> = { rows: T[]; nextCursor: string | null };
 // `oldFormat`: a format 1 project. zeta lists its five memory files by file name; achilles shows only format 2 text.
 export type MemoryPage = Page<MemoryRow> & { oldFormat: boolean };
@@ -60,6 +62,11 @@ export function projectProjects(result: unknown): Page<ProjectRow> | null {
         !record(inbox) || !count(inbox.new) || !count(inbox.claimed) || !count(inbox.done)) return undefined;
     return { id: project_id, name, path, sessions: session_count, memory: memory_count, inbox: { new: inbox.new, claimed: inbox.claimed, done: inbox.done } };
   });
+}
+
+export function projectChats(result: unknown): Page<ChatRow> | null {
+  return page(result, ({ session_id, title, updated_ns }) =>
+    text(session_id) && (title === null || text(title)) && time(updated_ns) ? { id: session_id, title, updated: updated_ns / 1e6 } : undefined);
 }
 
 export function projectMemory(result: unknown): MemoryPage | null {
@@ -127,6 +134,9 @@ export const readMemory = async (client: ZetaClient, projectId: string, cursor: 
   checked(projectMemory(await client.request("state_memory", { project_id: projectId, limit: PAGE, cursor }, options)));
 export const readInbox = async (client: ZetaClient, projectId: string, cursor: string | null, { signal }: Read = {}) =>
   checked(projectInbox(await client.request("state_inbox", { project_id: projectId, limit: PAGE, cursor }, { signal })));
+/** The project's newest chats, most recently active first. */
+export const readProjectChats = async (client: ZetaClient, projectId: string, { signal }: Read = {}) =>
+  checked(projectChats(await client.request("state_sessions", { project_id: projectId, limit: 3 }, { signal })));
 /** Controller only; the full entry is not part of the list response. */
 export const readMemoryEntry = async (client: ZetaClient, projectId: string, memoryId: string, { signal }: Read = {}) =>
   checked(projectMemoryEntry(await client.request("state_memory_detail", { project_id: projectId, memory_id: memoryId }, { signal }), memoryId));
