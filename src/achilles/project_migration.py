@@ -123,6 +123,8 @@ def _fsync_directory(directory: Path) -> None:
 
 def _write_once(directory: Path, name: str, data: bytes) -> bool:
     """Write `directory/name` atomically and durably unless it exists; never replace it."""
+    if os.path.lexists(directory / name):
+        return False  # already backed up: no write on every retry; the link below handles a race
     fd, temporary = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, "wb") as handle:

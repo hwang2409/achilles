@@ -273,3 +273,27 @@ def test_the_failed_set_keeps_only_the_newest_200_ids(tmp_path, monkeypatch) -> 
         h.post(failed=[sid(1000 + batch * 25 + n) for n in range(25)])
     remembered = list(h.client.app.app.state.migration_failed)
     assert remembered == [sid(1000 + n) for n in range(25, 225)]
+
+
+def test_a_retry_with_the_same_chats_writes_nothing(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    h.session(sid(2))
+    first = h.post()
+    folder = Path(first["backup"])
+    os.utime(folder, ns=(1_000_000_000, 1_000_000_000))  # any write in the folder moves this
+    listing = sorted(os.listdir(folder))
+    assert h.post() == first  # both still unmoved, e.g. in use
+    assert os.stat(folder).st_mtime_ns == 1_000_000_000
+    assert sorted(os.listdir(folder)) == listing == [f"{sid(1)}.meta.json", f"{sid(2)}.meta.json"]
+
+
+def test_a_backup_made_by_a_racing_call_is_never_replaced(tmp_path, monkeypatch) -> None:
+    from achilles import project_migration
+
+    (tmp_path / "x.meta.json").write_bytes(b"first")
+    # the other call links its copy after this call's exists check
+    monkeypatch.setattr(project_migration.os.path, "lexists", lambda path: False)
+    assert project_migration._write_once(tmp_path, "x.meta.json", b"second") is False
+    assert (tmp_path / "x.meta.json").read_bytes() == b"first"
+    assert os.listdir(tmp_path) == ["x.meta.json"]  # no temporary file left
