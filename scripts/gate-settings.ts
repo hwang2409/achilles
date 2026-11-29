@@ -171,7 +171,8 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   await page.keyboard.press("Tab");
   if (!await firstControl.evaluate((node) => node === document.activeElement && document.activeElement !== document.body)) throw new Error("settings focus did not wrap forward to the first enabled control");
   await page.keyboard.press("Escape");
-  if (await narrowDialog.isVisible()) throw new Error("narrow settings escape did not close the dialog");
+  // the dialog fades out over 120 ms after Escape
+  await gateWait.playwright(narrowDialog, "waitFor", { state: "hidden", timeout: 2_000 }).catch(() => { throw new Error("narrow settings escape did not close the dialog"); });
   if (await page.locator("aside.sidebar").getAttribute("aria-hidden") === "true") throw new Error("settings escape closed the drawer before the dialog");
   await gateWait.playwright(page, "waitForFunction", () => document.activeElement?.getAttribute("href")?.startsWith("/settings")).catch(() => { throw new Error("narrow settings escape did not restore opener focus"); });
   await page.keyboard.press("Escape");
