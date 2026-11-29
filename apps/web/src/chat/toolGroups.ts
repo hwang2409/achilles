@@ -10,10 +10,12 @@ type Source = {
   getItem(id: string): RunItem | undefined;
 };
 
-// zeta commits an assistant turn that only called tools as a message with no content; it shows nothing, so it does not
-// split the calls around it. any text, reasoning, or attachment does.
+// zeta commits an assistant turn that only called tools as a message with no content, or with blank text or reasoning
+// (codex sends encrypted reasoning with no summary as empty text, and replay drops such blocks); it shows nothing, so it
+// does not split the calls around it. any readable text or reasoning, redacted reasoning, or attachment does.
 const showsNothing = (item: RunItem | undefined) => item?.type === "message" && !item.active && !item.text?.trim()
-  && item.message.content.every((block) => block.type === "text" && !String(block.text ?? "").trim());
+  && item.message.content.every((block) => (block.type === "text" || (block.type === "reasoning" && !block.redacted))
+    && !String(block.text ?? "").trim());
 
 /** Runs of two or more tool calls with nothing shown between them, in outline order. */
 export function findToolGroups(outline: readonly OutlineItem[], getItem: Source["getItem"]): string[][] {
@@ -82,6 +84,7 @@ export function createToolGroups(source: Source, open: Set<string>) {
     for (const members of findToolGroups(outline!, source.getItem)) {
       const head = members[0]!;
       const shown = isOpen(members);
+      // reuse the old row object when nothing changed, so useSyncExternalStore re-renders only rows whose place changed
       const old = prior.get(head);
       const same = old?.open === shown && old.members?.length === members.length && old.members.every((id, index) => id === members[index]);
       rows.set(head, same ? old : { head, members, open: shown });

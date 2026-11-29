@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 import { GenericBody, ToolResultBlocks, useItem, useItemSelector, useRunStore, type ToolBodyProps } from "@fulcrum/react";
 import { ToolSummaryBody, toolArgumentSummary, toolErrorLine, toolPrimaryArgument } from "./ToolSummary";
 import { toolPhraseParts } from "./toolPhrase";
+import { toolState } from "./toolRowState";
 import { createToolGroups, toolGroupLabel, type ToolGroupRow, type ToolGroups } from "./toolGroups";
 
 const OpenTools = createContext<Set<string> | null>(null);
@@ -70,7 +71,7 @@ function useOneTabStop<T extends HTMLElement>(shown: boolean) {
 export function CompactTool({ id }: { id: string }) {
   const groups = useToolGroups();
   const group: ToolGroupRow | undefined = useSyncExternalStore(groups?.subscribe ?? noGroups, () => groups?.row(id));
-  const failed = useItemSelector(id, (item) => item?.type === "tool" && item.is_error && !item.canceled);
+  const failed = useItemSelector(id, (item) => item?.type === "tool" && toolState(item) === "error");
   const hidden = !!group && !group.open && !failed;
   const ref = useOneTabStop<HTMLDivElement>(hidden && !group.members);
   if (!group) return <ToolLine id={id} />;
@@ -93,7 +94,7 @@ function ToolGroupHead({ head, members, open, toggle }: { head: string; members:
   }).join("\n"));
   const running = useSyncExternalStore(subscribe, () => members.some((id) => {
     const item = store.getItem(id);
-    return item?.type === "tool" && item.active && !item.canceled;
+    return item?.type === "tool" && toolState(item) === "streaming";
   }));
   return <details ref={ref} className="compact-tool" open={open} data-part="tool" data-kind="tool-group" data-id={head} data-group="head" data-state={running ? "streaming" : "done"}>
     <summary data-part="tool-header" onClick={(event) => { event.preventDefault(); toggle(); }}>
@@ -111,7 +112,7 @@ function ToolLine({ id, grouped = false }: { id: string; grouped?: boolean }) {
   const [open, setOpen] = useState(() => choices?.has(id) ?? false);
   const [opened, setOpened] = useState(open);
   if (item?.type !== "tool") return null;
-  const state = item.canceled ? "canceled" : item.is_error ? "error" : item.active ? "streaming" : "done";
+  const state = toolState(item);
   const approval = item.approval?.type === "approval_end" ? item.approval.decision : undefined;
   // a finished call is quiet: no mark, no word. a decision (denied, canceled) is a word; running and failed are a mark.
   const status = approval === "deny" ? "Denied" : state === "canceled" ? "Canceled" : undefined;

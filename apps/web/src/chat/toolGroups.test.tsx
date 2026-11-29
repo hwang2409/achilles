@@ -133,8 +133,10 @@ test("an assistant turn that shows nothing does not split calls; one with text o
   const { findToolGroups } = await import("./toolGroups");
   const items = new Map<string, unknown>([
     ["empty", { type: "message", active: false, message: { role: "assistant", content: [] } }],
-    ["thinking", { type: "message", active: false, message: { role: "assistant", content: [{ type: "thinking", text: "hm" }] } }],
+    ["blank", { type: "message", active: false, message: { role: "assistant", content: [{ type: "text", text: "" }, { type: "reasoning", text: "", signature: "enc" }] } }],
+    ["reasoning", { type: "message", active: false, message: { role: "assistant", content: [{ type: "reasoning", text: "hm" }] } }],
+    ["redacted", { type: "message", active: false, message: { role: "assistant", content: [{ type: "reasoning", text: "", redacted: true }] } }],
   ]);
-  const outline = ["t1", "empty", "t2", "thinking", "t3", "t4"].map((id) => ({ id, kind: /^t\d$/.test(id) ? "tool" as const : "message" as const }));
-  expect(findToolGroups(outline, (id) => items.get(id) as never)).toEqual([["t1", "t2"], ["t3", "t4"]]);
+  const outline = ["t1", "empty", "t2", "blank", "t3", "reasoning", "t4", "t5", "redacted", "t6", "t7"].map((id) => ({ id, kind: /^t\d$/.test(id) ? "tool" as const : "message" as const }));
+  expect(findToolGroups(outline, (id) => items.get(id) as never)).toEqual([["t1", "t2", "t3"], ["t4", "t5"], ["t6", "t7"]]);
 });
