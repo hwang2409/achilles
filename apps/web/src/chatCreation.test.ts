@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import { createChatCreationOwner, StaleCreation, type ChatCreationInput } from "./chatCreation";
 
 class MemoryStorage {
@@ -10,6 +10,7 @@ class MemoryStorage {
 
 const quiet = spyOn(console, "error").mockImplementation(() => {});
 afterEach(() => { quiet.mockClear(); });
+afterAll(() => { quiet.mockRestore(); });
 
 /** A synthetic zeta that numbers its sessions, and a server whose chat table ignores a repeated session (INSERT OR IGNORE). */
 function fixture({ onNewSession = () => {}, failPosts = 0 }: { onNewSession?: () => void; failPosts?: number } = {}) {
@@ -61,6 +62,17 @@ test("a create that goes stale between new_session and the chat-row post still s
   expect([...zeta.rows]).toEqual(["session-1"]);
   expect(zeta.posts).toEqual(["session-1"]);
   expect(owner.status("home").pending).toBeNull();
+});
+
+test("a stale create whose owed-list write throws still rejects with its own StaleCreation, and logs the write error", async () => {
+  let shown = true;
+  const zeta = fixture({ onNewSession: () => { shown = false; } });
+  const storage = new MemoryStorage();
+  const writeError = new Error("synthetic quota exceeded");
+  const setItem = storage.setItem.bind(storage);
+  storage.setItem = (key: string, value: string) => { if (key === "achilles-unregistered-chats") throw writeError; setItem(key, value); };
+  await expect(createChatCreationOwner(storage, zeta.request).ensure({ input: zeta.input, current: () => shown, attach })!).rejects.toBeInstanceOf(StaleCreation);
+  expect(quiet).toHaveBeenCalledWith("could not keep the chat of a stopped create", writeError);
 });
 
 test("a stale create whose chat-row post fails retries that row on the next create, with no second session for it", async () => {
