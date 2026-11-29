@@ -2926,18 +2926,24 @@ with _database() as db:
     await observerComposer.press("Enter");
   }
   await observerPage.setViewportSize({ width: 1440, height: 900 });
-  await observerPage.keyboard.press(appShortcut("Comma"));
-  const observerSettings = observerPage.getByRole("dialog", { name: "Settings", exact: true });
-  await gateWait.playwright(observerSettings.getByText("only a tab that controls zeta can change auto-approve or reset.", { exact: true }), "waitFor", { state: "visible" });
-  for (const control of [observerSettings.getByRole("switch", { name: "auto-approve default", exact: true }), observerSettings.getByRole("button", { name: "reset to defaults", exact: true })]) {
-    if (!await control.isDisabled()) throw new Error("observer could edit new-chat defaults or reset them");
-  }
-  for (const id of ["theme", "ui-font", "code-font", "size", "density", "vim"]) {
-    const buttons = observerSettings.locator(`[data-write-surface="settings.${id}"]`).locator("xpath=self::button | .//button");
-    if (!await buttons.count() || (await buttons.evaluateAll((elements) => elements.some((button) => button.matches(":disabled"))))) throw new Error(`observer display preference ${id} was absent or locked`);
-  }
-  if (screenshotDir) await observerPage.screenshot({ path: join(screenshotDir, "observer-settings-1440x900.png") });
-  await observerSettings.getByRole("button", { name: "Close", exact: true }).click();
+  // settings is a place, not a dialog over the chat: a second tab opens it, and zeta (still full) refuses its controller hello too,
+  // so it is an observer while this chat tab stays as it is for the checks below
+  const observerSettingsPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await observerSettingsPage.goto(`${origin}/settings`);
+    const observerSettings = observerSettingsPage.locator(".settings-place");
+    await gateWait.playwright(observerSettings.getByText("only a tab that controls zeta can change auto-approve or reset.", { exact: true }), "waitFor", { state: "visible" });
+    if (await observerSettingsPage.locator("dialog[open]").count()) throw new Error("the observer settings place opened a dialog");
+    for (const control of [observerSettings.getByRole("switch", { name: "auto-approve default", exact: true }), observerSettings.getByRole("button", { name: "reset to defaults", exact: true })]) {
+      if (!await control.isDisabled()) throw new Error("observer could edit new-chat defaults or reset them");
+    }
+    for (const id of ["theme", "ui-font", "code-font", "size", "density", "vim"]) {
+      const buttons = observerSettings.locator(`[data-write-surface="settings.${id}"]`).locator("xpath=self::button | .//button");
+      if (!await buttons.count() || (await buttons.evaluateAll((elements) => elements.some((button) => button.matches(":disabled"))))) throw new Error(`observer display preference ${id} was absent or locked`);
+    }
+    await recordRenderedWriteSurfaces(observerSettingsPage);
+    if (screenshotDir) await observerSettingsPage.screenshot({ path: join(screenshotDir, "observer-settings-1440x900.png") });
+  } finally { await observerSettingsPage.close(); }
   await observerPage.keyboard.press(appShortcut("k"));
   const palette = observerPage.getByRole("dialog", { name: "command palette" });
   await gateWait.playwright(palette, "waitFor", { state: "visible" });
