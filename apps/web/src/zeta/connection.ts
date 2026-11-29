@@ -5,7 +5,7 @@ import { shellHeaders } from "../shell";
 import { ACCOUNT_LIST_IDLE_FEATURE } from "./accounts";
 import { IMAGE_FEATURE } from "../composer/images";
 import { teeRunEnds } from "./turnEnd";
-import { joinPagesProject, PROJECT_INIT_FEATURE } from "./project";
+import { joinPagesProject, MIGRATION_FEATURES, moveOldChats, PROJECT_INIT_FEATURE } from "./project";
 
 /**
  * Connection states. Every waiting state carries `attempt` (failures in a row) and `retryAt` (epoch ms of the next
@@ -75,7 +75,10 @@ export type ConnectionDeps = {
   origin: string;
   /** `{ start }` when zeta is not running and the server names the command that starts it. */
   discover?: () => Promise<ZetaDiscovery | { start: string } | null>;
-  connect?: (discovery: ZetaDiscovery, role: ZetaRole, opened?: (close: () => void) => void) => Promise<ZetaClient>;
+  connect?: (discovery: ZetaDiscovery, role: ZetaRole, opened?: (close: () => void) => void, features?: readonly string[]) => Promise<ZetaClient>;
+  /** Runs once the pages project is known: moves the chats that predate it (`moveOldChats`). */
+  /** `"done"` stops further moves for this page load. */
+  moveChats?: (projectId: string, open: () => Promise<ZetaClient>) => Promise<unknown>;
   now?: () => number;
   setTimer?: (callback: () => void, ms: number) => unknown;
   clearTimer?: (timer: unknown) => void;
@@ -104,6 +107,9 @@ export type Connection = {
   stop(): void;
 };
 
+/** How long after a controller connects the old chats start to move into the pages project. */
+export const MOVE_DELAY_MS = 5_000;
+
 export const TELEMETRY_FEATURE = "telemetry_read_v1";
 // with it, zeta's history keeps a sent image as a handle the page reads back in chunks, not as a bare file row
 export const CONTENT_READ_FEATURE = "content_read";
@@ -131,7 +137,7 @@ export const supportsFeature = (client: ZetaClient, feature: string) => client.f
 /** Whether the server advertised this request method in its hello capabilities (per the negotiated protocol version). */
 export const supportsRequest = (client: ZetaClient, request: string) => negotiatedRequests.get(client)?.has(request) ?? false;
 
-async function connectRole(discovery: ZetaDiscovery, role: ZetaRole, opened?: (close: () => void) => void) {
+async function connectRole(discovery: ZetaDiscovery, role: ZetaRole, opened?: (close: () => void) => void, features: readonly string[] = FEATURES) {
   const url = new URL(discovery.url);
   for (const key of [...url.searchParams.keys()]) if (key.toLowerCase() === "token") url.searchParams.delete(key);
   let transport;
@@ -140,7 +146,7 @@ async function connectRole(discovery: ZetaDiscovery, role: ZetaRole, opened?: (c
   catch { throw new ZetaError("connect_failed"); }
   opened?.(() => transport.close());
   const client: ZetaClient = createClient(teeRunEnds(transport, () => client), undefined, (handshaken, code) => new ZetaError(handshaken ? "closed" : "connect_failed", code));
-  try { const hello = await client.hello(FEATURES, role); negotiatedRequests.set(client, new Set(hello.capabilities?.requests ?? [])); }
+  try { const hello = await client.hello([...features], role); negotiatedRequests.set(client, new Set(hello.capabilities?.requests ?? [])); }
   catch (error) {
     transport.close();
     const code = (error as { code?: unknown }).code;
@@ -163,6 +169,7 @@ export function createConnection({
     return typeof start === "string" ? { start } : null;
   },
   connect = connectRole,
+  moveChats = moveOldChats,
   now = Date.now,
   setTimer = (callback, ms) => setTimeout(callback, ms),
   clearTimer = (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
@@ -178,6 +185,8 @@ export function createConnection({
   let stopped = false;
   let retainedObserver = false;
   let liveDiscovery: ZetaDiscovery | null = null;
+  let moveTimer: unknown = null;
+  let movesDone = false;
   let takingControl = false;
   const listeners = new Set<() => void>();
   const send = (event: ConnectionEvent) => {
@@ -223,7 +232,14 @@ export function createConnection({
     if (typeof root !== "string") return true;
     let dropped = false;
     const off = next.onClose(() => { dropped = true; });
-    try { await joinPagesProject(next, root); } finally { off(); }
+    let projectId: string | null = null;
+    try { projectId = await joinPagesProject(next, root); } finally { off(); }
+    // in the background, after a pause: the page first opens its own chat (an old one too), and the move then skips it
+    if (projectId && !dropped && moveTimer === null && !movesDone) moveTimer = setTimer(() => {
+      moveTimer = null;
+      if (!stopped) void moveChats(projectId, () => connect(discovery, "controller", undefined, MIGRATION_FEATURES))
+        .then((result) => { if (result === "done") movesDone = true; });
+    }, MOVE_DELAY_MS);
     return !dropped;
   };
   const adopt = (next: ZetaClient, discovery: ZetaDiscovery, authority: ZetaRole) => {
@@ -319,6 +335,7 @@ export function createConnection({
       stopped = true;
       generation++;
       if (timer !== null) clearTimer(timer);
+      if (moveTimer !== null) clearTimer(moveTimer);
       const open = client;
       client = null;
       open?.close();
