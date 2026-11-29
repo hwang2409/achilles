@@ -16,7 +16,7 @@ beforeEach(() => { sessionStorage.clear(); });
 
 const chat = { session_id: "session", page_id: "page", page_route: "/", title: "Fixture chat", message_sent: true, titled_by_user: true, last_state: "idle", updated_at: "2026-01-01" };
 const page = { id: "page", route: "/", title: "Fixture page", zeta_session_id: null, workspace: "/fixture", create_mode: false };
-const reads = new Set(["hello", "status", "session_settings", "session_history_and_subscribe", "session_history", "unsubscribe", "delivery_status", "account_list", "login_status", "skill_catalog", "skill_read", "home_settings_get", "state_settings", "mcp_server_list", "mcp_auth_status", "agent_run_catalog", "list_sessions", "state_sessions", "state_session", "session_tree", "run_work_list"]);
+const reads = new Set(["hello", "status", "session_settings", "session_history_and_subscribe", "session_history", "unsubscribe", "delivery_status", "account_list", "login_status", "skill_catalog", "skill_read", "home_settings_get", "state_settings", "mcp_server_list", "mcp_auth_status", "agent_run_catalog", "list_sessions", "state_sessions", "state_session", "state_projects", "session_tree", "run_work_list"]);
 const pendingRecord = JSON.stringify([{ sessionId: "session", pageId: "page", mode: "allow", stage: "created" }]);
 type Authority = "observer" | "controller";
 // `path`: the route to open (default the chats route).
@@ -954,7 +954,7 @@ const rows: Record<WriteSurfaceId, Row> = {
     didWrite(writes, "home_settings_update");
   } },
   "sessions.continue": { kind: "visible", options: { ...sessionDetail(), roles: [] }, check: async (app, authority, writes, requests) => {
-    const action = await app.findByRole("button", { name: "continue in chat" });
+    const action = await app.findByRole("button", { name: /continue in chat/i });
     expect(disabled(action)).toBe(false);
     // an observer here is the zeta-full case: its controller hello was refused first
     const opened = authority === "observer" ? ["controller", "observer"] : ["controller"];
@@ -1035,12 +1035,12 @@ test.each([
   const sockets: EventTarget[] = [];
   const options = { ...sessionDetail(metadata), sockets };
   await withApp("controller", options, async (app, writes) => {
-    const action = await app.findByRole("button", { name: "continue in chat" });
+    const action = await app.findByRole("button", { name: /continue in chat/i });
     if (name === "offline") await act(async () => { sockets[0]!.dispatchEvent(new Event("close")); });
     if (name === "pending") {
       // The scheduled hello reply has not reached the app in this synchronous click task.
       act(() => { fireEvent.click(action); });
-      expect(action.textContent).toBe("continuing…");
+      expect(action.textContent).toMatch(/^continuing…$/i);
     }
     expect(disabled(action)).toBe(true);
     expect(document.getElementById(action.getAttribute("aria-describedby")!)?.textContent).toBe(reason);
