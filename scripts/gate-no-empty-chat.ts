@@ -47,11 +47,14 @@ export async function gateNoEmptyChat(browser: Browser, origin: string, discover
       const field = tab.getByRole("textbox", { name: "message" });
       await field.fill(text);
       await field.press("Enter");
-      await tab.getByText("fixture reply", { exact: true }).first().waitFor();
+      await tab.getByText("fixture reply", { exact: true }).first().waitFor().catch(async (error) => {
+        throw new Error(`${error}\nno reply to "${text}" at ${tab.url()}: ${await tab.locator("main").innerText().catch(() => "")}`);
+      });
     };
     let before = await sessionsNow();
     // home's chats belong to another zeta, so this zeta has lost them all
     await loadEach(holder, ["/", pageRoute, "/questions"], "lost home chat");
+    await load(holder, "/");
     await send(holder, "no empty chat: first send");
     const held = new URL(holder.url()).searchParams.get("chat");
     if (!held) throw new Error("the first send did not name its chat in the url");
