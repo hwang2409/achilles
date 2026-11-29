@@ -87,6 +87,7 @@ test.each([
     const { view } = mount(zeta, "/projects/p_target/memory");
     zeta.held.add("state_memory");
     fireEvent.click(await view.findByRole("button", { name: "load more" }));
+    fireEvent.click(view.getByRole("button", { name: "Show all 49" }));
     zeta.held.delete("state_memory");
     await act(async () => { fireEvent.click(view.getByRole("button", { name: "take control and show decision text" })); });
     await waitFor(() => expect(view.getByText("synthetic m_more")).toBeTruthy());
@@ -121,15 +122,16 @@ test("an open memory entry follows refresh and closes when removed", async () =>
   const element = (refresh: number) => createElement(ProjectsModule, { client, control, actions: { ...actions, refresh } });
   const view = render(element(0));
   fireEvent.click(await view.findByRole("button", { name: row.summary }));
-  const panel = () => within(view.getByRole("complementary", { name: "Decisions" }));
-  expect(panel().getByRole("button", { name: "review accept" })).toBeTruthy();
+  const detail = () => view.container.querySelector<HTMLElement>("[data-entry-detail]");
+  const panel = () => within(detail()!);
+  expect(panel().getByRole("button", { name: "Review and accept" })).toBeTruthy();
   expect(panel().getByText(row.summary)).toBeTruthy();
 
   const accepted = { ...row, accepted: true, summary: "refreshed summary" };
   rows = [accepted];
   view.rerender(element(1));
   await view.findByRole("button", { name: accepted.summary });
-  expect(!!panel().queryByRole("button", { name: "review accept" })).toBe(false);
+  expect(!!panel().queryByRole("button", { name: "Review and accept" })).toBe(false);
   expect(!!panel().queryByText(row.summary)).toBe(false);
   expect(panel().getByText(accepted.summary)).toBeTruthy();
   expect(panel().getByText("Accepted")).toBeTruthy();
@@ -137,12 +139,12 @@ test("an open memory entry follows refresh and closes when removed", async () =>
   rows = [];
   view.rerender(element(2));
   await view.findByText("no memory");
-  expect(!!view.queryByRole("complementary", { name: "Decisions" })).toBe(false);
+  expect(detail()).toBeNull();
 
   rows = [accepted];
   view.rerender(element(3));
   await view.findByRole("button", { name: accepted.summary });
-  expect(!!view.queryByRole("complementary", { name: "Decisions" })).toBe(false);
+  expect(detail()).toBeNull();
 });
 
 // a project page with only the given memory rows, read as a controller tab.
@@ -154,9 +156,10 @@ function memoryPage(rows: unknown[], counts = {}) {
   const control = { observer: false, dropped: new Set<string>(), withControl: async () => ({ refused: "not used" }) };
   return render(createElement(ProjectsModule, { client: zeta.connect() as unknown as ZetaClient, control }));
 }
-const NOV_8 = Date.UTC(2025, 10, 8, 12) * 1e6;
+// a date in this year, so the row shows it without the year
+const JAN_15 = Date.UTC(new Date().getFullYear(), 0, 15, 12) * 1e6;
 const DAY = 86_400_000 * 1e6;
-const dated = (id: string, kind: string, day: number, summary = `synthetic ${id}`) => ({ ...memory(id, kind), summary, created_ns: NOV_8 + day * DAY });
+const dated = (id: string, kind: string, day: number, summary = `synthetic ${id}`) => ({ ...memory(id, kind), summary, created_ns: JAN_15 + day * DAY });
 // text order in the page, so the base layout reaches the same assertions.
 const shown = (view: ReturnType<typeof render>, ids: string[]) => ids.filter((id) => view.container.textContent?.includes(`synthetic ${id}`))
   .sort((a, b) => view.container.textContent!.indexOf(`synthetic ${a}`) - view.container.textContent!.indexOf(`synthetic ${b}`));
@@ -180,7 +183,7 @@ test("an entry shows a short title and its date; the full text appears only once
   const view = memoryPage([dated("m_long", "decision", 0, long)]);
   const row = await view.findByRole("button", { name: /^Keep every project note/ });
   expect(view.container.textContent).not.toContain(long);
-  const date = new Date(NOV_8 / 1e6).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const date = new Date(JAN_15 / 1e6).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   expect(row.querySelector("time")?.textContent).toBe(date);
   expect((row.textContent ?? "").replace(date, "").length).toBeLessThanOrEqual(90);
   expect(row.getAttribute("aria-expanded")).toBe("false");
@@ -192,7 +195,7 @@ test("an entry shows a short title and its date; the full text appears only once
 });
 
 test("a long section shows five entries and a show all button", async () => {
-  const ids = Array.from({ length: 20 }, (_, n) => `m_${n}`);
+  const ids = Array.from({ length: 20 }, (_, n) => `m_${String(n).padStart(2, "0")}`);
   const view = memoryPage(ids.map((id, n) => dated(id, "decision", n)));
   await view.findByText("synthetic m_19");
   expect(shown(view, ids)).toEqual(["m_19", "m_18", "m_17", "m_16", "m_15"]);
