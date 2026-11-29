@@ -85,7 +85,7 @@ function StateTag({ state, held }: { state: SessionRow["status"]; held: boolean 
 }
 
 // a first message often starts with markdown ("# Orchestrate", "> quote", "**bold**"); a title shows the words only
-const plainTitle = (title: string) => title.replace(/^\s*(?:(?:#{1,6}|>|[-*+]|\d+[.)])\s+)+/, "").replace(/\*\*|__|`/g, "").trim() || title;
+export const plainTitle = (title: string) => title.replace(/^\s*(?:(?:#{1,6}|>|[-*+]|\d+[.)])\s+)+/, "").replace(/\*\*|__|`/g, "").trim() || title;
 
 type ProjectNames = ReadonlyMap<string, string>;
 // shortcut: reads at most 20 pages of projects; a later project shows as "Unknown project" until zeta pages faster
