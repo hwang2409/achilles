@@ -9,7 +9,7 @@ import { mcpDecision, ownedProcessMatches, processIdentity, serveDecision, webIn
 const root = resolve(new URL("..", import.meta.url).pathname);
 const agentShellWarning = "warning: this shell was started by an agent (ZETA_TOOL_SUBPROCESS is set). zeta will refuse project memory changes from the browser. start `make dev` from your own terminal to allow them.";
 const AGENT_SERVE_RESTARTED = "restarted zeta because an agent had started it; memory changes from the browser now work.";
-const AGENT_SERVE_BUSY = "zeta is busy with a running chat, so make dev kept the agent-started zeta; memory changes stay blocked until it is restarted.";
+const AGENT_SERVE_BUSY = "zeta is still doing work in a chat, so make dev kept the agent-started zeta; memory changes stay blocked until it is restarted.";
 const zetaCommand = "/usr/local/bin/zeta serve --port 43001 --ws 43003 --provider ollama --model 'test model'";
 
 async function freePort(): Promise<number> {
@@ -327,11 +327,20 @@ if (args[0] === "serve") {
   mkdirSync(resolve(discovery, ".."), { recursive: true });
   const started = Bun.spawnSync(["ps", "-p", String(process.pid), "-o", "lstart="]).stdout.toString().trim();
   const command = Bun.spawnSync(["ps", "-o", "args=", "-p", String(process.pid)]).stdout.toString().trim();
-  // answers the observer read make dev uses to ask whether a chat runs; FAKE_ZETA_RUNNING exists = one turn runs
-  Bun.serve({ port: ws, hostname: "127.0.0.1", fetch(request, server) { return server.upgrade(request) ? undefined : new Response("", { status: 400 }); }, websocket: { message(socket, data) {
+  // answers the observer reads make dev uses to ask whether zeta holds work; FAKE_ZETA_RUNNING holds the work kind:
+  // turn, approval, task (a background task runs), agent (a child agent runs), endless (sessions never end); absent = none
+  Bun.serve({ port: ws, hostname: "127.0.0.1", fetch(request, server) {
+    if (!request.headers.get("sec-websocket-protocol")?.includes("zeta.bearer.observer-test-token")) return new Response("", { status: 401 });
+    return server.upgrade(request) ? undefined : new Response("", { status: 400 });
+  }, websocket: { message(socket, data) {
     const call = JSON.parse(String(data));
-    const items = call.method === "state_sessions" && call.params.status === "running" && existsSync(process.env.FAKE_ZETA_RUNNING!) ? [{ session_id: "s1", status: "running" }] : [];
-    socket.send(JSON.stringify({ jsonrpc: "2.0", id: call.id, result: call.method === "hello" ? { capabilities: { features: ["serve_observers", "state_read_v1"] } } : { items } }));
+    const work = existsSync(process.env.FAKE_ZETA_RUNNING!) ? readFileSync(process.env.FAKE_ZETA_RUNNING!, "utf8") : "";
+    const chat = { session_id: "s1", status: work === "turn" ? "running" : work === "approval" ? "approval" : "idle", child_count: 1, background_count: 1 };
+    const result = call.method === "hello" ? { capabilities: { features: ["serve_observers", "state_read_v1"] } }
+      : call.method === "state_sessions" ? (work === "endless" ? { items: [], next_cursor: "more" } : { items: [chat].filter((row) => !call.params.status || row.status === call.params.status), next_cursor: null })
+      : call.params.collection === "agents" ? { items: [{ run_id: "r1", status: work === "agent" ? "running" : "finished" }], next_cursor: null }
+      : { items: [{ task_id: "t1", status: work === "task" ? "running" : "cancelled" }], next_cursor: null };
+    socket.send(JSON.stringify({ jsonrpc: "2.0", id: call.id, result }));
   } } });
   writeFileSync(discovery, JSON.stringify({ pid: process.pid, started, command, port: ws, origins, observer_token: "observer-test-token" }));
   for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => process.exit(0));
@@ -510,13 +519,31 @@ exec /usr/bin/git "$@"
     expect(oldStateRun.stdout).not.toContain(AGENT_SERVE_BUSY);
     await writeFile(resolve(devCache, "zeta-serve.json"), JSON.stringify(agentServe));
 
-    await writeFile(resolve(temp, "turn-running"), "1");
-    const busyRun = await runDev(userEnv);
-    expect(busyRun.exitCode, busyRun.stderr).toBe(0);
-    expect(busyRun.stdout, "a running chat keeps the agent-started serve and says so").toContain(AGENT_SERVE_BUSY);
-    expect((await zetaState()).pid, "make dev must not stop a serve with a running chat").toBe(agentServe.pid);
-    expect(alive(agentServe.pid)).toBe(true);
+    // stopping the serve would cut this work, so make dev keeps the serve and says so
+    for (const work of ["turn", "approval", "task", "agent"]) {
+      await writeFile(resolve(temp, "turn-running"), work);
+      const busyRun = await runDev(userEnv);
+      expect(busyRun.exitCode, busyRun.stderr).toBe(0);
+      expect(busyRun.stdout, `zeta doing work (${work}) keeps the agent-started serve and says so`).toContain(AGENT_SERVE_BUSY);
+      expect((await zetaState()).pid, `make dev must not stop a serve doing work (${work})`).toBe(agentServe.pid);
+      expect(alive(agentServe.pid)).toBe(true);
+    }
+    // no answer, or more to read than make dev checks: keep the serve
+    await writeFile(resolve(temp, "turn-running"), "endless");
+    const endlessRun = await runDev(userEnv);
+    expect(endlessRun.exitCode, endlessRun.stderr).toBe(0);
+    expect(endlessRun.stdout, "past the read bound make dev keeps the serve and says why").toContain("could not check for work in a chat (zeta has too many chats to check)");
+    expect((await zetaState()).pid, "make dev must not stop a serve it could not check").toBe(agentServe.pid);
     await rm(resolve(temp, "turn-running"));
+    const servedDiscovery = await readFile(ownedDiscovery, "utf8");
+    const { observer_token: _token, ...noToken } = JSON.parse(servedDiscovery);
+    await writeFile(ownedDiscovery, JSON.stringify(noToken));
+    const noAnswerRun = await runDev(userEnv);
+    await writeFile(ownedDiscovery, servedDiscovery);
+    expect(noAnswerRun.exitCode, noAnswerRun.stderr).toBe(0);
+    expect(noAnswerRun.stdout, "a serve that does not answer is kept and make dev says why").toContain("make dev kept the agent-started zeta because it could not check for work in a chat");
+    expect((await zetaState()).pid, "make dev must not stop a serve that does not answer").toBe(agentServe.pid);
+    expect(alive(agentServe.pid)).toBe(true);
 
     const startsBeforeRestart = await serveStarts();
     const restartRun = await runDev(userEnv);
