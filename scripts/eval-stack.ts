@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { connectEvalProtocol } from "./eval-protocol";
+import { zetaEnv } from "./zetaEnv";
 
 export const TOOL_POLICY = "achilles__*,mcp_discover";
 // the label shown in the report when a task opts into the live page-chat tool set (zeta settings default: full tool set)
@@ -263,7 +264,7 @@ async function startAttempt(config: EvalStackConfig, owner: ProcessOwner, root: 
     // a live-tools task drops the narrow eval tool policy so the session carries zeta's full default tool set, exactly
     // like a `make dev` / achilles serve page chat; the achilles__* MCP tools stay available either way
     const toolArgs = config.liveTools ? [] : ["--tools", TOOL_POLICY];
-    const spawnZeta = () => { const zetaLog = openSync(join(root, "zeta-home/serve.log"), "a"); const child = owner.spawn("uv", ["run", "--project", zeta, "zeta", "--yolo", "--max-turns", String(config.maxTurns ?? DEFAULT_MAX_TURNS), "serve", "--ws", String(zetaPort), "--ws-origin", achillesOrigin, "--provider", selected.provider, "--model", selected.model, ...toolArgs, "--cwd", join(root, "page-workspaces"), "--no-auto-memory"], { cwd: root, env, stdio: ["ignore", zetaLog, zetaLog] }); closeSync(zetaLog); return child; };
+    const spawnZeta = () => { const zetaLog = openSync(join(root, "zeta-home/serve.log"), "a"); const child = owner.spawn("uv", ["run", "--project", zeta, "zeta", "--yolo", "--max-turns", String(config.maxTurns ?? DEFAULT_MAX_TURNS), "serve", "--ws", String(zetaPort), "--ws-origin", achillesOrigin, "--provider", selected.provider, "--model", selected.model, ...toolArgs, "--cwd", join(root, "page-workspaces"), "--no-auto-memory"], { cwd: root, env: zetaEnv(env, { tempRoot: root }), stdio: ["ignore", zetaLog, zetaLog] }); closeSync(zetaLog); return child; };
     progress("zeta serve"); let zetaProcess = spawnZeta();
     const discovery = await waitForDiscovery(owner, root, zetaProcess, config.signal);
     // the same serve again on the same port and home; the stale discovery file goes first so the wait sees the new process

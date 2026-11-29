@@ -18,6 +18,8 @@ import { gateAgentControls, agentControlArtifacts } from "./gate-agent-controls"
 import { childRecoveryArtifacts, gateChildRecovery } from "./gate-child-recovery";
 import { gateParkedChats, parkArtifacts } from "./gate-park";
 import { awaitOldChatMoved, gatePagesProject, seedOldChat } from "./gate-pages-project";
+import { gateServeCwd } from "./gate-serve-cwd";
+import { zetaEnv } from "./zetaEnv";
 import { attentionArtifacts, gateAttention } from "./gate-attention";
 import { gateNotifications } from "./gate-notify";
 import { gateGraceContinue, graceArtifacts } from "./gate-grace";
@@ -236,6 +238,11 @@ try {
     ACHILLES_ZETA_HOME: zetaHome,
     ACHILLES_APPROVAL: "ask",
   };
+  // the launcher's serve in the pages root reads its chats by id (own temp homes; short: zeta's unix socket path)
+  await gateServeCwd(zeta, (args, serveEnv, serveCwd) => start(args[0]!, args.slice(1), serveEnv, serveCwd), async (child) => {
+    child.kill("SIGTERM");
+    if (!await waitForExit(child, 15_000)) throw new Error("serve cwd: zeta serve did not exit");
+  }, join(temp, "sc"));
   browser = await chromium.launch({ headless: true });
   const authHome = join(temp, "auth-zeta");
   const authDiscovery = join(authHome, "run/serve.ws.json");
@@ -251,9 +258,9 @@ try {
     ZETA_ALLOW_API_KEY: "0",
   };
   const serveAuth = async (scripted: boolean) => {
-    const child = start("uv", ["run", "--project", zeta, "zeta", "serve", "--port", "0", "--ws", "0", "--ws-origin", origin, "--provider", "claude"], {
+    const child = start("uv", ["run", "--project", zeta, "zeta", "serve", "--port", "0", "--ws", "0", "--ws-origin", origin, "--provider", "claude"], zetaEnv({
       ...authEnv, ZETA_TEST_SCRIPTED_PROVIDER: scripted ? "1" : "0",
-    }, cwd);
+    }, { tempRoot: temp }), cwd);
     await waitFor(async () => await Bun.file(authDiscovery).exists(), "switch-then-reply zeta discovery");
     const discovery = await readDiscovery(authDiscovery);
     const ps = await Bun.$`ps eww -p ${discovery.pid ?? child.pid!}`.quiet().nothrow();
@@ -465,7 +472,7 @@ try {
   const sharedProcess = start(
     "uv",
     ["run", "--project", zeta, "zeta", "serve", "--port", "0", "--ws", "0", "--ws-origin", origin, "--provider", "codex"],
-    env,
+    zetaEnv(env, { tempRoot: temp }),
   );
   await waitFor(async () => await Bun.file(sharedDiscovery).exists(), "shared zeta discovery");
   const shared = await readDiscovery(sharedDiscovery);

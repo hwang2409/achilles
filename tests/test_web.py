@@ -1715,7 +1715,8 @@ def test_discovery_rejects_invalid_port(monkeypatch, tmp_path: Path, port: objec
         (
             "attached",
             5190,
-            "zeta serve --ws 0 --ws-discovery {path} --ws-origin http://127.0.0.1:5190",
+            "zeta serve --ws 0 --ws-discovery {path} --ws-origin http://127.0.0.1:5190"
+            " --cwd {pages}",
         ),
     ],
 )
@@ -1734,7 +1735,8 @@ def test_stopped_zeta_names_the_command_for_this_achilles(
         "/api/zeta/discovery", headers={"origin": origin, "host": f"127.0.0.1:{port}"}
     )
     assert response.status_code == 503
-    assert response.json()["start"] == (start and start.format(path=path))
+    pages = (tmp_path / "achilles/pages").resolve()
+    assert response.json()["start"] == (start and start.format(path=path, pages=pages))
 
 
 def test_chat_list_includes_a_chat_only_after_its_first_message(tmp_path: Path) -> None:

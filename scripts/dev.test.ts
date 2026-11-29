@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
+import { PAGES_PROJECT_NAME } from "../apps/web/src/zeta/project";
 import { mcpDecision, ownedProcessMatches, processIdentity, serveDecision, webInstallDecision, zetaExecutable, zetaRemediationMessage, zetaRevisionDecision, zetaStoredFormatMessage, type ProcessIdentity } from "./dev";
 
 const root = resolve(new URL("..", import.meta.url).pathname);
@@ -255,6 +256,7 @@ test("the real dev entry preserves MCP wiring and owns its process lifecycle", a
     cp(resolve(root, "uv.lock"), resolve(testRoot, "uv.lock")),
     cp(resolve(root, "scripts/dev.ts"), resolve(testRoot, "scripts/dev.ts")),
     cp(resolve(root, "scripts/stop.ts"), resolve(testRoot, "scripts/stop.ts")),
+    cp(resolve(root, "scripts/zetaEnv.ts"), resolve(testRoot, "scripts/zetaEnv.ts")),
     cp(resolve(root, "scripts/locked.py"), resolve(testRoot, "scripts/locked.py")),
     cp(resolve(root, "src/achilles"), resolve(testRoot, "src/achilles"), { recursive: true }),
   ]);
@@ -315,7 +317,7 @@ if (args[0] === "serve") {
   mkdirSync(resolve(discovery, ".."), { recursive: true });
   const started = Bun.spawnSync(["ps", "-p", String(process.pid), "-o", "lstart="]).stdout.toString().trim();
   const command = Bun.spawnSync(["ps", "-o", "args=", "-p", String(process.pid)]).stdout.toString().trim();
-  writeFileSync(discovery, JSON.stringify({ pid: process.pid, started, command, port: ws, origins }));
+  writeFileSync(discovery, JSON.stringify({ pid: process.pid, started, command, port: ws, origins, cwd: process.cwd() }));
   for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => process.exit(0));
   const parent = Number(process.env.FAKE_PARENT_PID);
   const watchdog = setInterval(() => {
@@ -384,6 +386,12 @@ exec /usr/bin/git "$@"
     expect(startedServe?.flatMap((arg, index) => arg === "--ws-origin" ? [startedServe[index + 1]] : [])).toEqual([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
     expect(startedServe?.[startedServe.indexOf("--ws-discovery") + 1]).toBe(resolve(achillesHome, "run/serve.json"));
     expect(await readFile(resolve(home, "run/serve.ws.json"), "utf8")).toBe("shared discovery sentinel");
+    // zeta fixes its read scope from its cwd at start: the serve starts in the pages root, after the pages project exists
+    const ownedServe = JSON.parse(await readFile(resolve(achillesHome, "run/serve.json"), "utf8")) as { cwd: string };
+    expect(ownedServe.cwd, "the owned zeta serve must start in the pages root").toBe(resolve(await realpath(achillesHome), "pages"));
+    const registered = callsAfterFirst.findIndex((args) => args[0] === "project");
+    expect(callsAfterFirst[registered]).toEqual(["project", "init", resolve(achillesHome, "pages"), "--name", PAGES_PROJECT_NAME, "--scope", "directory"]);
+    expect(registered).toBeLessThan(callsAfterFirst.indexOf(startedServe!));
     const firstZetaState = JSON.parse(await readFile(resolve(devCache, "zeta-serve.json"), "utf8")) as ProcessIdentity & { executable: string };
     expect(firstZetaState.executable).toBe(fakeZeta);
     zetaPid = firstZetaState.pid;
@@ -414,6 +422,17 @@ exec /usr/bin/git "$@"
     expect(alive(firstZetaState.pid), "changed zeta pin must replace the owned serve").toBe(false);
     discovered.push(changedPinState);
 
+    // a serve that make dev started before the pages-root cwd has no `cwd` in its state: it is project-less, so replace it
+    const { cwd: _, ...projectLess } = changedPinState as typeof changedPinState & { cwd?: string };
+    await writeFile(resolve(devCache, "zeta-serve.json"), JSON.stringify(projectLess));
+    const projectLessRun = await runDev();
+    expect(projectLessRun.exitCode, projectLessRun.stderr).toBe(0);
+    const pagesRootState = JSON.parse(await readFile(resolve(devCache, "zeta-serve.json"), "utf8")) as ProcessIdentity & { cwd?: string };
+    expect(pagesRootState.pid).not.toBe(changedPinState.pid);
+    expect(alive(changedPinState.pid), "a project-less owned serve must be replaced").toBe(false);
+    expect(pagesRootState.cwd).toBe(resolve(achillesHome, "pages"));
+    discovered.push(pagesRootState);
+
     const defaultRun = await runDev({ ...baseEnv, ACHILLES_USE_PATH_ZETA: "0" });
     expect(defaultRun.exitCode, defaultRun.stderr).toBe(0);
     expect(alive(firstZetaState.pid), "switching zeta mode must stop the path-owned server").toBe(false);
@@ -442,7 +461,7 @@ exec /usr/bin/git "$@"
     await rm(dirtyFile);
 
     const callsAfterSecond = (await readFile(calls, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[]);
-    expect(callsAfterSecond.filter((args) => args[0] === "serve" && !args.includes("--help"))).toHaveLength(3);
+    expect(callsAfterSecond.filter((args) => args[0] === "serve" && !args.includes("--help"))).toHaveLength(4);
     expect(await readFile(resolve(home, "run/serve.ws.json"), "utf8")).toBe("shared discovery sentinel");
 
     const ownedDiscovery = resolve(achillesHome, "run/serve.json");
@@ -646,6 +665,7 @@ test("web dependencies reinstall when apps/web changed even if the fulcrum build
   await Promise.all([
     cp(resolve(root, "fulcrum.rev"), resolve(testRoot, "fulcrum.rev")),
     cp(resolve(root, "scripts/dev.ts"), resolve(testRoot, "scripts/dev.ts")),
+    cp(resolve(root, "scripts/zetaEnv.ts"), resolve(testRoot, "scripts/zetaEnv.ts")),
     cp(resolve(root, "apps/web/package.json"), resolve(testRoot, "apps/web/package.json")),
     cp(resolve(root, "apps/web/bun.lock"), resolve(testRoot, "apps/web/bun.lock")),
   ]);

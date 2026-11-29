@@ -3,18 +3,21 @@ import { constants, existsSync } from "node:fs";
 import { chmod, mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
+import { zetaEnv, type ZetaHomes } from "./zetaEnv";
 
 export const root = resolve(process.env.ACHILLES_ROOT ?? new URL("..", import.meta.url).pathname);
 export const port = Number(process.env.PORT ?? 5191);
 const home = resolve(process.env.ZETA_HOME ?? `${process.env.HOME}/.zeta`);
 const achillesHome = resolve(process.env.ACHILLES_HOME ?? `${process.env.HOME}/.local/share/achilles`);
 const cache = resolve(root, ".cache/dev");
+// every page workspace sits below it; the owned serve starts here so its launch project is "achilles pages"
+const pagesRoot = resolve(achillesHome, "pages");
 
 type Discovery = { pid: number; port: number; origins: string[] };
 export type ServeDecision = { kind: "reuse"; document: Discovery; origin: string } | { kind: "start" } | { kind: "origin-missing"; command: string };
 export type ProcessIdentity = { pid: number; started: string; command: string };
 type AchillesState = ProcessIdentity & { stamp: string };
-type ZetaServeState = ProcessIdentity & { executable: string; pin: string };
+type ZetaServeState = ProcessIdentity & { executable: string; pin: string; cwd?: string };
 export type AchillesDecision = { kind: "start" } | { kind: "restart"; saved: AchillesState } | { kind: "reuse" } | { kind: "foreign"; pid: number };
 type McpConfig = { transport?: string; url?: string };
 export type McpDecision = { kind: "add" } | { kind: "unchanged" } | { kind: "different"; command: string };
@@ -56,8 +59,8 @@ export function achillesDecision(saved: AchillesState | null, current: ProcessId
   return { kind: "start" };
 }
 
-function run(args: string[], cwd = root, capture = false) {
-  const result = Bun.spawnSync(args, { cwd, stdout: capture ? "pipe" : "inherit", stderr: capture ? "pipe" : "inherit", env: { ...process.env, PWD: cwd } });
+function run(args: string[], cwd = root, capture = false, env: NodeJS.ProcessEnv = process.env) {
+  const result = Bun.spawnSync(args, { cwd, stdout: capture ? "pipe" : "inherit", stderr: capture ? "pipe" : "inherit", env: { ...env, PWD: cwd } });
   if (result.exitCode !== 0) throw new Error(`${args.join(" ")} failed${capture ? `: ${result.stderr.toString().trim()}` : ""}`);
   return capture ? result.stdout.toString() : "";
 }
@@ -140,7 +143,7 @@ export function zetaCacheError(status: string): string | null {
 async function ensureMcp(url: string, executable: string) {
   const file = resolve(home, "mcp.json");
   let current: McpConfig | null = null;
-  const shown = Bun.spawnSync([executable, "mcp", "show", "achilles", "--scope", "user", "--json"], { cwd: home, env: { ...process.env, PWD: home } });
+  const shown = Bun.spawnSync([executable, "mcp", "show", "achilles", "--scope", "user", "--json"], { cwd: home, env: zetaEnv({ ...process.env, PWD: home, ZETA_HOME: home }, { realHome: true }) });
   if (shown.exitCode === 0) {
     try { current = JSON.parse(shown.stdout.toString()).config; } catch { throw new Error("zeta mcp show returned invalid JSON"); }
   } else if (!`${shown.stdout.toString()}${shown.stderr.toString()}`.includes("unknown MCP server: achilles")) {
@@ -150,7 +153,7 @@ async function ensureMcp(url: string, executable: string) {
   if (decision.kind === "unchanged") { console.log("mcp.json: unchanged"); return; }
   if (decision.kind === "different") throw new Error(`mcp.json: achilles differs; fix it with: ${decision.command}`);
   await mkdir(dirname(file), { recursive: true }); await backupOnce(file);
-  run([executable, "mcp", "add", "--scope", "user", "--url", url, "achilles"], home);
+  run([executable, "mcp", "add", "--scope", "user", "--url", url, "achilles"], home, false, zetaEnv({ ...process.env, ZETA_HOME: home }, { realHome: true }));
   console.log("mcp.json: changed");
 }
 async function tail(path: string) {
@@ -163,6 +166,19 @@ async function waitForSpawnedServe(path: string, pid: number, ws: number) {
     await Bun.sleep(100);
   }
   throw new Error("timed out waiting for zeta serve discovery");
+}
+/**
+ * zeta fixes a serve's read scope (its launch project) when it starts, from its cwd, and only finds projects that
+ * already exist. on a fresh home the page's project_init comes after the start, so register the pages project first,
+ * with zeta's own `project init` (the same project the page's project_init makes; the page's call then finds it).
+ * a pages root inside a git checkout is left to zeta's git rules, as the page's project_init refuses it.
+ */
+export function registerPagesProject(executable: string, directory: string, env: NodeJS.ProcessEnv, homes: ZetaHomes): void {
+  const homeEnv = zetaEnv({ ...env, PWD: directory }, homes);
+  if (Bun.spawnSync(["git", "-C", directory, "rev-parse", "--is-inside-work-tree"], { env: homeEnv, stdout: "ignore", stderr: "ignore" }).exitCode === 0) return;
+  // the name is PAGES_PROJECT_NAME in apps/web/src/zeta/project.ts (dev.test.ts checks they match)
+  const result = Bun.spawnSync([executable, "project", "init", directory, "--name", "achilles pages", "--scope", "directory"], { cwd: directory, env: zetaEnv(homeEnv, homes), stdout: "pipe", stderr: "pipe" });
+  if (result.exitCode !== 0) throw new Error(`zeta project init ${directory} failed; fix it and retry make dev: ${`${result.stderr}${result.stdout}`.trim()}`);
 }
 async function attachServe(discovery: string, requestedOrigin: string): Promise<{ origin: string; discovery: string }> {
   const document = await readDiscovery(discovery) as Partial<Discovery> | null;
@@ -180,7 +196,8 @@ async function chooseOwnedServe(discovery: string, requestedOrigin: string, exec
   const discoveryIdentity = document?.pid === saved?.pid ? savedIdentity : document?.pid ? await processIdentity(document.pid) : null;
   const decision = serveDecision(document, requestedOrigin, discoveryIdentity?.command ?? null);
   if (saved && ownedProcessMatches(saved, savedIdentity)) {
-    if (saved.executable === executable && saved.pin === pin && document?.pid === saved.pid && decision.kind === "reuse") {
+    // a serve from before the pages-root cwd (no `cwd`) is project-less: replace it
+    if (saved.executable === executable && saved.pin === pin && saved.cwd === pagesRoot && document?.pid === saved.pid && decision.kind === "reuse") {
       console.log(`reusing achilles zeta serve on port ${decision.document.port}`);
       return { origin: decision.origin, discovery };
     }
@@ -191,7 +208,9 @@ async function chooseOwnedServe(discovery: string, requestedOrigin: string, exec
   const logPath = resolve(cache, "zeta-serve.log"); const log = Bun.file(logPath);
   const alternate = requestedOrigin.replace("127.0.0.1", "localhost");
   const args = [executable, "serve", "--port", String(control), "--ws", String(ws), "--ws-discovery", discovery, "--ws-origin", requestedOrigin, "--ws-origin", alternate];
-  const child = Bun.spawn(args, { cwd: home, stdout: log, stderr: log, env: { ...process.env, PWD: home }, detached: true });
+  await mkdir(pagesRoot, { recursive: true, mode: 0o700 });
+  registerPagesProject(executable, pagesRoot, { ...process.env, ZETA_HOME: home }, { realHome: true });
+  const child = Bun.spawn(args, { cwd: pagesRoot, stdout: log, stderr: log, env: zetaEnv({ ...process.env, PWD: pagesRoot, ZETA_HOME: home }, { realHome: true }), detached: true });
   let outcome: "ready" | "exited";
   try { outcome = await Promise.race([waitForSpawnedServe(discovery, child.pid, ws).then(() => "ready" as const), child.exited.then(() => "exited" as const)]); }
   catch (error) { child.kill(); await child.exited; throw new Error(`${error instanceof Error ? error.message : error}. fix the error and retry:\n${await tail(logPath)}`); }
@@ -200,7 +219,7 @@ async function chooseOwnedServe(discovery: string, requestedOrigin: string, exec
     throw new Error(zetaStoredFormatMessage(logTail, home, process.env.ACHILLES_USE_PATH_ZETA === "1", (await readFile(resolve(root, "zeta.rev"), "utf8")).trim()) ?? `zeta serve exited during startup. fix the error and retry:\n${logTail}`);
   }
   const identityAfter = await processIdentity(child.pid); if (!identityAfter) throw new Error("zeta serve disappeared during startup");
-  await writeFile(resolve(cache, "zeta-serve.json"), JSON.stringify({ ...identityAfter, executable, pin })); child.unref();
+  await writeFile(resolve(cache, "zeta-serve.json"), JSON.stringify({ ...identityAfter, executable, pin, cwd: pagesRoot })); child.unref();
   console.log(`started achilles zeta serve on port ${ws}`); return { origin: alternate, discovery };
 }
 async function chooseServe(requestedOrigin: string, executable: string, pin: string): Promise<{ origin: string; discovery: string }> {
@@ -309,7 +328,7 @@ async function ensureZetaPrerequisite(): Promise<string> {
   ];
   if (!process.env.ACHILLES_ZETA_DISCOVERY) checks.unshift([[zeta, "serve", "--help"], ["--ws", "--ws-origin", "--ws-discovery"], "serve"]);
   for (const [args, required, kind] of checks) {
-    const result = Bun.spawnSync(args, { cwd: root, env: { ...process.env, PWD: root } });
+    const result = Bun.spawnSync(args, { cwd: root, env: zetaEnv({ ...process.env, PWD: root, ZETA_HOME: home }, { realHome: true }) });
     const help = `${result.stdout.toString()}${result.stderr.toString()}`;
     if (result.exitCode === 0 && required.every((value) => help.includes(value))) continue;
     const message = process.env.ACHILLES_USE_PATH_ZETA === "1"
