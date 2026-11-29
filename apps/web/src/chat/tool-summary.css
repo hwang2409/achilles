@@ -3,7 +3,13 @@
 /* virtual rows carry inline containment; raw disclosure growth must reach the owner observer after reloads and breakpoint changes. */
 .transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id] { contain: none !important; }
 /* consecutive tool rows read as one list of actions: a small gap between them, the normal gap around them */
-.transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id]:has(> [data-part="tool"]):has(+ [data-virtual-id] > [data-part="tool"]) { --fulcrum-gap: 2px; }
+.transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id]:has(> [data-part="tool"]):has(+ [data-virtual-id] > :is([data-part="tool"], [data-part="tool-group-hidden"], [data-part="message"]:empty)) { --fulcrum-gap: 2px; }
+/* a closed group's other calls (CompactTool.tsx) and an assistant turn that only called tools are empty rows: no gap, except
+   the last one, which gives back the normal gap after the group */
+.transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id]:has(> :is([data-part="tool-group-hidden"], [data-part="message"]:empty)) { --fulcrum-gap: 0; }
+.transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id]:has(> :is([data-part="tool-group-hidden"], [data-part="message"]:empty)):has(+ [data-virtual-id]):not(:has(+ [data-virtual-id] > :is([data-part="tool"], [data-part="tool-group-hidden"], [data-part="message"]:empty))) { --fulcrum-gap: calc(var(--g1-space-3) - 2px); }
+/* an open group lists its calls under its line; no motion on open, groups toggle by keyboard tens of times a day */
+.compact-tool[data-group="member"] { margin-inline-start: var(--g1-space-5); }
 .transcript [data-part="tool-summary-preview"] {
   padding: 8px 12px 8px 12px;
   color: var(--fulcrum-fg);

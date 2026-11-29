@@ -40,14 +40,18 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const host = (url: string) => { try { return new URL(url).host || url; } catch { return url; } };
 const of = (verb: string, object: string | undefined, code = false): ToolPhrase => object ? { verb, object, ...(code ? { code } : {}) } : { verb };
 
-/** The quiet one-line phrase for a tool call, by zeta's tool name and its arguments. */
-export function toolPhraseParts(name: string, args: unknown): ToolPhrase {
-  const a = record(args);
+/** The tool's own name, lower snake case, and its MCP server if it has one. */
+export function toolBaseName(name: string): { server?: string; tool: string } {
   const trimmed = name.trim();
   // zeta names MCP tools `<server>__<tool>`; some hosts add an `mcp__` prefix
   const mcp = /^(?:mcp__)?(.+?)__(.+)$/.exec(trimmed);
-  const server = mcp?.[1];
-  const tool = (mcp ? mcp[2]! : trimmed).toLowerCase().replace(/-/g, "_");
+  return { server: mcp?.[1], tool: (mcp ? mcp[2]! : trimmed).toLowerCase().replace(/-/g, "_") };
+}
+
+/** The quiet one-line phrase for a tool call, by zeta's tool name and its arguments. */
+export function toolPhraseParts(name: string, args: unknown): ToolPhrase {
+  const a = record(args);
+  const { server, tool } = toolBaseName(name);
   if (server && server !== "achilles") return { verb: "Used", object: `${words(tool)} (${words(server)})` };
   if (FIXED[tool]) return { verb: FIXED[tool] };
   switch (tool) {

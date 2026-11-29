@@ -7,7 +7,7 @@ import { WRITE_SURFACE } from "../apps/web/src/writeSurfaces";
 export const mcpOAuthArtifacts = ["mcp-oauth-start-1440.png", "mcp-oauth-pending-1440.png", "mcp-oauth-cancel-390.png", "mcp-oauth-logout-200-percent.png"];
 const options = { timeout: 15_000 };
 const name = "fixture-oauth";
-const oauthPath = `/connections/user/${name}`;
+const oauthPath = `/settings/connections/user/${name}`;
 const trigger = (tab: Page, surface: string) => tab.locator(`[data-write-surface="${surface}"]`);
 const state = (tab: Page, value: string) => tab.locator(`[data-auth-state="${value}"]`);
 

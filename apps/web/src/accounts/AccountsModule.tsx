@@ -94,7 +94,8 @@ export function AccountsModule({ client, connecting, connection, login }: Props)
     title.tabIndex = -1;
     title.focus();
   };
-  useEffect(focusTitle, []);
+  // on arrival only: a Settings tab switched in place keeps focus on the tab
+  useEffect(() => { if (!document.activeElement || document.activeElement === document.body) focusTitle(); }, []);
   const [now, setNow] = useState(Date.now);
   const supported = client && supportsFeature(client, ACCOUNT_LIST_IDLE_FEATURE);
   // an observer tab (zeta was full) waits for the banner's take control, then reads as controller

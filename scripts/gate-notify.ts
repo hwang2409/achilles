@@ -75,10 +75,9 @@ export async function gateNotifications(browser: Browser, origin: string, waitFo
     await write(ids[0]!, { last_state: "running" });
     await setVisibility(a, "visible");
 
-    // turning it on asks the browser once; off and on again does not ask again (display settings open from the settings place)
+    // turning it on asks the browser once; off and on again does not ask again (the switch is on the Settings place's General page)
     const toggle = a.getByRole("switch", { name: "notifications" });
     await a.goto(`${origin}/settings`);
-    await a.getByRole("button", { name: "Display settings" }).click();
     if (await toggle.getAttribute("aria-checked") !== "false") throw new Error("the notifications switch is not off by default");
     await toggle.click();
     await waitFor(async () => await toggle.getAttribute("aria-checked") === "true", "notifications switch turns on");
@@ -87,7 +86,6 @@ export async function gateNotifications(browser: Browser, origin: string, waitFo
     await toggle.click();
     await waitFor(async () => await toggle.getAttribute("aria-checked") === "true", "notifications switch turns on again");
     if (await a.evaluate(() => window.__asks) !== 1) throw new Error(`the browser was asked ${await a.evaluate(() => window.__asks)} times, not once`);
-    await a.keyboard.press("Escape");
     await a.goto(`${origin}/pages`);
     await waitFor(listed(a, ids[0]!, "running"), "tab a lists the notify fixtures again");
 

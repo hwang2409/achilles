@@ -112,7 +112,7 @@ export async function gateMcpTest(browser: Browser, origin: string, home: string
         page.send(message);
       });
     });
-    await tab.goto(`${origin}/connections/${scope}/${name}`, opts);
+    await tab.goto(`${origin}/settings/connections/${scope}/${name}`, opts);
     return tab;
   };
   const capture = async (tab: Page, name: string) => {

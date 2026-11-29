@@ -1,9 +1,8 @@
-.settings-session > footer { display: flex; align-items: center; justify-content: space-between; min-height: calc(var(--g1-control-height) + var(--g1-space-5)); padding: 0 var(--g1-space-5); }
+/* this browser's display settings, inline on the Settings page */
+.settings-session > footer { display: flex; align-items: center; justify-content: space-between; min-height: calc(var(--g1-control-height) + var(--g1-space-5)); }
 .settings-session > footer span { color: var(--g1-muted); }
-.settings-content { padding: 0 20px; }
-/* every row rule is inset to the content edge, also in the defaults section */
 .settings-session .settings-row { border-top: 1px solid var(--g1-rule); border-bottom: 1px solid var(--g1-rule); }
-#settings-lock-note { margin: 12px 20px 0; color: var(--g1-muted); }
+#settings-lock-note { margin: var(--g1-space-3) 0 0; color: var(--g1-muted); }
 .settings-toggle:disabled { opacity: .55; }
 .settings-row { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 18px; min-height: 44px; padding: 9px 0; border-bottom: 1px solid var(--g1-rule); }
 .settings-row:last-child { border-bottom: 0; }
@@ -37,9 +36,6 @@
 @media (max-width: 680px) {
   .settings-row { grid-template-columns: 1fr; gap: 10px; }
   .theme-options { grid-template-columns: 1fr; }
-  #settings-lock-note { margin-inline: 14px; }
-  .settings-session > footer, .settings-content { padding-left: var(--g1-space-3); padding-right: var(--g1-space-3); }
-  .settings-saved { display: none; }
   .font-options { grid-template-columns: 1fr; row-gap: 6px; }
   .font-options .settings-segments { flex-direction: column; width: 100%; }
   .font-options .settings-segments button { width: 100%; }

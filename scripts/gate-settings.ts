@@ -3,11 +3,16 @@ import { focusable } from "../apps/web/src/focusable";
 import { appShortcut, type GateWait } from "./gate-diagnostics";
 
 const theme = (page: Page) => page.locator("html").getAttribute("data-achilles-theme");
+// Settings is a place: the shortcut goes to its General page, and Back returns to the chat
+const general = (page: Page) => page.getByRole("heading", { level: 1, name: "General", exact: true });
 const openSettings = async (page: Page, gateWait: GateWait) => {
   await page.keyboard.press(appShortcut("Comma"));
-  await gateWait.playwright(page.getByRole("dialog", { name: "settings" }), "waitFor", { state: "visible" });
-  // the dialog grows from .98 as it enters: measure sizes once its own transition ends
-  await page.getByRole("dialog", { name: "settings" }).evaluate((dialog) => Promise.all(dialog.getAnimations().map((animation) => animation.finished)));
+  await gateWait.playwright(general(page), "waitFor", { state: "visible", timeout: 20_000 });
+  if (await page.locator("dialog[open]").count()) throw new Error("the settings shortcut opened a dialog");
+};
+const leaveSettings = async (page: Page, gateWait: GateWait) => {
+  await page.goBack();
+  await gateWait.playwright(page.getByRole("textbox", { name: "message" }), "waitFor", { timeout: 20_000 });
 };
 
 export async function gateSettings(page: Page, origin: string, gateWait: GateWait): Promise<void> {
@@ -47,13 +52,13 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   }
   if (screenshots) await page.screenshot({ path: `${screenshots}/default.png` });
   await openSettings(page, gateWait);
-  const unnamedControls = await page.getByRole("dialog", { name: "settings" }).locator("button, input, select, textarea").evaluateAll((controls) => controls.filter((control) => !(control.getAttribute("aria-label") || control.getAttribute("aria-labelledby") || control.textContent?.trim())).map((control) => control.outerHTML));
+  const unnamedControls = await page.locator(".settings-place").locator("button, input, select, textarea").evaluateAll((controls) => controls.filter((control) => !(control.getAttribute("aria-label") || control.getAttribute("aria-labelledby") || control.textContent?.trim())).map((control) => control.outerHTML));
   if (unnamedControls.length) throw new Error(`settings controls have no accessible name: ${unnamedControls.join(", ")}`);
   await gateWait.playwright(page.getByRole("switch", { name: "vim mode" }), "waitFor");
   await gateWait.playwright(page.getByRole("switch", { name: "auto-approve default" }), "waitFor");
-  const switchSizes = await page.getByRole("dialog", { name: "settings" }).getByRole("switch").evaluateAll((switches) => switches.map((control) => ({ width: control.getBoundingClientRect().width, height: control.getBoundingClientRect().height })));
+  const switchSizes = await page.locator(".settings-content").getByRole("switch").evaluateAll((switches) => switches.map((control) => ({ width: control.getBoundingClientRect().width, height: control.getBoundingClientRect().height })));
   if (switchSizes.some(({ width, height }) => width !== 38 || height < 24)) throw new Error(`settings switches have the wrong target size: ${JSON.stringify(switchSizes)}`);
-  if (screenshots) await page.screenshot({ path: `${screenshots}/04-settings-dialog.png` });
+  if (screenshots) await page.screenshot({ path: `${screenshots}/04-settings-general.png` });
   await page.getByRole("radio", { name: "Light", exact: true }).click();
   await page.getByRole("radio", { name: "IBM Plex Sans" }).click();
   await page.getByRole("radio", { name: "JetBrains Mono", exact: true }).last().click();
@@ -68,7 +73,7 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   await checkSavedMono();
   if (await theme(page) !== "g1-light") throw new Error("g1-light did not apply live");
   await assertAppearance("light");
-  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await leaveSettings(page, gateWait);
   if (screenshots) await page.screenshot({ path: `${screenshots}/12-g1-light-plex-sans.png` });
 
   await page.reload();
@@ -89,8 +94,8 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   await gateWait.playwright(page.getByRole("textbox", { name: "message" }), "waitFor", { timeout: 20_000 });
   await openSettings(page, gateWait);
   // reset keeps auto-approve as it is: off stays off, on stays on
-  const settingsDialog = page.getByRole("dialog", { name: "settings" });
-  await gateWait.playwright(settingsDialog.getByText("auto-approve is not reset."), "waitFor");
+  const settingsPlace = page.locator(".settings-place");
+  await gateWait.playwright(settingsPlace.getByText("auto-approve is not reset."), "waitFor");
   const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? document.activeElement?.tagName);
   const resetKeeps = async (autoApproveDefault: boolean) => {
     await page.getByRole("button", { name: "reset to defaults" }).click();
@@ -103,48 +108,21 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   if (await focused() !== "auto-approve default") throw new Error(`turning auto-approve off dropped focus to ${await focused()}`);
   await resetKeeps(false);
   await page.getByRole("switch", { name: "auto-approve default" }).click();
-  await settingsDialog.getByRole("group").getByRole("button", { name: "allow without asking" }).click();
+  await settingsPlace.getByRole("group").getByRole("button", { name: "allow without asking" }).click();
   if (await focused() !== "auto-approve default") throw new Error(`confirming auto-approve dropped focus to ${await focused()}`);
   await page.getByRole("radio", { name: "Light", exact: true }).click();
   await resetKeeps(true);
-  await page.getByRole("button", { name: "Close", exact: true }).click();
+  // on its own General page the shortcut stays put: no dialog, no second history entry
+  const depth = await page.evaluate(() => history.length);
   await page.keyboard.press(appShortcut("Comma"));
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  const desktopDialog = page.getByRole("dialog", { name: "Settings", exact: true });
-  const roleDialogs = await desktopDialog.evaluateAll((dialogs) => dialogs.map((dialog) => {
-    const labelledBy = dialog.getAttribute("aria-labelledby")?.split(/\s+/).map((id) => document.getElementById(id)?.textContent?.trim() ?? "").join(" ") ?? null;
-    return { tagName: dialog.tagName, ariaLabel: dialog.getAttribute("aria-label"), labelledBy, open: dialog instanceof HTMLDialogElement ? dialog.open : null, hidden: dialog.hidden || dialog.getAttribute("aria-hidden"), outerHTML: dialog.outerHTML.slice(0, 150) };
-  }));
-  const domDialogs = await page.locator("dialog.settings-dialog").evaluateAll((dialogs) => dialogs.map((dialog) => ({ open: (dialog as HTMLDialogElement).open, hidden: dialog.hidden || dialog.getAttribute("aria-hidden"), outerHTML: dialog.outerHTML.slice(0, 150) })));
-  if (roleDialogs.length !== 1 || domDialogs.length !== 1 || !domDialogs[0]?.open) throw new Error(`open while settings was closing left the wrong dialog state: role count=${roleDialogs.length} matches=${JSON.stringify(roleDialogs)} dom=${JSON.stringify(domDialogs)}`);
-  await page.keyboard.press("Escape");
-  await gateWait.playwright(desktopDialog, "waitFor", { state: "hidden" });
+  if (await page.locator("dialog[open]").count() || await page.evaluate(() => history.length) !== depth || new URL(page.url()).pathname !== "/settings")
+    throw new Error(`the settings shortcut on /settings moved or opened something: ${page.url()}`);
+  // Back from Settings returns to the chat it was opened from
+  await leaveSettings(page, gateWait);
+  if (new URL(page.url()).pathname !== "/allow") throw new Error(`Back from settings went to ${page.url()}, not the chat`);
 
-  const composer = page.getByRole("textbox", { name: "message" });
-  await composer.focus();
-  await openSettings(page, gateWait);
-  await page.keyboard.press("Escape");
-  await gateWait.playwright(page, "waitForFunction", () => document.activeElement?.getAttribute("aria-label") === "message").catch(() => { throw new Error("desktop settings escape did not restore opener focus"); });
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-
-  await page.evaluate(() => {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement) active.blur();
-    document.body.tabIndex = -1;
-    document.body.focus();
-    document.body.removeAttribute("tabindex");
-  });
-  await gateWait.playwright(page, "waitForFunction", () => document.activeElement === document.body, undefined, { timeout: 2_000 }).catch(async () => {
-    const focused = await page.evaluate(() => {
-      const element = document.activeElement;
-      return { tagName: element?.tagName ?? null, ariaLabel: element?.getAttribute("aria-label") ?? null };
-    });
-    throw new Error(`could not move focus to body: focused ${focused.tagName ?? "none"}${focused.ariaLabel ? ` (${focused.ariaLabel})` : ""}`);
-  });
-  await openSettings(page, gateWait);
-  await page.keyboard.press("Escape");
-  await gateWait.playwright(page, "waitForFunction", () => document.activeElement?.getAttribute("aria-label") === "message").catch(() => { throw new Error("body-opened settings escape did not focus the composer"); });
-
+  // 390: the drawer's Settings link lands on the place; its pages are one row under the page title
   await page.setViewportSize({ width: 390, height: 844 });
   await gateWait.playwright(page, "waitForFunction", () => document.querySelector(".sidebar")?.getAttribute("aria-hidden") === "true");
   const pageChatBackdrop = page.locator(".page-chat-backdrop");
@@ -152,32 +130,17 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
     await page.getByRole("button", { name: "close page chat" }).click();
     await gateWait.playwright(pageChatBackdrop, "waitFor", { state: "detached" });
   }
-  const menuButton = page.getByRole("button", { name: "open menu" });
-  await menuButton.click();
-  const settingsLink = page.getByRole("navigation", { name: "places" }).getByRole("link", { name: "settings", exact: true });
-  await settingsLink.focus();
-  await openSettings(page, gateWait);
-  const narrowDialog = page.getByRole("dialog", { name: "settings" });
-  if (await narrowDialog.count() !== 1) throw new Error("narrow settings button did not expose a named dialog");
-  const narrowTargets = await narrowDialog.locator("button").evaluateAll((controls) => controls.map((control) => ({ width: control.getBoundingClientRect().width, height: control.getBoundingClientRect().height })));
+  await page.getByRole("button", { name: "open menu" }).click();
+  await page.getByRole("navigation", { name: "places" }).getByRole("link", { name: "settings", exact: true }).click();
+  await gateWait.playwright(general(page), "waitFor", { state: "visible", timeout: 20_000 });
+  if (new URL(page.url()).pathname !== "/settings") throw new Error(`the drawer's settings link went to ${page.url()}`);
+  const subNav = page.getByRole("navigation", { name: "Settings", exact: true });
+  const rows = await subNav.getByRole("link").evaluateAll((links) => links.map((link) => [link.textContent, Math.round(link.getBoundingClientRect().top), link.getBoundingClientRect().height]));
+  if (rows.map(([text]) => text).join() !== "General,Accounts,Connections,Telemetry" || new Set(rows.map(([, top]) => top)).size !== 1 || rows.some(([, , height]) => Number(height) < 44))
+    throw new Error(`the narrow settings pages are not one row of 44px links: ${JSON.stringify(rows)}`);
+  const narrowTargets = await page.locator(".settings-content button").evaluateAll((controls) => controls.map((control) => ({ width: control.getBoundingClientRect().width, height: control.getBoundingClientRect().height })));
   if (narrowTargets.some(({ width, height }) => width < 44 || height < 44)) throw new Error(`narrow settings target is smaller than 44px: ${JSON.stringify(narrowTargets)}`);
   if (screenshots) await page.screenshot({ path: `${screenshots}/settings-narrow-390x844.png` });
-  const enabledControls = narrowDialog.locator("button:not(:disabled):not([tabindex='-1']), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])");
-  const firstControl = enabledControls.first();
-  const lastControl = enabledControls.last();
-  await firstControl.focus();
-  await page.keyboard.press("Shift+Tab");
-  if (!await lastControl.evaluate((node) => node === document.activeElement)) throw new Error("settings focus did not wrap backward to the last enabled control");
-  await page.keyboard.press("Tab");
-  if (!await firstControl.evaluate((node) => node === document.activeElement && document.activeElement !== document.body)) throw new Error("settings focus did not wrap forward to the first enabled control");
-  await page.keyboard.press("Escape");
-  // the dialog fades out over 120 ms after Escape
-  await gateWait.playwright(narrowDialog, "waitFor", { state: "hidden", timeout: 2_000 }).catch(() => { throw new Error("narrow settings escape did not close the dialog"); });
-  if (await page.locator("aside.sidebar").getAttribute("aria-hidden") === "true") throw new Error("settings escape closed the drawer before the dialog");
-  await gateWait.playwright(page, "waitForFunction", () => document.activeElement?.getAttribute("href")?.startsWith("/settings")).catch(() => { throw new Error("narrow settings escape did not restore opener focus"); });
-  await page.keyboard.press("Escape");
-  if (await page.locator("aside.sidebar").getAttribute("aria-hidden") !== "true") throw new Error("second escape did not close the drawer");
-  await gateWait.playwright(page, "waitForFunction", () => document.activeElement?.getAttribute("aria-label") === "open menu").catch(() => { throw new Error("drawer escape did not restore menu focus"); });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/allow`);
   const menu = page.getByRole("button", { name: "open menu" });
@@ -197,33 +160,11 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   await page.keyboard.press("Shift+Tab");
   if (!await last.evaluate((node) => node === document.activeElement)) throw new Error("drawer reverse Tab did not wrap to the last control");
   await sidebar.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()));
-  await openSettings(page, gateWait);
-  const drawerSettings = page.getByRole("dialog", { name: "settings" });
-  await gateWait.playwright(drawerSettings, "waitFor", { state: "visible" });
-  const drawerSettingsInitial = drawerSettings.locator("button:not(:disabled):not([tabindex='-1']), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])").first();
-  await drawerSettingsInitial.focus();
-  await drawerSettingsInitial.evaluate((node) => { if (document.activeElement !== node) throw new Error("settings initial focus was not stable"); });
-  const drawerSettingsBeforeTabHandle = await page.evaluateHandle(() => document.activeElement);
-  const drawerSettingsBeforeTab = await page.evaluate(() => ({ name: document.activeElement?.getAttribute("aria-label"), id: document.activeElement?.id, outerHTML: document.activeElement?.outerHTML }));
-  await page.keyboard.press("Tab");
-  const drawerSettingsAfterTab = await page.evaluate(() => ({ name: document.activeElement?.getAttribute("aria-label"), id: document.activeElement?.id, outerHTML: document.activeElement?.outerHTML }));
-  const drawerSettingsInsideAfterTab = await drawerSettings.evaluate((dialog) => dialog.contains(document.activeElement));
-  if (!drawerSettingsInsideAfterTab) throw new Error(`native settings Tab did not advance inside the open drawer: before=${JSON.stringify(drawerSettingsBeforeTab)} active=${JSON.stringify(drawerSettingsAfterTab)}`);
-  if (await drawerSettingsBeforeTabHandle.evaluate((node) => node === document.activeElement)) throw new Error(`native settings focus did not advance in the open drawer: before=${JSON.stringify(drawerSettingsBeforeTab)} active=${JSON.stringify(drawerSettingsAfterTab)}`);
-  const drawerSettingsAfterTabHandle = await page.evaluateHandle(() => document.activeElement);
-  await page.keyboard.press("Shift+Tab");
-  const drawerSettingsAfterShiftTab = await page.evaluate(() => ({ name: document.activeElement?.getAttribute("aria-label"), id: document.activeElement?.id, outerHTML: document.activeElement?.outerHTML }));
-  if (!await drawerSettings.evaluate((dialog) => dialog.contains(document.activeElement)) || await drawerSettingsAfterTabHandle.evaluate((node) => node === document.activeElement)) throw new Error(`native settings reverse Tab did not advance inside the open drawer: before=${JSON.stringify(drawerSettingsBeforeTab)} afterTab=${JSON.stringify(drawerSettingsAfterTab)} active=${JSON.stringify(drawerSettingsAfterShiftTab)}`);
-  await page.keyboard.press("Escape");
-  await gateWait.playwright(drawerSettings, "waitFor", { state: "hidden" });
-  await last.focus();
-  await page.keyboard.press("Tab");
-  if (!await first.evaluate((node) => node === document.activeElement)) throw new Error("drawer focus trap did not resume after native settings closed");
   await sidebar.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()));
   if (screenshots) await page.screenshot({ path: `${screenshots}/drawer-focus.png` });
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1440, height: 900 });
-  console.log("settings gate passed: live theme, persistence, query override, reset, layered escape, focus return, and drawer focus wrap");
+  console.log("settings gate passed: live theme, persistence, query override, reset, the settings place at 1440 and 390, and drawer focus wrap");
 }
 
 type Frame = { method?: string; params?: { session_id?: string }; id?: unknown; result?: { approval_mode?: string } };
@@ -272,7 +213,7 @@ export async function gateCreationApprovalDefaults(page: Page, frames: () => Fra
   const approvalDefault = page.getByRole("switch", { name: "auto-approve default" });
   if (await approvalDefault.getAttribute("aria-checked") !== "true") throw new Error("auto-approve default was not on after reset");
   await approvalDefault.click();
-  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await leaveSettings(page, gateWait);
 
   await page.locator("button.new-chat").click();
   await gateWait.playwright(page, "waitForFunction", (previous) => document.querySelector("[data-session-id]")?.getAttribute("data-session-id") !== previous, allowId);
@@ -284,11 +225,10 @@ export async function gateCreationApprovalDefaults(page: Page, frames: () => Fra
 
   await openSettings(page, gateWait);
   // turning the default on goes through a confirm
-  const settingsDialog = page.getByRole("dialog", { name: "settings" });
   await page.getByRole("switch", { name: "auto-approve default" }).click();
-  await settingsDialog.getByRole("group").getByRole("button", { name: "allow without asking" }).click();
+  await page.locator(".settings-place").getByRole("group").getByRole("button", { name: "allow without asking" }).click();
   await gateWait.playwright(page.locator('[role="switch"][aria-label="auto-approve default"][aria-checked="true"]'), "waitFor");
-  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await leaveSettings(page, gateWait);
   const writesBeforeReopen = settingsWrites(frames(), askId);
   await page.reload();
   await gateWait.playwright(page.getByRole("textbox", { name: "message" }), "waitFor", { timeout: 20_000 });

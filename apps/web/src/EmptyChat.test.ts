@@ -2,6 +2,8 @@ import "./test-dom";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import React from "react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { EmptyChat, toolStarterText } from "./EmptyChat";
 import { draftStore } from "./draftStore";
@@ -19,9 +21,9 @@ afterAll(() => {
 
 // usePageTools and useHasWaitingChat both fetch; stub both so the generic (create-mode) starters
 // render with no waiting-chat starter in the mix.
-function stubFetch() {
+function stubFetch(tools: PageTool[] = []) {
   globalThis.fetch = ((url: string) => {
-    if (String(url).includes("/tools")) return Promise.resolve(new Response(JSON.stringify({ tools: [] }), { headers: { "content-type": "application/json" } }));
+    if (String(url).includes("/tools")) return Promise.resolve(new Response(JSON.stringify({ tools }), { headers: { "content-type": "application/json" } }));
     if (String(url).includes("/api/chats")) return Promise.resolve(new Response(JSON.stringify({ approval_count: 0 }), { headers: { "content-type": "application/json" } }));
     return Promise.reject(new Error(`unexpected fetch ${url}`));
   }) as typeof fetch;
@@ -39,8 +41,9 @@ async function renderEmptyChat(props: {
   toggleCreateMode: () => Promise<void>;
   createMode?: boolean;
   page?: Page;
+  tools?: PageTool[];
 }) {
-  stubFetch();
+  stubFetch(props.tools);
   const result = render(React.createElement(EmptyChat, {
     page: props.page ?? page(props.createMode ?? false),
     sessionId: props.sessionId,
@@ -90,19 +93,55 @@ describe("EmptyChat starters", () => {
     expect(texts).toContain("Make a page that tracks something you care about");
   });
 
-  test("a page starter that changes the page turns create mode on first; explaining the page does not", async () => {
+  // a page that is not home can already edit its own code (pages.py edits_own_page); create mode is
+  // sticky on the page, so only adding a tool (create_tool needs create mode) turns it on
+  test("only the add-a-tool page starter turns create mode on first; explaining or changing the page does not", async () => {
     const calls: string[] = [];
     const send = async (text: string) => { calls.push(`send:${text}`); };
     const toggleCreateMode = async () => { calls.push("toggle"); };
     const result = await renderEmptyChat({ sessionId: "session-c", send, toggleCreateMode, page: readingPage });
     const buttons = result.getAllByRole("button");
-    const explain = buttons.find((button) => button.textContent?.startsWith("Explain"))!;
-    const change = buttons.find((button) => button.textContent?.startsWith("Change"))!;
+    const click = async (prefix: string) => {
+      const button = buttons.find((candidate) => candidate.textContent?.startsWith(prefix))!;
+      await act(async () => { fireEvent.click(button); await Promise.resolve(); await Promise.resolve(); });
+    };
 
-    await act(async () => { fireEvent.click(explain); await Promise.resolve(); await Promise.resolve(); });
+    await click("Explain");
     expect(calls).toEqual(["send:Explain what Reading list shows"]);
-    await act(async () => { fireEvent.click(change); await Promise.resolve(); await Promise.resolve(); });
-    expect(calls).toEqual(["send:Explain what Reading list shows", "toggle", "send:Change how Reading list looks"]);
+    await click("Change");
+    expect(calls).toEqual(["send:Explain what Reading list shows", "send:Change how Reading list looks"]);
+    await click("Add a tool");
+    expect(calls).toEqual(["send:Explain what Reading list shows", "send:Change how Reading list looks", "toggle", "send:Add a tool to Reading list"]);
+  });
+
+  test("home is named Home in the heading, not by its stored title", async () => {
+    const result = await renderEmptyChat({ sessionId: "session-hh", send: async () => {}, toggleCreateMode: async () => {} });
+
+    expect(result.getByRole("heading").textContent).toBe("New chat on Home");
+  });
+
+  test("a page with tools offers its first two tools, sent as shown, without create mode", async () => {
+    const calls: string[] = [];
+    const tools = [tool("Add a book to the list. Checks ISBN."), { ...tool("Mark a book read"), name: "mark_read" }, { ...tool("Third tool"), name: "third" }];
+    const result = await renderEmptyChat({ sessionId: "session-t", send: async (text) => { calls.push(`send:${text}`); }, toggleCreateMode: async () => { calls.push("toggle"); }, page: readingPage, tools });
+    const buttons = result.getAllByRole("button");
+
+    expect(buttons.map((button) => button.textContent)).toEqual(["Add a book to the list", "Mark a book read"]);
+    expect(buttons[0].querySelector("span")!.getAttribute("title")).toBe("Add a book to the list. Checks ISBN.");
+    await act(async () => { fireEvent.click(buttons[0]); await Promise.resolve(); await Promise.resolve(); });
+    expect(calls).toEqual(["send:Add a book to the list"]);
+  });
+
+  test("a title with no spaces wraps inside its starter instead of overflowing it", async () => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync(join(import.meta.dir, "chat/transcript.css"), "utf8");
+    document.head.append(style);
+    try {
+      const result = await renderEmptyChat({ sessionId: "session-w", send: async () => {}, toggleCreateMode: async () => {}, page: { ...readingPage, title: "x".repeat(200) } });
+      for (const span of result.container.querySelectorAll(".chat-starters span")) expect(getComputedStyle(span).overflowWrap).toBe("anywhere");
+    } finally {
+      style.remove();
+    }
   });
 
   test("keeps the starter's text as the composer draft when the toggle is already blocked and send rejects", async () => {

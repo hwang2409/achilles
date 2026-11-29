@@ -15,15 +15,18 @@ export async function gateVim(page: Page, control: string, waitFor: WaitFor, whi
     await page.screenshot({ path: join(screenshotDir, `${name}.png`) });
   };
   if (screenshotDir) await page.setViewportSize({ width: 1440, height: 900 });
-  const settingsDialog = page.getByRole("dialog", { name: "settings" });
-  const openSettings = () => page.keyboard.press(appShortcut("Comma"));
+  // vim mode switches in place, from the palette: the chat, its composer and its draft stay mounted (the Settings place is a page)
+  const vimSetting = () => page.evaluate(() => (JSON.parse(localStorage.getItem("achilles-settings") ?? "{}") as { vim?: boolean }).vim === true);
+  const palette = page.getByRole("dialog", { name: "command palette" });
   const setVim = async (enabled: boolean) => {
-    await openSettings();
-    await gateWait.playwright(settingsDialog, "waitFor", { state: "visible", timeout: 10_000 });
-    const toggle = settingsDialog.getByRole("switch", { name: "vim mode" });
-    if ((await toggle.getAttribute("aria-checked")) !== String(enabled)) await toggle.click();
-    await settingsDialog.getByRole("button", { name: "Close", exact: true }).click();
-    await gateWait.playwright(settingsDialog, "waitFor", { state: "hidden", timeout: 10_000 });
+    if (await vimSetting() === enabled) return;
+    await page.keyboard.press(appShortcut("k"));
+    await gateWait.playwright(palette, "waitFor", { state: "visible", timeout: 10_000 });
+    await palette.getByRole("combobox").fill("toggle vim mode");
+    await gateWait.playwright(palette.getByRole("option", { name: /toggle vim mode/, selected: true }), "waitFor", { timeout: 10_000 });
+    await palette.getByRole("combobox").press("Enter");
+    await gateWait.playwright(palette, "waitFor", { state: "hidden", timeout: 10_000 });
+    await waitFor(async () => await vimSetting() === enabled, `vim mode ${enabled ? "on" : "off"}`);
   };
   const setComposerTypography = async () => {
     // Open in another tab to keep the workspace and its draft mounted during the live typography check.
@@ -31,19 +34,14 @@ export async function gateVim(page: Page, control: string, waitFor: WaitFor, whi
     await link.evaluate((anchor) => anchor.setAttribute("target", "_blank"));
     const [settingsPage] = await Promise.all([page.context().waitForEvent("page", { timeout: 10_000 }), link.click()]);
     try {
-      const displaySettings = settingsPage.getByRole("button", { name: "Display settings", exact: true });
-      await gateWait.playwright(displaySettings, "waitFor");
+      // the display settings are on the Settings place's General page itself
+      const place = settingsPage.locator(".settings-place");
+      await gateWait.playwright(place.getByRole("radiogroup", { name: "UI font" }), "waitFor", { timeout: 20_000 });
       if (process.env.SCREENSHOT_DIR) await settingsPage.screenshot({ path: join(process.env.SCREENSHOT_DIR, "v5-settings-entry.png") });
-      await displaySettings.click();
-      const dialog = settingsPage.getByRole("dialog", { name: "settings" });
-      await gateWait.playwright(dialog, "waitFor", { state: "visible", timeout: 10_000 });
-      await dialog.getByRole("radiogroup", { name: "UI font" }).getByRole("radio", { name: "IBM Plex Sans" }).click();
-      await dialog.getByRole("radiogroup", { name: "code font" }).getByRole("radio", { name: "IBM Plex Mono" }).click();
-      await dialog.getByRole("radiogroup", { name: "font size" }).getByRole("radio", { name: "16" }).click();
-      await dialog.getByRole("radio", { name: "Dark", exact: true }).click();
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
-      await gateWait.playwright(dialog, "waitFor", { state: "hidden", timeout: 10_000 });
-      await gateWait.playwright(settingsPage, "waitForFunction", () => document.activeElement?.textContent === "Display settings");
+      await place.getByRole("radiogroup", { name: "UI font" }).getByRole("radio", { name: "IBM Plex Sans" }).click();
+      await place.getByRole("radiogroup", { name: "code font" }).getByRole("radio", { name: "IBM Plex Mono" }).click();
+      await place.getByRole("radiogroup", { name: "font size" }).getByRole("radio", { name: "16" }).click();
+      await place.getByRole("radio", { name: "Dark", exact: true }).click();
     } finally {
       await settingsPage.close();
       await page.bringToFront();
@@ -148,11 +146,15 @@ export async function gateVim(page: Page, control: string, waitFor: WaitFor, whi
   }
   await field.focus();
   if (await composer.getAttribute("data-mode") !== "insert") throw new Error("vim did not start in INSERT");
-  await openSettings();
-  await gateWait.playwright(settingsDialog, "waitFor", { state: "visible", timeout: 10_000 });
-  await page.keyboard.press("Escape");
-  await gateWait.playwright(settingsDialog, "waitFor", { state: "hidden", timeout: 10_000 });
-  if (await composer.getAttribute("data-mode") !== "insert") throw new Error("closing settings with escape changed vim mode");
+  // the settings shortcut is the app's, not the editor's: it goes to the Settings place, and Back finds the draft and INSERT as they were
+  const draftBeforeSettings = await vimDraft();
+  await page.keyboard.press(appShortcut("Comma"));
+  await gateWait.playwright(page.getByRole("heading", { level: 1, name: "General", exact: true }), "waitFor", { timeout: 20_000 });
+  await page.goBack();
+  await gateWait.playwright(composer, "waitFor", { state: "visible", timeout: 20_000 });
+  await field.focus();
+  if (await composer.getAttribute("data-mode") !== "insert") throw new Error("the settings shortcut from the vim composer changed vim mode");
+  if (await vimDraft() !== draftBeforeSettings) throw new Error(`the settings shortcut changed the vim draft: ${JSON.stringify(await vimDraft())}`);
   const vimSession = await sessionId();
   await page.keyboard.press(appShortcut("Shift+o"));
   await waitFor(async () => Boolean(await sessionId()) && await sessionId() !== vimSession, "the platform app modifier+shift+O from vim composer");

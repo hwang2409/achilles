@@ -1,6 +1,5 @@
-import { createContext, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CommandPalette, ShortcutsSheet, type PaletteEntry } from "./CommandPalette";
-import { SettingsDialog } from "./SettingsDialog";
 import { updateSettings, useSettings } from "./settings";
 import { hasAppModifier, isEditableTarget, modKey, restorableFocus, useFocusAfterCommit, useModalFocus } from "./keyboard";
 import { PageChatCatalog, titleOf, type useAgentNavAdapter } from "./surface/AgentNavAdapter";
@@ -11,15 +10,10 @@ import type { BuildActivity } from "./create/buildActivity";
 import { BuildStatus, NavIcon, SurfaceNav } from "./surface/SurfaceNav";
 import { SidebarResizer, useSidebarWidth } from "./surface/SidebarResizer";
 import type { CreateModeOwner } from "./create/createMode";
-import { surfaceHref, type SurfaceRoute } from "./surface/routes";
+import { settingsHref, settingsRoute, surfaceHref, type SurfaceRoute } from "./surface/routes";
 import { Button, ButtonLink } from "./surface/Button";
 
-/** Opens the browser display settings dialog; the settings place provides it. */
-export const DisplaySettings = createContext<() => void>(() => {});
-
 type WorkspaceActions = {
-  canWrite: boolean;
-  serverForcesAsk?: boolean;
   createMode?: CreateModeOwner;
 };
 
@@ -40,14 +34,11 @@ export type AppShellProps = {
 const DRAWER_MEDIA = "(max-width: 760px), (max-height: 500px)";
 
 export function AppShell({ activity, current, nav, workspace, newChat, connectionStatus, hasComposer, banner, header, children }: AppShellProps) {
-  const { canWrite = false, serverForcesAsk = false, createMode } = workspace ?? {};
-  const settingsPlace = current.id === "settings";
-  const displaySettings = Boolean(workspace) || settingsPlace;
+  const { createMode } = workspace ?? {};
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   const [drawer, setDrawer] = useState(false);
   const liveRegion = useRef<HTMLSpanElement>(null);
   const [spoken, setSpoken] = useState("");
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const settings = useSettings();
@@ -56,7 +47,6 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
   const sidebar = useRef<HTMLElement>(null);
   // the drawer starts on its close button, never the search field: focusing a field opens a phone keyboard over the nav
   const drawerStart = useMemo(() => ({ get current() { return sidebar.current?.querySelector<HTMLElement>(".drawer-close") ?? null; } }), []);
-  const settingsOpener = useRef<Element>(null);
   const paletteOpener = useRef<Element | null>(null);
   const shortcutsOpener = useRef<Element | null>(null);
   const requestFocus = useFocusAfterCommit();
@@ -68,12 +58,8 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
   }, [newChat]);
   const dismissDrawer = () => setDrawer(false);
   const closeDrawer = () => { requestFocus(() => restorableFocus(menuButton.current)); setDrawer(false); };
-  const openSettings = (opener: Element | null) => {
-    setSettingsOpen((open) => {
-      if (!open) settingsOpener.current = opener;
-      return true;
-    });
-  };
+  // Settings is a place: the shortcut and the palette go there, from any place; on its General page they do nothing
+  const openSettings = () => { if (location.pathname !== settingsRoute.path) location.assign(settingsHref()); };
   const focusBack = (opener: { current: Element | null }) => requestFocus(() => {
     const target = restorableFocus(
       opener.current,
@@ -84,11 +70,6 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
     opener.current = null;
     return target;
   });
-  const closeSettings = () => {
-    if (!settingsOpen) return;
-    focusBack(settingsOpener);
-    setSettingsOpen(false);
-  };
   const activeElement = () => document.activeElement instanceof Element ? document.activeElement : null;
   const openPalette = () => { if (!paletteOpen) paletteOpener.current = activeElement(); setPaletteOpen(true); };
   const closePalette = () => { focusBack(paletteOpener); setPaletteOpen(false); };
@@ -104,7 +85,6 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
     const layers: Array<() => void> = [];
     if (query) layers.push(clearSearch);
     if (drawer) layers.push(closeDrawer);
-    if (settingsOpen) layers.push(closeSettings);
     if (shortcutsOpen) layers.push(closeShortcuts);
     if (paletteOpen) layers.push(closePalette);
     const top = layers.at(-1);
@@ -117,7 +97,7 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
     };
     document.addEventListener("keydown", escape, true);
     return () => document.removeEventListener("keydown", escape, true);
-  }, [drawer, query, settingsOpen, shortcutsOpen, paletteOpen]);
+  }, [drawer, query, shortcutsOpen, paletteOpen]);
   useModalFocus(narrow && drawer, sidebar, drawerStart);
   useEffect(() => {
     // capture on window runs before the composer (CodeMirror vim too) sees app shortcuts.
@@ -128,12 +108,10 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
         event.preventDefault();
         event.stopPropagation();
         if (paletteOpen) closePalette(); else openPalette();
-      } else if (displaySettings && event.key === ",") {
+      } else if (event.key === ",") {
         event.preventDefault();
         event.stopPropagation();
-        const opener = paletteOpen ? paletteOpener.current : (document.activeElement instanceof Element ? document.activeElement : null);
-        if (paletteOpen) closePalette();
-        openSettings(opener);
+        openSettings();
       } else if (event.shiftKey && key === "o") {
         event.preventDefault();
         event.stopPropagation();
@@ -145,7 +123,7 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
       }
     };
     addEventListener("keydown", key, true); return () => removeEventListener("keydown", key, true);
-  }, [workspace, displaySettings, canWrite, loading, narrow, startNewChat, createMode, paletteOpen, drawer]);
+  }, [workspace, loading, narrow, startNewChat, createMode, paletteOpen, drawer]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (isEditableTarget(event)) return;
@@ -162,7 +140,6 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
   const commands: PaletteEntry[] = [
     ...!newChat.available || newChat.pending ? [] : [{ id: "new-chat", label: "new chat", shortcut: modKey("⇧O"), run: startNewChat }],
     ...loading || !createMode?.available || createMode.pending ? [] : [{ id: "create-mode", label: "toggle create mode", shortcut: modKey("."), detail: createMode.enabled ? "on · this page" : "off · this page", run: () => void createMode.toggle() }],
-    ...displaySettings ? [{ id: "display-settings", label: "display settings", shortcut: modKey(","), run: () => openSettings(paletteOpener.current) }] : [],
     ...workspace ? [
       { id: "vim", label: "toggle vim mode", detail: settings.vim ? "on" : "off", run: () => updateSettings({ vim: !settings.vim }) },
       { id: "shortcuts", label: "keyboard shortcuts", shortcut: "?", run: () => openShortcuts(paletteOpener.current) },
@@ -216,11 +193,10 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
         {header}
       </div>
       {workspace && dock}
-      <ShellDock.Provider value={workspace ? null : <>{banner}{dock}</>}><PageChatCatalog.Provider value={{ ...catalog, builds: activity.rows, onScreen: activity.onScreen }}>{settingsPlace ? <DisplaySettings.Provider value={() => openSettings(activeElement())}>{children}</DisplaySettings.Provider> : children}</PageChatCatalog.Provider></ShellDock.Provider>
+      <ShellDock.Provider value={workspace ? null : <>{banner}{dock}</>}><PageChatCatalog.Provider value={{ ...catalog, builds: activity.rows, onScreen: activity.onScreen }}>{children}</PageChatCatalog.Provider></ShellDock.Provider>
     </main>
     {/* outside main and the drawer, so it is never inert or aria-hidden */}
     <span ref={liveRegion} className="visually-hidden" role="status">{spoken}</span>
-    {displaySettings && <SettingsDialog open={settingsOpen} onClose={closeSettings} serverForcesAsk={serverForcesAsk} canWrite={canWrite} />}
     {workspace && shortcutsOpen && <ShortcutsSheet onClose={closeShortcuts} />}
     {paletteOpen && <CommandPalette commands={commands} pages={pageEntries} searchChats={nav.searchChats(dismissDrawer)} onClose={closePalette} />}
   </div>;
