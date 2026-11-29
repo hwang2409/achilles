@@ -9,14 +9,20 @@ Restore (undo the move by hand):
 2. per chat, set `project_id` back to null in `<zeta home>/sessions/<id>/meta.json`, using
    `$ACHILLES_HOME/backups/pre-project-migration-<utc>/<id>.meta.json`. copy the whole backup file
    only for chats not used since the backup time; else reset only `project_id`.
-3. remove those chats' rows from `<zeta home>/projects/<pid>/sessions.jsonl`.
-4. delete `<zeta home>/projects/<pid>/transcript-index-v5.sqlite3*` (derived; zeta rebuilds it).
-5. delete `$ACHILLES_HOME/backups/project-migration-done.json`.
+3. delete `<zeta home>/sessions/<id>/project_link_pending.json` if present (zeta reconcile re-adds
+   the row on next open).
+4. remove those chats' rows from `<zeta home>/projects/<pid>/sessions.jsonl`. rewrite it as a
+   regular file, mode 0600, one hard link (an editor that writes a temp file and renames is fine;
+   do not hard-link or copy it with group/other bits), or zeta refuses it.
+5. delete `<zeta home>/projects/<pid>/transcript-index-v5.sqlite3*` (derived; zeta rebuilds it).
+6. delete `$ACHILLES_HOME/backups/project-migration-done.json`.
 """
 
 from __future__ import annotations
 
+import errno
 import json
+import logging
 import os
 import re
 import stat
@@ -26,6 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+log = logging.getLogger(__name__)
 PROJECT_ID = re.compile(r"p_[0-9a-f]{32}")
 SESSION_ID = re.compile(r"[0-9a-f]{32}")
 BACKUP_PREFIX = "pre-project-migration-"
@@ -39,17 +46,29 @@ class MigrationRefused(Exception):
     """The zeta home or the registry is not the one this migration expects; nothing was written."""
 
 
+class _NotRegular(OSError):
+    """The file is a symlink target, a directory, a device, or bigger than META_MAX_BYTES."""
+
+
 def _read_regular(directory_fd: int, name: str) -> bytes:
     """Read one regular file in `directory_fd`, refusing a symlink or any other kind of file."""
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory_fd)
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > META_MAX_BYTES:
-            raise OSError(f"{name} is not a regular file")
+            raise _NotRegular(f"{name} is not a regular file of at most {META_MAX_BYTES} bytes")
         with os.fdopen(os.dup(fd), "rb") as handle:
             return handle.read(META_MAX_BYTES + 1)
     finally:
+        _close_quietly(fd)
+
+
+def _close_quietly(fd: int) -> None:
+    """Close a read-only fd; a close error is logged so it never hides the real failure."""
+    try:
         os.close(fd)
+    except OSError:
+        log.warning("closing fd %d failed", fd, exc_info=True)
 
 
 def _open_directory(path: Path, parent_fd: int | None = None) -> int:
@@ -57,17 +76,24 @@ def _open_directory(path: Path, parent_fd: int | None = None) -> int:
 
 
 def _session_meta(sessions_fd: int, session_id: str) -> bytes | None:
-    """sessions/<id>/meta.json, or None if it is gone or not a plain file. Follows no symlink."""
+    """sessions/<id>/meta.json, or None if it is missing or not a session. Follows no symlink.
+
+    A missing or not-a-session entry is skipped; an unreadable one refuses. Not a session: a
+    symlink or non-directory `<id>`, or a meta.json that is a symlink, not regular, or too big.
+    Any other OSError (EACCES, EIO, EMFILE, ...) propagates, so the route refuses instead of
+    taking a chat it could not read for gone and writing the done marker."""
     try:
         directory = _open_directory(Path(session_id), sessions_fd)
-    except OSError:  # gone, or a symlink: not a session this step moves
+        try:
+            return _read_regular(directory, "meta.json")
+        finally:
+            _close_quietly(directory)
+    except (FileNotFoundError, _NotRegular):
         return None
-    try:
-        return _read_regular(directory, "meta.json")
-    except OSError:
-        return None
-    finally:
-        os.close(directory)
+    except OSError as exc:
+        if exc.errno in (errno.ENOTDIR, errno.ELOOP):  # O_NOFOLLOW met a symlink, or a file
+            return None
+        raise
 
 
 def _prove_home(zeta_home: Path, project_id: str, pages_root: Path) -> None:
@@ -79,7 +105,7 @@ def _prove_home(zeta_home: Path, project_id: str, pages_root: Path) -> None:
         try:
             document = json.loads(_read_regular(directory, "project.json"))
         finally:
-            os.close(directory)
+            _close_quietly(directory)
     except (OSError, ValueError) as exc:
         raise MigrationRefused(f"zeta home {zeta_home} has no project {project_id}") from exc
     root = document.get("canonical_integration_root") if isinstance(document, dict) else None
@@ -106,6 +132,8 @@ def _fsync_directory(directory: Path) -> None:
 
 def _write_once(directory: Path, name: str, data: bytes) -> bool:
     """Write `directory/name` atomically and durably unless it exists; never replace it."""
+    if os.path.lexists(directory / name):
+        return False  # already backed up: no write on every retry; the link below handles a race
     fd, temporary = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -186,7 +214,7 @@ def prepare(
             ):
                 candidates[session_id] = raw
     finally:
-        os.close(sessions_fd)
+        _close_quietly(sessions_fd)
     if not candidates:
         backups.mkdir(mode=0o700, parents=True, exist_ok=True)
         marker = {"project_id": project_id, "at": datetime.now(UTC).isoformat()}
