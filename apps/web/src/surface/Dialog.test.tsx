@@ -220,34 +220,145 @@ test("an unmounting shell-owned dialog is removed without close(); one with an o
   }
 });
 
-// chromium's close watcher: once a cancel was prevented, a later Esc with no user activation is not cancelable and closes the
-// <dialog> natively. a locked review (here: result unknown) must stay open, visible and usable, and send nothing
-test("a locked confirmation stays open with its check control after three Esc presses; nothing is sent", async () => {
-  const writes: string[] = [];
-  const ui = render(<Confirmation level={2} surface="test" title={text("cancel paper?")} action={text("cancel run")} keep={text("keep running")}
+// every close route x lock state, through the real Dialog and Confirmation. chromium's close watcher: once a cancel was
+// prevented, a later Esc with no user activation is not cancelable and closes the <dialog> natively (no cancel event); a
+// modal shown with no user activation joins the group of the one below, and that Esc closes the whole group. a locked
+// review (result unknown) and every dialog under it stay open, the review on top, and nothing is sent again.
+// happy-dom has no top layer: `layer` follows showModal() and close() the way the browser stacks modals
+type Level = "outer" | "middle";
+type Owner = { setOuter(state: "open" | "closed" | "gone"): void; showMiddle(): void };
+function Nested({ depth, lock, closes, writes, owner }: { depth: 2 | 3; lock: "top" | "middle" | "none"; closes: Record<Level, number>; writes: string[]; owner: { current: Owner | null } }) {
+  const [outer, setOuter] = useState<"open" | "closed" | "gone">("open");
+  const [middle, setMiddle] = useState(false);
+  owner.current = { setOuter, showMiddle: () => setMiddle(true) };
+  if (outer === "gone") return null;
+  const review = <Confirmation level={2} surface="test" title={text("review")} action={text("cancel run")} keep={text("keep running")}
     effect={text("stops the run")} scope={text("child of lead")} current={text("running")} after={text("cancelled")} undo={text("work in progress can be lost")}
     proof={{ kind: "scope" }} execute={async () => { writes.push("execute"); return { status: "unknown" }; }}
-    checkResult={async () => { writes.push("check"); return { status: "unknown" }; }} />);
-  fireEvent.click(ui.getByRole("button", { name: "cancel run" }));
-  const node = document.querySelector("dialog")!;
-  fireEvent.click(node.querySelector("input[type=checkbox]")!);
-  await act(async () => { fireEvent.submit(node.querySelector("form")!); });
-  expect(writes).toEqual(["execute"]);
-  // two prevented cancels, then the third Esc closes the native dialog with no cancel event
-  await act(async () => { escape(node); escape(node); node.close(); });
-  const check = [...node.querySelectorAll("button")].find((button) => button.textContent === "check now");
-  expect([node.isConnected, node.open, check?.isConnected]).toEqual([true, true, true]);
-  expect(writes).toEqual(["execute"]);
+    checkResult={async () => { writes.push("check"); return { status: "unknown" }; }} />;
+  return <Dialog title="outer" open={outer === "open"} onClose={() => { closes.outer++; setOuter("gone"); }}>
+    {depth === 2 ? review : middle && createPortal(<Dialog title="middle" closeDisabled={lock === "middle"} onClose={() => { closes.middle++; setMiddle(false); }}>{review}</Dialog>, document.body)}
+  </Dialog>;
+}
+
+// what chromium does on an Esc it no longer lets the page cancel: a cancel event that is not cancelable on each dialog of the
+// close-watcher group, top down, then it closes each of them, in one task
+const nativeEscape = (group: HTMLDialogElement[]) => {
+  group.forEach((node) => fireEvent(node, new Event("cancel", { cancelable: false })));
+  group.forEach((node) => node.close());
+};
+type Route = "Esc" | "native Esc" | "scrim" | "group close" | "owner open=false" | "owner unmount";
+const routes: Record<Route, (top: HTMLDialogElement, all: HTMLDialogElement[], owner: Owner) => void> = {
+  "Esc": (top) => escape(top),
+  "native Esc": (top) => nativeEscape([top]),
+  "scrim": (top) => scrimClick(top),
+  "group close": (_, all) => nativeEscape([...all].reverse()),
+  "owner open=false": (_, __, owner) => owner.setOuter("closed"),
+  "owner unmount": (_, __, owner) => owner.setOuter("gone"),
+};
+
+// [depth, locked, route, open dialogs bottom to top, outer onClose calls, middle onClose calls]
+const closeTable: Array<[2 | 3, "top" | "middle" | "none", Route, string[], number, number]> = [
+  [2, "top", "Esc", ["outer", "review"], 0, 0],
+  [2, "top", "native Esc", ["outer", "review"], 0, 0],
+  [2, "top", "scrim", ["outer", "review"], 0, 0],
+  [2, "top", "group close", ["outer", "review"], 0, 0],
+  [2, "top", "owner open=false", ["review"], 0, 0],
+  [2, "top", "owner unmount", [], 0, 0],
+  [2, "none", "Esc", ["outer"], 0, 0],
+  [2, "none", "native Esc", ["outer"], 0, 0],
+  [2, "none", "scrim", ["outer"], 0, 0],
+  [2, "none", "group close", [], 1, 0],
+  [2, "none", "owner open=false", ["review"], 0, 0],
+  [2, "none", "owner unmount", [], 0, 0],
+  [3, "top", "Esc", ["outer", "middle", "review"], 0, 0],
+  [3, "top", "native Esc", ["outer", "middle", "review"], 0, 0],
+  [3, "top", "scrim", ["outer", "middle", "review"], 0, 0],
+  [3, "top", "group close", ["outer", "middle", "review"], 0, 0],
+  [3, "top", "owner open=false", ["middle", "review"], 0, 0],
+  [3, "top", "owner unmount", [], 0, 0],
+  [3, "middle", "Esc", ["outer", "middle"], 0, 0],
+  [3, "middle", "native Esc", ["outer", "middle"], 0, 0],
+  [3, "middle", "scrim", ["outer", "middle"], 0, 0],
+  [3, "middle", "group close", ["outer", "middle"], 0, 0],
+  [3, "middle", "owner open=false", ["middle", "review"], 0, 0],
+  [3, "middle", "owner unmount", [], 0, 0],
+  [3, "none", "Esc", ["outer", "middle"], 0, 0],
+  [3, "none", "native Esc", ["outer", "middle"], 0, 0],
+  [3, "none", "scrim", ["outer", "middle"], 0, 0],
+  [3, "none", "group close", [], 1, 1],
+  [3, "none", "owner open=false", ["middle", "review"], 0, 0],
+  [3, "none", "owner unmount", [], 0, 0],
+];
+
+function topLayer() {
+  const layer: HTMLDialogElement[] = [];
+  const { showModal, close } = HTMLDialogElement.prototype;
+  const leave = (node: HTMLDialogElement) => { if (layer.includes(node)) layer.splice(layer.indexOf(node), 1); };
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { leave(this); layer.push(this); return showModal.call(this); };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement, value?: string) { leave(this); return close.call(this, value); };
+  return {
+    shown: () => layer.filter((node) => node.open && node.isConnected).map((node) => node.querySelector("h2")?.textContent),
+    restore() { Object.assign(HTMLDialogElement.prototype, { showModal, close }); },
+  };
+}
+
+test("every close route x lock state, 5 times: a locked review and the dialogs under it stay open, review on top, nothing sent", async () => {
+  const results = [];
+  for (const [depth, lock, route] of closeTable) {
+    const layer = topLayer();
+    try {
+      const closes = { outer: 0, middle: 0 };
+      const writes: string[] = [];
+      const owner: { current: Owner | null } = { current: null };
+      render(<Nested depth={depth} lock={lock} closes={closes} writes={writes} owner={owner} />);
+      // each level opens after the one below, as a user opens them
+      if (depth === 3) await act(async () => { owner.current!.showMiddle(); });
+      const trigger = [...document.querySelectorAll<HTMLButtonElement>("dialog button")].find((button) => button.textContent === "cancel run")!;
+      await act(async () => { fireEvent.click(trigger); });
+      const all = [...document.querySelectorAll("dialog")];
+      const top = all.at(-1)!;
+      if (lock === "top") {
+        fireEvent.click(top.querySelector("input[type=checkbox]")!);
+        await act(async () => { fireEvent.submit(top.querySelector("form")!); });
+      }
+      for (let press = 0; press < 5; press++) await act(async () => { routes[route](top, all, owner.current!); });
+      results.push([depth, lock, route, layer.shown(), closes.outer, closes.middle, writes]);
+    } finally {
+      layer.restore();
+      cleanup();
+    }
+  }
+  expect(results).toEqual(closeTable.map(([depth, lock, route, open, outer, middle]) => [depth, lock, route, open, outer, middle, lock === "top" ? ["execute"] : []]));
 });
 
-test("a native close of an unlocked dialog (the third Esc) asks its owner to close once", async () => {
+test("an owner that closes on onClose and then sets open=false gets exactly one onClose", async () => {
   const closes: string[] = [];
-  const ui = render(<Dialog title="History" onClose={() => closes.push("close")} onEscape={() => {}}><p>x</p></Dialog>);
+  function Owner() {
+    const [open, setOpen] = useState(true);
+    return <Dialog title="History" open={open} onClose={() => { closes.push("close"); setOpen(false); }}><p>x</p></Dialog>;
+  }
+  const ui = render(<Owner />);
   const node = ui.baseElement.querySelector("dialog")!;
-  await act(async () => { escape(node); escape(node); node.close(); });
-  expect(closes).toEqual(["close"]);
-  ui.unmount();
-  expect(closes).toEqual(["close"]);
+  await act(async () => { fireEvent.click(ui.getByRole("button", { name: "Close", hidden: true })); });
+  // chromium fires the close event of that close() in a later task, after React's commit (happy-dom fires it inside it)
+  await act(async () => { node.dispatchEvent(new Event("close")); });
+  expect([closes, node.open]).toEqual([["close"], false]);
+});
+
+test("a locked dialog shown again after a native close does not replay the mouse-open motion", async () => {
+  const motion: boolean[] = [];
+  const { showModal } = HTMLDialogElement.prototype;
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { motion.push(this.hasAttribute("data-motion")); return showModal.call(this); };
+  try {
+    const ui = render(<Dialog title="review" closeDisabled onClose={() => {}}><p>x</p></Dialog>);
+    const node = ui.baseElement.querySelector("dialog")!;
+    await act(async () => { node.close(); });
+    // the first open has the motion, the re-show has none, and the attribute is back for the dialog's own exit
+    expect([motion, node.open, node.hasAttribute("data-motion")]).toEqual([[true, false], true, true]);
+  } finally {
+    HTMLDialogElement.prototype.showModal = showModal;
+  }
 });
 
 // the computed cascade of the app's real sheets (happy-dom resolves media queries and var(); it does not resolve light-dark(),
@@ -324,5 +435,5 @@ test("at 390 the palette rows and the shortcuts groups start on the title bar's 
     return [paletteRow, sheetRow];
   });
   // option: margin-inline then padding-inline as declared; the ring offset as declared (happy-dom does not evaluate calc())
-  expect(rows).toEqual([["12px", "12px", "0 12px"], ["12px", "12px", "calc(-1 * 4px)"]]);
+  expect(rows).toEqual([["12px", "12px", "4px calc(12px - 4px)"], ["12px", "12px", "calc(-1 * 4px)"]]);
 });

@@ -43,9 +43,10 @@
   .shortcuts-sheet { max-height: 100vh; }
   .sheet-groups { grid-template-columns: minmax(0, 1fr); }
   .command-palette footer { display: none; }
-  /* the full-width sheets: rows start on the title's inset, and the Close ring draws inside the control, not past the screen edge */
+  /* the full-width sheets: row text starts on the title's inset while the highlight keeps a small gap to the screen edge,
+     and the Close ring draws inside the control, not past the screen edge */
   .command-palette, .shortcuts-sheet { --dialog-inset: var(--g1-space-3); }
-  .palette-option { margin-inline: 0; padding-inline: var(--dialog-inset); }
+  .palette-option { margin-inline: var(--g1-space-1); padding-inline: calc(var(--dialog-inset) - var(--g1-space-1)); }
   :is(.command-palette, .shortcuts-sheet) .dialog-close:focus-visible { outline-offset: calc(-1 * var(--g1-space-1)); }
 }
 
