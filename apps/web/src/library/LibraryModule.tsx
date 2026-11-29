@@ -12,7 +12,8 @@ import "./library.css";
 import { Button } from "../surface/Button";
 import { Tabs } from "../surface/Tabs";
 
-const tabs = surfaceRoutes.filter(({ id }) => id === "skills" || id === "agent-profiles");
+// sentence case on screen: the route labels are lower-case source strings
+const tabs = surfaceRoutes.filter(({ id }) => id === "skills" || id === "agent-profiles").map((tab) => ({ ...tab, label: tab.label[0]!.toUpperCase() + tab.label.slice(1) }));
 const narrow = "(max-width: 760px), (max-height: 500px)";
 const yesNo = (value: boolean) => value ? "yes" : "no";
 const PAGE = { scope: "effective", limit: 100 } as const;
@@ -285,7 +286,7 @@ export function LibraryModule({ client, kind, reads, write = null }: { client: Z
       </> : <p className="library-description">select {kind === "skills" ? "a skill" : "an agent profile"} to see its metadata.</p>}
     </section>
   </div>;
-  return <ModuleFrame title={`library / ${title}`}>
+  return <ModuleFrame title={`Library / ${tabs.find((tab) => tab.id === kind)!.label}`}>
     <div className="library">
       <div className="library-bar">
         <Tabs label="library catalogs" tabs={tabs.map((tab) => ({ path: tab.path, label: tab.label, current: tab.id === kind }))} />

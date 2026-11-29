@@ -4,7 +4,7 @@ import { createElement } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
 
 // after test-dom: React must see the registered DOM, or input events never reach onChange.
-const { act, cleanup, fireEvent, render } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render, within } = await import("@testing-library/react");
 const { LibraryModule } = await import("./LibraryModule");
 const { createLibraryWriter } = await import("./libraryWrites");
 
@@ -306,4 +306,12 @@ test("save on a tab that lost control takes control first, and sends nothing whe
   await press(view, "save skill");
   expect(await view.findByText(/^saved alpha to home · skills\./)).toBeTruthy();
   expect(zeta.writes()).toHaveLength(1);
+});
+
+// the catalog tabs and the heading are sentence case, like every other tab set
+test("library tabs and heading are sentence case", async () => {
+  const client = { features: ["library_read_v1"], request: () => Promise.resolve({ revision: "r", data: { items: [] } }) } as unknown as ZetaClient;
+  const view = render(createElement(LibraryModule, { client, kind: "agent-profiles", reads: { catalog: true, read: true } }));
+  const tabs = within(view.getByRole("navigation", { name: "library catalogs" })).getAllByRole("link");
+  expect([tabs.map((tab) => tab.textContent), view.getByRole("heading", { level: 1 }).textContent]).toEqual([["Skills", "Agent profiles"], "Library / Agent profiles"]);
 });

@@ -1170,6 +1170,39 @@ test("a typed create draft comes back after the socket drops and reconnects", as
   });
 });
 
+// every Tabs set switches its view in place: the page stays loaded (the socket is not opened again), focus stays on the
+// clicked tab, the address names the new view and Back has one more entry. a module page has no chat, so the switch asks
+// zeta for no chat state
+const tabProject = { project_id: "p_tabs", name: "tabs", path: "/fixture/tabs", session_count: 0, memory_count: 0, inbox: { new: 0, claimed: 0, done: 0 } };
+const tabSets: [string, Options, string][] = [
+  ["Library", { ...library(false), rpc: { ...library(false).rpc, agent_profile_catalog: () => ({ result: { revision: "r", data: { items: [] } } }) } }, "/agent-profiles"],
+  ["Connections", { path: "/connections", rpc: {
+    hello: (params) => ({ result: { protocol_version: "1.2", capabilities: { features: params.features, requests: ["mcp_server_list"] } } }),
+    mcp_server_list: () => ({ result: { revision: "a".repeat(64), data: { items: [] } } }),
+  } }, "/connections/user"],
+  ["Projects", { path: "/projects/p_tabs/memory", rpc: { state_projects: () => ({ result: { items: [tabProject], next_cursor: null, as_of_ns: 1 } }) } }, "/projects/p_tabs/inbox"],
+];
+test.each(tabSets)("%s tabs switch the view in place and keep focus on the clicked tab", async (_name, options, next) => {
+  await withApp("controller", options, async (app, _writes, requests) => {
+    const tab = () => app.container.querySelector<HTMLAnchorElement>(`.ui-tabs a[href="${next}"]`);
+    await waitFor(() => expect(tab()).not.toBeNull());
+    const start = requests.length;
+    const entries = history.length;
+    let navigated = true;
+    const seen = (event: Event) => { navigated = !event.defaultPrevented; };
+    document.addEventListener("click", seen);
+    try {
+      tab()!.focus();
+      await click(tab()!);
+    } finally { document.removeEventListener("click", seen); }
+    await waitFor(() => expect(tab()?.getAttribute("aria-current")).toBe("page"));
+    for (let turn = 0; turn < 5; turn++) await act(async () => {});
+    expect({ navigated, path: location.pathname, added: history.length - entries, focus: document.activeElement?.getAttribute("href") })
+      .toEqual({ navigated: false, path: next, added: 1, focus: next });
+    expect(requests.slice(start).filter((method) => ["hello", "resume", "new_session", "session_history_and_subscribe", "GET /api/zeta/discovery"].includes(method))).toEqual([]);
+  });
+});
+
 const requestApprovalChange = async (app: RenderResult) => {
   await click(select(app, tag("composer.auto-approve")));
 };

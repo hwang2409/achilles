@@ -1,4 +1,4 @@
-import { useRef, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from "react";
+import { useRef, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { surfaceHref } from "./routes";
 import "./tabs.css";
 
@@ -8,14 +8,34 @@ import "./tabs.css";
 
 export type TabItem = { path: string; label: ReactNode; current: boolean };
 
-// `navigate` takes over a plain click (the module pushes the address itself); without it the link loads the page.
-// `currentRef` lets a module put focus back on the current tab after the address changes
-export function Tabs({ label, tabs, navigate, currentRef, className }: {
-  label: string; tabs: TabItem[]; navigate?: (event: MouseEvent<HTMLAnchorElement>, path: string) => void; currentRef?: Ref<HTMLAnchorElement>; className?: string;
+// a tab click moves the address in place: the page stays loaded, Back returns, and the popstate it sends lets the router and the
+// module follow the address. a modified or middle click still opens the link as a link does
+let refocus: string | null = null;
+function switchTab(event: MouseEvent<HTMLAnchorElement>, path: string) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  event.preventDefault();
+  if (path === location.pathname) return;
+  history.pushState(null, "", surfaceHref(path));
+  refocus = path;
+  dispatchEvent(new PopStateEvent("popstate"));
+}
+
+// a module whose whole view remounts on the switch gets focus back on the new current tab, never on <body>
+const keepFocus = (node: HTMLAnchorElement | null, path: string) => {
+  if (!node || refocus !== path || location.pathname !== path) return;
+  refocus = null;
+  if (!document.activeElement || document.activeElement === document.body) node.focus();
+};
+
+// `navigate` replaces the in-place switch for a module that pushes the address itself.
+// `currentRef` lets a module put focus back on the current tab after Back or Forward
+export function Tabs({ label, tabs, navigate = switchTab, currentRef, className }: {
+  label: string; tabs: TabItem[]; navigate?: (event: MouseEvent<HTMLAnchorElement>, path: string) => void; currentRef?: RefObject<HTMLAnchorElement | null>; className?: string;
 }) {
   return <nav className={className ? `ui-tabs ${className}` : "ui-tabs"} aria-label={label}>
-    {tabs.map((tab) => <a key={tab.path} ref={tab.current ? currentRef : undefined} href={surfaceHref(tab.path)} aria-current={tab.current ? "page" : undefined}
-      onClick={navigate && ((event) => navigate(event, tab.path))}>{tab.label}</a>)}
+    {tabs.map((tab) => <a key={tab.path} href={surfaceHref(tab.path)} aria-current={tab.current ? "page" : undefined}
+      ref={(node) => { if (tab.current && currentRef) currentRef.current = node; if (tab.current) keepFocus(node, tab.path); }}
+      onClick={(event) => navigate(event, tab.path)}>{tab.label}</a>)}
   </nav>;
 }
 

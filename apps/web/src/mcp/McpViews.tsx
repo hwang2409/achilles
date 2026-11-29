@@ -1,4 +1,4 @@
-import { useState, type MouseEvent, type ReactNode, type Ref } from "react";
+import { useState, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { ModuleState } from "../surface/ModuleState";
 import { Tabs } from "../surface/Tabs";
 import { OBSERVER_READ_REASON } from "../zeta";
@@ -38,13 +38,13 @@ type ViewProps = {
 };
 
 export function ConnectionList({ snapshot, scope, activeScope, row, detailOpen, offline, shadows, go, failure, addConnection }: ViewProps & {
-  snapshot: Snapshot; scope: McpScope; activeScope: Ref<HTMLAnchorElement>; addConnection?: () => void;
+  snapshot: Snapshot; scope: McpScope; activeScope: RefObject<HTMLAnchorElement | null>; addConnection?: () => void;
 }) {
   const list = snapshot[scope];
   const rows = "rows" in list ? list.rows : [];
   return <section className="mcp-list" aria-label="configured connections">
     <div className="mcp-list-head">
-      <Tabs label="connection scope" navigate={go} currentRef={activeScope} tabs={mcpScopes.map((view) => ({ path: scopePath(view), current: scope === view,
+      <Tabs label="connection scope" currentRef={activeScope} tabs={mcpScopes.map((view) => ({ path: scopePath(view), current: scope === view,
         label: <>{view[0].toUpperCase() + view.slice(1)} {"rows" in snapshot[view] ? null : <span aria-label="unavailable">—</span>}</> }))} />
     </div>
     {list && "failure" in list ? failure(list.failure, scope === "project")
