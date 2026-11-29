@@ -59,8 +59,8 @@ export async function gateShell(
   // the home chat's title is its first message (a page load made no chat; the gate's first send did)
   await search.fill("first home send");
   await waitFor(async () => await page.locator(".chat-row").count() === 1, "chat title search");
-  if (!(await page.locator(".chat-row").innerText()).includes("first home send"))
-    throw new Error("search did not filter by chat title");
+  const foundTitle = await page.locator(".chat-row strong").getAttribute("title");
+  if (foundTitle !== "first home send") throw new Error(`search did not filter by chat title: found ${JSON.stringify(foundTitle)}`);
   await search.press("ArrowDown");
   if (!(await page.locator(".chat-row").first().evaluate((row) => row.classList.contains("active-result"))))
     throw new Error("search arrow key did not activate a result");
