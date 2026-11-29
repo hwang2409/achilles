@@ -8,8 +8,12 @@
 /* the date groups are one list, not cards: each group opens with its label row, and a 1px rule separates it from the group
    above. group margin 8 + row inset 8 = 16, so row text lands on the nav icon column and ends where "off" and ⌘K end */
 .chat-group { --chat-row-inset: var(--g1-space-2); margin: 0 var(--g1-sidebar-padding) var(--g1-space-2); }
-.chat-group + .chat-group { border-top: var(--g1-border-width) solid var(--g1-rule); }
+.chat-group + .chat-group { border-top: var(--g1-border-width) solid var(--g1-control-border); }
 .chat-group h2 { position: sticky; top: var(--g1-nav-row-height); z-index: 1; height: var(--g1-nav-row-height); box-sizing: border-box; margin: 0; padding: 0 var(--chat-row-inset); background: var(--g1-sidebar); line-height: var(--g1-nav-row-height); }
+/* date labels name groups, so they sit under the "Recent chats" section head: regular weight, muted */
+.chat-list .chat-group h2 { font-weight: var(--g1-weight-regular); container-type: scroll-state; }
+/* a stuck label gets the group rule under it, so rows scroll under an edge, not into the label */
+@container scroll-state(stuck: top) { .chat-list .chat-group h2::after { content: ""; position: absolute; inset: auto 0 0; border-bottom: var(--g1-border-width) solid var(--g1-control-border); } }
 .chat-group h2::first-letter, .list-head > span::first-letter { text-transform: uppercase; }
 .main-pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 /* surfaces end where the nav pills end (8px from the edge) and text starts where nav text starts (16px), so the brand
@@ -28,9 +32,10 @@
 .chat-row.state-running { --row-state: var(--g1-ok); }
 .chat-row.state-approval { --row-state: var(--g1-warn-fill); }
 .chat-row.state-failed { --row-state: var(--g1-danger-mark); }
-/* the current row is fill only (no border or shadow). it is the one selection: while it shows, the place it lives in
-   ("Chats") drops its fill and keeps only its strong text */
-.chat-row.current { background: var(--g1-selected); }
+/* the current row is the fill and the selected bar on its start edge, so a hovered row next to it stays apart. its state
+   rail sits on the bar. it is the one selection: while it shows, the place it lives in ("Chats") drops its fill */
+.chat-row.current { background: var(--g1-selected); border-left: var(--g1-selected-bar); padding-left: calc(var(--chat-row-inset) - var(--g1-selection-width)); }
+.chat-row.current::before { left: calc(-1 * var(--g1-selection-width)); }
 .sidebar:has(.chat-row.current) .place-link[aria-current="page"] { background: transparent; }
 /* hover never stacks on the selected fill, and a hovered row's muted text reads the stronger muted (4.5:1 on the tint) */
 @media (hover: hover) and (pointer: fine) {
@@ -59,7 +64,7 @@
    scroll-padding-top stays: it keeps a focused row (arrow keys, scrollIntoView) below the two sticky heads
    (list head + group head) instead of hidden under them. useOnScreen reads it too: a build row under the heads is not on screen. */
 .chat-list { flex: 1 1 auto; min-height: 80px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--g1-border) transparent; scroll-padding-top: calc(2 * var(--g1-nav-row-height)); }
-.chat-list > .list-head { position: sticky; top: 0; z-index: 2; background: var(--g1-sidebar); }
+.chat-list > .list-head { position: sticky; top: 0; z-index: 2; color: var(--g1-fg); background: var(--g1-sidebar); }
 .transcript [data-part="timeline-scroll"]:focus-visible { outline: var(--g1-focus-ring); outline-offset: -2px; }
 /* the rows paint over an outline of the scroll box itself, so its focus ring is a layer of the frame above them */
 .transcript [data-part="timeline-frame"]:has(> [data-part="timeline-scroll"]:focus-visible) { position: relative; }
@@ -198,6 +203,8 @@
   .drawer-open .sidebar { transform: translateX(0); }
   .drawer-scrim { position: fixed; display: block; inset: 0; z-index: 3; width: 100%; height: 100%; border: 0; background: rgb(0 0 0 / .68); opacity: 0; pointer-events: none; }
   .drawer-open .drawer-scrim { opacity: 1; pointer-events: auto; }
+  /* one padding for one- and two-line rows (a twin row grows), so the drawer list keeps one rhythm */
+  .sidebar .chat-row { padding-top: var(--g1-space-3); padding-bottom: var(--g1-space-3); }
   .main-pane { height: 100%; }
   .shell-header { display: block; position: relative; flex: none; }
   .menu-button { position: absolute; z-index: 2; top: 2px; left: 8px; display: block; width: 44px; height: 44px; font-size: 20px; }

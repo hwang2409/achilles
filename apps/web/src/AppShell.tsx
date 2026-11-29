@@ -96,6 +96,8 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
 
   useEffect(() => { const media = matchMedia(DRAWER_MEDIA); const changed = () => setNarrow(media.matches); media.addEventListener("change", changed); return () => media.removeEventListener("change", changed); }, []);
   useEffect(() => { if (!narrow) setDrawer(false); }, [narrow]);
+  // the drawer opens with the open chat's row in view
+  useEffect(() => { if (drawer) nav.revealCurrent(); }, [drawer]);
   useEffect(() => {
     const layers: Array<() => void> = [];
     if (query) layers.push(clearSearch);
