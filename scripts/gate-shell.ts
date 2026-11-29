@@ -12,7 +12,8 @@ export async function gateShell(
   await page.evaluate(() => { const url = new URL(location.href); url.searchParams.set("theme", "g1-light"); history.replaceState({}, "", url); });
   const places = page.getByRole("navigation", { name: "places" });
   const grouped = await places.locator("section").evaluateAll((sections) => sections.map((section) => [section.getAttribute("aria-label"), [...section.querySelectorAll("a")].map((link) => link.querySelector("span")?.textContent)]));
-  const expected = [["work", ["chats", "pages", "agents", "sessions", "projects", "telemetry"]], ["library", ["skills", "agent profiles"]], ["manage", ["settings", "accounts", "connections"]]];
+  // Accounts, Connections and Telemetry are pages of Settings, never places of their own
+  const expected = [["work", ["chats", "pages", "agents", "sessions", "projects"]], ["library", ["skills", "agent profiles"]], ["manage", ["settings"]]];
   if (JSON.stringify(grouped) !== JSON.stringify(expected)) throw new Error(`unexpected place order: ${JSON.stringify(grouped)}`);
   // the gate seeds home with compiled code, so home is a page and selects Pages
   if (!(await places.getByRole("link", { name: "pages", exact: true }).getAttribute("aria-current"))) throw new Error("home page did not select pages");
@@ -355,10 +356,10 @@ export async function gateAccountsPlace(tab: Page, origin: string) {
       if (method === "account_list") reads.push({ role, params });
     });
   });
-  await tab.goto(`${origin}/accounts`);
+  await tab.goto(`${origin}/settings/accounts`);
   await tab.getByRole("heading", { name: "No model accounts yet", exact: true }).waitFor({ timeout: 10_000 });
-  // /accounts switches no chat: a chat switches its own account from its own tab.
-  if (await tab.getByRole("button", { name: "switch chat", exact: true }).count()) throw new Error("/accounts still offers a chat switch");
+  // the Accounts page switches no chat: a chat switches its own account from its own tab.
+  if (await tab.getByRole("button", { name: "switch chat", exact: true }).count()) throw new Error("the Accounts page still offers a chat switch");
   if (roles.join() !== "controller" || JSON.stringify(reads) !== '[{"role":"controller","params":{}}]' || sockets.length !== 1)
     throw new Error(`accounts did not read once on its own controller socket: ${roles.join()} ${JSON.stringify(reads)}`);
 }

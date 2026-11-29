@@ -5,7 +5,8 @@ import type { Page } from "../apps/web/node_modules/playwright";
 export async function gateDialog(page: Page, origin: string, chatId: string) {
   const viewport = page.viewportSize();
   const field = page.getByRole("textbox", { name: "message", exact: true });
-  const settings = page.getByRole("dialog", { name: "settings" });
+  // the sample mouse-style dialog: the chat's page History
+  const history = page.getByRole("dialog", { name: "History" });
   const palette = page.getByRole("dialog", { name: "command palette" });
   // one pixel near the bottom-right corner: outside every dialog's box at 1440x900, so only the scrim covers it
   const corner = async () => {
@@ -20,17 +21,18 @@ export async function gateDialog(page: Page, origin: string, chatId: string) {
     }, png.toString("base64"));
   };
   // which properties the dialog animates right after it opens
-  const opening = (key: string) => page.evaluate(async (key) => {
+  const opening = (key: string | null) => page.evaluate(async (key) => {
     document.body.focus();
     const mod = navigator.platform.includes("Mac") ? { metaKey: true } : { ctrlKey: true };
-    window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...mod }));
+    if (key) window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...mod }));
+    else [...document.querySelectorAll<HTMLButtonElement>(".chat-actions button")].find((button) => button.textContent === "History")!.click();
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const dialog = [...document.querySelectorAll("dialog")].find((node) => node.open);
     if (!dialog) return null;
     const style = getComputedStyle(dialog);
     return { animated: dialog.getAnimations().map((animation) => (animation as CSSTransition).transitionProperty).sort(), duration: style.transitionDuration };
   }, key);
-  const close = async (dialog: typeof settings) => {
+  const close = async (dialog: typeof history) => {
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden", timeout: 10_000 });
   };
@@ -44,30 +46,30 @@ export async function gateDialog(page: Page, origin: string, chatId: string) {
       await page.goto(`${origin}/?chat=${chatId}&theme=${theme}`);
       await field.waitFor({ timeout: 20_000 });
       const without = await corner();
-      await page.keyboard.press("ControlOrMeta+,");
-      await settings.waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: "History", exact: true }).click();
+      await history.waitFor({ timeout: 10_000 });
       // read the scrim once it is fully drawn: its fade ends at opacity 1, and no transition in the dialog still runs
-      await settings.evaluate((d) => Promise.all(d.getAnimations({ subtree: true }).map((animation) => animation.finished)));
+      await history.evaluate((d) => Promise.all(d.getAnimations({ subtree: true }).map((animation) => animation.finished)));
       await page.waitForFunction(() => getComputedStyle(document.querySelector("dialog[open]")!, "::backdrop").opacity === "1", undefined, { timeout: 10_000 });
       const behind = await corner();
       const expected = without * (1 - alpha);
       if (Math.abs(behind - expected) > 2) failed.push(`${theme}: the scrim is not ${alpha * 100}% black (luminance ${without.toFixed(1)} without a dialog, ${behind.toFixed(1)} behind one, expected ${expected.toFixed(1)})`);
       console.log(`dialog scrim ${theme}: luminance ${without.toFixed(1)} -> ${behind.toFixed(1)}`);
-      await close(settings);
+      await close(history);
     }
 
-    const full = await opening(",");
-    if (!full || !full.animated.includes("opacity") || !full.animated.includes("scale")) failed.push(`settings did not enter with opacity and scale: ${JSON.stringify(full)}`);
-    await close(settings);
+    const full = await opening(null);
+    if (!full || !full.animated.includes("opacity") || !full.animated.includes("scale")) failed.push(`history did not enter with opacity and scale: ${JSON.stringify(full)}`);
+    await close(history);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    const reduced = await opening(",");
-    if (!reduced || !reduced.animated.includes("opacity") || reduced.animated.includes("scale")) failed.push(`under reduced motion settings must fade without scale: ${JSON.stringify(reduced)}`);
-    await close(settings);
+    const reduced = await opening(null);
+    if (!reduced || !reduced.animated.includes("opacity") || reduced.animated.includes("scale")) failed.push(`under reduced motion history must fade without scale: ${JSON.stringify(reduced)}`);
+    await close(history);
     await page.emulateMedia({ reducedMotion: null });
     const quick = await opening("k");
     if (!quick || quick.animated.length || quick.duration.split(",").some((part) => Number.parseFloat(part) !== 0)) failed.push(`the palette must open with no transition: ${JSON.stringify(quick)}`);
     await close(palette);
-    console.log(`dialog motion: settings ${full?.animated.join("+")}, reduced ${reduced?.animated.join("+")}, palette ${quick?.duration}`);
+    console.log(`dialog motion: history ${full?.animated.join("+")}, reduced ${reduced?.animated.join("+")}, palette ${quick?.duration}`);
   } finally {
     await page.emulateMedia({ reducedMotion: null });
     if (viewport) await page.setViewportSize(viewport);

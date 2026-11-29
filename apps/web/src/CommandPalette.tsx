@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { modKey } from "./keyboard";
 import { Dialog } from "./surface/Dialog";
 import { createListOwner, initialListState, type ListOwner, type ListPage } from "./pageList";
-import { settingsRoute, surfaceHref, surfaceRoutes } from "./surface/routes";
+import { surfaceHref, surfaceRoutes } from "./surface/routes";
 import "./command-palette.css";
 
 export type PaletteEntry = { id: string; label: string; detail?: string; shortcut?: string; run: () => void };
@@ -32,7 +32,7 @@ export function CommandPalette({ commands, pages, searchChats, onClose }: { comm
 
   const needle = query.trim();
   const match = (entry: PaletteEntry) => entry.label.toLocaleLowerCase().includes(needle.toLocaleLowerCase());
-  const places = surfaceRoutes.map((route): PaletteEntry => ({ id: `place:${route.id}`, label: route.label, detail: route.path, shortcut: route === settingsRoute ? modKey(",") : undefined, run: () => location.assign(surfaceHref(route.path)) }));
+  const places = surfaceRoutes.map((route): PaletteEntry => ({ id: `place:${route.id}`, label: route.label, detail: route.path, run: () => location.assign(surfaceHref(route.path)) }));
   const groups: Array<[string, PaletteEntry[]]> = ([["commands", commands.filter(match)], ["places", places.filter(match)], ["pages", pages.filter(match)], ["chats", chats.items ?? []]] as Array<[string, PaletteEntry[]]>).filter(([, entries]) => entries.length);
   const entries = groups.flatMap(([, rows]) => rows);
   const current = Math.min(active, Math.max(0, entries.length - 1));

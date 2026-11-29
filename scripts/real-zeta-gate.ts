@@ -384,7 +384,7 @@ try {
     const pin = async () => JSON.parse(await Bun.file(join(authHome, "sessions", id, "meta.json")).text()).selected_accounts.anthropic;
     if (await pin() !== "anthropic:failed") throw new Error("switch-then-reply chat did not start pinned to anthropic:failed");
     await capture("auth-card-1440", card);
-    await card.getByRole("link", { name: "/accounts", exact: true }).click();
+    await card.getByRole("link", { name: "Open accounts", exact: true }).click();
     await authPage.getByRole("button", { name: "Sign in again to anthropic:failed", exact: true }).click();
     const login = authPage.getByRole("dialog", { name: "Review browser sign-in" });
     await login.getByRole("checkbox").check();
@@ -640,13 +640,13 @@ with _database() as db:
     });
   });
   try {
-    await telemetryPage.goto(`${origin}/telemetry/sessions/x`);
+    await telemetryPage.goto(`${origin}/settings/telemetry/sessions/x`);
     await waitFor(async () => telemetryHello, "telemetry hello");
     const newerZeta = telemetryPage.getByText("telemetry · needs a newer zeta", { exact: true });
     // Let attachment win the race on old builds so the assertion names the side effect, not missing copy.
     await waitFor(async () => Boolean(forbiddenHttp()) || await newerZeta.isVisible(), "telemetry route milestone");
     await telemetryPage.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    if (await telemetryPage.locator('.place-nav [aria-current="page"]').innerText() !== "Telemetry") throw new Error("telemetry child URL did not select telemetry");
+    if (await telemetryPage.locator('.place-nav [aria-current="page"]').innerText() !== "Settings") throw new Error("telemetry child URL did not select settings");
     if (telemetryConnections !== 1) throw new Error(`telemetry child opened ${telemetryConnections} connections`);
     const attachment = forbiddenHttp();
     if (attachment) throw new Error(`telemetry route started page attachment: ${attachment}`);
@@ -805,7 +805,7 @@ with _database() as db:
     const observerTelemetry = await browser.newPage({ viewport: { width: 390, height: 844 } });
     try {
       await legacyTelemetry(observerTelemetry);
-      await observerTelemetry.goto(`${origin}/telemetry`);
+      await observerTelemetry.goto(`${origin}/settings/telemetry`);
       await waitFor(async () => await observerTelemetry.getByText("telemetry · needs a newer zeta", { exact: true }).isVisible(), "observer telemetry connected");
       const banner = observerTelemetry.getByRole("complementary", { name: "observer mode" });
       // every tab is its own controller: a telemetry tab next to a chat tab is not read-only
@@ -1822,28 +1822,11 @@ with _database() as db:
     throw new Error("390px page chat real Tab focused the backdrop");
   const timelineHeight = await page.locator(".page-chat-surface .transcript").evaluate((element) => element.clientHeight);
   if (timelineHeight <= 0) throw new Error(`390px page chat timeline has no usable height: ${timelineHeight}`);
-  await page.keyboard.press("ControlOrMeta+Comma");
-  const nativeSettings = page.getByRole("dialog", { name: "settings" });
-  await gateWait.playwright(nativeSettings, "waitFor", { state: "visible" });
-  const nativeInitial = nativeSettings.locator("button:not(:disabled):not([tabindex='-1']), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])").first();
-  await nativeInitial.focus();
-  await nativeInitial.evaluate((node) => { if (document.activeElement !== node) throw new Error("settings initial focus was not stable"); });
-  const nativeBeforeTabHandle = await page.evaluateHandle(() => document.activeElement);
-  const nativeBeforeTab = await page.evaluate(() => ({ name: document.activeElement?.getAttribute("aria-label"), id: document.activeElement?.id, outerHTML: document.activeElement?.outerHTML }));
-  await page.keyboard.press("Tab");
-  const nativeAfterTab = await page.evaluate(() => ({ name: document.activeElement?.getAttribute("aria-label"), id: document.activeElement?.id, outerHTML: document.activeElement?.outerHTML }));
-  if (!(await nativeSettings.evaluate((dialog) => dialog.contains(document.activeElement)))) throw new Error(`native settings Tab did not advance inside the page chat sheet: before=${JSON.stringify(nativeBeforeTab)} active=${JSON.stringify(nativeAfterTab)}`);
-  if (await nativeBeforeTabHandle.evaluate((node) => node === document.activeElement)) throw new Error(`native settings focus did not advance in the page chat sheet: before=${JSON.stringify(nativeBeforeTab)} active=${JSON.stringify(nativeAfterTab)}`);
-  const nativeAfterTabHandle = await page.evaluateHandle(() => document.activeElement);
-  await page.keyboard.press("Shift+Tab");
-  const nativeAfterShiftTab = await page.evaluate(() => ({ name: document.activeElement?.getAttribute("aria-label"), id: document.activeElement?.id, outerHTML: document.activeElement?.outerHTML }));
-  if (!await nativeSettings.evaluate((dialog) => dialog.contains(document.activeElement)) || await nativeAfterTabHandle.evaluate((node) => node === document.activeElement)) throw new Error(`native settings reverse Tab did not advance inside the page chat sheet: before=${JSON.stringify(nativeBeforeTab)} afterTab=${JSON.stringify(nativeAfterTab)} active=${JSON.stringify(nativeAfterShiftTab)}`);
-  await page.keyboard.press("Escape");
-  await gateWait.playwright(nativeSettings, "waitFor", { state: "hidden" });
+  // the settings shortcut is a page change now (the Settings place), not a dialog over the sheet: gate-settings checks it
   const pageChatLast = page.locator(".page-chat-surface button:not(:disabled), .page-chat-surface a[href], .page-chat-surface input:not(:disabled), .page-chat-surface textarea:not(:disabled), .page-chat-surface [tabindex]:not([tabindex='-1'])").last();
   await pageChatLast.focus();
   await page.keyboard.press("Tab");
-  if (!(await pageChatDialog.evaluate((dialog) => dialog.contains(document.activeElement)))) throw new Error("page chat focus trap did not resume after native settings closed");
+  if (!(await pageChatDialog.evaluate((dialog) => dialog.contains(document.activeElement)))) throw new Error("page chat focus trap let Tab out of the sheet");
   for (let index = 0; index < 8; index += 1) {
     await page.keyboard.press("Tab");
     if (!(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))))
@@ -3179,7 +3162,7 @@ with _database() as db:
       zeta: zetaRef,
       timestamps: { started: new Date().toISOString(), completed: new Date().toISOString() },
       viewports: ["390x760", "390x844", "1280x900", "1440x900", "1920x900"],
-      routes: [new URL(observerPage.url()).pathname, "/telemetry", "/connections"],
+      routes: [new URL(observerPage.url()).pathname, "/settings/telemetry", "/settings/connections"],
       states: ["observer-a", "observer-b-after-failed-takeover", "controller-c-restored", "telemetry-observer"],
       artifacts: ["page-chat-closed-390x844.png", "page-chat-open-390x760.png", "state-page-chat-closed-1280.png", "state-page-chat-closed-1440.png", "state-page-chat-closed-1920.png", "observer-active-chat-390x760.png", "observer-active-chat-1440x900.png", "observer-controller-restored-1440x900.png", "observer-takeover-no-reload-1440x900.png", ...telemetryArtifacts, ...mcpWriteArtifacts, ...mcpAddArtifacts, ...mcpTestArtifacts, ...mcpOAuthArtifacts, ...agentControlArtifacts, ...childRecoveryArtifacts, ...parkArtifacts, ...attentionArtifacts, ...graceArtifacts, "park-new-chat-1440x900.png"],
       writeSurfaceRegistry: registry,
