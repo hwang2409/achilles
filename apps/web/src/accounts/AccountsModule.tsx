@@ -181,7 +181,7 @@ export function AccountsModule({ client, connecting, connection, login }: Props)
         <button className="ui-button account-action" type="button" data-write-surface={WRITE_SURFACE.accountLogin}
           onClick={event => signIn({ provider: "codex" }, event.currentTarget)}>Sign in to Codex</button>
       </div>}
-      {review && <Confirmation level={2} external={{ onKeep: () => { setReview(null); review.opener.focus(); } }}
+      {review && <Confirmation level={2} kind="accountLogin" external={{ onKeep: () => { setReview(null); review.opener.focus(); } }}
         action={review.target.account ? reviewText("Sign in again") : reviewText("Sign in")} keep={reviewText("Go back")}
         title={reviewText("Review browser sign-in")}
         effect={`start browser sign-in for ${loginIdentity(review.target)}` as ReviewText}
