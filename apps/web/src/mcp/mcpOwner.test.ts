@@ -287,6 +287,14 @@ rowTest("test untrusted: no request or control for untrusted project stdio", asy
   expect(r.reads).toEqual([]);
 });
 
+// zeta #1667: project HTTP definitions need trust too, so they get the same local refusal
+rowTest("test untrusted: no request or control for untrusted project HTTP", async (r) => {
+  const form = r.open();
+  await r.deadline("local trust refusal", form.test({ ...testTarget, trusted: false, config: { ...testTarget.config, transport: "streamable-http" } }));
+  expect(form.testOutcomes).toEqual([{ status: "tested", result: { status: "untrusted", toolCount: 0 } }]);
+  expect(r.writes).toEqual([]);
+});
+
 rowTest("test drop: unknown without a retry or settlement read", async (r) => {
   const form = r.open();
   r.read(readReviewedTest);

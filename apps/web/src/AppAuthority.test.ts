@@ -706,7 +706,7 @@ test("spawn from a chat refuses a parent that is not the chat on screen", async 
 test("/agents is read-only: no agent write surface, and a run says where to control it", async () => {
   await withApp("controller", { ...agentOptions(["child_run_spawn", "child_run_cancel", "child_run_send"], "idle"), attached: false, path: "/agents/session/fixture-run" }, async (app) => {
     await app.findByRole("heading", { name: /fixture task/ });
-    expect(app.getByRole("link", { name: "its chat" }).getAttribute("href")).toContain("chat=session");
+    expect(app.getByRole("link", { name: "Open chat" }).getAttribute("href")).toContain("chat=session");
     expect(app.container.querySelector('[data-write-surface^="agents."]')).toBeNull();
   });
 });
@@ -1031,10 +1031,10 @@ test.each(WRITE_SURFACES)("public authority: $id", async ({ id, visibility }) =>
 });
 
 test.each([
-  ["child", { parent_session_id: "parent" }, "child sessions cannot continue as top-level chats. open the parent session instead."],
+  ["child", { parent_session_id: "parent" }, "This is a sub-agent's chat. Open its parent chat to continue."],
   ["leased", { in_use: true, owner_pid: 999999 }, "this session is active in another zeta process. close it there, then try again."],
-  ["offline", {}, "connect to zeta to continue this session in chat."],
-  ["pending", {}, "opening this session in chat…"],
+  ["offline", {}, "Connect to zeta to continue this chat."],
+  ["pending", {}, "Opening this chat…"],
 ] as const)("session continuation detail: %s", async (name, metadata, reason) => {
   const sockets: EventTarget[] = [];
   const options = { ...sessionDetail(metadata), sockets };

@@ -149,7 +149,7 @@ type Pages<T> = { state: "loading" } | { state: "failed"; problem: Problem; retr
 /** The first page on mount and "load more" by cursor; a new `deps` value starts over. Only visible pages are read. */
 function usePages<T extends { id: string }>(client: ZetaClient, load: (client: ZetaClient, cursor: string | null, signal: AbortSignal) => Promise<Page<T> & Partial<Pick<MemoryPage, "oldFormat">>>, deps: unknown[], enabled = true): Pages<T> {
   const [attempt, setAttempt] = useState(0);
-  const [view, setView] = useState<{ rows: T[]; cursor: string | null; oldFormat: boolean } | Problem | null>(null);
+  const [view, setView] = useState<{ rows: T[]; cursor: string | null; oldFormat: boolean; abort: AbortController } | Problem | null>(null);
   const [more, setMore] = useState<"idle" | "loading" | Problem>("idle");
   const live = useRef<AbortController | null>(null);
   // `client` is not a dependency: taking control swaps the socket, and the same rows stay valid. The swap closes
@@ -176,19 +176,19 @@ function usePages<T extends { id: string }>(client: ZetaClient, load: (client: Z
     live.current = abort;
     setView(null);
     setMore("idle");
-    read(null, abort, (page) => setView({ rows: page.rows, cursor: page.nextCursor, oldFormat: page.oldFormat === true }), setView);
+    read(null, abort, (page) => setView({ rows: page.rows, cursor: page.nextCursor, oldFormat: page.oldFormat === true, abort }), setView);
     return () => abort.abort();
   }, [...deps, attempt, enabled]);
   if (!view) return { state: "loading" };
   if (!("rows" in view)) return { state: "failed", problem: view, retry: () => setAttempt((n) => n + 1) };
-  const cursor = view.cursor;
+  const { cursor, abort } = view;
   const loadMore = cursor === null ? null : () => {
-    const abort = live.current;
-    if (!abort || more === "loading") return;
+    // a refresh in the same commit already started a new request: this view's cursor belongs to the old one
+    if (live.current !== abort || more === "loading") return;
     setMore("loading");
     read(cursor, abort, (page) => {
       // live pages can shift between requests: keep the first row seen for each key.
-      setView((current) => current && "rows" in current ? { rows: [...current.rows, ...page.rows.filter((row) => !current.rows.some(({ id }) => id === row.id))], cursor: page.nextCursor, oldFormat: current.oldFormat || page.oldFormat === true } : current);
+      setView((current) => current && "rows" in current ? { ...current, rows: [...current.rows, ...page.rows.filter((row) => !current.rows.some(({ id }) => id === row.id))], cursor: page.nextCursor, oldFormat: current.oldFormat || page.oldFormat === true } : current);
       setMore("idle");
     }, setMore);
   };
@@ -263,8 +263,19 @@ function MemoryTab({ overview, client, projectId, projectName, control, actions,
   const flip = (set: ReadonlySet<MemoryKind>, kind: MemoryKind) => { const next = new Set(set); if (!next.delete(kind)) next.add(kind); return next; };
   // format 1 summaries are the files' first lines, usually a markdown heading: show the heading text.
   const summary = (text: string) => (oldFormat ? text.replace(/^#+\s*/, "") : text) || "(empty)";
-  const accept = (row: MemoryRow) => canWrite && canAcceptMemory(row) && <Button data-write-surface="project.memory.accept" aria-disabled={waiting}
-    aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={(event) => start(event, "accept", [row])}>Review and accept</Button>;
+  // `context` names the row when the button is not inside the row's own region
+  const accept = (row: MemoryRow, context?: string) => canWrite && canAcceptMemory(row) && <Button data-write-surface="project.memory.accept" aria-disabled={waiting}
+    aria-label={context && `Review and accept: ${context}`} aria-describedby={control.observer ? CONTROL_NOTE : undefined}
+    onClick={(event) => start(event, "accept", [row])}>Review and accept</Button>;
+  const entryMeta = (row: MemoryRow) => (row.automatic || row.sourceSession) && <p className="projects-entry-meta">
+    {row.automatic && <span className="projects-tag">{row.accepted ? "Accepted" : "Automatic"}</span>}
+    {row.sourceSession && <a href={surfaceHref(`/sessions/${encodeURIComponent(row.sourceSession)}`)}>Open the chat it came from</a>}
+  </p>;
+  const entryActions = (row: MemoryRow) => <div className="projects-entry-actions">
+    {accept(row)}
+    {!oldFormat && <Reveal key={row.id} id={`${projectId}/${row.id}`} noun="full entry" client={client} control={control}
+      load={(reader, signal) => readMemoryEntry(reader, projectId, row.id, { signal })} markdown />}
+  </div>;
   const kindText = (kind: MemoryKind) => !oldFormat && hasKindText(kind) && <Reveal variant="ghost" id={`${projectId}/${kind}`} noun={`${kind} text`} client={client} control={control}
     load={(reader, signal) => readKindText(reader, projectId, kind, { signal })} />;
 
@@ -272,7 +283,13 @@ function MemoryTab({ overview, client, projectId, projectName, control, actions,
     const title = memoryTitle(summary(row.summary));
     const open = opened?.id === row.id;
     const detail = `projects-entry-${row.id}`;
-    return <li key={row.id} data-row={row.id} tabIndex={-1} data-open={open || undefined}>
+    // Escape closes from the row button too, not only from inside the open entry
+    return <li key={row.id} data-row={row.id} tabIndex={-1} data-open={open || undefined} onKeyDown={(event) => {
+      if (!open || event.key !== "Escape") return;
+      event.stopPropagation();
+      setOpenedId(null);
+      event.currentTarget.querySelector<HTMLElement>(".projects-entry")?.focus();
+    }}>
       <div className="projects-entry-line">
         {managing && isMemoryId(row.id) && <label className="projects-select-entry">
           <input type="checkbox" aria-label={title} checked={selected.has(row.id)} disabled={waiting || (!selected.has(row.id) && selected.size >= MAX_RESOLVE)}
@@ -288,22 +305,10 @@ function MemoryTab({ overview, client, projectId, projectName, control, actions,
           {row.created !== null && <time dateTime={new Date(row.created).toISOString()} title={new Date(row.created).toLocaleString()}>{dayOf(row.created)}</time>}
         </Button>
       </div>
-      {open && <div id={detail} className="projects-entry-detail" role="region" aria-label={title} data-entry-detail onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        setOpenedId(null);
-        event.currentTarget.parentElement?.querySelector<HTMLElement>(".projects-entry")?.focus();
-      }}>
+      {open && <div id={detail} className="projects-entry-detail" role="region" aria-label={title} data-entry-detail>
         <ReadingMarkdown source={summary(row.summary)} />
-        {(row.automatic || row.sourceSession) && <p className="projects-entry-meta">
-          {row.automatic && <span className="projects-tag">{row.accepted ? "Accepted" : "Automatic"}</span>}
-          {row.sourceSession && <a href={surfaceHref(`/sessions/${encodeURIComponent(row.sourceSession)}`)}>Open the chat it came from</a>}
-        </p>}
-        <div className="projects-entry-actions">
-          {accept(row)}
-          {!oldFormat && <Reveal key={row.id} id={`${projectId}/${row.id}`} noun="full entry" client={client} control={control}
-            load={(reader, signal) => readMemoryEntry(reader, projectId, row.id, { signal })} markdown />}
-        </div>
+        {entryMeta(row)}
+        {entryActions(row)}
       </div>}
     </li>;
   };
@@ -313,7 +318,18 @@ function MemoryTab({ overview, client, projectId, projectName, control, actions,
     if (kind === "brief" && !managing) return <section key={kind} className="projects-section" aria-labelledby={head}>
       <h2 id={head} className="projects-section-title">{kindLabel[kind]}</h2>
       <About rows={rows.map((row) => summary(row.summary))}>{kindText(kind)}</About>
-      {rows.some((row) => canWrite && canAcceptMemory(row)) && <div className="projects-entry-actions">{rows.map(accept)}</div>}
+      {/* only a brief that waits for acceptance gets a line; the full text of every brief is behind "show brief text" */}
+      {rows.filter((row) => canWrite && canAcceptMemory(row)).map((row) => {
+        const title = memoryTitle(summary(row.summary));
+        return <div key={row.id} className="projects-brief-entry">
+          <span className="projects-tag">Automatic</span>
+          <span className="projects-brief-title">{title}</span>
+          {accept(row, title)}
+          {row.sourceSession && <a href={surfaceHref(`/sessions/${encodeURIComponent(row.sourceSession)}`)}>Open the chat it came from</a>}
+          <Reveal id={`${projectId}/${row.id}`} noun="full entry" context={title} client={client} control={control}
+            load={(reader, signal) => readMemoryEntry(reader, projectId, row.id, { signal })} markdown />
+        </div>;
+      })}
     </section>;
     const open = closedAtFirst.has(kind) === toggled.has(kind);
     const all = showAll.has(kind) || rows.length <= VISIBLE;

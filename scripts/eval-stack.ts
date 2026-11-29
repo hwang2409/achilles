@@ -1,7 +1,7 @@
 import { createServer } from "node:net";
 import { closeSync, fstatSync, openSync, readFileSync, readSync, unlinkSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { connectEvalProtocol } from "./eval-protocol";
@@ -284,13 +284,31 @@ async function startAttempt(config: EvalStackConfig, owner: ProcessOwner, root: 
 export async function retryAddressInUse<T>(start: (attempt: number) => Promise<T>, attempts = 5): Promise<T> {
   let last: unknown; for (let attempt = 1; attempt <= attempts; attempt++) { try { return await start(attempt); } catch (error) { last = error; if (attempt === attempts || !/EADDRINUSE|address already in use/i.test(String(error))) throw error; } } throw last;
 }
+// git fails at once instead of asking for a username on a tty it does not have (no token: the repo is public)
+const NO_PROMPT_GIT = ["/usr/bin/env", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ASKPASS=", "git"];
+// a cut-off GitHub response or an anonymous 401 on this public repo; "Repository not found" or a 403 is a real refusal
+const TRANSIENT_CLONE = /\b5\d\d\b|RPC failed|expected flush|early EOF|Connection reset|timed out|Could not resolve host|could not read Username|terminal prompts disabled|\b401\b/i;
+const CLONE_BACKOFF_MS = [2_000, 4_000];
+// the clone lands in a temp sibling and is renamed into place only when complete, so a parallel test never sees a half
+// clone and a failed one leaves nothing behind; a peer that renamed first wins and this copy goes
+async function cloneZeta(owner: ProcessOwner, zeta: string, revision: string) {
+  await mkdir(join(zeta, ".."), { recursive: true }); const temp = await mkdtemp(`${zeta}.clone-`); const errors: string[] = [];
+  try {
+    for (let attempt = 0; ; attempt++) {
+      progress("zeta clone"); const clone = await owner.run(NO_PROMPT_GIT[0], [...NO_PROMPT_GIT.slice(1), "clone", "https://github.com/hwang2409/zeta", join(temp, "zeta")], undefined, 120_000);
+      if (!clone.exitCode) break;
+      errors.push(`try ${attempt + 1}: ${clone.stderr.trim().slice(-500)}`); await rm(join(temp, "zeta"), { recursive: true, force: true });
+      if (attempt === CLONE_BACKOFF_MS.length || !TRANSIENT_CLONE.test(clone.stderr)) throw new Error(`could not clone zeta override:\n${errors.join("\n")}`);
+      await Bun.sleep(CLONE_BACKOFF_MS[attempt]);
+    }
+    progress("zeta git checkout"); const checkout = await owner.run("git", ["-C", join(temp, "zeta"), "checkout", "--detach", revision], undefined, 120_000); if (checkout.exitCode) throw new Error(`could not checkout zeta override: ${checkout.stderr.trim()}`);
+    await rename(join(temp, "zeta"), zeta).catch(async error => { if (!await readFile(join(zeta, ".git/HEAD"), "utf8").then(() => true, () => false)) throw error; });
+  } finally { await rm(temp, { recursive: true, force: true }); }
+}
 async function zetaCheckout(owner: ProcessOwner, achillesDir: string, requested?: string) {
   const harnessRoot = resolve(new URL("..", import.meta.url).pathname); const pin = (await readFile(join(achillesDir, "zeta.rev"), "utf8")).trim(); const revision = requested ?? pin;
   const zeta = join(harnessRoot, ".cache", `zeta-${revision}`);
-  if (!await readFile(join(zeta, ".git/HEAD"), "utf8").then(() => true, () => false)) {
-    progress("zeta clone"); const clone = await owner.run("git", ["clone", "https://github.com/hwang2409/zeta", zeta], undefined, 120_000); if (clone.exitCode) throw new Error(`could not clone zeta override: ${clone.stderr.trim()}`);
-    progress("zeta git checkout"); const checkout = await owner.run("git", ["-C", zeta, "checkout", "--detach", revision], undefined, 120_000); if (checkout.exitCode) throw new Error(`could not checkout zeta override: ${checkout.stderr.trim()}`);
-  }
+  if (!await readFile(join(zeta, ".git/HEAD"), "utf8").then(() => true, () => false)) await cloneZeta(owner, zeta, revision);
   { progress("zeta uv sync"); const sync = await owner.run("uv", ["sync", "--project", zeta, "--frozen"], undefined, 120_000); if (sync.exitCode) throw new Error(`could not sync zeta override: ${sync.stderr.trim()}`); }
   const expected = (await owner.run("git", ["-C", zeta, "rev-parse", revision])).stdout.trim(); const actual = await gitSha(owner, zeta);
   if (!expected || actual !== expected) throw new Error(`zeta checkout mismatch: requested ${revision}, got ${actual}`); return { zeta, sha: actual };

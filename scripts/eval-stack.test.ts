@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { fetchDeadline, retryAddressInUse, startEvalStack } from "./eval-stack";
 
@@ -173,3 +173,55 @@ test("fetchDeadline ignores the user's ~/.curlrc", async () => {
     expect(await response.text()).toBe("missing page");
   } finally { process.env.HOME = previous; server.stop(true); await rm(home, { recursive: true, force: true }); }
 }, 30_000);
+
+// a fake git answers each clone with the next scripted failure (or success once they run out); a fake uv stops setup
+// right after the checkout, so nothing reaches the network or a real home
+async function fakeZetaClone(failures: string[]) {
+  const marker = await mkdtemp(join("/tmp", "achilles-eval-clone-")); const path = process.env.PATH; const revision = `fake-${marker.split("-").pop()}`;
+  const cache = resolve(new URL("..", import.meta.url).pathname, ".cache"); const calls = join(marker, "calls");
+  await Promise.all(failures.map((stderr, index) => writeFile(join(marker, `fail-${index + 1}`), stderr)));
+  await writeFile(join(marker, "git"), `#!/bin/sh
+if [ "$1" = clone ]; then
+  echo "clone prompt=$GIT_TERMINAL_PROMPT gcm=$GCM_INTERACTIVE askpass=[$GIT_ASKPASS]" >> ${JSON.stringify(calls)}; n=$(wc -l < ${JSON.stringify(calls)} | tr -d ' ')
+  mkdir -p "$3/.git"; echo partial > "$3/half"
+  if [ -f ${JSON.stringify(marker)}/fail-$n ]; then cat ${JSON.stringify(marker)}/fail-$n >&2; exit 128; fi
+  rm "$3/half"; echo ref > "$3/.git/HEAD"; exit 0
+fi
+[ "$3" = checkout ] && exit 0
+exec ${JSON.stringify(Bun.which("git")!)} "$@"
+`);
+  await writeFile(join(marker, "uv"), `#!/bin/sh\n[ "$1" = sync ] && { echo fake-uv-stop >&2; exit 3; }\nexit 1\n`);
+  await chmod(join(marker, "git"), 0o755); await chmod(join(marker, "uv"), 0o755);
+  process.env.PATH = `${marker}:${path}`;
+  try {
+    const outcome = await startEvalStack({ model: "ollama/qwen3:4b", zetaRev: revision }).then(() => "started", (error: Error) => String(error));
+    const target = join(cache, `zeta-${revision}`);
+    return { outcome, targetExists: await stat(target).then(() => true, () => false), calls: (await readFile(calls, "utf8").catch(() => "")).trim().split("\n").filter(Boolean), target, cloned: await Bun.file(join(target, ".git/HEAD")).exists(), halfClone: await Bun.file(join(target, "half")).exists(), leftovers: (await readdir(cache)).filter(name => name.startsWith(`zeta-${revision}`) && name !== `zeta-${revision}`) };
+  } finally {
+    process.env.PATH = path; await rm(marker, { recursive: true, force: true });
+    for (const name of await readdir(cache).catch(() => [])) if (name.startsWith(`zeta-${revision}`)) await rm(join(cache, name), { recursive: true, force: true });
+  }
+}
+
+test("a transient clone failure retries once and the clone lands complete", async () => {
+  const run = await fakeZetaClone(["error: RPC failed; HTTP 502\nfatal: expected flush after ref listing"]);
+  expect(run.outcome, "setup must pass the clone and stop at the fake uv").toContain("could not sync zeta override: fake-uv-stop");
+  expect(run.calls).toEqual(Array(2).fill("clone prompt=0 gcm=never askpass=[]"));
+  expect(run.cloned).toBe(true);
+  expect(run.halfClone, "the failed try's files must not reach the target").toBe(false);
+  expect(run.leftovers).toEqual([]);
+}, 60_000);
+
+test("a refused clone fails at once, names git's error, and leaves no clone or temp folder", async () => {
+  const run = await fakeZetaClone(["remote: Repository not found.\nfatal: repository 'https://github.com/hwang2409/zeta/' not found"]);
+  expect(run.targetExists, "a failed clone must leave no folder at the cache path").toBe(false);
+  expect(run.calls.length).toBe(1);
+  expect(run.outcome).toContain("could not clone zeta override:\ntry 1: remote: Repository not found.");
+  expect(run.cloned).toBe(false);
+  expect(run.leftovers).toEqual([]);
+}, 60_000);
+
+test("the zeta clone runs with git's prompts disabled", async () => {
+  const run = await fakeZetaClone(["remote: Repository not found."]);
+  expect(run.calls, "git must fail instead of asking for a username").toEqual(["clone prompt=0 gcm=never askpass=[]"]);
+}, 60_000);

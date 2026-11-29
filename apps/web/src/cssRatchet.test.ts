@@ -125,7 +125,7 @@ const baseline: Record<Category, Record<string, number>> = {
   },
   "raw spacing": {
     "accounts/accounts.css": 14,
-    "agents/agents.css": 36,
+    "agents/agents.css": 31,
     "chat/auth-error-recovery.css": 6,
     "chat/branches.css": 4,
     "chat/fulcrum-g1.css": 16,
@@ -146,7 +146,7 @@ const baseline: Record<Category, Record<string, number>> = {
     "page/page-archive.css": 3,
     "page/pages-landing.css": 8,
     "projects/projects.css": 26,
-    "sessions/sessions.css": 24,
+    "sessions/sessions.css": 22,
     "settings/browser-settings.css": 17,
     "shell.css": 42,
     "style.css": 90,
@@ -162,7 +162,7 @@ const baseline: Record<Category, Record<string, number>> = {
     "shell.css": 5,
   },
   "ungated :hover": {
-    "agents/agents.css": 2,
+    "agents/agents.css": 1,
     "chat/branches.css": 2,
     "chat/fulcrum-g1.css": 5,
     "command-palette.css": 1,

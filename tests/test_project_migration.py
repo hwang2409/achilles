@@ -173,6 +173,29 @@ def test_symlinked_sessions_are_never_read_or_backed_up(tmp_path, monkeypatch) -
     assert sorted(files) == [f"{sid(3)}.meta.json"]
 
 
+def test_a_session_entry_that_is_not_a_directory_is_skipped(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(2))
+    (h.zeta / "sessions" / sid(1)).write_text("not a session dir")
+    h.store.register_chat("home", sid(1))
+    assert h.post()["sessions"] == [sid(2)]
+    [files] = h.backups().values()
+    assert sorted(files) == [f"{sid(2)}.meta.json"]
+
+
+def test_an_oversize_meta_json_is_skipped(tmp_path, monkeypatch) -> None:
+    from achilles import project_migration
+
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    h.session(sid(2))
+    with open(h.zeta / "sessions" / sid(1) / "meta.json", "ab") as handle:
+        handle.write(b" " * project_migration.META_MAX_BYTES)  # still valid JSON, too big
+    assert h.post()["sessions"] == [sid(2)]
+    [files] = h.backups().values()
+    assert sorted(files) == [f"{sid(2)}.meta.json"]
+
+
 def test_route_needs_the_shell_token(tmp_path, monkeypatch) -> None:
     h = Homes(tmp_path, monkeypatch)
     h.session(sid(1))
@@ -224,3 +247,123 @@ def test_chats_the_browser_could_not_move_go_last(tmp_path, monkeypatch) -> None
     assert first == [sid(n) for n in range(26, 31)] + [sid(n) for n in range(1, 21)]
     # the server remembers them for this process: a later call without the report keeps the order
     assert h.post()["sessions"] == first
+
+
+def test_a_meta_read_error_refuses_and_never_writes_the_done_marker(tmp_path, monkeypatch) -> None:
+    from achilles import project_migration
+
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    h.session(sid(2))
+    real = project_migration._read_regular
+
+    def denied(directory_fd, name):
+        if name == "meta.json":
+            raise PermissionError(13, "Permission denied", name)
+        return real(directory_fd, name)
+
+    monkeypatch.setattr(project_migration, "_read_regular", denied)
+    answer = h.post()
+    assert "refused" in answer, answer  # not done: these chats were not read, not gone
+    assert not (h.achilles / "backups" / project_migration.DONE_MARKER).exists()
+    assert h.backups() == {}
+
+
+def test_a_close_error_never_hides_the_read_error(tmp_path, monkeypatch, caplog) -> None:
+    from achilles import project_migration
+
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    sessions = str(h.zeta.resolve() / "sessions")
+    real_open, real_close = project_migration.os.open, project_migration.os.close
+    real_read = project_migration._read_regular
+    sessions_fds: list[int] = []
+
+    def tracking_open(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        if str(path) == sessions:
+            sessions_fds.append(fd)
+        return fd
+
+    def denied(directory_fd, name):
+        if name == "meta.json":
+            raise PermissionError(13, "Permission denied", name)
+        return real_read(directory_fd, name)
+
+    def failing_close(fd):
+        real_close(fd)  # really closed: the test leaks no fd
+        if fd in sessions_fds:
+            sessions_fds.remove(fd)
+            raise OSError(5, "Input/output error on close")
+
+    monkeypatch.setattr(project_migration.os, "open", tracking_open)
+    monkeypatch.setattr(project_migration.os, "close", failing_close)
+    monkeypatch.setattr(project_migration, "_read_regular", denied)
+    with caplog.at_level("WARNING", logger=project_migration.__name__):
+        answer = h.post()
+    assert "Permission denied" in answer["refused"], answer
+    assert "Input/output error on close" not in answer["refused"]
+    assert any(
+        "Input/output error on close" in str(record.exc_info[1]) for record in caplog.records
+    ), caplog.records
+
+
+def test_a_missing_session_dir_is_still_gone(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.store.register_chat("home", sid(1))  # no zeta session dir: deleted
+    h.session(sid(2))
+    assert h.post()["sessions"] == [sid(2)]
+    (h.zeta / "sessions" / sid(2) / "meta.json").unlink()  # meta.json gone too
+    assert h.post() == {"done": True}
+
+
+def test_failed_ids_that_are_not_candidates_are_never_named_or_backed_up(
+    tmp_path, monkeypatch
+) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    h.session(sid(2), chat=False)  # a zeta session that is not an achilles chat
+    assert h.post(failed=[sid(2), sid(99)])["sessions"] == [sid(1)]
+    [files] = h.backups().values()
+    assert sorted(files) == [f"{sid(1)}.meta.json"]
+
+
+def test_the_failed_set_keeps_only_the_newest_200_ids(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    for batch in range(9):  # 225 reported ids, 25 per request
+        h.post(failed=[sid(1000 + batch * 25 + n) for n in range(25)])
+    remembered = list(h.client.app.app.state.migration_failed)
+    assert remembered == [sid(1000 + n) for n in range(25, 225)]
+
+
+def test_a_re_reported_id_moves_to_the_newest_end(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    h.post(failed=[sid(7), sid(8)])
+    h.post(failed=[sid(7)])  # reported again: it drops last at the cap, not first
+    assert list(h.client.app.app.state.migration_failed) == [sid(8), sid(7)]
+
+
+def test_a_retry_with_the_same_chats_writes_nothing(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    h.session(sid(2))
+    first = h.post()
+    folder = Path(first["backup"])
+    os.utime(folder, ns=(1_000_000_000, 1_000_000_000))  # any write in the folder moves this
+    listing = sorted(os.listdir(folder))
+    assert h.post() == first  # both still unmoved, e.g. in use
+    assert os.stat(folder).st_mtime_ns == 1_000_000_000
+    assert sorted(os.listdir(folder)) == listing == [f"{sid(1)}.meta.json", f"{sid(2)}.meta.json"]
+
+
+def test_a_backup_made_by_a_racing_call_is_never_replaced(tmp_path, monkeypatch) -> None:
+    from achilles import project_migration
+
+    (tmp_path / "x.meta.json").write_bytes(b"first")
+    # the other call links its copy after this call's exists check
+    monkeypatch.setattr(project_migration.os.path, "lexists", lambda path: False)
+    assert project_migration._write_once(tmp_path, "x.meta.json", b"second") is False
+    assert (tmp_path / "x.meta.json").read_bytes() == b"first"
+    assert os.listdir(tmp_path) == ["x.meta.json"]  # no temporary file left
