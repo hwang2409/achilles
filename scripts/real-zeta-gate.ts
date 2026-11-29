@@ -651,7 +651,7 @@ with _database() as db:
   try {
     await telemetryPage.goto(`${origin}/settings/telemetry/sessions/x`);
     await waitFor(async () => telemetryHello, "telemetry hello");
-    const newerZeta = telemetryPage.getByText("telemetry · needs a newer zeta", { exact: true });
+    const newerZeta = telemetryPage.getByText("Needs a newer zeta", { exact: true });
     // Let attachment win the race on old builds so the assertion names the side effect, not missing copy.
     await waitFor(async () => Boolean(forbiddenHttp()) || await newerZeta.isVisible(), "telemetry route milestone");
     await telemetryPage.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -815,7 +815,7 @@ with _database() as db:
     try {
       await legacyTelemetry(observerTelemetry);
       await observerTelemetry.goto(`${origin}/settings/telemetry`);
-      await waitFor(async () => await observerTelemetry.getByText("telemetry · needs a newer zeta", { exact: true }).isVisible(), "observer telemetry connected");
+      await waitFor(async () => await observerTelemetry.getByText("Needs a newer zeta", { exact: true }).isVisible(), "observer telemetry connected");
       const banner = observerTelemetry.getByRole("complementary", { name: "observer mode" });
       // every tab is its own controller: a telemetry tab next to a chat tab is not read-only
       if (await banner.count()) telemetryFailures.push("telemetry opened next to a chat controller showed the observer banner");
