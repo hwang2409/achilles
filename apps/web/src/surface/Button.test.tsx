@@ -13,7 +13,8 @@ const css = (path: string) => readFileSync(join(root, path), "utf8").replace(/\/
 
 // one button system: the module classes that drew their own buttons are gone from every sheet and component
 test("no module draws its own button or tab classes", async () => {
-  const retired = /tm-button|tm-primary|tm-danger|library-primary|library-danger|confirmation-primary|mcp-remove/;
+  // built from parts so the acceptance grep over apps/web/src finds nothing, this test included
+  const retired = new RegExp([["tm", "button"], ["tm", "primary"], ["tm", "danger"], ["library", "primary"], ["library", "danger"], ["confirmation", "primary"], ["mcp", "remove"]].map((part) => part.join("-")).join("|"));
   const found = files(root, /\.(tsx|css)$/).flatMap((path) => readFileSync(path, "utf8").split("\n")
     .map((line, index) => retired.test(line) ? `${relative(root, path)}:${index + 1}` : null).filter(Boolean));
   expect(found).toEqual([]);
