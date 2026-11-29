@@ -73,7 +73,7 @@ export async function gatePalette(page: Page, chatId: string, waitFor: WaitFor, 
   // the palette's settings entry goes to the Settings place; Back returns to the chat
   const chatUrl = page.url();
   await page.keyboard.press("ControlOrMeta+k");
-  await runCommand("settings", "settings");
+  await runCommand("settings", "Settings");
   await gateWait.playwright(page.getByRole("heading", { level: 1, name: "General", exact: true }), "waitFor", { state: "visible", timeout: 20_000 });
   if (new URL(page.url()).pathname !== "/settings" || await page.locator("dialog[open]").count()) throw new Error(`the palette's settings entry did not open the place: ${page.url()}`);
   await page.goBack();

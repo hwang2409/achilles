@@ -11,7 +11,7 @@ test("a connected zeta whose hello did not grant telemetry_read_v1 shows the upd
   let requests = 0;
   const client = { features: ["delivery_id", "served_turn_end"], request: async () => { requests++; return {}; } } as unknown as ZetaClient;
   const view = render(createElement(TelemetryModule, { client, pathname: "/settings/telemetry" }));
-  expect(view.container.querySelector(".telemetry-notice [role=status]")?.textContent).toBe("telemetry · needs a newer zeta");
+  expect(view.container.querySelector(".telemetry-notice [role=status]")?.textContent).toBe("Needs a newer zeta");
   expect(view.queryByText(/connecting/i)).toBeNull();
   expect(requests).toBe(0);
 });
@@ -29,11 +29,11 @@ test.each([
     request: async () => ({ status, totals: { ...point, ...totals }, series: [], active_models: 0, active_tools: 0, next_cursor: null }),
   } as unknown as ZetaClient;
   const view = render(createElement(TelemetryModule, { client, pathname: "/settings/telemetry" }));
-  await view.findByRole("heading", { name: "telemetry overview" });
+  await view.findByRole("heading", { name: "Telemetry overview" });
   expect(view.container.querySelector(".tm-m-errors .tm-metric-detail")?.firstChild?.textContent).toBe(rate);
   expect(view.container.querySelector(".tm-m-errors .tm-metric-suffix")?.textContent).toBe(" of all steps");
   // a failed span is a failed step, not an "error" the user saw; no internal roadmap on the page
-  expect(view.container.querySelector(".tm-m-errors .tm-metric-label")?.textContent).toBe("▲ failed steps");
+  expect(view.container.querySelector(".tm-m-errors .tm-metric-label")?.textContent).toBe("▲ Failed steps");
   expect(view.queryByText(/coming next|slice/i)).toBeNull();
 });
 
@@ -45,8 +45,8 @@ const modelBucket = { ...point, spans: 1, model_calls: 1 };
 const currentHour = Math.floor(Date.now() / 3.6e6) * 3.6e12;
 
 test.each([
-  { name: "overview metric", path: "", heading: "telemetry overview", selector: ".tm-m-errors .tm-metric-detail", expected: "75% of all steps" },
-  { name: "overview chart", path: "", heading: "telemetry overview", selector: ".tm-bar-error", style: "height", expected: null },
+  { name: "overview metric", path: "", heading: "Telemetry overview", selector: ".tm-m-errors .tm-metric-detail", expected: "75% of all steps" },
+  { name: "overview chart", path: "", heading: "Telemetry overview", selector: ".tm-bar-error", style: "height", expected: null },
   { name: "models row", path: "/models", heading: "models", selector: "[data-selected] [role=cell]:nth-child(4)", expected: "errors 9 · 100%" },
   { name: "tools row", path: "/tools", heading: "tools", selector: ".tm-ag-failure-rate", expected: "100%" },
   { name: "tools meter uses bounded shares on both sides of its scale", path: "/tools", heading: "tools", selector: "[role=row]:last-child .tm-ag-meter i", style: "width", expected: "50%" },

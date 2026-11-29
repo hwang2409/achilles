@@ -44,7 +44,8 @@ function mount(accounts: unknown[], started: unknown = { state: "succeeded" }) {
 }
 const held = () => { let release = () => {}; const hold = new Promise<void>(resolve => { release = resolve; }); return { hold, release }; };
 
-const row = async (name: string, provider = "anthropic") => within((await screen.findByRole("heading", { name: `${provider}:${name}` })).closest("li")!);
+// rows are named in plain words: the service, then zeta's account name
+const row = async (name: string, provider = "anthropic") => within((await screen.findByRole("heading", { name: `${provider === "anthropic" ? "Claude" : "Codex"} · ${name}` })).closest("li")!);
 const windowLine = (scope: ReturnType<typeof within>) => scope.getByText(/· last read/).textContent;
 
 test("a window whose reset passed says so with how long ago it was read, a muted bar, and no Available", async () => {
@@ -119,7 +120,7 @@ async function expectSignInExpired(orchard: ReturnType<typeof within>) {
   expect(orchard.getByText("Sign-in expired").className).toBe("account-availability");
   expect(orchard.getByRole("heading").closest("li")!.textContent).not.toMatch(/log in|authentication failed|refresh failed/i);
   expect([orchard.queryByRole("meter"), orchard.queryByText(/% used$/), orchard.queryByText(/last read/)]).toEqual([null, null, null]);
-  expect(orchard.getByRole("button", { name: "Sign in again to codex:orchard" }).textContent).toBe("Sign in again");
+  expect(orchard.getByRole("button", { name: "Sign in again to Codex · orchard" }).textContent).toBe("Sign in again");
 }
 
 test("a usage refresh that failed on sign-in says so once, with a sign-in action and no usage number", async () => {
@@ -127,11 +128,11 @@ test("a usage refresh that failed on sign-in says so once, with a sign-in action
   const orchard = await row("orchard", "codex");
   expect(orchard.queryByText(/^available$/i)).toBeNull();
   // m-4: the action sits with the status, not in a row of its own (casing checked below)
-  expect(orchard.getByRole("button", { name: /^sign in again to codex:orchard$/i }).parentElement!.className).toBe("account-identity");
+  expect(orchard.getByRole("button", { name: "Sign in again to Codex · orchard" }).parentElement!.className).toBe("account-identity");
   await expectSignInExpired(orchard);
-  fireEvent.click(orchard.getByRole("button", { name: "Sign in again to codex:orchard" }));
+  fireEvent.click(orchard.getByRole("button", { name: "Sign in again to Codex · orchard" }));
   const dialog = await screen.findByRole("dialog", { name: "Review browser sign-in" });
-  expect(dialog.textContent).toContain("start browser sign-in for codex:orchard");
+  expect(dialog.textContent).toContain("Start browser sign-in for Codex · orchard");
   expect(dialog.textContent).toContain("signed in, but zeta reports authentication failed");
 });
 
@@ -206,9 +207,9 @@ test("after a sign-in, the row reads Signed in only once zeta's account list dro
   await login.start({ provider: "codex", account: "codex:orchard" });
   await waitFor(() => expect(screen.getByText(/^signed in at/i)).toBeTruthy(), { timeout: 500 });
   const list = within(screen.getByRole("list", { name: "Model accounts" }));
-  const after = within(list.getByRole("heading", { name: "codex:orchard" }).closest("li")!);
+  const after = within(list.getByRole("heading", { name: "Codex · orchard" }).closest("li")!);
   await waitFor(() => expect(after.getByText("Signed in", { selector: ".account-availability" })).toBeTruthy(), { timeout: 500 });
-  expect(after.queryByRole("button", { name: "Sign in again to codex:orchard" })).toBeNull();
+  expect(after.queryByRole("button", { name: "Sign in again to Codex · orchard" })).toBeNull();
   expect(list.getByRole("listitem").textContent).not.toMatch(/log in|authentication failed|refresh failed/i);
 });
 
@@ -218,7 +219,7 @@ test("a succeeded sign-in does not override zeta: while its account list keeps t
   await login.start({ provider: "codex", account: "codex:orchard" });
   await waitFor(() => expect(screen.getByText(/^signed in at/i)).toBeTruthy(), { timeout: 500 });
   const list = within(await screen.findByRole("list", { name: "Model accounts" }));
-  await expectSignInExpired(within(list.getByRole("heading", { name: "codex:orchard" }).closest("li")!));
+  await expectSignInExpired(within(list.getByRole("heading", { name: "Codex · orchard" }).closest("li")!));
 });
 
 test("arriving on the page moves focus to its title", async () => {
@@ -234,4 +235,15 @@ test("the page has one title and one accounts label, in sentence case", async ()
   expect(screen.getAllByRole("heading").filter(heading => heading.tagName !== "H3").map(heading => heading.textContent)).toEqual(["Accounts"]);
   expect(screen.getAllByLabelText(/^model accounts$/i).map(node => node.getAttribute("aria-label"))).toEqual(["Model accounts"]);
   expect([...normal.getByRole("heading").nextElementSibling!.children].map(node => node.textContent)).toEqual(["Available", "Default", "In use"]);
+});
+
+test("an account reads in plain words: the service and name, the window as This week; the raw id is only in Details", async () => {
+  mount([account("default", 5, "2026-12-09T10:59:00Z", { read: recent })]);
+  const item = (await screen.findByRole("list", { name: "Model accounts" })).querySelector("li")!;
+  const scope = within(item);
+  expect(scope.getByRole("heading").textContent).toBe("Claude · default");
+  const outsideDetails = [...item.querySelectorAll("*")].filter((node) => !node.closest("details") && node.children.length === 0).map((node) => node.textContent).join(" ");
+  expect(outsideDetails).not.toMatch(/anthropic:|\d+d window|\bwindow\b/);
+  expect(scope.getByText("This week")).toBeTruthy();
+  expect(item.querySelector("details code")?.textContent).toBe("anthropic:default");
 });

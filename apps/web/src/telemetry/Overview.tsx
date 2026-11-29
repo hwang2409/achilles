@@ -5,15 +5,15 @@ import type { ModelSeriesPoint, SeriesPoint, TelemetryOverview } from "./telemet
 import { Segmented, type SegmentedOption } from "../surface/Tabs";
 
 type Chart = "calls" | "tokens";
-export const CHARTS: SegmentedOption<Chart>[] = [{ value: "calls", label: "calls" }, { value: "tokens", label: "tokens" }];
+export const CHARTS: SegmentedOption<Chart>[] = [{ value: "calls", label: "Calls" }, { value: "tokens", label: "Tokens" }];
 
 const RECEIVER = {
-  ready: { text: "receiver ready", tone: "ok", mark: "■" },
-  starting: { text: "receiver starting", tone: "warn", mark: "□" },
-  stopped: { text: "receiver stopped", tone: "muted", mark: "■" },
-  error: { text: "receiver error", tone: "danger", mark: "▲" },
+  ready: { text: "Collecting", tone: "ok", mark: "■" },
+  starting: { text: "Starting", tone: "warn", mark: "□" },
+  stopped: { text: "Stopped", tone: "muted", mark: "■" },
+  error: { text: "Not working", tone: "danger", mark: "▲" },
 } as const;
-const ENDPOINT = { builtin: "built-in · 127.0.0.1:4323", external: "external collector" } as const;
+const ENDPOINT = { builtin: "on this computer", external: "sent to your own collector" } as const;
 
 export function Overview({ overview, bucket, chart, setChart, empty }: { overview: TelemetryOverview; bucket: "hour" | "day"; chart: Chart; setChart: (chart: Chart) => void; empty: ReactNode }) {
   const { status, totals, series } = overview;
@@ -21,30 +21,30 @@ export function Overview({ overview, bucket, chart, setChart, empty }: { overvie
   const rate = formatPercent(errorShare({ spans: totals }), 1);
   return (
     <div className="tm-overview">
-      <h1 className="tm-visually-hidden">telemetry overview</h1>
-      <ul className="tm-strip" aria-label="receiver and storage">
+      <h1 className="tm-visually-hidden">Telemetry overview</h1>
+      <ul className="tm-strip" aria-label="Collection and storage">
         <li>
           <span aria-hidden="true" className={`tm-mark tm-${receiver.tone}`}>{receiver.mark} </span><b>{receiver.text}</b>
           {status.endpoint && <span className="tm-dim"> {ENDPOINT[status.endpoint]}</span>}
         </li>
         {(status.oldest_raw_ns !== null || status.oldest_rollup_ns !== null) && <li className="tm-dim">
-          {status.oldest_raw_ns !== null && <>raw since <b>{formatDay(status.oldest_raw_ns)}</b></>}
+          {status.oldest_raw_ns !== null && <>Every step since <b>{formatDay(status.oldest_raw_ns)}</b></>}
           {status.oldest_raw_ns !== null && status.oldest_rollup_ns !== null && " · "}
-          {status.oldest_rollup_ns !== null && <>hourly since <b>{formatDay(status.oldest_rollup_ns)}</b></>}
+          {status.oldest_rollup_ns !== null && <>Hourly totals since <b>{formatDay(status.oldest_rollup_ns)}</b></>}
         </li>}
         <li className="tm-dim">
-          storage <span className="tm-meter" aria-hidden="true"><span style={{ width: `${Math.min(100, (status.used_bytes / Math.max(1, status.max_bytes)) * 100)}%` }} /></span>
+          Space used <span className="tm-meter" aria-hidden="true"><span style={{ width: `${Math.min(100, (status.used_bytes / Math.max(1, status.max_bytes)) * 100)}%` }} /></span>
           <b>{formatBytes(status.used_bytes)}</b> of {formatBytes(status.max_bytes)}
         </li>
       </ul>
       {totals.spans === 0 ? empty : <>
         <div className="tm-metrics">
-          <Metric label="sessions" value={formatCount(totals.sessions)} className="tm-m-sessions" />
-          <Metric label="model calls" mark="■" markClass="tm-accent" value={formatCount(totals.model_calls)} className="tm-m-calls" />
-          <Metric label="tool calls" mark="■" markClass="tm-tool" value={formatCount(totals.tool_calls)} className="tm-m-tools" />
-          <Metric label="failed steps" mark="▲" markClass="tm-error" tone="danger" value={formatCount(totals.errors)} detail={rate} detailSuffix=" of all steps" className="tm-m-errors" />
-          <Metric label="tokens" value={formatTokens(totals.total_tokens)} detail={`in ${formatTokens(totals.input_tokens)} · out ${formatTokens(totals.output_tokens)}`} className="tm-m-tokens" />
-          <Segmented className="tm-toggle" label="chart shows" value={chart} options={CHARTS} onChange={setChart} />
+          <Metric label="Chats and agents" value={formatCount(totals.sessions)} className="tm-m-sessions" />
+          <Metric label="Model calls" mark="■" markClass="tm-accent" value={formatCount(totals.model_calls)} className="tm-m-calls" />
+          <Metric label="Tool calls" mark="■" markClass="tm-tool" value={formatCount(totals.tool_calls)} className="tm-m-tools" />
+          <Metric label="Failed steps" mark="▲" markClass="tm-error" tone="danger" value={formatCount(totals.errors)} detail={rate} detailSuffix=" of all steps" className="tm-m-errors" />
+          <Metric label="Tokens" value={formatTokens(totals.total_tokens)} detail={`in ${formatTokens(totals.input_tokens)} · out ${formatTokens(totals.output_tokens)}`} className="tm-m-tokens" />
+          <Segmented className="tm-toggle" label="Chart shows" value={chart} options={CHARTS} onChange={setChart} />
         </div>
         <TrendChart series={series} chart={chart} bucket={bucket} />
       </>}
@@ -102,7 +102,7 @@ export function TrendChart({ series, chart, bucket }: { series: ChartPoint[]; ch
     event.preventDefault();
   };
   const modelSeries = series[0] && "errored_model_calls" in series[0];
-  const what = chart === "calls" ? `model calls per ${bucket}${modelSeries ? " · errored calls on top" : ""}` : `tokens per ${bucket}`;
+  const what = chart === "calls" ? `Model calls per ${bucket}${modelSeries ? " · failed calls on top" : ""}` : `Tokens per ${bucket}`;
   return (
     <figure className="tm-chart">
       <figcaption className="tm-chart-head">

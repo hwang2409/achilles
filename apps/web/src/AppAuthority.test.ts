@@ -2287,6 +2287,33 @@ test("the turn-on review says what happens in at most two plain sentences; file,
   });
 });
 
+// the raw names a person should not have to read; each may appear only inside a Details toggle (U4a strict pass M1)
+const RAW_TOKENS = /settings\.toml|\byolo\b|max_depth|Not set|Agent nesting depth|anthropic:|codex:|\d+[dhm] window|zeta\[otel\]|127\.0\.0\.1|4323|Could not connect to zeta|receiver|spans?\b/gi;
+const zeroPoint = { start_ns: 0, end_ns: 1, sessions: 1, traces: 1, spans: 4, errors: 1, model_calls: 1, tool_calls: 1, input_tokens: 20, output_tokens: 2, total_tokens: 22, duration_ns: 1 };
+const everySettingsPage: Options = { ...homeSettings, rpc: { ...homeSettings.rpc,
+  hello: (params) => ({ result: { protocol_version: "1.2", capabilities: { features: params.features, requests: ["home_settings_get", "home_settings_update", "account_list", "login_start", "login_status"] } } }),
+  state_settings: () => ({ result: { model: null, provider: null, approval_mode: null, max_depth: 3 } }),
+  account_list: () => ({ result: { revision: "a".repeat(64), data: { accounts: [{ account: "anthropic:default", label: "default", current: true, available: true, default: true, detail: null,
+    usage: { freshness: "now", error: null, snapshot: { version: 1, captured_at: new Date().toISOString(), source: "usage_endpoint", windows: [{ kind: "seven_day", used_percent: 5, window_minutes: 10080, resets_at: new Date(Date.now() + 86_400_000).toISOString() }] } } }] } } }),
+  telemetry_overview: () => ({ result: { status: { enabled: true, receiver: "ready", endpoint: "builtin", last_export: "ok", last_export_ns: null, raw_days: 14, rollup_days: 90, max_bytes: 1e6, used_bytes: 1e3, oldest_raw_ns: 1, oldest_rollup_ns: 1 },
+    totals: zeroPoint, series: [zeroPoint], active_models: 1, active_tools: 1, next_cursor: null } }),
+} };
+test.each([
+  ["/settings", "Default model"],
+  ["/settings/accounts", "Claude · default"],
+  ["/settings/telemetry", "Model calls"],
+] as const)("%s shows no raw file names, keys, ids or addresses outside Details", async (path, loaded) => {
+  await withApp("controller", { ...everySettingsPage, path }, async (app) => {
+    await app.findAllByText(loaded);
+    const page = document.querySelector(".settings-place .module-frame")!;
+    expect(visibleText(page).match(RAW_TOKENS)).toBeNull();
+    // sentence case: every heading and button label starts with a capital (D2)
+    const lower = [...page.querySelectorAll("h1, h2, h3, button, [role=switch], summary")].filter((node) => !node.closest("details") || node.tagName === "SUMMARY")
+      .map((node) => node.getAttribute("aria-label") ?? node.textContent?.trim() ?? "").filter((text) => /^[a-z]/.test(text));
+    expect(lower).toEqual([]);
+  });
+});
+
 test("the settings shortcut in a chat goes to the Settings place; it opens no dialog", async () => {
   const assign = spyOn(location, "assign").mockImplementation(() => {});
   try {

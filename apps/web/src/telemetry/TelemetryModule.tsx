@@ -53,30 +53,27 @@ export function TelemetryModule({ client, pathname, control }: { client: ZetaCli
     return (
       <section className="module-frame">{HEADER}<ShellDockSlot /><TelemetrySwitch client={client} control={control} recording={null} /><div className="telemetry-placeholder">
         <section className="telemetry-notice">
-          <p className="telemetry-eyebrow" role="status">telemetry · needs a newer zeta</p>
-          <h1>this zeta can't show telemetry yet</h1>
-          <p className="telemetry-lead">achilles reads telemetry from zeta through <code>telemetry_read_v1</code>. the zeta that achilles talks to did not offer it. chats, pages and agents still work.</p>
-          <dl>
-            <dt>zeta serve</dt><dd>connected{client.protocolVersion && ` · protocol ${client.protocolVersion}`}</dd>
-            <dt><code>{TELEMETRY_FEATURE}</code></dt><dd className="telemetry-warn"><span aria-hidden="true">■ </span>not offered</dd>
-            <dt><code>{stateFeature}</code></dt>
-            {supportsFeature(client, stateFeature) ? <dd>offered</dd> : <dd className="telemetry-warn"><span aria-hidden="true">■ </span>not offered · projects also off</dd>}
-          </dl>
-          <h2>to fix it</h2>
-          <ol>
-            <li>update zeta to a version that offers <code>telemetry_read_v1</code></li>
-            <li>restart <code>zeta serve</code> · achilles connects again by itself</li>
-          </ol>
+          <p className="telemetry-eyebrow" role="status">Needs a newer zeta</p>
+          <h1>This zeta can't show telemetry yet</h1>
+          <p className="telemetry-lead">Update zeta, then restart it. Achilles connects again by itself. Chats, pages and agents still work.</p>
+          <details className="ui-details"><summary>Details</summary>
+            <dl>
+              <dt>zeta serve</dt><dd>connected{client.protocolVersion && ` · protocol ${client.protocolVersion}`}</dd>
+              <dt><code>{TELEMETRY_FEATURE}</code></dt><dd className="telemetry-warn"><span aria-hidden="true">■ </span>not offered</dd>
+              <dt><code>{stateFeature}</code></dt>
+              {supportsFeature(client, stateFeature) ? <dd>offered</dd> : <dd className="telemetry-warn"><span aria-hidden="true">■ </span>not offered · projects also off</dd>}
+            </dl>
+          </details>
           <div className="telemetry-actions">
-            <button type="button" onClick={() => location.reload()}>check again</button>
-            <a href="/">back to chats</a>
+            <button type="button" onClick={() => location.reload()}>Check again</button>
+            <a href="/">Back to chats</a>
           </div>
         </section>
       </div></section>
     );
   }
   const detail = sessionOf(path);
-  if (detail && !/^[a-f0-9]{32}$/.test(detail)) return <Frame top={<TelemetrySwitch client={client} control={control} recording={null} />} tabs={tabs} detail><DetailNotice back={(event) => go(event, SESSION_LIST)} title="session not found">this link does not have a valid session id.</DetailNotice></Frame>;
+  if (detail && !/^[a-f0-9]{32}$/.test(detail)) return <Frame top={<TelemetrySwitch client={client} control={control} recording={null} />} tabs={tabs} detail><DetailNotice back={(event) => go(event, SESSION_LIST)} title="Not found">This link does not point to a chat or agent.</DetailNotice></Frame>;
   return <TelemetryPages client={client} control={control} tab={tab} tabs={tabs} go={go} sessionId={detail} />;
 }
 
@@ -104,7 +101,7 @@ function TelemetryPages({ client, control, tab, tabs, go, sessionId }: { client:
     const reply = shown?.data.tab === "detail" ? shown.data : undefined;
     const missingTrace = problem?.code === "trace_not_found";
     return <Frame top={top} detail tools={<Tools status={reply?.status} refreshing={reads.phase === "refreshing"} refresh={reads.refresh} />} tabs={tabs}>
-      {missingTrace ? <section className="tm-banner" role="alert"><div><h2>trace not found</h2><p>the selected trace may have expired.{reply && " showing the last available data."}</p></div><Button onClick={traceId ? () => setTrace(undefined) : reads.refresh}>{traceId ? "show latest trace" : "retry now"}</Button></section>
+      {missingTrace ? <section className="tm-banner" role="alert"><div><h2>Step list not found</h2><p>It may have expired.{reply && " Showing the last data there is."}</p></div><Button onClick={traceId ? () => setTrace(undefined) : reads.refresh}>{traceId ? "Show the latest" : "Try now"}</Button></section>
         : problem && <FailedBanner problem={problem} updatedAt={reply ? reads.updatedAt : undefined} retrying={reads.retrying} retry={reads.refresh} />}
       {reply ? <div className={shown?.stale ? "tm-stale" : undefined} aria-busy={shown?.stale && !problem || undefined}><SessionDetail key={sessionId} data={reply} sessionId={sessionId} back={back} chooseTrace={(id) => setTrace({ sessionId, id })} /></div>
         : problem ? <div className="td-state"><SessionBackLink back={back} /></div> : <DetailLoading back={back} />}
@@ -135,7 +132,7 @@ function ShownView({ reads, shown, busy, chart, setChart, seen, go }: { reads: R
 }
 
 function Loading({ tab, range, quiet }: { tab: Tab; range: Range; quiet: boolean }) {
-  return <>{!quiet && <p className="tm-loading" role="status"><span aria-hidden="true" className="tm-mark">□ </span>loading the {RANGES[range].label}…</p>}{tab === "overview" ? <OverviewSkeleton /> : tab !== "sessions" && <AggregateSkeleton tab={tab} /> }</>;
+  return <>{!quiet && <p className="tm-loading" role="status"><span aria-hidden="true" className="tm-mark">□ </span>Loading the {RANGES[range].label}…</p>}{tab === "overview" ? <OverviewSkeleton /> : tab !== "sessions" && <AggregateSkeleton tab={tab} /> }</>;
 }
 
 /** Filter choices come from the sessions seen so far; zeta has no list of profiles or models yet. */
@@ -149,7 +146,8 @@ function useSeenFilters(data: Loaded | undefined) {
 }
 
 const RANGE_KEYS = Object.keys(RANGES) as Range[];
-const RANGE_LABELS = RANGE_KEYS.map((key) => RANGES[key].label);
+const sentence = (label: string) => label[0]!.toUpperCase() + label.slice(1);
+const RANGE_LABELS = RANGE_KEYS.map((key) => sentence(RANGES[key].label));
 
 function Tools({ status, refreshing, range, chooseRange, refresh }: { status?: TelemetryStatus; refreshing: boolean; range?: Range; chooseRange?: (range: Range) => void; refresh: () => void }) {
   return (
@@ -157,7 +155,7 @@ function Tools({ status, refreshing, range, chooseRange, refresh }: { status?: T
       {status && <ReceiverMark status={status} />}
       {refreshing && <span className="tm-refreshing" role="status">refreshing…</span>}
       {range && chooseRange && <div className="tm-range">
-        <EnumListbox label="time range" value={RANGES[range].label} options={RANGE_LABELS} onChange={(label) => chooseRange(RANGE_KEYS.find((key) => RANGES[key].label === label)!)} />
+        <EnumListbox label="Time range" value={sentence(RANGES[range].label)} options={RANGE_LABELS} onChange={(label) => chooseRange(RANGE_KEYS[RANGE_LABELS.indexOf(label)]!)} />
       </div>}
       <Button className="tm-refresh" onClick={refresh}><span aria-hidden="true">↻</span>refresh</Button>
     </div>
@@ -181,45 +179,45 @@ function Frame({ top, tools, tabs, children, detail }: { top: ReactNode; tools?:
 }
 
 const RECEIVER: Record<TelemetryStatus["receiver"], { text: string; tone: string }> = {
-  ready: { text: "receiving", tone: "ok" },
-  starting: { text: "receiver starting", tone: "warn" },
-  stopped: { text: "receiver stopped", tone: "muted" },
-  error: { text: "receiver error", tone: "danger" },
+  ready: { text: "Collecting", tone: "ok" },
+  starting: { text: "Starting", tone: "warn" },
+  stopped: { text: "Stopped", tone: "muted" },
+  error: { text: "Not working", tone: "danger" },
 };
 
 function ReceiverMark({ status }: { status: TelemetryStatus }) {
   const failing = status.receiver === "ready" && status.last_export === "error";
-  const { text, tone } = failing ? { text: "export failing", tone: "danger" } : RECEIVER[status.receiver];
+  const { text, tone } = failing ? { text: "Not saving new data", tone: "danger" } : RECEIVER[status.receiver];
   return (
     <span className="tm-receiver">
       <span aria-hidden="true" className={`tm-mark tm-${tone}`}>{tone === "danger" ? "▲" : "■"}</span>
       <span className="tm-receiver-text">{text}</span>
-      {status.last_export_ns !== null && <span className="tm-dim" title="last export"><span className="tm-receiver-text"> · </span>{formatAgo(status.last_export_ns)}</span>}
+      {status.last_export_ns !== null && <span className="tm-dim" title="Last saved"><span className="tm-receiver-text"> · </span>{formatAgo(status.last_export_ns)}</span>}
     </span>
   );
 }
 
 const FAILURE_TITLES: Record<string, string> = {
-  receiver_unavailable: "telemetry receiver stopped",
-  state_unavailable: "zeta is busy",
-  stale_state_snapshot: "telemetry changed while reading",
-  corrupt_state: "stored telemetry is invalid",
-  result_too_large: "too much telemetry for one read",
+  receiver_unavailable: "Telemetry collection stopped",
+  state_unavailable: "Zeta is busy",
+  stale_state_snapshot: "Telemetry changed while reading",
+  corrupt_state: "Saved telemetry is damaged",
+  result_too_large: "Too much telemetry to show at once",
 };
 
 /** One failure rule: keep the last good numbers, dim them, and say how old they are. */
 function FailedBanner({ problem, updatedAt, retrying, retry }: { problem: TelemetryProblem; updatedAt?: number; retrying: boolean; retry: () => void }) {
-  const title = (problem.code && FAILURE_TITLES[problem.code]) ?? "telemetry could not be read";
+  const title = (problem.code && FAILURE_TITLES[problem.code]) ?? "Telemetry could not be read";
   return (
     <section className="tm-banner" role="alert">
       <div>
         <h2>{title}</h2>
         <p>
-          {updatedAt !== undefined ? <>showing data from {formatHour(updatedAt * 1e6)} · {formatAgo(updatedAt * 1e6).replace(" ago", " old")}</> : problem.message}
-          {retrying && " · retrying every 5 s"}
+          {updatedAt !== undefined ? <>Showing data from {formatHour(updatedAt * 1e6)} · {formatAgo(updatedAt * 1e6).replace(" ago", " old")}</> : problem.message}
+          {retrying && " · trying again every 5 s"}
         </p>
       </div>
-      <Button className="tm-retry" variant="danger" onClick={retry}>retry now</Button>
+      <Button className="tm-retry" variant="danger" onClick={retry}>Try now</Button>
     </section>
   );
 }
@@ -241,11 +239,11 @@ function NothingRecorded() {
 function NoTelemetryYet({ rangeLabel, widen }: { rangeLabel: string; widen?: () => void }) {
   return (
     <section className="tm-empty">
-      <h1>no telemetry in the {rangeLabel}</h1>
-      <p>sessions send spans when a turn ends. start a chat or wait for a running agent to finish its turn; it shows here within a few seconds.</p>
+      <h1>No telemetry in the {rangeLabel}</h1>
+      <p>A chat or agent shows here a few seconds after it finishes a reply.</p>
       <div className="tm-actions">
-        <ButtonLink variant="primary" href="/">+ new chat</ButtonLink>
-        {widen && <Button onClick={widen}>last 7 days</Button>}
+        <ButtonLink variant="primary" href="/">New chat</ButtonLink>
+        {widen && <Button onClick={widen}>Last 7 days</Button>}
       </div>
     </section>
   );

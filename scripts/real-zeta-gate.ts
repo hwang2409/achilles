@@ -388,7 +388,7 @@ try {
     if (await pin() !== "anthropic:failed") throw new Error("switch-then-reply chat did not start pinned to anthropic:failed");
     await capture("auth-card-1440", card);
     await card.getByRole("link", { name: "Open accounts", exact: true }).click();
-    await authPage.getByRole("button", { name: "Sign in again to anthropic:failed", exact: true }).click();
+    await authPage.getByRole("button", { name: "Sign in again to Claude · failed", exact: true }).click();
     const login = authPage.getByRole("dialog", { name: "Review browser sign-in" });
     await login.getByRole("checkbox").check();
     const popupEvent = authPage.waitForEvent("popup", { timeout: 10_000 });
