@@ -16,7 +16,7 @@ beforeEach(() => { sessionStorage.clear(); });
 
 const chat = { session_id: "session", page_id: "page", page_route: "/", title: "Fixture chat", message_sent: true, titled_by_user: true, last_state: "idle", updated_at: "2026-01-01" };
 const page = { id: "page", route: "/", title: "Fixture page", zeta_session_id: null, workspace: "/fixture", create_mode: false };
-const reads = new Set(["hello", "status", "session_settings", "session_history_and_subscribe", "session_history", "unsubscribe", "delivery_status", "account_list", "login_status", "skill_catalog", "skill_read", "home_settings_get", "state_settings", "mcp_server_list", "mcp_auth_status", "agent_run_catalog", "list_sessions", "state_sessions", "state_session", "session_tree", "run_work_list"]);
+const reads = new Set(["hello", "status", "session_settings", "session_history_and_subscribe", "session_history", "unsubscribe", "delivery_status", "account_list", "login_status", "skill_catalog", "skill_read", "home_settings_get", "state_settings", "mcp_server_list", "mcp_auth_status", "agent_run_catalog", "list_sessions", "state_sessions", "state_session", "state_projects", "session_tree", "run_work_list"]);
 const pendingRecord = JSON.stringify([{ sessionId: "session", pageId: "page", mode: "allow", stage: "created" }]);
 type Authority = "observer" | "controller";
 // `path`: the route to open (default the chats route).
@@ -37,7 +37,7 @@ async function withApp(authority: Authority, options: Options, check: (app: Rend
   const originalFetch = globalThis.fetch;
   const OriginalSocket = globalThis.WebSocket;
   const oldSettings = getSettings();
-  const keys = [SETTINGS_KEY, pendingKey, "achilles-pending-create-modes", "achilles:unsent:session", "achilles:unsent:new:page", "achilles:branch-order:session"];
+  const keys = [SETTINGS_KEY, pendingKey, "achilles-pending-create-modes", "achilles-unregistered-chats", "achilles:unsent:session", "achilles:unsent:new:page", "achilles:branch-order:session"];
   const oldStorage = keys.map((key) => localStorage.getItem(key));
   keys.forEach((key) => localStorage.removeItem(key));
   if (options.pending) localStorage.setItem(pendingKey, pendingRecord);
@@ -265,7 +265,7 @@ const homeSettings: Options = { path: "/settings", rpc: {
   home_settings_update: () => ({ result: { revision: `sha256:${"b".repeat(64)}`, settings: { telemetry: { enabled: true, source: "builtin", editable: true } }, restart: { serve: true, sessions: [], complete: true } } }),
 } };
 const blockedCreation = (path: string, method: string) => path === "/api/pages/page/chats" && method === "POST" ? new Response(null, { status: 503 }) : undefined;
-const creationAction = (action: "retry" | "discard"): Row => ({ kind: action === "retry" ? "visible" : "local-only", absent: true, options: { pending: true, http: blockedCreation }, check: async (app, authority, writes, requests) => {
+const creationAction = (action: "retry" | "discard"): Row => ({ kind: "visible", absent: true, options: { pending: true, http: blockedCreation }, check: async (app, authority, writes, requests) => {
   const id = `create.${action}` as const;
   const control = app.container.querySelector<HTMLElement>(tag(id));
   if (authority === "observer") {
@@ -282,7 +282,9 @@ const creationAction = (action: "retry" | "discard"): Row => ({ kind: action ===
       expect(postCount).toBe(1);
       didWrite(writes.slice(postCount), "POST /api/pages/page/chats");
     } else {
-      expect(writes).toHaveLength(postCount);
+      // start over drops the page's create, but the session zeta made still gets its chat row (here the server refuses it, so it stays owed)
+      expect(writes.slice(postCount)).toEqual(['POST /api/pages/page/chats {"session_id":"session"}']);
+      expect(JSON.parse(localStorage.getItem("achilles-unregistered-chats")!)).toEqual([{ sessionId: "session", pageId: "page" }]);
       expect(requests.filter((request) => request === "GET /api/pages/home")).toHaveLength(attachmentCount + 1);
       expect(localStorage.getItem(pendingKey)).toBeNull();
     }
@@ -948,7 +950,7 @@ const rows: Record<WriteSurfaceId, Row> = {
     didWrite(writes, "home_settings_update");
   } },
   "sessions.continue": { kind: "visible", options: { ...sessionDetail(), roles: [] }, check: async (app, authority, writes, requests) => {
-    const action = await app.findByRole("button", { name: "continue in chat" });
+    const action = await app.findByRole("button", { name: /continue in chat/i });
     expect(disabled(action)).toBe(false);
     // an observer here is the zeta-full case: its controller hello was refused first
     const opened = authority === "observer" ? ["controller", "observer"] : ["controller"];
@@ -1028,12 +1030,12 @@ test.each([
   const sockets: EventTarget[] = [];
   const options = { ...sessionDetail(metadata), sockets };
   await withApp("controller", options, async (app, writes) => {
-    const action = await app.findByRole("button", { name: "continue in chat" });
+    const action = await app.findByRole("button", { name: /continue in chat/i });
     if (name === "offline") await act(async () => { sockets[0]!.dispatchEvent(new Event("close")); });
     if (name === "pending") {
       // The scheduled hello reply has not reached the app in this synchronous click task.
       act(() => { fireEvent.click(action); });
-      expect(action.textContent).toBe("continuing…");
+      expect(action.textContent).toMatch(/^continuing…$/i);
     }
     expect(disabled(action)).toBe(true);
     expect(document.getElementById(action.getAttribute("aria-describedby")!)?.textContent).toBe(reason);

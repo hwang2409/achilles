@@ -20,8 +20,8 @@ export async function gateAttention(browser: Browser, origin: string, discovery:
     try {
       await tab.goto(`${origin}/sessions`);
       await tab.getByRole("link", { name: /synthetic attention owner/ }).click();
-      const badge = tab.locator(".sessions-fields a.sessions-attention-link");
-      const count = Number((await badge.textContent())?.match(/^(\d+) open$/)?.[1]);
+      const badge = tab.locator(".sessions-title a.sessions-attention-link");
+      const count = Number((await badge.textContent())?.match(/^(\d+) open\b/)?.[1]);
       if (count !== seeded.decisions) throw new Error(`the attention badge shows ${await badge.textContent()}, expected ${seeded.decisions} open`);
       await badge.click();
       const decisions = tab.getByRole("region", { name: `decisions · ${count}` });

@@ -347,6 +347,8 @@ async function dev() {
   }
   const requestedOrigin = `http://127.0.0.1:${port}`; const zetaPin = process.env.ACHILLES_ZETA_DISCOVERY ? "" : (await readFile(resolve(root, "zeta.rev"), "utf8")).trim(); const selected = await chooseServe(requestedOrigin, zeta, zetaPin);
   const achillesStamp = await digest([webStamp, ...(await filesUnder(resolve(root, "src/achilles"))), resolve(root, "pyproject.toml"), resolve(root, "uv.lock")]);
+  // an owned serve runs on `home`: the old-chat migration reads its sessions there. an attached serve's home is unknown
+  if (!process.env.ACHILLES_ZETA_DISCOVERY) process.env.ACHILLES_ZETA_HOME = home;
   process.env.ACHILLES_ZETA_DISCOVERY = selected.discovery;
   await ensureMcp(mcpUrl(port), zeta); await startAchilles(selected.origin, achillesStamp);
   const opener = process.platform === "darwin" ? "open" : "xdg-open";
