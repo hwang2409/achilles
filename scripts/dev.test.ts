@@ -286,7 +286,7 @@ test("the real dev entry preserves MCP wiring and owns its process lifecycle", a
   const fakeServer = resolve(temp, "server.ts");
   await writeFile(fakeServer, `import { appendFileSync } from "node:fs";
 const port = Number(process.argv[process.argv.indexOf("--port") + 1] ?? process.argv[2]);
-appendFileSync(process.env.FAKE_SERVER_PIDS!, JSON.stringify({ pid: process.pid }) + "\\n");
+appendFileSync(process.env.FAKE_SERVER_PIDS!, JSON.stringify({ pid: process.pid, zeta_home: process.env.ACHILLES_ZETA_HOME ?? null }) + "\\n");
 const server = Bun.serve({ port, hostname: "127.0.0.1", fetch(request) { return Response.json({ url: new URL(request.url).origin }); } });
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => { server.stop(true); process.exit(0); });
 await new Promise(() => {});
@@ -392,6 +392,9 @@ exec /usr/bin/git "$@"
     const firstState = JSON.parse(await readFile(resolve(devCache, "achilles.json"), "utf8")) as ProcessIdentity & { stamp: string };
     managed.push(firstState);
     expect(alive(firstState.pid)).toBe(true);
+    // the owned serve runs on ZETA_HOME, so achilles reads old chats' sessions from exactly that home
+    const firstServer = JSON.parse((await readFile(serverPids, "utf8")).trim().split("\n")[0]!) as { zeta_home: string | null };
+    expect(firstServer.zeta_home).toBe(home);
 
     const attached = await runDev({ ...baseEnv, ACHILLES_ZETA_DISCOVERY: resolve(achillesHome, "run/serve.json") });
     expect(attached.exitCode, attached.stderr).toBe(0);
