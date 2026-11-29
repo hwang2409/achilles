@@ -11,8 +11,9 @@ Restore (undo the move by hand):
    only for chats not used since the backup time; else reset only `project_id`.
 3. delete `<zeta home>/sessions/<id>/project_link_pending.json` if present (zeta reconcile re-adds
    the row on next open).
-4. remove those chats' rows from `<zeta home>/projects/<pid>/sessions.jsonl`. keep that file at
-   mode 0600 with a single hard link (edit it in place), or zeta refuses it.
+4. remove those chats' rows from `<zeta home>/projects/<pid>/sessions.jsonl`. rewrite it as a
+   regular file, mode 0600, one hard link (an editor that writes a temp file and renames is fine;
+   do not hard-link or copy it with group/other bits), or zeta refuses it.
 5. delete `<zeta home>/projects/<pid>/transcript-index-v5.sqlite3*` (derived; zeta rebuilds it).
 6. delete `$ACHILLES_HOME/backups/project-migration-done.json`.
 """
