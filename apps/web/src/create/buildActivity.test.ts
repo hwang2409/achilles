@@ -47,6 +47,13 @@ const madeExpenses = [call("expenses-call"), resultOf("expenses-call", '{"route"
 // This tab watched the build run: a live pass saw it running before it finished.
 const ran = (id = chat.session_id): Load => ({ status: runningOf(id), history: [call(id === chat.session_id ? undefined : "expenses-call")] });
 
+// zeta's history bound for a text block (protocol.py `bounded`): the first 8,000 UTF-8 bytes, then a marker
+function zetaBounded(text: string, limit = 8000) {
+  const raw = new TextEncoder().encode(text);
+  if (raw.length <= limit) return text;
+  return `${new TextDecoder().decode(raw.slice(0, limit)).replace(/\uFFFD$/, "")}... [truncated: ${raw.length - limit} bytes]`;
+}
+
 /** One page load: zeta's status reply, and the history reply when the status names a build. */
 type Load = { status: object | Error; history?: unknown[] | Error; superseded?: unknown[]; older?: boolean };
 type Shown = { state: string | null; reason?: string | null; results?: string[]; tools?: string[]; why?: string; request?: string };
@@ -89,6 +96,11 @@ const ROWS: Row[] = [
   { name: "N6: a cut error of another code says the page could not be built", loads: [{ status: idle(), history: [call("error"), resultOf("error", '{"code": "build_unavailable", "hint": "page bu', true), end] }], shown: { state: "failed", why: "The page could not be built" } },
   { name: "N6: a refused page address is named for the user, not as the model's instruction", loads: [{ status: idle(), history: [call("error"), resultOf("error", '{"code": "invalid_input", "expected": "pattern ^/", "hint": "Use a valid page route whose first segment is not reserved.", "path": "/route"}', true), end] }], shown: { state: "failed", why: "That page address is not allowed" } },
   { name: "N6: a read that holds the chat's start keeps the whole first message as the request", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: `  ${"a long synthetic request ".repeat(12)}  ` }] }, call("error"), resultOf("error", unavailable, true), end] }], shown: { state: "failed", request: "a long synthetic request ".repeat(12).trim() } },
+  // zeta keeps the first 8,000 UTF-8 bytes of a history text block and appends a marker (zeta protocol.py `bounded`)
+  { name: "N6: 3,000 CJK characters come back cut by bytes, so the request is unknown", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: zetaBounded("字".repeat(3000)) }] }, call("error"), resultOf("error", unavailable, true), end] }], shown: { state: "failed", request: undefined } },
+  { name: "N6: a short text that ends in zeta's truncation marker is not the whole request", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: "a synthetic request... [truncated: 12 bytes]" }] }, call("error"), resultOf("error", unavailable, true), end] }], shown: { state: "failed", request: undefined } },
+  { name: "N6: a text of exactly 8,000 bytes is whole: zeta cuts only above the bound", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: zetaBounded("a".repeat(8000)) }] }, call("error"), resultOf("error", unavailable, true), end] }], shown: { state: "failed", request: "a".repeat(8000) } },
+  { name: "N6: one byte over the bound comes back cut, so the request is unknown", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: zetaBounded("é".repeat(4000) + "a") }] }, call("error"), resultOf("error", unavailable, true), end] }], shown: { state: "failed", request: undefined } },
   { name: "N6: a read that starts after the chat's start has no request", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: "a later follow-up" }] }, call("error"), resultOf("error", unavailable, true), end], older: true }], shown: { state: "failed", request: undefined } },
   { name: "N6: a later successful create_page clears the reason", loads: [{ status: idle(), history: [call("error"), resultOf("error", unavailable, true), call(), result, end] }], shown: { state: "done", why: undefined } },
   { name: "a canceled create_page call is unfinished, not failed", loads: [{ status: idle(), history: [call("cancel"), resultOf("cancel", "tool execution canceled", true), end] }], shown: { state: "unfinished", reason: null, results: [] } },

@@ -118,10 +118,18 @@ function fromHistory(status: Record<string, unknown> | null, history: unknown, m
   const pendingTools = array(status?.pending_approvals).map((raw) => object(object(raw)?.tool_call)?.name).filter((name): name is string => typeof name === "string");
   const turn = active(state) ? undefined : collected.latestEnd!.turn_id as string;
   const why = state !== "failed" ? undefined : collected.lastCreateFailed ? collected.failure : "The build chat stopped with an error";
-  // the first user row is the request only when the page starts at the chat's start; zeta cuts a text block at 8,000 characters
-  const first = page![more] === null ? collected.firstUser?.trim() : undefined;
-  const request = first && first.length < 8000 ? first : undefined;
+  const request = page![more] === null ? wholeRequest(collected.firstUser) : undefined;
   return { state, routes: collected.routes, turn, unproven, why, request, tools: active(state) ? [...new Set([...pendingTools, ...collected.openCalls])] : [] };
+}
+
+// zeta's history keeps the first 8,000 UTF-8 bytes of each text block and appends this marker (zeta protocol.py `bounded`)
+const HISTORY_TEXT_BYTES = 8000;
+const truncated = /\.\.\. \[truncated: \d+ bytes\]/;
+// The first user message of a history page that starts at the chat's start, when zeta did not cut it, else undefined.
+function wholeRequest(first: string | undefined) {
+  const text = first?.trim();
+  if (!text || truncated.test(text) || new TextEncoder().encode(text).length > HISTORY_TEXT_BYTES) return undefined;
+  return text;
 }
 
 type Store = Pick<Storage, "getItem" | "setItem">;
@@ -468,12 +476,12 @@ function projectBuilds(chats: readonly Chat[], live: Live, memory: Memory, pendi
   return { rows, latestReceipt, building: count("building"), needsYou: count("needs you") };
 }
 
-// The text a build chat was started with: its whole first message when a read held it, else its title. The title is the
-// first message cut at 200 characters (cutTitle) with no marker, then stripped by the server, so a cut that lands in a run
-// of spaces is a little shorter: a title near 200 characters is `cut`, it may not be the whole request.
+// The text a build chat was started with: its whole first message when a read held it, else its title, which is `cut`.
+// The title is the first message cut at 200 characters (cutTitle) with no marker, then stripped by the server, so a cut
+// that lands in a run of spaces leaves a title of any length: no title is proof of the whole request.
 export function buildRequest({ chat, request }: Pick<BuildRow, "chat" | "request">) {
   const text = request ?? chat.first_title?.trim();
-  return text ? { text, cut: request === undefined && Array.from(text).length >= 190 } : null;
+  return text ? { text, cut: request === undefined } : null;
 }
 // One row per request, newest first: older failed builds of the same text fold into it as tries. A done or open build
 // keeps its own row, and a cut request is not a key (two different long requests can share their first 200 characters).

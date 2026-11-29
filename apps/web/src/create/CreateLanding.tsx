@@ -52,14 +52,17 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
   }, [build.error]);
   const [notice, setNotice] = useState<string | null>(null);
   // "Try again" builds the failed request itself and leaves the text in the box as typed. A request that may be cut
-  // (only its 200-character title is known) never runs unseen: it goes in the box for a check, unless the box holds other text.
+  // (only its title is known) never runs unseen: it goes in the box for a check, unless the box holds other text.
   const tryAgain = build.pending || build.locked || build.unavailable ? undefined : ({ text, cut }: { text: string; cut: boolean }) => {
     if (!cut) { setNotice(null); void build.start(text); return; }
-    if (build.draft.trim() && build.draft !== text) { setNotice("The saved request was cut at 200 characters, so it needs a check before it runs. Empty the box, then press Try again to load it."); return; }
+    if (build.draft.trim() && build.draft !== text) { setNotice("Only the title of this build was saved, and it may be cut, so it needs a check before it runs. Empty the box, then press Try again to load it."); return; }
     build.setDraft(text);
-    setNotice("The saved request was cut at 200 characters. Check the end of it in the box, then press build page.");
+    setNotice("Only the title of this build was saved, and it may be cut. Check the end of it in the box, then press build page.");
     prompt.current?.focus();
   };
+  // a retry resends the text of the failed attempt under its delivery id; say so when that is a Try again request, not the box
+  const retried = build.error && build.retrying !== undefined && build.retrying !== build.draft ? Array.from(build.retrying) : undefined;
+  const retrying = retried && (retried.length > 80 ? `${retried.slice(0, 80).join("")}…` : retried.join(""));
   return <>
     <header className="create-heading"><strong>Create</strong></header>
     <ShellDockSlot />
@@ -76,6 +79,7 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
           </div>
           <div id="create-build-status" className="create-build-status" role={build.error ? "alert" : "status"}>
             {build.error ?? (build.pending ? "starting your build chat…" : notice)}
+            {retrying && <span data-testid="build-retrying"> Retry build sends the earlier request again: “{retrying}”</span>}
           </div>
         </form>
         <div className="create-starters" aria-label="starter prompts">

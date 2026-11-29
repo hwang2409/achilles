@@ -1179,7 +1179,8 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
           requireCurrent(owner.current, token);
           if (attached.phase === "busy") throw new Error("another chat is running; try again when it finishes");
           if (attached.phase !== "ready" || (sessionId && attached.sessionId !== sessionId)) throw new Error("could not open the build chat");
-          target = { ready: attached, token, deliveryId: target?.deliveryId };
+          // the build target is one value: a rebuild keeps every field (the delivery id and the text it carries)
+          target = { ...target, ready: attached, token };
           buildTarget.current = target;
         }
         const checkDestination = () => {
@@ -1296,5 +1297,5 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
   }, [canWrite, state]);
 
   const approvalMode = "page" in state ? creationApprovalMode(state.page.approval_mode, autoApproveDefault) : null;
-  return { build: { approvalMode, draft: buildDraft, setDraft: setBuildDraft, pending: startingChat === "build", unavailable: startingChat !== null, error: buildError, locked: Boolean(buildTarget.current?.deliveryId), start: buildPage }, state, approvalChange, toggleApprovalMode, attachSlow, selectedId, listRefresh, toggleError, toggling, toggleBlocked, toggleRetryable, creationError, creationPageId, creatingChat: startingChat === "new" && state.phase !== "ready", swapping: swapping && state.phase === "ready" && state.sessionId === swap.current?.kept, startingChat: startingChat !== null, focusSessionId, retrySaving, discardCreation, retryAttachment, retryLimit, selectChat, continueWaitingChat, newChat, openNewChat, send, toggle, refreshPage, recordLastState, rename, busy, retryBusy, openBusyChat, stay, stop, stopAndRetry, retryStopped };
+  return { build: { approvalMode, draft: buildDraft, setDraft: setBuildDraft, pending: startingChat === "build", unavailable: startingChat !== null, error: buildError, locked: Boolean(buildTarget.current?.deliveryId), retrying: buildTarget.current?.deliveryId ? buildTarget.current.text : undefined, start: buildPage }, state, approvalChange, toggleApprovalMode, attachSlow, selectedId, listRefresh, toggleError, toggling, toggleBlocked, toggleRetryable, creationError, creationPageId, creatingChat: startingChat === "new" && state.phase !== "ready", swapping: swapping && state.phase === "ready" && state.sessionId === swap.current?.kept, startingChat: startingChat !== null, focusSessionId, retrySaving, discardCreation, retryAttachment, retryLimit, selectChat, continueWaitingChat, newChat, openNewChat, send, toggle, refreshPage, recordLastState, rename, busy, retryBusy, openBusyChat, stay, stop, stopAndRetry, retryStopped };
 }

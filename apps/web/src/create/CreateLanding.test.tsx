@@ -32,7 +32,8 @@ test("a guessed missing login shows a hint but keeps the build button and submit
 
 // N6: a stand-in build owner with a real draft state; start records the request it was given, else the draft it rendered with,
 // and ignores a second start while one runs, as useActiveChat's start does.
-const failed = (id: string, updated_at: string, more: Record<string, unknown> = {}, first_title = "a synthetic reading list") => ({
+// a row whose build history held the whole first message has `request`; a row with only its title (`{}`) is unknown
+const failed = (id: string, updated_at: string, more: Record<string, unknown> = { request: "a synthetic reading list" }, first_title = "a synthetic reading list") => ({
   chat: { session_id: id, purpose: "page_build", page_id: "home", page_route: "/", page_title: "home", title: first_title, first_title, last_state: "idle", created_at: updated_at, updated_at },
   state: "failed", reason: null, results: [], tools: [], why: "Page build isolation is unavailable", ...more,
 });
@@ -47,12 +48,13 @@ function mountLanding({ rows = [] as unknown[], pages = [] as unknown[], locked 
     const [draft, setDraft] = useState("");
     const [pending, setPending] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [retrying, setRetrying] = useState<string | undefined>(undefined);
     const running = useRef(false);
-    const build = { draft, setDraft, pending, locked, unavailable: pending, error, approvalMode: "ask",
+    const build = { draft, setDraft, pending, locked, retrying, unavailable: pending, error, approvalMode: "ask",
       start: async (request?: string) => {
         if (running.current) return;
         running.current = true; starts.push(request ?? draft); setPending(true);
-        if (fail) { await Promise.resolve(); running.current = false; setPending(false); setError("zeta is not connected; try again when it reconnects"); }
+        if (fail) { await Promise.resolve(); running.current = false; setPending(false); setRetrying(request ?? draft); setError("zeta is not connected; try again when it reconnects"); }
       } };
     const nav = { catalog: { items: [], error: null, loading: false, reload() {} }, pageCatalog: { items: pages, error: null } };
     const activity = { rows, stale: false, refresh() {}, onScreen() {} };
@@ -137,7 +139,7 @@ test("N6: a request known only by its cut title goes in the box for a check and 
     fireEvent.click(view.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(box.value).toBe(cutTitle), { timeout: 1000 });
     expect(document.activeElement).toBe(box);
-    expect(view.container.querySelector("#create-build-status")!.textContent).toContain("cut at 200 characters");
+    expect(view.container.querySelector("#create-build-status")!.textContent).toContain("Only the title of this build was saved, and it may be cut");
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(starts).toEqual([]);
   } finally {
@@ -189,6 +191,60 @@ test("N6: only failed builds fold in as tries; two finished builds of the same t
   try {
     const rows = [...view.container.querySelectorAll("section[aria-labelledby='create-open'] > ul > li")];
     expect(rows.map((row) => [row.getAttribute("data-state"), /(\d) tries/.exec(row.textContent ?? "")?.[1] ?? "1"])).toEqual([["done", "3"], ["done", "1"]]);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: a short title is no proof of the whole request (a cut can end in a run of spaces), so it goes in the box for a check", async () => {
+  const { view, starts } = mountLanding({ rows: [failed("b1", "2030-01-02T10:00:00Z", {})] });
+  try {
+    const box = view.getByRole("textbox", { name: "describe your page" }) as HTMLTextAreaElement;
+    fireEvent.click(view.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(box.value).toBe("a synthetic reading list"), { timeout: 1000 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(starts).toEqual([]);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: a request known only by its title is never a grouping key", () => {
+  const { view } = mountLanding({ rows: [failed("b4", "2030-01-02T10:03:00Z", {}, cutTitle), failed("b3", "2030-01-02T10:02:00Z", {}, cutTitle),
+    failed("b2", "2030-01-02T10:01:00Z", {}), failed("b1", "2030-01-02T10:00:00Z", {})] });
+  try {
+    const rows = view.container.querySelectorAll("section[aria-labelledby='create-open'] > ul > li");
+    expect([...rows].map((row) => row.textContent?.includes("tries"))).toEqual([false, false, false, false]);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: after a failed Try again, the status names the request retry build sends, not the text in the box", async () => {
+  const { view, starts } = mountLanding({ rows: [failed("b1", "2030-01-02T10:00:00Z")], fail: true });
+  try {
+    const box = view.getByRole("textbox", { name: "describe your page" }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "my own half-typed idea" } });
+    fireEvent.click(view.getByRole("button", { name: "Try again" }));
+    const status = view.container.querySelector("#create-build-status")!;
+    await waitFor(() => expect(status.textContent).toContain("zeta is not connected"), { timeout: 1000 });
+    expect(status.textContent).toContain("Retry build sends the earlier request again: “a synthetic reading list”");
+    expect(box.value).toBe("my own half-typed idea");
+    expect(starts).toEqual(["a synthetic reading list"]);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: a failed build of the box's own text adds no retry line", async () => {
+  const { view } = mountLanding({ fail: true });
+  try {
+    const box = view.getByRole("textbox", { name: "describe your page" }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "a synthetic expense tracker" } });
+    fireEvent.click(view.getByRole("button", { name: "build page" }));
+    const status = view.container.querySelector("#create-build-status")!;
+    await waitFor(() => expect(status.textContent).toContain("zeta is not connected"), { timeout: 1000 });
+    expect(view.queryByTestId("build-retrying")).toBeNull();
   } finally {
     view.unmount();
   }
