@@ -8,6 +8,8 @@ import { MAX_RESOLVE, memoryWriteAccess, type MemoryAction, type MemoryReceipt }
 import { canAcceptMemory, hasKindText, isMemoryId, memoryKinds, projectReads, readInbox, readKindText, readMemory, readMemoryEntry, readMessage, readProjects, Unreadable,
   type Body, type InboxRow, type MemoryKind, type MemoryRow, type MemoryPage, type Page, type ProjectRow } from "./reads";
 import "./projects.css";
+import { Button } from "../surface/Button";
+import { Tabs } from "../surface/Tabs";
 
 type Tab = "memory" | "inbox";
 type Problem = { message: string; retry: boolean };
@@ -98,9 +100,7 @@ export function ProjectsModule({ client, control, actions }: { client: ZetaClien
     <div className="projects">
       <div className="projects-bar">
         {link(hrefOf(), "‹ All projects")}
-        <nav className="ui-tabs" aria-label="project views">
-          {tabs.map((tab) => <span key={tab}>{link(hrefOf(route.id, tab), tab === "memory" ? "Memory" : "Inbox", tab === route.tab)}</span>)}
-        </nav>
+        <Tabs label="project views" navigate={go} tabs={tabs.map((tab) => ({ path: hrefOf(route.id, tab), label: tab === "memory" ? "Memory" : "Inbox", current: tab === route.tab }))} />
       </div>
       <ControlNote control={takeover} />
       {route.tab === "memory"
@@ -210,7 +210,7 @@ function Paged<T extends { id: string }>({ view, noun, empty, children }: { view
   return <div ref={list} className="projects-paged">
     {children(view.rows)}
     {more && <div className="projects-more">
-      <button type="button" aria-disabled={view.loadingMore} onClick={() => { firstNew.current = rows.length; more(); }}>{view.loadingMore ? "loading more…" : "load more"}</button>
+      <Button aria-disabled={view.loadingMore} onClick={() => { firstNew.current = rows.length; more(); }}>{view.loadingMore ? "loading more…" : "load more"}</Button>
       {view.moreProblem && <span role="alert">could not load more: {view.moreProblem.message}</span>}
     </div>}
   </div>;
@@ -248,19 +248,19 @@ function MemoryTab({ client, projectId, projectName, control, actions, refresh }
     {feedback && <aside className="projects-notice" tabIndex={-1} data-memory-feedback>
       <div role={feedback.error ? "alert" : "status"}>{feedback.message}</div>
       <div className="projects-actions">
-        {feedback.receipt && canWrite && <button type="button" data-write-surface="project.memory.undo" aria-disabled={waiting}
+        {feedback.receipt && canWrite && <Button data-write-surface="project.memory.undo" aria-disabled={waiting}
           aria-describedby={control.observer ? CONTROL_NOTE : undefined}
-          onClick={(event) => start(event, "undo", [], feedback.receipt)}>undo this memory change</button>}
-        <button type="button" onClick={(event) => { actions?.dismiss(); event.currentTarget.closest<HTMLElement>("[data-memory-tab]")?.focus(); }}>dismiss</button>
+          onClick={(event) => start(event, "undo", [], feedback.receipt)}>undo this memory change</Button>}
+        <Button onClick={(event) => { actions?.dismiss(); event.currentTarget.closest<HTMLElement>("[data-memory-tab]")?.focus(); }}>dismiss</Button>
       </div>
     </aside>}
     {actions?.working && <p className="projects-note" role="status">preparing or finishing memory review…</p>}
     {canWrite && view.state === "data" && view.rows.some((row) => isMemoryId(row.id)) && <div className="projects-selection">
-      <button className="ui-button" type="button" aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelection({ refresh, ids: new Set() }); }}>{selecting ? "Cancel selection" : "Select"}</button>
+      <Button aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelection({ refresh, ids: new Set() }); }}>{selecting ? "Cancel selection" : "Select"}</Button>
       {selecting && <><span role="status">{active.length} selected{active.length === MAX_RESOLVE ? " (limit reached)" : " (up to 64)"}</span>
-        <button className="ui-button" type="button" data-write-surface="project.memory.resolve" aria-disabled={!active.length || waiting}
+        <Button data-write-surface="project.memory.resolve" aria-disabled={!active.length || waiting}
           aria-describedby={control.observer ? CONTROL_NOTE : undefined}
-          onClick={(event) => { if (active.length) start(event, "resolve", active); }}>review resolve</button></>}
+          onClick={(event) => { if (active.length) start(event, "resolve", active); }}>review resolve</Button></>}
     </div>}
     {oldFormat && <aside className="projects-notice" role="status">
       <strong>this project uses the old memory format</strong>
@@ -298,8 +298,8 @@ function MemoryTab({ client, projectId, projectName, control, actions, refresh }
     }}>
       <ReadingMarkdown source={summary(opened.summary)} />
       {opened.automatic && <p className="projects-note">{opened.accepted ? "Accepted" : "Automatic"}</p>}
-      {canWrite && canAcceptMemory(opened) && <button className="ui-button" type="button" data-write-surface="project.memory.accept" aria-disabled={waiting}
-        aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={(event) => start(event, "accept", [opened])}>review accept</button>}
+      {canWrite && canAcceptMemory(opened) && <Button data-write-surface="project.memory.accept" aria-disabled={waiting}
+        aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={(event) => start(event, "accept", [opened])}>review accept</Button>}
       {!oldFormat && <Reveal key={opened.id} id={`${projectId}/${opened.id}`} noun="full entry" client={client} control={control}
         load={(reader, signal) => readMemoryEntry(reader, projectId, opened.id, { signal })} markdown />}
     </ReadingPanel>}
@@ -372,12 +372,12 @@ function Reveal({ id, noun, context, client, control, load, markdown }: { markdo
   }
 
   const label = shown?.state === "loading" ? `reading ${noun}…` : waiting ? "reading…" : control.observer ? `take control and show ${noun}` : `show ${noun}`;
-  const hide = <button type="button" aria-label={context ? `hide ${noun}: ${context}` : undefined} onClick={() => { hidden.current = true; setShown(null); }}>hide {noun}</button>;
+  const hide = <Button aria-label={context ? `hide ${noun}: ${context}` : undefined} onClick={() => { hidden.current = true; setShown(null); }}>hide {noun}</Button>;
   return <div className="projects-reveal">
     {shown?.state === "data" ? hide
       : (shown?.state !== "failed" || shown.problem.retry) &&
-        <button ref={button} type="button" aria-disabled={shown?.state === "loading" || waiting} aria-label={context && !waiting ? `${label}: ${context}` : undefined}
-          aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={() => void show()}>{label}</button>}
+        <Button ref={button} aria-disabled={shown?.state === "loading" || waiting} aria-label={context && !waiting ? `${label}: ${context}` : undefined}
+          aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={() => void show()}>{label}</Button>}
     {shown?.state === "failed" && <div ref={region} tabIndex={-1} className="projects-region">
       <p role="alert" className="projects-error">could not load the {noun}: {shown.problem.message}</p>
     </div>}

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import type { ZetaClient } from "@fulcrum/zeta";
 import { libraryMethods, projectBody, sourceTiers, type Body, type CatalogRow, type LibraryKind } from "./catalog";
 import { createProblems, nameProblem, savedNotice, type LibraryWriter as Writer, type Sent, type WriteOutcome, type WriteScope, type WriteTarget } from "./libraryWrites";
+import { Button } from "../surface/Button";
 
 type Failure = Exclude<WriteOutcome, { status: "saved" }>;
 /** What the user typed in the create form. Kept in memory only, never in storage or the URL: a draft can hold a secret. */
@@ -72,12 +73,12 @@ function EditorActions({ dirty, what, onDiscard, save, status }: { dirty: boolea
   if (confirm) return <div key="confirm" role="group" aria-label="discard changes?" className="library-editor-actions">
     {/* a long name breaks after its hyphens, like the editor heading (copy gives the real name); "?" stays in view */}
     <span>discard your changes to <span className="library-name">{what.split("-").flatMap((part, index) => index ? ["-", <wbr key={index} />, part] : [part])}?</span></span>
-    <button type="button" ref={keep} onClick={() => setConfirm(false)}>keep editing</button>
-    <button type="button" className="library-danger" onClick={onDiscard}>discard changes</button>
+    <Button ref={keep} onClick={() => setConfirm(false)}>Keep editing</Button>
+    <Button variant="danger" onClick={onDiscard}>Discard changes</Button>
   </div>;
   return <div key="bar" className="library-editor-actions">
     {status}
-    <button type="button" ref={discard} onClick={() => dirty ? setConfirm(true) : onDiscard()}>{dirty ? "discard" : "close"}</button>
+    <Button ref={discard} onClick={() => dirty ? setConfirm(true) : onDiscard()}>{dirty ? "discard" : "close"}</Button>
     {save}
   </div>;
 }
@@ -201,26 +202,26 @@ export function LibraryEditor({ client, kind, writer, rows, draft, onDraft, cata
       <small>the name and description fill the header until you edit the file text. sessions pick up the change at their next catalog refresh.</small>
     </div>
     {shadow && <p className="library-flag">{shadow}</p>}
-    {collision && <p className="library-flag">{`a ${scope} ${noun} named ${name} already exists.`} <button type="button" onClick={() => onOpen(name)}>open it</button></p>}
+    {collision && <p className="library-flag">{`a ${scope} ${noun} named ${name} already exists.`} <Button onClick={() => onOpen(name)}>open it</Button></p>}
     <Demoted show={!controller && !blocked} />
     <div ref={alert} tabIndex={-1} className="library-editor-status">
       {blocked && <p role="alert" className="library-error">{blocked}. your text is kept; nothing was sent.</p>}
       {tried && listed.length > 0 && <ul role="alert" className="library-error">{listed.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
       {failure && <div role="alert">
         <p className="library-error">{failure.message}</p>
-        {failure.status === "stale" && <button type="button" onClick={() => onOpen(name)}>open it</button>}
+        {failure.status === "stale" && <Button onClick={() => onOpen(name)}>open it</Button>}
         {failure.status === "observer" && <>
-          <button type="button" onClick={() => void takeControl().then((reason) => {
+          <Button onClick={() => void takeControl().then((reason) => {
             setFailure(reason ? { status: "observer", message: reason } : null);
             if (!reason) nameField.current?.focus();
-          })}>take control</button>
+          })}>take control</Button>
         </>}
       </div>}
     </div>
     <EditorActions dirty={dirty} what={`the new ${noun}`} onDiscard={onClose}
-      save={!blocked && <button type="button" className="library-primary" aria-disabled={pending || problems.length > 0} onClick={() => void save()}>
+      save={!blocked && <Button variant="primary" aria-disabled={pending || problems.length > 0} onClick={() => void save()}>
         {pending ? "saving…" : problems.length ? problemLabel(problems.length) : `save ${noun}`}
-      </button>} />
+      </Button>} />
   </section>;
 }
 
@@ -323,7 +324,7 @@ export function LibraryEdit({ client, writer, draft, onDraft, onSaved, onClose, 
     {mine !== null && <div className="library-editor-row">
       <label htmlFor={`${id}-mine`}>your unsaved text · copy what you need</label>
       <textarea id={`${id}-mine`} className="library-mine" readOnly value={mine} spellCheck={false} rows={8} />
-      <button type="button" className="library-dismiss" onClick={() => setMine(null)}>dismiss your text</button>
+      <Button className="library-dismiss" onClick={() => setMine(null)}>dismiss your text</Button>
     </div>}
     <Demoted show={!controller && !blocked} />
     <div ref={alert} tabIndex={-1} className="library-editor-status">
@@ -331,22 +332,22 @@ export function LibraryEdit({ client, writer, draft, onDraft, onSaved, onClose, 
       {tried && problems.length > 0 && <ul role="alert" className="library-error">{problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
       {failure && <div role="alert" className={stale ? "library-conflict" : undefined}>
         <p className="library-error">{failure.message}</p>
-        {stale && <button type="button" aria-disabled={loading} onClick={() => void loadLatest()}>{loading ? "loading…" : "load the latest version"}</button>}
+        {stale && <Button aria-disabled={loading} onClick={() => void loadLatest()}>{loading ? "loading…" : "load the latest version"}</Button>}
         {failure.status === "observer" && <>
-          <button type="button" onClick={() => void takeControl().then((reason) => {
+          <Button onClick={() => void takeControl().then((reason) => {
             setFailure(reason ? { status: "observer", message: reason } : null);
             if (!reason) field.current?.focus();
-          })}>take control</button>
+          })}>take control</Button>
         </>}
-        {failure.status === "busy" && <button type="button" onClick={() => void save()}>try again</button>}
+        {failure.status === "busy" && <Button onClick={() => void save()}>try again</Button>}
       </div>}
     </div>
     <EditorActions dirty={dirty} what={target.name} onDiscard={onClose} status={<>
       <p role="status" className="library-editor-saved">{saved && !dirty ? savedNotice(target.name, saved) : ""}</p>
       {saved && !dirty && controller && <p className="library-edit-why">this tab keeps control of zeta until you close the editor.</p>}
     </>}
-      save={!blocked && <button type="button" className="library-primary" aria-disabled={pending || stale || !dirty || problems.length > 0} onClick={() => void save()}>
+      save={!blocked && <Button variant="primary" aria-disabled={pending || stale || !dirty || problems.length > 0} onClick={() => void save()}>
         {pending ? "saving…" : stale ? "load the latest version first" : problems.length ? problemLabel(problems.length) : `save ${noun}`}
-      </button>} />
+      </Button>} />
   </section>;
 }

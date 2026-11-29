@@ -1,9 +1,11 @@
 import { useState, type MouseEvent, type ReactNode, type Ref } from "react";
 import { ModuleState } from "../surface/ModuleState";
+import { Tabs } from "../surface/Tabs";
 import { OBSERVER_READ_REASON } from "../zeta";
 import { connectionsRoute, surfaceHref } from "../surface/routes";
 import { mcpScopes, type McpReads, type McpRow, type McpScope } from "./mcpReads";
 import type { McpTestResult } from "./mcpOwner";
+import { Button } from "../surface/Button";
 
 const LIST = connectionsRoute.path;
 const labels = {
@@ -14,6 +16,13 @@ const statusOf = (row: McpRow) => row.status === "configured" && !row.trusted ? 
 const transportOf = (row: McpRow) => row.config.transport === "stdio" ? "local command"
   : row.config.transport === "streamable-http" ? "remote HTTP" : "not available";
 const detailPath = (row: McpRow) => `${LIST}/${row.scope}/${encodeURIComponent(row.name)}`;
+// the list's scope lives in the address: /connections, /connections/user, /connections/project. a detail is always
+// /connections/<scope>/<name>, two segments, so a connection named "user" or "project" never reads as a scope
+export const scopePath = (scope: McpScope) => scope === "effective" ? LIST : `${LIST}/${scope}`;
+export const scopeOf = (path: string): McpScope | null => {
+  const match = /^\/(?:(user|project)\/?)?$/.exec(path.startsWith(LIST) ? path.slice(LIST.length) || "/" : "-");
+  return match ? (match[1] as McpScope | undefined) ?? "effective" : null;
+};
 // The one place that decides "not loaded" vs a known count. mcp_server_list is a disk view: its tool_count is
 // always 0 at zeta f5efa62d, so only a test in this tab knows the count. read a known list count here once zeta sends one.
 const knownToolCount = (tested: McpTestResult | null) => tested?.status === "ok" ? tested.toolCount : null;
@@ -28,22 +37,15 @@ type ViewProps = {
   failure: (failure: Failure, project: boolean) => ReactNode;
 };
 
-export function ConnectionList({ snapshot, scope, selectScope, activeScope, row, detailOpen, offline, shadows, go, failure, addConnection }: ViewProps & {
-  snapshot: Snapshot; scope: McpScope; selectScope: (scope: McpScope) => void; activeScope: Ref<HTMLButtonElement>; addConnection?: () => void;
+export function ConnectionList({ snapshot, scope, activeScope, row, detailOpen, offline, shadows, go, failure, addConnection }: ViewProps & {
+  snapshot: Snapshot; scope: McpScope; activeScope: Ref<HTMLAnchorElement>; addConnection?: () => void;
 }) {
   const list = snapshot[scope];
   const rows = "rows" in list ? list.rows : [];
   return <section className="mcp-list" aria-label="configured connections">
     <div className="mcp-list-head">
-      <nav className="ui-tabs" aria-label="connection scope">
-        {mcpScopes.map((view) => {
-          const entry = snapshot[view];
-          return <button key={view} type="button" ref={scope === view ? activeScope : undefined}
-            aria-pressed={scope === view} disabled={offline} onClick={() => selectScope(view)}>
-            {view[0].toUpperCase() + view.slice(1)} {"rows" in entry ? null : <span aria-label="unavailable">—</span>}
-          </button>;
-        })}
-      </nav>
+      <Tabs label="connection scope" navigate={go} currentRef={activeScope} tabs={mcpScopes.map((view) => ({ path: scopePath(view), current: scope === view,
+        label: <>{view[0].toUpperCase() + view.slice(1)} {"rows" in snapshot[view] ? null : <span aria-label="unavailable">—</span>}</> }))} />
     </div>
     {list && "failure" in list ? failure(list.failure, scope === "project")
       : rows.length === 0 ? <ModuleState kind="empty" title="No connections yet" detail="Add a connection to make its tools available in new sessions." action={addConnection && { label: "Add connection", run: addConnection }} />
@@ -59,11 +61,11 @@ export function ConnectionList({ snapshot, scope, selectScope, activeScope, row,
   </section>;
 }
 
-export function ConnectionDetail({ row, detailOpen, offline, heading, shadows, detailList, project, go, failure, tested, children }: ViewProps & {
-  heading: Ref<HTMLHeadingElement>; detailList: Snapshot[McpScope] | null | undefined; project: boolean; tested: McpTestResult | null; children: ReactNode;
+export function ConnectionDetail({ row, detailOpen, offline, heading, shadows, detailList, project, go, failure, tested, back, children }: ViewProps & {
+  back: string; heading: Ref<HTMLHeadingElement>; detailList: Snapshot[McpScope] | null | undefined; project: boolean; tested: McpTestResult | null; children: ReactNode;
 }) {
   return <section className="mcp-detail" aria-label="connection detail">
-    {!offline && detailOpen && <a className="mcp-back" href={surfaceHref(LIST)} onClick={(event) => go(event, LIST)}>‹ back to connections</a>}
+    {!offline && detailOpen && <a className="mcp-back" href={surfaceHref(back)} onClick={(event) => go(event, back)}>‹ back to connections</a>}
     <header className="mcp-detail-head">
       {row ? <div><h2 ref={heading} tabIndex={-1}>{row.name}</h2>
         <p className="mcp-detail-meta"><Status row={row} /><span>{row.scope === "user" ? "User" : "Project"} scope{shadows(row) ? ` (${shadows(row)})` : ""}</span></p></div>
@@ -118,8 +120,8 @@ export function FailedRead({ failure, project, retry, reading, offline }: { fail
     <ModuleState kind="failed" title="zeta could not read mcp configuration" detail={project ? "zeta’s current project is unavailable or its configuration could not be read."
       : failure.reason === "operation_busy" ? "zeta is busy. try again." : "retry to read the current configuration from disk."} />
     {!offline && <div className="mcp-failure-actions">
-      <button type="button" className="primary" onClick={retry} disabled={reading}>{reading ? "reading…" : "retry"}</button>
-      <button type="button" onClick={() => void copy()}>copy details</button>
+      <Button variant="primary" onClick={retry} disabled={reading}>{reading ? "Reading…" : "Retry"}</Button>
+      <Button onClick={() => void copy()}>Copy details</Button>
       <span role="status">{copied}</span>
     </div>}
   </div>;

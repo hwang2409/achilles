@@ -127,10 +127,10 @@ export type AccountStatus = {
 };
 
 /**
- * The one source for an account row: its label, every bar, and every window line.
- * `signedInAt` is a succeeded sign-in for this account; zeta keeps the usage auth error until the next usage refresh.
+ * The one source for an account row: its label, every bar, and every window line. zeta's data alone decides it:
+ * a new login clears zeta's usage auth error in zeta itself.
  */
-export function accountStatus({ available, usage }: Account, now: number, signedInAt = -Infinity): AccountStatus {
+export function accountStatus({ available, usage }: Account, now: number): AccountStatus {
   const old = !usage || usage.freshness !== "now" || now - usage.capturedAt > USAGE_FRESH_MS;
   const windows = (usage?.windows ?? []).map((window): WindowStatus => {
     const passed = window.resetsAt <= now;
@@ -144,7 +144,7 @@ export function accountStatus({ available, usage }: Account, now: number, signed
   const refreshError = usage?.error && usage.error !== SIGN_IN_FAILED ? usage.error : null;
   const status = (label: AccountStatus["label"], tone: AccountStatus["tone"], signIn = false) => ({ label, tone, signIn, refreshError, windows, next });
   if (!available) return status("Needs sign-in", "danger", true);
-  if (usage?.error === SIGN_IN_FAILED && signedInAt <= (usage.capturedAt ?? -Infinity)) return status("Sign-in expired", "danger", true);
+  if (usage?.error === SIGN_IN_FAILED) return status("Sign-in expired", "danger", true);
   if (windows.some(({ limited }) => limited)) return status("Limit reached", "warn");
   return windows.length && windows.every(({ stale }) => !stale) ? status("Available", "ok") : status("Signed in", "ok");
 }

@@ -49,9 +49,9 @@ test("at 390 a shell tool row is still one line: the phrase cut with an ellipsis
   expect(container.querySelector('[data-part="tool-status"]')?.getAttribute("aria-label")).toBe("Running");
 });
 
-test("empty-chat starters carry the secondary button hairline", () => {
+test("empty-chat starters carry the secondary button border", () => {
   // a plain color for the token: happy-dom does not resolve light-dark()
-  const { container } = render(React.createElement("div", { className: "chat-starters", style: { "--g1-border": "rgb(1, 2, 3)" } }, React.createElement("button", { type: "button" }, "make a page")));
+  const { container } = render(React.createElement("div", { className: "chat-starters", style: { "--g1-control-border": "rgb(1, 2, 3)" } }, React.createElement("button", { type: "button" }, "make a page")));
   expect(getComputedStyle(container.querySelector("button")!).borderTopColor).toBe("rgb(1, 2, 3)");
 });
 
