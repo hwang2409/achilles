@@ -2186,7 +2186,7 @@ describe("one failure frame for every chat that cannot open", () => {
   const parkedFull = { error: { code: -32004, message: "parked limit", data: { reason: "parked_limit", parked: ["parked"] } } };
   const listed = (...rows: object[]) => (path: string) => path.startsWith("/api/chats?") ? Response.json({ chats: rows, next: null, approval_count: 0 }) : undefined;
   type Row = {
-    name: string; options: Options; switchTo?: string;
+    name: string; options: Options; switchTo?: string; start?: (app: RenderResult) => Promise<void>;
     header: string[]; line: string; details: "none" | "closed"; actions: string[]; focus: "heading" | "notice" | "Try again"; current: string[]; kept?: string[];
   };
   // every phase of the active chat that is not a working chat (openFailure's exhaustive switch) has a row here
@@ -2220,6 +2220,9 @@ describe("one failure frame for every chat that cannot open", () => {
       header: ["Home", "/", "Other fixture chat"], line: "Another chat is still running. Approve or stop it, then try again.", details: "none", actions: ["Try again"], focus: "notice", current: ["other"] },
     { name: "create: a new chat that could not be made keeps the message typed for it", options: { pending: true, unsentNew: true, http: blockedCreation },
       header: ["Home", "/", "New chat"], line: "This chat could not be created", details: "closed", actions: ["Try again", "Start over"], focus: "Try again", current: [], kept: ["fixture kept message"] },
+    { name: "create: a new chat started from an open chat could not be made", options: { attached: true, http: blockedCreation },
+      start: async (app) => { await click(await waitFor(() => select(app, tag("shell.new-chat")))); },
+      header: ["Home", "/", "New chat"], line: "This chat could not be created", details: "closed", actions: ["Try again", "Start over"], focus: "Try again", current: ["session"] },
     // a reload resumes the pending create while the address still names the chat shown before it: the header names the new chat
     { name: "create: the pending create resumed by a reload, with another chat in the address", options: { attached: true, pending: true, http: blockedCreation },
       header: ["Home", "/", "New chat"], line: "This chat could not be created", details: "closed", actions: ["Try again", "Start over"], focus: "Try again", current: ["session"] },
@@ -2230,6 +2233,7 @@ describe("one failure frame for every chat that cannot open", () => {
         await waitFor(() => select(app, '[data-part="composer"] textarea'));
         await click(await waitFor(() => select(app, `a[data-chat-id="${row.switchTo}"]`)));
       }
+      await row.start?.(app);
       const frame = await waitFor(() => select(app, ".page-chat-surface > section.transcript.chat-open-failed"), { timeout: 4000 });
       // the notice's text comes in once its chats are looked up
       const lineOf = () => { const alert = frame.querySelector('[role="alert"]'); return (alert?.querySelector("h2") ?? alert?.querySelector(".limit-text > p"))?.textContent; };

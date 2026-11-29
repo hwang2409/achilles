@@ -472,8 +472,8 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   const failedId = openFrame?.kind === "error" ? openFrame.sessionId ?? null : null;
   const hasComposer = observerBanner ? Boolean(activePage) : !openFrame && !(failure && !lost) && Boolean(activePage) && Boolean(activeStore);
   // the header bar stands in place while the chat attaches (the content falls through to ChatLoading), and stays over a
-  // chat that could not be opened; a failed create keeps its page's header
-  const loadingChat = openFrame ? !(openFrame.kind === "create" && activePage) : !(failure && !lost) && (!activePage || !activeStore);
+  // chat that could not be opened (a failed create's says New chat, not the chat it was started from)
+  const loadingChat = Boolean(openFrame) || (!(failure && !lost) && (!activePage || !activeStore));
   // rows typed in the new-chat box that no chat took (a refused create): the page opens another chat, so say they wait
   const unsentNew = ready ? chatQueues.unsent(`new:${ready.page.id}`).length : 0;
   // a failed create keeps the message typed for it in the page's new-chat box: show it, so the user sees it is safe
