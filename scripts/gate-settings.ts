@@ -54,7 +54,7 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   const switchSizes = await page.getByRole("dialog", { name: "settings" }).getByRole("switch").evaluateAll((switches) => switches.map((control) => ({ width: control.getBoundingClientRect().width, height: control.getBoundingClientRect().height })));
   if (switchSizes.some(({ width, height }) => width !== 38 || height < 24)) throw new Error(`settings switches have the wrong target size: ${JSON.stringify(switchSizes)}`);
   if (screenshots) await page.screenshot({ path: `${screenshots}/04-settings-dialog.png` });
-  await page.getByRole("option", { name: "Light", exact: true }).click();
+  await page.getByRole("radio", { name: "Light", exact: true }).click();
   await page.getByRole("button", { name: "IBM Plex Sans" }).click();
   await page.getByRole("button", { name: "JetBrains Mono", exact: true }).last().click();
   const checkSavedMono = async () => {
@@ -105,7 +105,7 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   await page.getByRole("switch", { name: "auto-approve default" }).click();
   await settingsDialog.getByRole("group").getByRole("button", { name: "allow without asking" }).click();
   if (await focused() !== "auto-approve default") throw new Error(`confirming auto-approve dropped focus to ${await focused()}`);
-  await page.getByRole("option", { name: "Light", exact: true }).click();
+  await page.getByRole("radio", { name: "Light", exact: true }).click();
   await resetKeeps(true);
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.keyboard.press(appShortcut("Comma"));

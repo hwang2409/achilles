@@ -840,11 +840,11 @@ const rows: Record<WriteSurfaceId, Row> = {
     expect(app.getByText(/Fixture chat: switched to/)).toBeTruthy();
     expect(writes).not.toContain("send");
   } },
-  "settings.theme": setting("settings.theme", "theme", ' button[aria-selected="false"]'),
-  "settings.ui-font": setting("settings.ui-font", "uiFont", ' button[aria-pressed="false"]'),
-  "settings.code-font": setting("settings.code-font", "codeFont", ' button[aria-pressed="false"]'),
-  "settings.size": setting("settings.size", "size", ' button[aria-pressed="false"]'),
-  "settings.density": setting("settings.density", "density", ' button[aria-pressed="false"]'),
+  "settings.theme": setting("settings.theme", "theme", ' button[aria-checked="false"]'),
+  "settings.ui-font": setting("settings.ui-font", "uiFont", ' button[aria-checked="false"]'),
+  "settings.code-font": setting("settings.code-font", "codeFont", ' button[aria-checked="false"]'),
+  "settings.size": setting("settings.size", "size", ' button[aria-checked="false"]'),
+  "settings.density": setting("settings.density", "density", ' button[aria-checked="false"]'),
   "settings.vim": setting("settings.vim", "vim"),
   "settings.notify": withNotifications(setting("settings.notify", "notify")),
   "settings.auto-approve": setting("settings.auto-approve", "autoApproveDefault", "", true),
