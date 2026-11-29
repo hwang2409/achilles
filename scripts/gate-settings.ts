@@ -55,8 +55,8 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   if (switchSizes.some(({ width, height }) => width !== 38 || height < 24)) throw new Error(`settings switches have the wrong target size: ${JSON.stringify(switchSizes)}`);
   if (screenshots) await page.screenshot({ path: `${screenshots}/04-settings-dialog.png` });
   await page.getByRole("radio", { name: "Light", exact: true }).click();
-  await page.getByRole("button", { name: "IBM Plex Sans" }).click();
-  await page.getByRole("button", { name: "JetBrains Mono", exact: true }).last().click();
+  await page.getByRole("radio", { name: "IBM Plex Sans" }).click();
+  await page.getByRole("radio", { name: "JetBrains Mono", exact: true }).last().click();
   const checkSavedMono = async () => {
     await page.waitForFunction(() => [...document.fonts].some(face => face.family.includes("JetBrains Mono")));
     const loaded = await page.evaluate(async () => {
