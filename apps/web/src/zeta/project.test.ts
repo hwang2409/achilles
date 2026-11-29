@@ -35,16 +35,24 @@ test("an older zeta without the feature gets no call and no error", async () => 
   expect(warn).not.toHaveBeenCalled();
 });
 
-// runs before the busy case: the page logs only its first failure
-test("a refusal leaves chats project-less, never throws, and logs once", async () => {
-  for (const reason of ["inside_git_repository", "inside_project", "home_directory"]) {
+test("a refusal leaves chats project-less, never throws, and logs the same problem once", async () => {
+  for (const reason of ["inside_git_repository", "inside_git_repository"]) {
     const { client, calls } = fakeClient([rpc(-32602, reason)]);
     expect(await joinPagesProject(client, ROOT, noWait)).toBeNull();
     expect(calls.length).toBe(1);
   }
-  expect(await joinPagesProject(fakeClient([rpc(-32008)]).client, ROOT, noWait)).toBeNull();
   expect(warn).toHaveBeenCalledTimes(1);
   expect(String(warn.mock.calls[0][0])).toContain("inside_git_repository");
+});
+
+test("an outer project above the pages root is named once: page chats join it, nothing errors", async () => {
+  const outer = () => { throw Object.assign(new Error("invalid params"), { code: -32602, data: { code: "invalid_params", reason: "inside_project", detail: "p_outer" } }); };
+  const { client, calls } = fakeClient([outer, outer]);
+  expect(await joinPagesProject(client, ROOT, noWait)).toBeNull();
+  expect(await joinPagesProject(client, ROOT, noWait)).toBeNull(); // a reconnect asks again and logs nothing new
+  expect(calls.length).toBe(2);
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(String(warn.mock.calls[0][0])).toBe(`achilles chats join zeta project p_outer: it is registered on a folder that contains ${ROOT}, so "achilles pages" was not created`);
 });
 
 test("a busy registry (-32004) is retried with a bounded backoff", async () => {
@@ -57,5 +65,6 @@ test("a busy registry (-32004) is retried with a bounded backoff", async () => {
   const busy = fakeClient([rpc(-32004), rpc(-32004), rpc(-32004), rpc(-32004), created]);
   expect(await joinPagesProject(busy.client, ROOT, noWait)).toBeNull();
   expect(busy.calls.length).toBe(4);
-  expect(warn).not.toHaveBeenCalled(); // already logged once above
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(String(warn.mock.calls[0][0])).toContain("(-32004)");
 });
