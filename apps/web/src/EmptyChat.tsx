@@ -9,7 +9,9 @@ import { READ_ONLY_REASON, WRITE_SURFACE } from "./writeSurfaces";
 type Starter = { text: string; detail?: string; tag?: string; onSelect: () => void | Promise<void> };
 
 // With no page tools yet, starters fit where the chat is: home suggests making a page; any other
-// page suggests things for that page, by name. `create` starters edit the page, so they need create mode.
+// page suggests things for that page, by name. `create` starters need create mode: a page that is not
+// home already edits its own code without it (pages.py edits_own_page), but adding a tool (create_tool)
+// and making a page do not. Create mode stays on for the page, so only those starters turn it on.
 function genericStarters(page: Page): { text: string; create: boolean }[] {
   if (page.route === "/") return [
     { text: "Make a page that tracks something you care about", create: true },
@@ -17,7 +19,7 @@ function genericStarters(page: Page): { text: string; create: boolean }[] {
   ];
   return [
     { text: `Explain what ${page.title} shows`, create: false },
-    { text: `Change how ${page.title} looks`, create: true },
+    { text: `Change how ${page.title} looks`, create: false },
     { text: `Add a tool to ${page.title}`, create: true },
   ];
 }
@@ -78,6 +80,8 @@ export function EmptyChat({ page, sessionId, send, continueWaiting, toggleCreate
     if (!page.create_mode) await toggleCreateMode();
     await send1(text);
   };
+  // home is a system page: named "Home" as in the crumb (App.tsx pageLabel), not by its stored title
+  const pageName = page.route === "/" ? "Home" : page.title;
   const resolvedTools = error ? [] : tools;
   const pageStarters = resolvedTools === null ? []
     : resolvedTools.length > 0
@@ -102,7 +106,7 @@ export function EmptyChat({ page, sessionId, send, continueWaiting, toggleCreate
     try { await onSelect(); } finally { sendingRef.current = false; setSending(false); }
   };
   return <div className="empty-chat">
-    <h1 title={`New chat on ${page.title}`}>New chat on {page.title}</h1>
+    <h1 title={`New chat on ${pageName}`}>New chat on {pageName}</h1>
     <div className="chat-starters" data-write-surface={WRITE_SURFACE.emptySend}>{starters.map((starter, index) => <Button key={index} title={!canWrite ? disabledReason : undefined} aria-describedby={!canWrite ? "read-only-reason" : undefined} disabled={sending || !canWrite} onClick={(event) => { keyboardFocusToComposer(event); void select(starter.onSelect); }}><span title={starter.detail ?? starter.text}>{starter.text}</span>{starter.tag ? <i>{starter.tag}</i> : null}</Button>)}</div>
   </div>;
 }
