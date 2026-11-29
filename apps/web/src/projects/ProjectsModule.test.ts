@@ -20,7 +20,7 @@ const answers: Record<string, (params: { cursor?: string | null }) => unknown> =
   project_show: () => ({ memory: { digest: "d", kinds: ["brief", "decisions"].map((key) => ({ key, rendered: `${key} text body`, rendered_truncated: false })) } }),
 };
 
-/** One zeta: `held` methods never answer until the socket that asked closes; `release()` answers a held show.
+/** One zeta: `held` methods (or "method cursor" requests) never answer until the socket that asked closes; `release()` answers a held show.
  * `busy` requests ("method cursor") fail once with -32005 on a live socket. `asked` counts requests over every socket. */
 function fakeZeta(responses = answers) {
   const held = new Set<string>();
@@ -39,7 +39,7 @@ function fakeZeta(responses = answers) {
         rejects.add(reject);
         const answer = () => { rejects.delete(reject); resolve(responses[method]!(params)); };
         if (method === "project_show" && held.has(method)) shows.push(answer);
-        else if (!held.has(method)) answer();
+        else if (!held.has(method) && !held.has(`${method} ${params.cursor ?? null}`)) answer();
       }),
       close() { client.closed = true; rejects.forEach((reject) => reject(new ZetaError("closed", 1006))); rejects.clear(); },
     };
@@ -83,11 +83,12 @@ test.each([
     await act(async () => { fireEvent.click(reveal); });
     await waitFor(() => expect(view.getByRole("heading", { level: 1 }).textContent).toBe("Projects / target"));
   }],
-  ["load more interrupted by take control -> the next page loads on the controller", async (zeta: ReturnType<typeof fakeZeta>) => {
+  ["next memory page interrupted by take control -> it loads on the controller", async (zeta: ReturnType<typeof fakeZeta>) => {
+    zeta.held.add("state_memory m2");
     const { view } = mount(zeta, "/projects/p_target/memory");
-    zeta.held.add("state_memory");
-    fireEvent.click(await view.findByRole("button", { name: "load more" }));
-    zeta.held.delete("state_memory");
+    fireEvent.click(await view.findByRole("button", { name: "Show all 49" }));
+    await waitFor(() => expect(zeta.asked("state_memory")).toBe(2)); // the second page is read without a click
+    zeta.held.delete("state_memory m2");
     await act(async () => { fireEvent.click(view.getByRole("button", { name: "take control and show decision text" })); });
     await waitFor(() => expect(view.getByText("synthetic m_more")).toBeTruthy());
     expect(view.queryByText(/could not load more/)).toBeNull();
@@ -121,15 +122,16 @@ test("an open memory entry follows refresh and closes when removed", async () =>
   const element = (refresh: number) => createElement(ProjectsModule, { client, control, actions: { ...actions, refresh } });
   const view = render(element(0));
   fireEvent.click(await view.findByRole("button", { name: row.summary }));
-  const panel = () => within(view.getByRole("complementary", { name: "Decisions" }));
-  expect(panel().getByRole("button", { name: "review accept" })).toBeTruthy();
+  const detail = () => view.container.querySelector<HTMLElement>("[data-entry-detail]");
+  const panel = () => within(detail()!);
+  expect(panel().getByRole("button", { name: "Review and accept" })).toBeTruthy();
   expect(panel().getByText(row.summary)).toBeTruthy();
 
   const accepted = { ...row, accepted: true, summary: "refreshed summary" };
   rows = [accepted];
   view.rerender(element(1));
   await view.findByRole("button", { name: accepted.summary });
-  expect(!!panel().queryByRole("button", { name: "review accept" })).toBe(false);
+  expect(!!panel().queryByRole("button", { name: "Review and accept" })).toBe(false);
   expect(!!panel().queryByText(row.summary)).toBe(false);
   expect(panel().getByText(accepted.summary)).toBeTruthy();
   expect(panel().getByText("Accepted")).toBeTruthy();
@@ -137,10 +139,83 @@ test("an open memory entry follows refresh and closes when removed", async () =>
   rows = [];
   view.rerender(element(2));
   await view.findByText("no memory");
-  expect(!!view.queryByRole("complementary", { name: "Decisions" })).toBe(false);
+  expect(detail()).toBeNull();
 
   rows = [accepted];
   view.rerender(element(3));
   await view.findByRole("button", { name: accepted.summary });
-  expect(!!view.queryByRole("complementary", { name: "Decisions" })).toBe(false);
+  expect(detail()).toBeNull();
+});
+
+// a project page with only the given memory rows, read as a controller tab.
+function memoryPage(rows: unknown[], counts = {}) {
+  const zeta = fakeZeta({ ...answers,
+    state_projects: () => page([{ ...project("p_target", "target"), ...counts }]),
+    state_memory: () => page(rows) });
+  history.replaceState(null, "", "/projects/p_target");
+  const control = { observer: false, dropped: new Set<string>(), withControl: async () => ({ refused: "not used" }) };
+  return render(createElement(ProjectsModule, { client: zeta.connect() as unknown as ZetaClient, control }));
+}
+// a date in this year, so the row shows it without the year
+const JAN_15 = Date.UTC(new Date().getFullYear(), 0, 15, 12) * 1e6;
+const DAY = 86_400_000 * 1e6;
+const dated = (id: string, kind: string, day: number, summary = `synthetic ${id}`) => ({ ...memory(id, kind), summary, created_ns: JAN_15 + day * DAY });
+// text order in the page, so the base layout reaches the same assertions.
+const shown = (view: ReturnType<typeof render>, ids: string[]) => ids.filter((id) => view.container.textContent?.includes(`synthetic ${id}`))
+  .sort((a, b) => view.container.textContent!.indexOf(`synthetic ${a}`) - view.container.textContent!.indexOf(`synthetic ${b}`));
+
+test("the overview says how many chats, notes and new messages the project has", async () => {
+  const view = memoryPage([dated("m_a", "decision", 0)], { session_count: 3, memory_count: 1, inbox: { new: 2, claimed: 0, done: 0 } });
+  await view.findByText("synthetic m_a");
+  await waitFor(() => expect(view.getByRole("heading", { level: 1 }).textContent).toBe("Projects / target"));
+  expect(view.container.textContent).toContain("3 chats · 1 note · 2 new messages");
+});
+
+test("a section lists its entries newest first, whatever the reply order", async () => {
+  const view = memoryPage([dated("m_old", "decision", -2), dated("m_new", "decision", 1), dated("m_mid", "decision", 0)]);
+  await view.findByText("synthetic m_old");
+  expect(shown(view, ["m_old", "m_new", "m_mid"])).toEqual(["m_new", "m_mid", "m_old"]);
+});
+
+test("an entry shows a short title and its date; the full text appears only once it is opened", async () => {
+  const long = `Keep every project note as one short entry so the page stays readable ${"and the rest of the entry explains the reason in detail ".repeat(6)}`.trim();
+  expect(long.length).toBeGreaterThan(400);
+  const view = memoryPage([dated("m_long", "decision", 0, long)]);
+  const row = await view.findByRole("button", { name: /^Keep every project note/ });
+  expect(view.container.textContent).not.toContain(long);
+  const date = new Date(JAN_15 / 1e6).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  expect(row.querySelector("time")?.textContent).toBe(date);
+  expect((row.textContent ?? "").replace(date, "").length).toBeLessThanOrEqual(90);
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(row);
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  expect(view.container.textContent).toContain(long);
+  fireEvent.click(row);
+  expect(view.container.textContent).not.toContain(long);
+});
+
+test("a long section shows five entries and a show all button", async () => {
+  const ids = Array.from({ length: 20 }, (_, n) => `m_${String(n).padStart(2, "0")}`);
+  const view = memoryPage(ids.map((id, n) => dated(id, "decision", n)));
+  await view.findByText("synthetic m_19");
+  expect(shown(view, ids)).toEqual(["m_19", "m_18", "m_17", "m_16", "m_15"]);
+  fireEvent.click(view.getByRole("button", { name: "Show all 20" }));
+  expect(shown(view, ids)).toHaveLength(20);
+});
+
+test("history starts closed and opens from its heading", async () => {
+  const view = memoryPage([dated("m_d", "decision", 0), dated("m_c", "changelog", 0)]);
+  await view.findByText("synthetic m_d");
+  expect(view.queryByText("synthetic m_c")).toBeNull();
+  const heading = view.getByRole("button", { name: /^History/ });
+  expect(heading.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(heading);
+  expect(heading.getAttribute("aria-expanded")).toBe("true");
+  expect(view.getByText("synthetic m_c")).toBeTruthy();
+});
+
+test("every memory page is read without a click, so a section's count is the whole kind", async () => {
+  const zeta = fakeZeta();
+  mount(zeta, "/projects/p_target/memory");
+  await waitFor(() => expect(zeta.asked("state_memory")).toBe(2));
 });

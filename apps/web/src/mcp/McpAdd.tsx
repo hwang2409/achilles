@@ -177,7 +177,7 @@ export function McpAdd({ owner, snapshot, defaultScope, online, reviewTrust, clo
     </form>
     <div ref={setActivity} />
     {trustName && <Button disabled={!online} onClick={() => { clear(); close(); reviewTrust(trustName); }}>open connection to review trust</Button>}
-    {attempt && review && <Confirmation key={review.id} level={2} external={{ opener: () => opener.current, onKeep: clear }} activity={activity ?? undefined}
+    {attempt && review && <Confirmation key={review.id} level={2} kind="mcpAdd" external={{ opener: () => opener.current, onKeep: clear }} activity={activity ?? undefined}
       title={reviewText("review new connection")} action={reviewText("add connection")} keep={reviewText("back to fields")}
       scope={scopeLabel(attempt.scope)} current={attempt.existed ? reviewText("name already configured") : reviewText("no definition for this name")}
       after={reviewText("new definition on disk")} proof={{ kind: "scope", label: reviewText("i reviewed the scope for this connection") }}

@@ -63,7 +63,7 @@ export function AuthErrorRecovery({ client, chat, canWrite, onNewChat, code, log
         available={!!login.catalog()?.value.accounts.some(row => row.account === failed?.account && row.available)} />}
       {attemptHere?.state === "succeeded" && <p>send your message again to retry.</p>}
     </>}
-    {review && <Confirmation key={review.key} level={2} surface={WRITE_SURFACE.authLogin} external={{ opener: () => review.opener }}
+    {review && <Confirmation key={review.key} level={2} kind="authLogin" surface={WRITE_SURFACE.authLogin} external={{ opener: () => review.opener }}
       title={reviewText("review browser sign-in")} action={reviewText("sign in again")} keep={reviewText("go back")}
       effect={`start browser sign-in for ${review.target.account}` as ReviewText} scope={reviewText("zeta account store on this computer")}
       current={reviewText("sign-in required")} after={reviewText("credentials may be saved; the failed request is not retried")}
