@@ -20,7 +20,7 @@ const answers: Record<string, (params: { cursor?: string | null }) => unknown> =
   project_show: () => ({ memory: { digest: "d", kinds: ["brief", "decisions"].map((key) => ({ key, rendered: `${key} text body`, rendered_truncated: false })) } }),
 };
 
-/** One zeta: `held` methods never answer until the socket that asked closes; `release()` answers a held show.
+/** One zeta: `held` methods (or "method cursor" requests) never answer until the socket that asked closes; `release()` answers a held show.
  * `busy` requests ("method cursor") fail once with -32005 on a live socket. `asked` counts requests over every socket. */
 function fakeZeta(responses = answers) {
   const held = new Set<string>();
@@ -39,7 +39,7 @@ function fakeZeta(responses = answers) {
         rejects.add(reject);
         const answer = () => { rejects.delete(reject); resolve(responses[method]!(params)); };
         if (method === "project_show" && held.has(method)) shows.push(answer);
-        else if (!held.has(method)) answer();
+        else if (!held.has(method) && !held.has(`${method} ${params.cursor ?? null}`)) answer();
       }),
       close() { client.closed = true; rejects.forEach((reject) => reject(new ZetaError("closed", 1006))); rejects.clear(); },
     };
@@ -83,12 +83,12 @@ test.each([
     await act(async () => { fireEvent.click(reveal); });
     await waitFor(() => expect(view.getByRole("heading", { level: 1 }).textContent).toBe("Projects / target"));
   }],
-  ["load more interrupted by take control -> the next page loads on the controller", async (zeta: ReturnType<typeof fakeZeta>) => {
+  ["next memory page interrupted by take control -> it loads on the controller", async (zeta: ReturnType<typeof fakeZeta>) => {
+    zeta.held.add("state_memory m2");
     const { view } = mount(zeta, "/projects/p_target/memory");
-    zeta.held.add("state_memory");
-    fireEvent.click(await view.findByRole("button", { name: "load more" }));
-    fireEvent.click(view.getByRole("button", { name: "Show all 49" }));
-    zeta.held.delete("state_memory");
+    fireEvent.click(await view.findByRole("button", { name: "Show all 49" }));
+    await waitFor(() => expect(zeta.asked("state_memory")).toBe(2)); // the second page is read without a click
+    zeta.held.delete("state_memory m2");
     await act(async () => { fireEvent.click(view.getByRole("button", { name: "take control and show decision text" })); });
     await waitFor(() => expect(view.getByText("synthetic m_more")).toBeTruthy());
     expect(view.queryByText(/could not load more/)).toBeNull();
