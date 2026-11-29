@@ -718,11 +718,11 @@ type Held = [string, string] | null;
 const busyText = "zeta is busy. wait for the parent to be idle, then try again.";
 const notConfirmed = "We could not confirm this. Check the Agents list before trying again.";
 const heldStates = {
-  pending: ["confirming…", "finishing…"],
+  pending: ["Confirming…", "finishing…"],
   ok: null,
-  error: ["not changed", busyText],
-  unknown: ["result unknown", notConfirmed],
-  timeout: ["result unknown", notConfirmed],
+  error: ["Not changed", busyText],
+  unknown: ["Result unknown", notConfirmed],
+  timeout: ["Result unknown", notConfirmed],
 } as const satisfies Record<string, Held>;
 type HeldState = keyof typeof heldStates;
 const otherChat = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
@@ -827,7 +827,7 @@ test.each(heldTable)("a %s review off screen by %s while its request ends %s: ze
       await openAgents(first);
       await flow.send(first);
       await waitFor(() => expect(sent()).toBe(1));
-      expect(reviewDialog()?.querySelector(".confirmation-step")?.textContent).toBe("confirming…");
+      expect(reviewDialog()?.querySelector(".confirmation-step")?.textContent).toBe("Confirming…");
 
       const left = await route.leave(first, reload) ?? first;
       if (route.unmounts) expect(reviewDialog(), "the route took the review off screen").toBeNull();
@@ -916,7 +916,7 @@ test.each(["hung login_start", "go back"] as const)("sign-in review, %s: it neve
       await click(dialog.querySelector('input[type="checkbox"]')!);
       await click(dialog.querySelector('button[type="submit"]')!);
       await waitFor(() => expect(writes).toEqual(["login_start"]));
-      expect([dialog.querySelector(".confirmation-step")?.textContent, dialog.querySelector(".confirmation-status")?.textContent]).toEqual(["confirming…", "Opening sign-in…"]);
+      expect([dialog.querySelector(".confirmation-step")?.textContent, dialog.querySelector(".confirmation-status")?.textContent]).toEqual(["Confirming…", "Opening sign-in…"]);
       // past the caller's old 20 s limit nothing changes: there is no other timer
       expect(bounds).toHaveLength(1);
       await act(async () => { bounds[0]!(); });

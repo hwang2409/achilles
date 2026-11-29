@@ -9,7 +9,7 @@ const sentinel = "https://signin.invalid/browser-only-fixture";
 const pending = { state: "pending", authorization_url: sentinel };
 const empty = { revision: "a".repeat(64), data: { accounts: [] } };
 
-function setup(start: unknown, status: unknown = { state: "succeeded" }, cancel: unknown = { state: "cancelled" }, blocked = false) {
+function setup(start: unknown, status: unknown = { state: "succeeded" }, cancel: unknown = { state: "cancelled" }, blocked = false, catalog: unknown = empty) {
   const calls: Array<[string, object]> = [];
   const locations: string[] = [];
   const popup = { opener: {} as unknown, closed: false, close() { popup.closed = true; }, location: { replace: (url: string) => {
@@ -23,7 +23,7 @@ function setup(start: unknown, status: unknown = { state: "succeeded" }, cancel:
     async request(method: string, params: object) {
       expect(authority).toBe("controller");
       calls.push([method, params]);
-      const result = method === "login_start" ? start : method === "login_status" ? status : method === "login_cancel" ? cancel : empty;
+      const result = method === "login_start" ? start : method === "login_status" ? status : method === "login_cancel" ? cancel : catalog;
       if (result instanceof Error) throw result;
       return result;
     },
@@ -156,4 +156,19 @@ test("a sign-in still pending at the 5 minute bound becomes unknown, rereads the
     expect((await receipt(h)).state).toBe("unknown");
     expect(h.calls.map(([method]) => method).filter((method) => method !== "login_status")).toEqual(["open", "take", "login_start", "account_list"]);
   } finally { h.login.stop(); globalThis.setTimeout = realTimeout; }
+});
+
+// U7d review minor 4: a refused start waited for the catalog reread (its own 20 s limit) before it ended, so near the
+// review's bound the review said unknown for a start zeta refused. it ends at the refusal; the list follows when the read lands
+test("a refused start ends at the refusal and rereads the catalog after it", async () => {
+  let answer = (_catalog: unknown) => {};
+  const h = setup(Object.assign(new Error("refused"), { code: -32602 }), undefined, undefined, false, new Promise((done) => { answer = done; }));
+  try {
+    expect((await deadline(h, "login_start", h.login.start({ provider: "claude" }, live)))?.state, "the start's own result").toBe("failed");
+    expect(h.calls.map(([method]) => method)).toEqual(["open", "take", "login_start", "account_list"]);
+    expect(h.login.catalog(), "no catalog before the read answers").toBeNull();
+    answer(empty);
+    await deadline(h, "catalog", new Promise<void>((done) => { const stop = h.login.subscribe(() => { stop(); done(); }); }));
+    expect(h.login.catalog()?.value.accounts, "the catalog after the read").toEqual([]);
+  } finally { h.login.stop(); }
 });

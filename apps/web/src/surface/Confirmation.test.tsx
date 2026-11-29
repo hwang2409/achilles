@@ -98,7 +98,7 @@ test("name proof is exact, including case and whitespace; Escape before submit r
   expect(dialog.getByText("provided")).toBeTruthy();
   expect(dialog.getByText("now → after")).toBeTruthy();
   expect(dialog.getByText("running → cancelled")).toBeTruthy();
-  expect(dialog.getByText("review", { selector: "header span" })).toBeTruthy();
+  expect(dialog.getByText("Review", { selector: "header span" })).toBeTruthy();
   for (const value of ["", "Paper", "paper "]) {
     fireEvent.change(name, { target: { value } });
     expect(submit.hasAttribute("disabled")).toBe(true);
@@ -138,7 +138,7 @@ test("pending locks dismissal and duplicate submit; unknown sends nothing again;
   expect(dialog.getByText("finishing…")).toBeTruthy();
   expect(activity.queryByText(/paper cancelled/)).toBeNull();
   await settle("deliver unknown result", () => { pending.reject(new Error("private transport body")); });
-  const check = dialog.getByRole("button", { name: "check now" });
+  const check = dialog.getByRole("button", { name: "Check now" });
   fireEvent.submit(form);
   expect(modal.isConnected).toBe(true);
   expect(document.activeElement?.textContent).toBe("We could not confirm this. Check the Agents list before trying again.");
@@ -347,7 +347,7 @@ test("check now while the first request is still in flight waits for that reques
   await act(async () => { fireEvent.submit(ui.modal.querySelector("form")!); });
   await act(async () => { time.advance(40_000); });
   expect(message()).toBe("We could not confirm this. Check the Agents list before trying again.");
-  await act(async () => { fireEvent.click(ui.dialog.getByRole("button", { name: "check now" })); });
+  await act(async () => { fireEvent.click(ui.dialog.getByRole("button", { name: "Check now" })); });
   expect(message()).toBe("Your first request is still running. Waiting for its answer…");
   expect(checkResult).not.toHaveBeenCalled();
   await act(async () => { first.resolve({ status: "committed", receipt: text("run cancelled") }); });

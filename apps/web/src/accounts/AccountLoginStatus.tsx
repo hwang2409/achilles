@@ -36,7 +36,6 @@ export function AccountLoginStatus({ attempt, login, available, canSignIn, signI
     <p>{attempt.state === "starting" ? "Starting browser sign-in…"
       : attempt.state === "pending" ? "Waiting for you to finish signing in"
       : attempt.state === "cancelling" ? "Checking whether sign-in can be cancelled…"
-      : attempt.state === "settling" ? "Checking the account catalog…"
       : attempt.state === "succeeded" ? "Signed in"
       : attempt.state === "cancelled" ? "Sign-in cancelled"
       : attempt.state === "unknown" ? "Sign-in result unknown"

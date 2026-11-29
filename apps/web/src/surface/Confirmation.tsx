@@ -107,6 +107,12 @@ function returnFocus(request: { outcome: Outcome; cause: Cause }, props: Confirm
   if (target === "result") focusStatus(status, "nearest");
 }
 
+const statusLine = (phase: Phase, attempt: ConfirmationProps, held: Held | undefined) =>
+  phase === "pending" ? kindOf(attempt.kind).waiting ?? (attempt.level === 1 ? "saving…" : "finishing…")
+  : phase === "checking" ? held?.waitingFirst ? "Your first request is still running. Waiting for its answer…" : "checking result…"
+  : phase === "unknown" ? `We could not confirm this. Check ${kindOf(attempt.kind).where} before trying again.`
+  : held?.failure ? held.failure.message ?? failureCopy[held.failure.reason] : null;
+
 export function Confirmation(props: ConfirmationProps) {
   const id = useId();
   const { reviews, key, held, attempt, setAttempt, phase, current, show } = useHeldAttempt(props);
@@ -171,12 +177,9 @@ export function Confirmation(props: ConfirmationProps) {
   };
 
   const feedback = <p ref={status} tabIndex={-1} className="confirmation-status" data-phase={phase} role={failure ? "alert" : "status"}>
-      {phase === "pending" ? kindOf(attempt.kind).waiting ?? (attempt.level === 1 ? "saving…" : "finishing…")
-        : phase === "checking" ? held?.waitingFirst ? "Your first request is still running. Waiting for its answer…" : "checking result…"
-        : phase === "unknown" ? `We could not confirm this. Check ${kindOf(attempt.kind).where} before trying again.`
-        : failure ? failure.message ?? failureCopy[failure.reason] : null}
+      {statusLine(phase, attempt, held)}
     </p>;
-  const checkButton = phase === "unknown" && <button type="button" onClick={() => void run(true)}>check now</button>;
+  const checkButton = phase === "unknown" && <button type="button" onClick={() => void run(true)}>Check now</button>;
   const proofHint = attempt.level === 2 && phase === "review" && !proved ? `${id}-proof-hint` : undefined;
   const confirmButton = <button ref={node => { if (attempt.level === 1) initial.current = node; }} type={attempt.level === 1 ? "button" : "submit"} onClick={attempt.level === 1 ? () => void run(false) : undefined}
     className="ui-button ui-button-primary" aria-describedby={proofHint} disabled={phase !== "review" || !proved || failure?.final}>{attempt.action}</button>;
@@ -210,8 +213,8 @@ export function Confirmation(props: ConfirmationProps) {
   </section>;
 
   if (props.level !== 2 || attempt.level !== 2) return null;
-  const step = phase === "pending" ? "confirming…" : phase === "checking" ? "checking…"
-    : phase === "unknown" ? "result unknown" : failure ? "not changed" : "review";
+  const step = phase === "pending" ? "Confirming…" : phase === "checking" ? "Checking…"
+    : phase === "unknown" ? "Result unknown" : failure ? "Not changed" : "Review";
   return <>
     {!props.external && <button ref={opener} className="confirmation-trigger" type="button" data-write-surface={props.surface} onClick={start}>{props.action}</button>}
     {open && createPortal(<Dialog className="confirmation-dialog" data-proof={attempt.proof.kind} describedBy={`${id}-effect ${id}-undo`}

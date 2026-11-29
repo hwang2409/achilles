@@ -19,7 +19,7 @@ type Terminal =
   | { state: "failed"; detail: string };
 type RefreshedCatalog = { client: ZetaClient; value: AccountCatalog };
 type Login = { target: LoginTarget } & (
-  | { state: "starting" | "pending" | "cancelling" | "settling" }
+  | { state: "starting" | "pending" | "cancelling" }
   | (Terminal & { at: Date })
 );
 type Popup = Pick<Window, "opener" | "closed" | "close"> & { location: Pick<Location, "replace"> };
@@ -83,6 +83,7 @@ export function createAccountLogin(
   const options = (attempt: Attempt) => ({ signal: attempt.abort.signal, timeoutMs: 20_000 });
   const rpc = (attempt: Attempt, method: "login_status" | "login_cancel") => attempt.client!.request(method, { provider: attempt.target.provider }, options(attempt));
 
+  // the attempt ends at its result; the catalog reread runs after it, so a slow read never holds the result back
   async function settle(attempt: Attempt, result: Terminal, reread = true) {
     if (active !== attempt || attempt.settling) return;
     attempt.settling = true;
@@ -90,20 +91,21 @@ export function createAccountLogin(
     clearTimeout(attempt.bound);
     attempt.unsubscribe?.();
     closePopup(attempt);
-    const at = new Date();
-    const controller = attempt.client;
-    let catalog: AccountCatalog | null = null;
-    if (controller) {
-      publish({ state: "settling", target: attempt.target });
-      try {
-        if (reread && connection.client === controller) catalog = await readAccounts(controller, undefined, options(attempt));
-      } catch { /* The receipt is independent of whether the catalog could be refreshed. */ }
-      attempt.abort.abort();
-    }
-    if (active !== attempt) return;
     active = null;
-    if (catalog && connection.client) refreshed = { client: connection.client, value: catalog };
-    publish({ ...result, target: attempt.target, at });
+    publish({ ...result, target: attempt.target, at: new Date() });
+    void rereadCatalog(attempt, reread);
+  }
+  async function rereadCatalog(attempt: Attempt, reread: boolean) {
+    const controller = attempt.client;
+    try {
+      if (!reread || !controller || connection.client !== controller) return;
+      const value = await readAccounts(controller, undefined, options(attempt));
+      if (connection.client !== controller) return;
+      refreshed = { client: controller, value };
+      // a new snapshot object, so views that read the snapshot render the new catalog
+      if (snapshot) publish({ ...snapshot });
+    } catch { /* The receipt is independent of whether the catalog could be refreshed. */ }
+    finally { attempt.abort.abort(); }
   }
 
   async function cancelAttempt(attempt: Attempt, popupFailed = false) {

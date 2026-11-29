@@ -11,6 +11,9 @@ import { rowKey, type AgentRun } from "./reads";
 type Props = { client: ZetaClient | null; owner: ChildControls; refresh: () => void; readOnly?: string };
 const reason = (client: ZetaClient | null) => !client ? "connect to zeta to make changes." : !supportsFeature(client, controlFeature) ? newerControls : undefined;
 
+const parentNote = (parent: ControlParent | null, other: boolean) => other ? "this chat is not attached in this tab. reload the chat, then try again."
+  : !parent ? "open a parent session in zeta first." : !parent.profiles.length ? "no agent profiles are mounted in the active session." : "";
+
 // sessionId: the chat on screen; spawn refuses a parent that is not that chat.
 // title: the chat's title, shown as the review's scope.
 export function AgentSpawn({ client, owner, refresh, sessionId, title, readOnly }: Props & { sessionId: string; title: string }) {
@@ -38,7 +41,7 @@ export function AgentSpawn({ client, owner, refresh, sessionId, title, readOnly 
       if (stopped) return;
       const other = !!result && result.id !== sessionId;
       setParent(other ? null : result);
-      setNote(other ? "this chat is not attached in this tab. reload the chat, then try again." : result ? !result.profiles.length ? "no agent profiles are mounted in the active session." : "" : "open a parent session in zeta first.");
+      setNote(parentNote(result, other));
     }, () => { if (!stopped) setNote("could not read the active session. reopen the form to retry."); });
     return () => { stopped = true; clearTimeout(limit); stop.abort(); };
   }, [open, client, unavailable, sessionId]);

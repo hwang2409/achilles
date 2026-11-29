@@ -422,7 +422,7 @@ test("confirmation: the review body, proof and footer share the dialog's inset w
 });
 
 // U2c strict m4: at 390 the unknown footer led with a disabled primary, and the undo row hid in the body's own scroll
-test("at 390 an unknown review's footer is check now and Close, and the whole sheet scrolls as one area", async () => {
+test("at 390 an unknown review's footer is Check now and Close, and the whole sheet scrolls as one area", async () => {
   const seen = await cascade(390, async () => {
     const ui = render(<Confirmation level={2} kind="agentsSpawn" surface="test" title={text("spawn an agent")} action={text("spawn agent")} keep={text("keep draft")}
       effect={text("spawn worker")} scope={text("chat")} current={text("no child")} after={text("runs")} undo={text("no")}
@@ -434,7 +434,7 @@ test("at 390 an unknown review's footer is check now and Close, and the whole sh
     return [[...node.querySelectorAll("footer button")].map((button) => `${button.textContent}${(button as HTMLButtonElement).disabled ? " (disabled)" : ""}`),
       ...[".confirmation-body", ".confirmation-proof"].map((part) => px(node.querySelector(part), "overflow-y")[0]), px(node.querySelector("footer"), "position")[0]];
   });
-  expect(seen).toEqual([["check now", "Close"], "visible", "visible", "sticky"]);
+  expect(seen).toEqual([["Check now", "Close"], "visible", "visible", "sticky"]);
 });
 
 test("at 390 the palette rows and the shortcuts groups start on the title bar's inset, and the Close ring draws inside the control", async () => {
