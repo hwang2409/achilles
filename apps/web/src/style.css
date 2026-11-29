@@ -33,7 +33,7 @@ button, input, textarea, select { border-radius: var(--g1-radius-control); }
 :where(.ui-icon-button) { display: inline-grid; place-items: center; min-width: var(--g1-icon-height); min-height: var(--g1-icon-height); padding: 0; }
 :is(.primary, .ui-button-primary) { background: var(--g1-primary); color: var(--g1-primary-text); }
 /* a secondary action reads as a button at rest, with one quiet hairline */
-:where(.ui-button:not(.ui-button-primary)) { border-color: var(--g1-border); padding-inline: var(--g1-space-3); }
+:where(.ui-button:not(.ui-button-primary, .page-chat-switcher)) { border-color: var(--g1-border); padding-inline: var(--g1-space-3); }
 :where(button, .ui-button):where(:not(:disabled, [aria-disabled="true"])):active { background: var(--g1-selected); color: var(--g1-fg); }
 :where(.ui-card, [data-part="composer"]) { border: 1px solid var(--g1-border); border-radius: var(--g1-radius-container); background: var(--g1-panel); }
 :where(.ui-empty) { padding: var(--g1-space-4) 0; }
