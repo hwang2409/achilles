@@ -456,14 +456,18 @@ function InboxTab({ overview, client, projectId, control, names, focusNew }: { o
   const view = usePages(client, (reader, cursor, signal) => readInbox(reader, projectId, cursor, { signal }), [projectId]);
   const heading = useRef<HTMLHeadingElement>(null);
   // a zeta that ignored the filter would list everything as new: keep only rows that say so
+  // shortcut: only the first page (50) of new messages is grouped; the rest show under Earlier. Page the group if that happens.
   const newRows = fresh.state === "data" ? fresh.rows.filter((row) => row.status === "new") : [];
   const newIds = new Set(newRows.map(({ id }) => id));
   // the rest waits for the new list, so a new message never shows under Earlier first and then jumps
   const earlier: Pages<InboxRow> = fresh.state === "loading" ? fresh : view.state === "data" ? { ...view, rows: view.rows.filter(({ id }) => !newIds.has(id)) } : view;
   const grouped = newRows.length > 0;
+  // once the new list is read, the link's request is used up, even when the count was stale and nothing is new
   useEffect(() => {
-    if (grouped && focusNew.current) { focusNew.current = false; heading.current?.focus(); }
-  }, [grouped]);
+    if (fresh.state === "loading" || !focusNew.current) return;
+    focusNew.current = false;
+    if (grouped) heading.current?.focus();
+  }, [fresh.state, grouped]);
   const item = (row: InboxRow) => {
     const title = inboxTitle(row.summary);
     const sender = names.get(row.sender)?.name ?? row.sender;
