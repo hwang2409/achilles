@@ -48,20 +48,8 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
   useEffect(() => {
     if (build.error && (document.activeElement === submit.current || document.activeElement === document.body)) prompt.current?.focus();
   }, [build.error]);
-  // "Try again" puts the build's request in the box and starts it once the box holds it: start reads the draft it renders with.
-  // BuildCard asks first when the box holds other text, so typed text is never replaced without the user's choice.
-  const retry = useRef<string | null>(null);
-  useEffect(() => {
-    if (retry.current === null || build.draft !== retry.current) return;
-    retry.current = null;
-    void build.start();
-  }, [build.draft, build]);
-  const tryAgain = build.pending || build.locked || build.unavailable ? undefined : (request: string) => {
-    if (retry.current !== null) return;
-    if (build.draft === request) { void build.start(); return; }
-    retry.current = request;
-    build.setDraft(request);
-  };
+  // "Try again" builds the failed request itself and leaves the text in the box as typed
+  const tryAgain = build.pending || build.locked || build.unavailable ? undefined : (request: string) => { void build.start(request); };
   return <>
     <header className="create-heading"><strong>Create</strong></header>
     <ShellDockSlot />
@@ -93,7 +81,7 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
             }}>Refresh</Button></div>}</header>
           {!rows.length ? catalog.error ? <p>Could not load builds. <Button onClick={catalog.reload}>Retry</Button></p>
             : catalog.loading ? <p role="status">Reading recent builds…</p> : <p>Builds you start here appear here. Describe a page above and press build page.</p>
-            : <ul>{rows.slice(0, 4).map((row) => <BuildCard key={row.chat.session_id} row={row} onScreen={activity.onScreen} tryAgain={tryAgain} draft={build.draft} />)}</ul>}
+            : <ul>{rows.slice(0, 4).map((row) => <BuildCard key={row.chat.session_id} row={row} onScreen={activity.onScreen} tryAgain={tryAgain} />)}</ul>}
         </section>
         <section aria-labelledby="create-made">
           <header><h2 id="create-made">Made here</h2><a href={surfaceHref("/pages")}>All pages</a></header>
@@ -106,27 +94,17 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
   </>;
 }
 
-function BuildCard({ row, onScreen, tryAgain, draft }: { row: BuildRow & { tries: number }; onScreen: (id: string, shown: boolean) => void; tryAgain?: (request: string) => void; draft: string }) {
+function BuildCard({ row, onScreen, tryAgain }: { row: BuildRow & { tries: number }; onScreen: (id: string, shown: boolean) => void; tryAgain?: (request: string) => void }) {
   const { chat, state, reason, tools, results, why, tries } = row;
   const request = buildRequest(chat);
   const label = buildLabel(row);
   const seen = useOnScreen(chat.session_id, onScreen);
-  const [confirming, setConfirming] = useState(false);
-  const again = useRef<HTMLButtonElement>(null);
-  // the clicked button unmounts either way: focus goes to "Replace and try again", and back to "Try again" when the user keeps their text
-  const refocus = useRef(false);
-  useEffect(() => { if (!tryAgain) setConfirming(false); }, [tryAgain]);
-  useEffect(() => { if (!confirming && refocus.current) { refocus.current = false; again.current?.focus(); } }, [confirming]);
   return <li ref={seen} data-state={state ?? undefined} data-last-known={reason ? "" : undefined}>
     <a href={chatHref(chat)}><span><strong>{titleOf(chat)}</strong>
       <small className="build-meta">{label && <><em title={label}>{label.replaceAll(" · ", " ·\u00a0")}</em>{" · "}</>}{tries > 1 && `${tries} tries · `}<time dateTime={chat.updated_at}>{timeLabel(chat.updated_at)}</time></small></span>
       <b>{state === "needs you" && !reason ? "Answer" : "Open chat"}</b></a>
     {state === "failed" && <p className="build-why">{why ?? "The page could not be built"}.
-      {request && (confirming ? <>
-        <span>This replaces the text in the box.</span>
-        <Button autoFocus onClick={() => { setConfirming(false); tryAgain?.(request); }}>Replace and try again</Button>
-        <Button variant="ghost" onClick={() => { refocus.current = true; setConfirming(false); }}>Keep my text</Button>
-      </> : <Button ref={again} disabled={!tryAgain} onClick={() => draft.trim() && draft !== request ? setConfirming(true) : tryAgain?.(request)}>Try again</Button>)}</p>}
+      {request && <Button disabled={!tryAgain} onClick={() => tryAgain?.(request)}>Try again</Button>}</p>}
     {tools.length > 0 && <small className="build-tools">{tools.map((tool) => tool.replace(/^achilles__/, "")).join(" ·\u00a0")}</small>}
     {results.length > 0 && <ul className="build-results" aria-label="result pages">{results.map((route) => <li key={route}><a href={surfaceHref(route)}>{route}</a></li>)}</ul>}
   </li>;

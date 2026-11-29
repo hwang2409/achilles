@@ -598,7 +598,7 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
   }, []);
   const [buildDraft, setBuildDraft] = useState("");
   const [buildError, setBuildError] = useState<string | null>(null);
-  const buildTarget = useRef<{ ready: ReadyState; token: number; deliveryId?: string } | null>(null);
+  const buildTarget = useRef<{ ready: ReadyState; token: number; deliveryId?: string; text?: string } | null>(null);
   // "retry creating chat" re-runs the attach: the failed-create screen and its header stay until the retry settles
   const retryingCreation = useRef(false);
   const [listRefresh, setListRefresh] = useState(0);
@@ -1160,8 +1160,9 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
     return toggleReady(state, owner.current.token(), enabled);
   }, [canWrite, client, setPendingCreateMode, state, toggleBlocked, toggleRetryable, toggleReady]);
 
-  const buildPage = async () => {
-    if (!buildDraft.trim() || location.pathname !== createPath) return;
+  // builds the draft, or a given request ("Try again" on a failed build), which leaves the draft as typed
+  const buildPage = async (request?: string) => {
+    if (!(request ?? buildDraft).trim() || location.pathname !== createPath) return;
     await startChat("build", async () => {
       setBuildError(null);
       const focus = claimComposerFocus();
@@ -1195,13 +1196,16 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
         await modeToggle.current.beforeSend();
         checkDestination();
         const deliveryId = target.deliveryId ?? crypto.randomUUID();
+        // a retry under the same delivery id resends the same text
+        const text = target.deliveryId ? target.text ?? buildDraft : request ?? buildDraft;
         target.deliveryId = deliveryId;
-        await sendReady(client, target.ready, token, buildDraft, deliveryId, false, (id) => { target.deliveryId = id; });
+        target.text = text;
+        await sendReady(client, target.ready, token, text, deliveryId, false, (id) => { target.deliveryId = id; });
         checkDestination();
         pendingSelection.current = { sessionId: target.ready.sessionId, sawRunning: true };
         publishReady(target.ready, token, readAt, false, focus.owns(), false);
         buildTarget.current = null;
-        setBuildDraft("");
+        if (request === undefined && text === buildDraft) setBuildDraft("");
       } catch (caught) {
         setBuildError(caught instanceof StaleAttachment ? "the build was interrupted; try again" : caught instanceof Error ? caught.message : "could not start the build");
       } finally {

@@ -5,7 +5,7 @@ import type { ZetaClient } from "@fulcrum/zeta";
 import { ACCOUNT_LIST_IDLE_FEATURE } from "../zeta/accounts";
 import { CreateLanding } from "./CreateLanding";
 
-const { createElement, useState } = await import("react");
+const { createElement, useRef, useState } = await import("react");
 const { fireEvent, render, waitFor } = await import("@testing-library/react");
 
 test("a guessed missing login shows a hint but keeps the build button and submit", async () => {
@@ -30,7 +30,8 @@ test("a guessed missing login shows a hint but keeps the build button and submit
   }
 });
 
-// N6: a stand-in build owner with a real draft state; start records the draft it rendered with, as useActiveChat's start does.
+// N6: a stand-in build owner with a real draft state; start records the request it was given, else the draft it rendered with,
+// and ignores a second start while one runs, as useActiveChat's start does.
 const failed = (id: string, updated_at: string) => ({
   chat: { session_id: id, purpose: "page_build", page_id: "home", page_route: "/", page_title: "home", title: "a synthetic reading list", first_title: "a synthetic reading list", last_state: "idle", created_at: updated_at, updated_at },
   state: "failed", reason: null, results: [], tools: [], why: "Page build isolation is unavailable",
@@ -42,8 +43,9 @@ function mountLanding({ rows = [] as unknown[], pages = [] as unknown[] } = {}) 
   function Landing() {
     const [draft, setDraft] = useState("");
     const [pending, setPending] = useState(false);
+    const running = useRef(false);
     const build = { draft, setDraft, pending, locked: false, unavailable: pending, error: null, approvalMode: "ask",
-      start: async () => { starts.push(draft); setPending(true); } };
+      start: async (request?: string) => { if (running.current) return; running.current = true; starts.push(request ?? draft); setPending(true); } };
     const nav = { catalog: { items: [], error: null, loading: false, reload() {} }, pageCatalog: { items: pages, error: null } };
     const activity = { rows, stale: false, refresh() {}, onScreen() {} };
     return createElement(CreateLanding, { client: null, build, nav, activity } as unknown as Parameters<typeof CreateLanding>[0]);
@@ -84,21 +86,15 @@ test("N6: made here lists every page made from Create in the loaded catalog", ()
   }
 });
 
-test("N6: Try again keeps text the user typed in the box unless they choose to replace it", async () => {
+test("N6: Try again builds the failed request at once and leaves the text the user typed in the box", async () => {
   const { view, starts } = mountLanding({ rows: [failed("b1", "2030-01-02T10:00:00Z")] });
   try {
     const box = view.getByRole("textbox", { name: "describe your page" }) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "my own half-typed idea" } });
     fireEvent.click(view.getByRole("button", { name: "Try again" }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(box.value).toBe("my own half-typed idea");
-    expect(starts).toEqual([]);
-    fireEvent.click(view.getByRole("button", { name: "Keep my text" }));
-    expect(box.value).toBe("my own half-typed idea");
-    expect(document.activeElement).toBe(view.getByRole("button", { name: "Try again" }));
-    fireEvent.click(view.getByRole("button", { name: "Try again" }));
-    fireEvent.click(view.getByRole("button", { name: "Replace and try again" }));
     await waitFor(() => expect(starts).toEqual(["a synthetic reading list"]), { timeout: 1000 });
+    expect(box.value).toBe("my own half-typed idea");
+    expect(view.queryByText("This replaces the text in the box.")).toBeNull();
   } finally {
     view.unmount();
   }

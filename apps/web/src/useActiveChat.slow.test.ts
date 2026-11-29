@@ -989,6 +989,7 @@ test.each([
   ["build then new chat", "build", "new", false],
   ["Enter and click in the same tick", "new", "new", true],
   ["refused build permits retry", "build", "build", false],
+  ["Try again builds its request once and keeps the draft", "build", "build", true],
 ] as const)("chat creation guard: %s", async (name, first, second, sameTick) => {
   const draft = "  make a reading list\nwith tags  ";
   const location = new URL("http://achilles.test/create");
@@ -1000,6 +1001,7 @@ test.each([
   const navigations: string[] = [];
   const refused = name === "refused build permits retry";
   const failedOrdinary = name === "build leaves a failed ordinary chat for its own retry";
+  const retried = name === "Try again builds its request once and keeps the draft" ? "a synthetic failed request" : undefined;
   let ordinaryAttempts = 0;
   let sessions = 0;
   setGlobals({
@@ -1035,7 +1037,7 @@ test.each([
   expect(sessions).toBe(0);
   expect(underlying.resumes).toBe(0);
   await act(async () => { active.build.setDraft(draft); });
-  const call = (kind: "new" | "build") => kind === "new" ? active.newChat() : active.build.start();
+  const call = (kind: "new" | "build") => kind === "new" ? active.newChat() : active.build.start(retried);
   if (failedOrdinary) await act(async () => { await active.newChat(); });
   let start: Promise<void> | undefined;
   let duplicate: Promise<void> | undefined;
@@ -1077,10 +1079,10 @@ test.each([
     expect(active.state).toMatchObject({ phase: "ready", sessionId: "build-chat", page: { id: "home", create_mode: first === "build" } });
     expect(mode).toEqual(first === "build" ? [{ enabled: true }] : []);
     if (first === "build") {
-      expect(deliveries[0]).toEqual({ session_id: "build-chat", delivery_id: expect.any(String), text: draft });
+      expect(deliveries[0]).toEqual({ session_id: "build-chat", delivery_id: expect.any(String), text: retried ?? draft });
       expect(deliveries[0].delivery_id).toMatch(/^[0-9a-f-]{36}$/);
       expect(deliveries).toHaveLength(refused ? 2 : 1);
-      expect(active.build.draft).toBe("");
+      expect(active.build.draft).toBe(retried ? draft : "");
     } else expect(deliveries).toEqual([]);
     if (failedOrdinary) {
       await act(async () => { await active.newChat(); });
