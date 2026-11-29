@@ -32,8 +32,13 @@ button, input, textarea, select { border-radius: var(--g1-radius-control); }
 :where(button, .ui-button, .ui-icon-button) { min-height: var(--g1-control-height); padding-inline: var(--g1-space-2); background: transparent; border: 1px solid transparent; border-radius: var(--g1-radius-control); color: inherit; cursor: pointer; }
 :where(.ui-icon-button) { display: inline-grid; place-items: center; min-width: var(--g1-icon-height); min-height: var(--g1-icon-height); padding: 0; }
 :is(.primary, .ui-button-primary) { background: var(--g1-primary); color: var(--g1-primary-text); }
-/* a secondary action reads as a button at rest, with one quiet hairline */
-:where(.ui-button:not(.ui-button-primary, .page-chat-switcher)) { border-color: var(--g1-border); padding-inline: var(--g1-space-3); }
+/* one button: .ui-button is the secondary action, -primary fills, -ghost has no edge at rest, -danger names a loss.
+   a secondary edge is the control border, so it reads at 3:1 on every surface */
+:where(.ui-button:not(.ui-button-primary, .page-chat-switcher)) { border-color: var(--g1-control-border); padding-inline: var(--g1-space-3); }
+:where(.ui-button.ui-button-primary) { border-color: var(--g1-primary); padding-inline: var(--g1-space-3); }
+:where(.ui-button.ui-button-ghost) { border-color: transparent; }
+:where(.ui-button.ui-button-danger) { border-color: var(--g1-danger); color: var(--g1-danger); }
+:where(a.ui-button) { display: inline-flex; align-items: center; justify-content: center; color: inherit; text-decoration: none; }
 :where(button, .ui-button):where(:not(:disabled, [aria-disabled="true"])):active { background: var(--g1-selected); color: var(--g1-fg); }
 :where(.ui-card, [data-part="composer"]) { border: 1px solid var(--g1-border); border-radius: var(--g1-radius-container); background: var(--g1-panel); }
 :where(.ui-empty) { padding: var(--g1-space-4) 0; }
@@ -48,7 +53,7 @@ button, input, textarea, select { border-radius: var(--g1-radius-control); }
   border: var(--g1-border-width) solid var(--g1-control-border);
 }
 /* a selected row's secondary text keeps 4.5:1 on the selected fill: every muted alias reads the stronger value inside it */
-:where([aria-current]:not([aria-current="false"]), [aria-selected="true"], [aria-pressed="true"], [data-selected]:not([data-selected="false"]), [data-current="true"], .chat-row.current, .td-span-selected, .projects-entry[aria-expanded="true"], .projects-group li:has(input:checked)) {
+:where([aria-current]:not([aria-current="false"]), [aria-selected="true"], [aria-pressed="true"], [aria-checked="true"], [data-selected]:not([data-selected="false"]), [data-current="true"], .chat-row.current, .td-span-selected, .projects-entry[aria-expanded="true"], .projects-group li:has(input:checked)) {
   --g1-muted: var(--g1-muted-on-selected);
   --g1-fg-3: var(--g1-muted-on-selected);
   --fulcrum-muted: var(--g1-muted-on-selected);
@@ -113,9 +118,10 @@ fieldset[disabled] { min-width: 0; border: 0; margin: 0; padding: 0; }
 :root[data-code-font]:not([data-code-font="system-mono"]) .main-pane [data-part="composer"] :is(textarea, .cm-editor) { font-family: var(--achilles-code-font, var(--g1-font-mono)); }
 /* touch: text fields are 16px or more, so the phone does not zoom in when one takes focus */
 @media (pointer: coarse) {
-  /* html body: beats the bare-tag font reset, still loses to any class rule (the 20px rename fields keep their size) */
-  html body :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select),
-  .main-pane [data-part="composer"] :is(textarea, .cm-editor) { font-size: var(--g1-type-input); }
+  /* one floor for every field: important, so no module rule (a `font: inherit` select, a 13px filter) takes a field under it.
+     a field that wants more than the floor sets --g1-field-size (the 20px rename fields) */
+  :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) { font-size: max(var(--g1-type-input), var(--g1-field-size, var(--g1-type-input))) !important; }
+  .main-pane [data-part="composer"] .cm-editor { font-size: var(--g1-type-input); }
 }
 [data-part="composer-queue"] { display: grid; gap: 1px; margin: 0; padding: 6px var(--inset) 0; list-style: none; font-size: inherit; line-height: 20px; }
 [data-part="composer-queued"] { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding: 2px 0 2px 8px; border-left: 1px solid var(--fulcrum-border); color: var(--fulcrum-fg); }
@@ -280,7 +286,7 @@ fieldset[disabled] { min-width: 0; border: 0; margin: 0; padding: 0; }
 /* press feedback: a button shrinks a little while pressed. rows, nav links, and full-width bars stay still: a wide row
    that shrinks looks like it moves. the timeline keeps fulcrum's plain look (no press scale) */
 :where(button, .ui-button, a.primary) { transition-property: scale; transition-duration: var(--g1-dur-press); transition-timing-function: var(--g1-ease-out); }
-:where(button, .ui-button, a.primary):where(:not(:disabled, [aria-disabled="true"], .new-chat, .list-head, .drawer-scrim, .page-chat-bar, .chat-row-rename, .agents-row, .td-agent-row, .td-turn-row, .td-span-row, .projects-entry, .load-older, [role="option"], [data-part="timeline"] *)):active { scale: var(--g1-press-scale); }
+:where(button, .ui-button, a.primary):where(:not(:disabled, [aria-disabled="true"], .new-chat, .list-head, .drawer-scrim, .page-chat-bar, .chat-row-rename, .chat-title, .agents-row, .td-agent-row, .td-turn-row, .td-span-row, .projects-entry, .load-older, [role="option"], [data-part="timeline"] *)):active { scale: var(--g1-press-scale); }
 /* hit areas: small controls reach 40px or more without growing what you see */
 .chat-header button { position: relative; }
 .chat-header button::after { content: ""; position: absolute; inset: -6px 0; }

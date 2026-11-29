@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { formatBytes, formatCount, formatDuration, formatPercent } from "./format";
 import type { SpanEvent, TelemetrySpan } from "./telemetry-types";
+import { Button } from "../surface/Button";
 
 export const isRetry = (event: SpanEvent) => event.name === "gen_ai.client.retry";
 export const isApproval = (event: SpanEvent) => event.name === "zeta.approval.resolved";
@@ -35,11 +36,11 @@ export function SpanInspector({ span, first, traceId, inline = false, close }: {
   const tokens: Field[] = [["input", count(span.input_tokens)], ["cache read", cache], ["cache write", count(span.cache_write_tokens)], ["output", count(span.output_tokens)]];
   const full = !inline || expanded;
   return <div className={inline ? "td-inspector-inline" : "td-inspector-detail"}>
-    {!inline && <header className="td-inspector-head"><div><h2><span aria-hidden="true" className={`td-mark td-${spanTone(span)}`}>{span.status === "error" ? "▲" : "■"}</span> {spanLabel(span)}</h2><p className="tm-dim">{span.operation} span · <span className={span.status === "error" ? "tm-danger" : "tm-ok"}>{state}</span></p></div><button type="button" className="tm-link" aria-label="close span inspector" onClick={close}>×</button></header>}
+    {!inline && <header className="td-inspector-head"><div><h2><span aria-hidden="true" className={`td-mark td-${spanTone(span)}`}>{span.status === "error" ? "▲" : "■"}</span> {spanLabel(span)}</h2><p className="tm-dim">{span.operation} span · <span className={span.status === "error" ? "tm-error" : "tm-ok"}>{state}</span></p></div><button type="button" className="tm-link" aria-label="close span inspector" onClick={close}>×</button></header>}
     {inline && !expanded && <Fields rows={[["first token", duration(span.ttft_ns)], ...tokens, ["retry", retryCount ? <span className="tm-warn">{retryCount}{retries[0]?.retry_reason ? ` · ${retries[0].retry_reason}` : ""}{retries[0] ? ` · +${formatDuration(Math.max(0, retries[0].time_ns - span.start_ns))}` : ""}</span> : null]]} />}
     {full && <>
       <div className="td-inspector-times"><span className="tm-dim">duration<strong>{formatDuration(span.duration_ns)}</strong></span><span className="tm-dim">starts at<strong>+{start}</strong></span></div>
-      {span.status === "error" && <section><h3 className="tm-danger">error</h3><Fields rows={[["type", span.error_type], ["code", span.error_code]]} /></section>}
+      {span.status === "error" && <section><h3 className="tm-error">error</h3><Fields rows={[["type", span.error_type], ["code", span.error_code]]} /></section>}
       {span.operation === "chat" && <>
         <section><h3>model</h3><Fields rows={[["provider", span.provider], ["request model", span.request_model], ["response model", span.response_model], ["finish reason", span.finish_reason], ["streamed", bool(span.stream)], ["first token", duration(span.ttft_ns)], ["retries", count(span.retry_count)]]} /></section>
         {(span.total_tokens !== null || tokens.some(([, value]) => value !== null)) && <section><div className="td-split"><h3>tokens</h3>{span.total_tokens !== null && <span>{count(span.total_tokens)} <span className="tm-dim">total</span></span>}</div>
@@ -56,13 +57,13 @@ export function SpanInspector({ span, first, traceId, inline = false, close }: {
         <p className="tm-dim">{[event.retry_attempt !== null ? `attempt ${event.retry_attempt}` : null, event.retry_reason, event.retry_delay !== null ? `waited ${formatCount(event.retry_delay)} ms` : null, event.retry_after ? "retry-after" : null, event.decision, event.scope, duration(event.duration_ns)].filter((value) => value != null).join(" · ")}</p>
       </li>)}</ul></section>}
       <section><h3>identifiers</h3><Fields rows={[["span", span.span_id], ["parent", span.parent_span_id], ["trace", traceId], ["session", span.session_id], ["run", span.run_id], ["parent run", span.parent_run_id], ["request", span.request_id]]} />
-        <button className="tm-button" type="button" onClick={async () => {
+        <Button onClick={async () => {
           try { await navigator.clipboard.writeText(span.span_id); setCopy("span id copied"); }
           catch { setCopy("could not copy span id"); }
-        }}>copy span id</button>{copy && <p role="status">{copy}</p>}
+        }}>copy span id</Button>{copy && <p role="status">{copy}</p>}
         <p className="td-privacy tm-dim">metadata only. no prompts, model output, reasoning, or tool arguments.</p>
       </section>
     </>}
-    {inline && <button type="button" className="tm-button td-full-fields" aria-expanded={expanded} onClick={() => expand(!expanded)}>{expanded ? "fewer span fields" : "all span fields"}</button>}
+    {inline && <Button className="td-full-fields" aria-expanded={expanded} onClick={() => expand(!expanded)}>{expanded ? "fewer span fields" : "all span fields"}</Button>}
   </div>;
 }
