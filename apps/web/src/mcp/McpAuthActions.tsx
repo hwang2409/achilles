@@ -78,7 +78,7 @@ export function McpAuth({ owner, row, revision, online, heading }: {
       {trigger("logout", !online || (tracking && !ownPending && name === row.name), WRITE_SURFACE.mcpAuthLogout)}
       {ownPending && <button type="button" disabled={!online} onClick={() => void owner.auth.checkNow()}>check now</button>}
     </div>
-    {state && state !== "idle" && state !== "unauthorized" && <Confirmation level={1} action={actions.cancel} label={reviewText("sign-in attempt")} value={reviewText("in progress or waiting for status")}
+    {state && state !== "idle" && state !== "unauthorized" && <Confirmation level={1} kind="mcpAuthCancel" action={actions.cancel} label={reviewText("sign-in attempt")} value={reviewText("in progress or waiting for status")}
       surface={WRITE_SURFACE.mcpAuthCancel} disabled={!online || !ownPending} keep={keep} onCommitted={() => {}}
       effect={reviewText("stop this sign-in attempt. if zeta has already started saving the credential, sign-in can still finish.")}
       {...operation({ action: "cancel", name: row.name, scope: row.scope })} />}
@@ -94,7 +94,7 @@ function AuthReview({ review, operation, activity, close, fallback }: {
 }) {
   const { attempt, origin } = review;
   const start = attempt.action === "start";
-  return <Confirmation level={2} action={actions[start ? "start" : "logout"]} keep={keep} activity={activity}
+  return <Confirmation level={2} kind="mcpAuth" action={actions[start ? "start" : "logout"]} keep={keep} activity={activity}
     external={{ onKeep: close, opener: () => origin.isConnected && !origin.disabled ? origin : fallback() }}
     title={start ? reviewText("review OAuth sign-in") : reviewText("review saved sign-in deletion")}
     scope={reviewText(attempt.scope)} current={start ? unchecked : reviewText("saved credential, if any")}

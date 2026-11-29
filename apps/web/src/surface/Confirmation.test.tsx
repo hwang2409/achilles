@@ -2,23 +2,24 @@ import "../test-dom";
 // @ts-expect-error Bun supplies this module at test time; the web project does not install Bun types.
 import { afterEach, expect, mock, test } from "bun:test";
 import { useState } from "react";
+import * as owner from "./Confirmation";
 import { Confirmation, reviewText as text, type ConfirmationProps } from "./Confirmation";
 // bun links CommonJS react-dom before this file's imports run, so it loads only after the DOM above exists.
 const { act, cleanup, fireEvent, render, within } = await import("@testing-library/react");
 
-afterEach(() => { cleanup(); document.body.replaceChildren(); });
+afterEach(() => { clock?.restore(); clock = null; cleanup(); document.body.replaceChildren(); });
 
 const common = { action: text("turn off"), keep: text("keep current"), effect: text("new sessions will not get github tools") };
 type Inline = Extract<ConfirmationProps, { level: 1 }>;
 function Row({ execute }: Pick<Inline, "execute">) {
   const [value, setValue] = useState(text("on"));
-  return <Confirmation {...common} level={1} label={text("github")} value={value} onCommitted={setValue}
+  return <Confirmation {...common} level={1} kind="mcpEnabled" label={text("github")} value={value} onCommitted={setValue}
     execute={execute} checkResult={async () => ({ status: "unknown" })} />;
 }
 
 function review(execute: Extract<ConfirmationProps, { level: 2 }>["execute"], options?: Partial<Extract<ConfirmationProps, { level: 2 }>>) {
   const activity = document.body.appendChild(document.createElement("section"));
-  const ui = render(<Confirmation {...common} level={2} title={text("cancel paper?")} action={text("cancel run")}
+  const ui = render(<Confirmation {...common} level={2} kind="agentsCancel" title={text("cancel paper?")} action={text("cancel run")}
     scope={text("child of lead")} current={text("running")} after={text("cancelled")} undo={text("work in progress can be lost")}
     fields={[{ label: text("credential"), value: { provided: true } }]}
     proof={{ kind: "name", name: text("paper") }} activity={activity} execute={execute}
@@ -116,12 +117,12 @@ test("review invokes execute before confirm dispatch returns and maps a synchron
     fireEvent.submit(form);
     expect(execute).toHaveBeenCalledTimes(1);
   });
-  expect(dialog.getByText(/^result unknown\./)).toBeTruthy();
+  expect(dialog.getByText("We could not confirm this. Check the Agents list before trying again.")).toBeTruthy();
   await settle("resubmit the review with an unknown result", () => { fireEvent.submit(form); });
   expect(execute).toHaveBeenCalledTimes(1);
 });
 
-test("pending and unknown lock dismissal and duplicate submit; only a read confirms success", async () => {
+test("pending locks dismissal and duplicate submit; unknown sends nothing again; only a read confirms success", async () => {
   const pending = deferred<Awaited<ReturnType<Inline["execute"]>>>();
   const execute = mock(() => pending.promise);
   const checkResult = mock(async () => ({ status: "committed" as const, receipt: text("paper cancelled") }));
@@ -136,10 +137,9 @@ test("pending and unknown lock dismissal and duplicate submit; only a read confi
   expect(activity.queryByText(/paper cancelled/)).toBeNull();
   await settle("deliver unknown result", () => { pending.reject(new Error("private transport body")); });
   const check = dialog.getByRole("button", { name: "check now" });
-  cancel(modal);
   fireEvent.submit(form);
   expect(modal.isConnected).toBe(true);
-  expect(document.activeElement?.textContent).toMatch(/^result unknown\./);
+  expect(document.activeElement?.textContent).toBe("We could not confirm this. Check the Agents list before trying again.");
   expect(dialog.queryByText(/private transport body/)).toBeNull();
   expect(execute).toHaveBeenCalledTimes(1);
   await click(check);
@@ -215,6 +215,120 @@ test.each(focusCases)("level $level focus: $path", async ({ level, path }: (type
     else fireEvent.keyDown(ui!.getByRole("group"), { key: "Escape" });
   }
   const target = path === "refusal" ? within(modal?.modal ?? ui!.container).getByRole("alert")
-    : path === "unknown" ? within(surface).getByText(/^result unknown\./) : opener;
+    : path === "unknown" ? within(surface).getByText(/^We could not confirm this\./) : opener;
   expect(document.activeElement === target).toBe(true);
+});
+
+// every locked review kind x how its request ends, through <Confirmation> itself. a review locks only while its request is in
+// flight; the owner bounds that wait per kind, so no reply in time and an unknown result both unlock with a plain message
+// that names where to check, and a Close that leaves. nothing is sent again and nothing is checked on its own.
+// [kind, level, where, wait in ms, text while the request is in flight]
+const kinds = [
+  ["accountLogin", 2, "Accounts", 300_000, "Waiting for you to finish signing in"],
+  ["accountLoginCancel", 1, "Accounts", 45_000, "saving…"],
+  ["accountSwitch", 2, "the account shown in this chat", 55_000, "finishing…"],
+  ["agentsCancel", 2, "the Agents list", 40_000, "finishing…"],
+  ["agentsSpawn", 2, "the Agents list", 40_000, "finishing…"],
+  ["authLogin", 2, "Accounts", 300_000, "Waiting for you to finish signing in"],
+  ["mcpAdd", 2, "Connections", 55_000, "finishing…"],
+  ["mcpAuth", 2, "Connections", 75_000, "finishing…"],
+  ["mcpAuthCancel", 1, "Connections", 65_000, "saving…"],
+  ["mcpChange", 2, "Connections", 55_000, "finishing…"],
+  ["mcpEnabled", 1, "Connections", 55_000, "saving…"],
+  ["mcpTest", 2, "Connections", 330_000, "finishing…"],
+  ["memory", 2, "the project's memory", 55_000, "finishing…"],
+  ["telemetryOff", 1, "Settings", 30_000, "saving…"],
+  ["telemetryOn", 2, "Settings", 30_000, "finishing…"],
+] as const;
+type Ending = "reply ok" | "reply error" | "timeout" | "unknown";
+const endings: Ending[] = ["reply ok", "reply error", "timeout", "unknown"];
+const denied = "not changed. check your access before trying again.";
+// [open, locked, message, Close leaves it, requests sent, result checks]
+type Seen = [boolean, boolean, string, boolean, number, number];
+function expected(level: 1 | 2, where: string, ending: Ending): Seen {
+  if (ending === "reply ok") return [false, false, "", false, 1, 0];
+  if (ending === "reply error") return level === 2 ? [true, false, denied, true, 1, 0] : [false, false, denied, false, 1, 0];
+  return [true, false, `We could not confirm this. Check ${where} before trying again.`, true, 1, 0];
+}
+
+// a fake clock for this file's setTimeout only: it runs the timers that are due when the test moves it, once each, so a timer
+// that some other code keeps re-arming cannot spin. restored in afterEach
+let clock: { advance(ms: number): void; restore(): void } | null = null;
+function fakeClock() {
+  const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+  const timers = new Map<number, { at: number; run: () => void }>();
+  let now = 0;
+  let next = 1;
+  globalThis.setTimeout = ((run: () => void, ms = 0) => { const id = next++; timers.set(id, { at: now + ms, run }); return id; }) as never;
+  globalThis.clearTimeout = ((id: number) => { timers.delete(id); }) as never;
+  clock = {
+    advance(ms) {
+      now += ms;
+      for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.run(); }
+    },
+    restore() { Object.assign(globalThis, real); },
+  };
+  return clock;
+}
+
+async function end(kind: string, level: 1 | 2, ending: Ending) {
+  const reply = deferred<Awaited<ReturnType<Inline["execute"]>>>();
+  const execute = mock(() => ending === "timeout" ? reply.promise : Promise.resolve(ending === "reply ok"
+    ? { status: "committed" as const, value: text("off"), receipt: text("done") }
+    : ending === "unknown" ? { status: "unknown" as const } : { status: "failed" as const, reason: "denied" as const }));
+  const checkResult = mock(async () => ({ status: "unknown" as const }));
+  // the kind is plain data here: the table names each kind the owner must know
+  const props = { ...common, execute, checkResult, kind: kind as never };
+  const ui = render(level === 1
+    ? <Confirmation {...props} level={1} label={text("row")} value={text("on")} onCommitted={() => {}} />
+    : <Confirmation {...props} level={2} title={text("review")} scope={text("scope")} current={text("on")} after={text("off")}
+      undo={text("undo")} proof={{ kind: "scope" }} />);
+  fireEvent.click(ui.getByRole("button", { name: "turn off" }));
+  const surface = () => level === 2 ? document.querySelector<HTMLElement>("dialog") : ui.container.querySelector<HTMLElement>(".confirmation-bar");
+  if (level === 2) fireEvent.click(within(surface()!).getByRole("checkbox"));
+  await act(async () => { fireEvent.click(within(surface()!).getAllByRole("button", { name: "turn off" }).at(-1)!); });
+  const leave = () => {
+    const node = surface();
+    if (!node) return null;
+    const close = level === 2 ? node.querySelector<HTMLButtonElement>(".dialog-close")
+      : [...node.querySelectorAll("button")].find((button) => button.textContent === "Close" || button.textContent === common.keep) ?? null;
+    return close && !close.disabled ? close : null;
+  };
+  return { reply, execute, checkResult, surface, leave };
+}
+const message = () => document.querySelector(".confirmation-status")?.textContent ?? "";
+const look = async ({ surface, leave, execute, checkResult }: Awaited<ReturnType<typeof end>>): Promise<Seen> => {
+  const open = !!surface();
+  const text = message();
+  const close = leave();
+  if (close) await act(async () => { fireEvent.click(close); });
+  return [open, open && !close, text, !!close && !surface(), execute.mock.calls.length, checkResult.mock.calls.length];
+};
+
+test("every locked review kind x reply ok, reply error, timeout, unknown: the review ends at its kind's bound, unlocks, and sends once", async () => {
+  const seen = [];
+  for (const [kind, level, , wait] of kinds) for (const ending of endings) {
+    const time = fakeClock();
+    const run = await end(kind, level, ending);
+    if (ending === "timeout") {
+      await act(async () => { time.advance(wait - 1); });
+      // still in flight one ms before the bound: open, locked, and the kind's in-flight text
+      seen.push([kind, "1 ms before the bound", !!run.surface(), !run.leave(), message()]);
+      await act(async () => { time.advance(1); });
+      // a reply after the bound changes nothing
+      await act(async () => { run.reply.resolve({ status: "committed", value: text("off"), receipt: text("done") }); });
+    }
+    seen.push([kind, ending, ...await look(run)]);
+    clock!.restore();
+    clock = null;
+    cleanup();
+    document.body.replaceChildren();
+  }
+  expect(seen).toEqual(kinds.flatMap(([kind, level, where, , waiting]) => endings.flatMap((ending) => [
+    ...(ending === "timeout" ? [[kind, "1 ms before the bound", true, true, waiting]] : []),
+    [kind, ending, ...expected(level, where, ending)],
+  ])));
+  // the table covers every kind the owner knows, with its level, place and wait
+  expect(Object.entries(owner.REVIEW_KINDS).map(([kind, entry]) => [kind, entry.level, entry.where, entry.waitMs, "waiting" in entry ? entry.waiting : undefined]).sort())
+    .toEqual(kinds.map(([kind, level, where, wait, waiting]) => [kind, level, where, wait, waiting.endsWith("…") ? undefined : waiting]).sort());
 });

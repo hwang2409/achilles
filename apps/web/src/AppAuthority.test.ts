@@ -37,7 +37,7 @@ async function withApp(authority: Authority, options: Options, check: (app: Rend
   const originalFetch = globalThis.fetch;
   const OriginalSocket = globalThis.WebSocket;
   const oldSettings = getSettings();
-  const keys = [SETTINGS_KEY, pendingKey, "achilles-pending-create-modes", "achilles:unsent:session", "achilles:unsent:new:page", "achilles:branch-order:session"];
+  const keys = [SETTINGS_KEY, pendingKey, "achilles-pending-create-modes", "achilles-unregistered-chats", "achilles:unsent:session", "achilles:unsent:new:page", "achilles:branch-order:session"];
   const oldStorage = keys.map((key) => localStorage.getItem(key));
   keys.forEach((key) => localStorage.removeItem(key));
   if (options.pending) localStorage.setItem(pendingKey, pendingRecord);
@@ -265,7 +265,7 @@ const homeSettings: Options = { path: "/settings", rpc: {
   home_settings_update: () => ({ result: { revision: `sha256:${"b".repeat(64)}`, settings: { telemetry: { enabled: true, source: "builtin", editable: true } }, restart: { serve: true, sessions: [], complete: true } } }),
 } };
 const blockedCreation = (path: string, method: string) => path === "/api/pages/page/chats" && method === "POST" ? new Response(null, { status: 503 }) : undefined;
-const creationAction = (action: "retry" | "discard"): Row => ({ kind: action === "retry" ? "visible" : "local-only", absent: true, options: { pending: true, http: blockedCreation }, check: async (app, authority, writes, requests) => {
+const creationAction = (action: "retry" | "discard"): Row => ({ kind: "visible", absent: true, options: { pending: true, http: blockedCreation }, check: async (app, authority, writes, requests) => {
   const id = `create.${action}` as const;
   const control = app.container.querySelector<HTMLElement>(tag(id));
   if (authority === "observer") {
@@ -282,7 +282,9 @@ const creationAction = (action: "retry" | "discard"): Row => ({ kind: action ===
       expect(postCount).toBe(1);
       didWrite(writes.slice(postCount), "POST /api/pages/page/chats");
     } else {
-      expect(writes).toHaveLength(postCount);
+      // start over drops the page's create, but the session zeta made still gets its chat row (here the server refuses it, so it stays owed)
+      expect(writes.slice(postCount)).toEqual(['POST /api/pages/page/chats {"session_id":"session"}']);
+      expect(JSON.parse(localStorage.getItem("achilles-unregistered-chats")!)).toEqual([{ sessionId: "session", pageId: "page" }]);
       expect(requests.filter((request) => request === "GET /api/pages/home")).toHaveLength(attachmentCount + 1);
       expect(localStorage.getItem(pendingKey)).toBeNull();
     }
