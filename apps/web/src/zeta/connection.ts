@@ -47,8 +47,11 @@ export function reduceConnection(state: ConnectionState, event: ConnectionEvent)
       return state.phase === "connected" ? state : { phase: "connecting", attempt: attemptOf(state), lost, ...(state.phase === "unresponsive" || (state.phase === "connecting" && state.lastFailure === "unresponsive") ? { lastFailure: "unresponsive" as const } : {}) };
     case "connected":
       return { phase: "connected", authority: event.authority };
-    case "closed":
-      return state.phase === "connected" ? { phase: "dropped", attempt: 1, retryAt: event.now + backoff(1), lost: true } : state;
+    case "closed": {
+      // connecting: the socket opened, then closed before the page adopted it (during project_init)
+      const attempt = state.phase === "connected" ? 1 : state.phase === "connecting" ? state.attempt + 1 : 0;
+      return attempt ? { phase: "dropped", attempt, retryAt: event.now + backoff(attempt), lost: true } : state;
+    }
 
     default: {
       if (state.phase !== "connecting") return state; // failures only finish an attempt in flight
@@ -213,10 +216,15 @@ export function createConnection({
     if (opened.kind !== "busy" || !current()) return { opened, authority: "controller" };
     return { opened: await openRole(discovery, "observer"), authority: "observer" };
   };
-  // before "connected", so the first new_session already joins the pages project
+  // before "connected", so the first new_session already joins the pages project. fulcrum tells only the close listeners
+  // present at close time, so listen before the await: `false` means the socket closed during the call.
   const joinProject = async (next: ZetaClient, discovery: ZetaDiscovery) => {
     const root = (discovery as ZetaDiscovery & { pages_root?: unknown }).pages_root;
-    if (typeof root === "string") await joinPagesProject(next, root);
+    if (typeof root !== "string") return true;
+    let dropped = false;
+    const off = next.onClose(() => { dropped = true; });
+    try { await joinPagesProject(next, root); } finally { off(); }
+    return !dropped;
   };
   const adopt = (next: ZetaClient, discovery: ZetaDiscovery, authority: ZetaRole) => {
     const previous = client;
@@ -259,8 +267,9 @@ export function createConnection({
     if (opened.kind === "version_mismatch") return send({ type: "incompatible", now: now() });
     // The process runs and the origin is allowed, so a refused upgrade means the token was refused.
     if (opened.kind === "rejected") return send({ type: "auth_failed", reason: "rejected", origins: discovery.origins, now: now() });
-    if (authority === "controller") await joinProject(opened.client, discovery);
+    const open = authority !== "controller" || await joinProject(opened.client, discovery);
     if (!current()) return opened.client.close();
+    if (!open) return send({ type: "closed", now: now() });
     adopt(opened.client, discovery, authority);
   };
   void attempt();
@@ -293,7 +302,7 @@ export function createConnection({
       takingControl = true;
       // Keep the live observer until a controller handshake actually succeeds.
       const opened = await openRole(discovery, "controller");
-      if (opened.kind === "connected") await joinProject(opened.client, discovery);
+      const open = opened.kind !== "connected" || await joinProject(opened.client, discovery);
       takingControl = false;
       if (stopped || client !== observer) {
         if (opened.kind === "connected") opened.client.close();
@@ -301,6 +310,8 @@ export function createConnection({
         return stopped ? null : opened.kind === "busy" ? refusedReason(now()) : TAKEOVER_FAILED;
       }
       if (opened.kind !== "connected") return opened.kind === "busy" ? refusedReason(now()) : TAKEOVER_FAILED;
+      // the controller socket closed during project_init: keep the working observer
+      if (!open) return TAKEOVER_FAILED;
       adopt(opened.client, discovery, "controller");
       return null;
     },
