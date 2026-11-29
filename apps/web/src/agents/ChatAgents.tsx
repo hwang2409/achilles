@@ -6,13 +6,25 @@ import { Dialog } from "../surface/Dialog";
 import { usePendingReviews } from "../surface/pendingReviews";
 import { AgentSpawn } from "./AgentControlViews";
 import { AgentRunDetail, RetryLine, StateTag } from "./AgentRunDetail";
-import type { ChildControls } from "./childControls";
+import { stateWord, type ChildControls } from "./childControls";
 import type { ChildSendOwner } from "./childSend";
-import { createAgentRunsReader, rowKey } from "./reads";
+import { createAgentRunsReader, rowKey, type AgentRun } from "./reads";
 import "./agents.css";
 
 const idle = () => () => {};
 const NOTICE_REREAD_MS = 250;
+// from this many runs the list opens with one line of counts per state: running and waiting on the user first, done last
+const SUMMARY_FROM = 5;
+const rank = (word: string) => word === "running" ? 0 : word === "needs you" ? 1 : word === "done" ? 3 : 2;
+export function runsSummary(rows: readonly AgentRun[]) {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const word = row.waiting || row.status === "waiting" ? "needs you" : stateWord(row.status);
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  const words = [...counts.keys()].sort((a, b) => rank(a) - rank(b));
+  return `${rows.length} agents: ${words.map((word) => `${counts.get(word)} ${word}`).join(", ")}`;
+}
 const none = { refreshing: false } as ReturnType<ReturnType<typeof createAgentRunsReader>["snapshot"]>;
 
 // this chat's child runs: spawn, the run list, and the chosen run's detail with cancel and send. every write targets sessionId.
@@ -55,6 +67,7 @@ export function ChatAgents({ client, store, sessionId, title, controls, send, re
       <div className="dialog-content">
         <AgentSpawn client={client} owner={controls} refresh={refresh} sessionId={sessionId} title={title} readOnly={readOnly} />
         {warning && <p role="status">{warning}</p>}
+        {rows.length >= SUMMARY_FROM && <p className="chat-agents-summary">{runsSummary(rows)}</p>}
         {report && (rows.length ? <ul className="chat-agents-runs">{rows.map((row) => <li key={row.runId}>
           <button type="button" className="agents-row" aria-current={row.runId === chosenRun ? "true" : undefined} onClick={() => choose(row.runId)}>
             <span className="agents-row-copy"><span className="agents-row-title"><b>{row.agentType ?? "agent"}</b>{row.description ? ` ${row.description}` : ""}</span><small><StateTag row={row} />{row.retry && <> · <RetryLine retry={row.retry} /></>}</small></span>
