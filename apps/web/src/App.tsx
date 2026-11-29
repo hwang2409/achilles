@@ -10,7 +10,8 @@ import { Markdown, type Fences, type MarkdownProps } from "@fulcrum/markdown/rea
 import { CodeFence } from "./chat/CodeFence";
 import { CompactTool, ToolDisclosure } from "./chat/CompactTool";
 import { Approval, Fallback, Message, Notification, RunProvider, SubAgentNavigationProvider, Timeline, useItem, type ComposerProps, type Renderers, type TimelineViewport } from "@fulcrum/react";
-import { ChatAgents } from "./agents/ChatAgents";
+import { ChatAgents, heldAgentReview } from "./agents/ChatAgents";
+import { usePendingReviews } from "./surface/pendingReviews";
 import { BackgroundTasks, RUN_WORK_FEATURE, useBackgroundTasks } from "./chat/BackgroundTasks";
 import type { ChildControls } from "./agents/childControls";
 import type { ChildSendOwner } from "./agents/childSend";
@@ -303,6 +304,11 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   }), [client, readySessionId]);
   // another chat on screen closes the dialog in this render, so it never mounts or reopens for a chat that is not shown
   if (agents && readySessionId && agents.sessionId !== readySessionId) setAgents(null);
+  // a spawn or cancel review this chat still holds (Back, a chat switch or a closed drawer took it off screen) shows again
+  // when the chat is back, so the user sees its request end and cannot send it twice
+  const reviews = usePendingReviews();
+  const heldRun = useSyncExternalStore(reviews.subscribe, () => readySessionId ? JSON.stringify(heldAgentReview(reviews, readySessionId) ?? null) : "null");
+  if (!agents && readySessionId && heldRun !== "null") setAgents({ sessionId: readySessionId, run: (JSON.parse(heldRun) as { run?: string }).run, opener: null });
   // this chat's background tasks: only the tab that holds the chat can list or cancel them (zeta's run_work)
   const backgroundTasks = useBackgroundTasks(client, ready && !ready.controlledElsewhere ? ready.sessionId : undefined, canWrite && !!client && supportsFeature(client, RUN_WORK_FEATURE));
   const [tasksOpen, setTasksOpen] = useState<{ sessionId: string; opener: HTMLElement | null } | null>(null);

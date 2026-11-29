@@ -3,7 +3,7 @@ import type { createRunStore } from "@fulcrum/core";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { childRecoveryNotice } from "../chat/ChildRecoveryNotice";
 import { Dialog } from "../surface/Dialog";
-import { usePendingReviews } from "../surface/pendingReviews";
+import { reviewKey, usePendingReviews, type PendingReviews } from "../surface/pendingReviews";
 import { AgentSpawn } from "./AgentControlViews";
 import { AgentRunDetail, RetryLine, StateTag } from "./AgentRunDetail";
 import { stateWord, type ChildControls } from "./childControls";
@@ -25,6 +25,13 @@ export function runsSummary(rows: readonly AgentRun[]) {
   const words = [...counts.keys()].sort((a, b) => rank(a) - rank(b));
   return `${rows.length} agents: ${words.map((word) => `${counts.get(word)} ${word}`).join(", ")}`;
 }
+/** A spawn or cancel review this chat holds in the app's review store (its request in flight, or a result to show), and the
+ * run a cancel is for. Its chat shows the agents dialog again while one is held, so a route that left cannot hide it. */
+export function heldAgentReview(reviews: PendingReviews, sessionId: string): { run?: string } | undefined {
+  if (reviews.get(reviewKey("agentsSpawn", sessionId))) return {};
+  const cancel = reviews.find("agentsCancel", rowKey(sessionId, "").slice(0, -3));
+  return cancel ? { run: (JSON.parse(cancel) as string[])[1] } : undefined;
+}
 const none = { refreshing: false } as ReturnType<ReturnType<typeof createAgentRunsReader>["snapshot"]>;
 
 // this chat's child runs: spawn, the run list, and the chosen run's detail with cancel and send. every write targets sessionId.
@@ -37,8 +44,7 @@ export function ChatAgents({ client, store, sessionId, title, controls, send, re
   const reviews = usePendingReviews();
   // a cancel this chat sent before a route took it off screen opens on its run, so its review shows again
   const [chosenRun, choose] = useState(() => {
-    const held = reviews.find("agentsCancel", rowKey(sessionId, "").slice(0, -3));
-    return initialRun ?? (held ? (JSON.parse(held) as string[])[1] : undefined);
+    return initialRun ?? heldAgentReview(reviews, sessionId)?.run;
   });
   const refresh = () => void reader?.refresh({ root: sessionId });
   useEffect(() => { refresh(); return () => reader?.stop(); }, [reader, sessionId]);

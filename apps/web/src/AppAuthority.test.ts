@@ -739,7 +739,8 @@ const viaDrawer = async (app: RenderResult, id: string) => {
   await pick(app, id);
   expect(app.container.querySelector(".app-shell.drawer-open")).toBeNull();
 };
-const reopen = async (app: RenderResult) => { if (!agentsDialog()) await openAgents(app); return app; };
+// back at the chat the user opens nothing: a review the chat still holds shows by itself, with its agents dialog under it
+const reopen = async (app: RenderResult) => { await act(async () => {}); return app; };
 // `leave` takes the review off screen (or tries to) and gives the app now shown; `back` returns to the chat.
 // `unmounts`: the route unmounts the review on 392f43e9
 type Route = { leave(app: RenderResult, reload: () => Promise<RenderResult>): Promise<RenderResult | void>; back(app: RenderResult): Promise<RenderResult>; unmounts: boolean };
