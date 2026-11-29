@@ -19,7 +19,7 @@ export function AccountLoginStatus({ attempt, login, available, canSignIn, signI
   <div role="status">
     <h3>{loginIdentity(attempt.target)}</h3>
     <p>{attempt.state === "starting" ? "Starting browser sign-in…"
-      : attempt.state === "pending" ? "Waiting for your browser"
+      : attempt.state === "pending" ? "Waiting for you to finish signing in"
       : attempt.state === "cancelling" ? "Checking whether sign-in can be cancelled…"
       : attempt.state === "settling" ? "Checking the account catalog…"
       : attempt.state === "succeeded" ? "Signed in"

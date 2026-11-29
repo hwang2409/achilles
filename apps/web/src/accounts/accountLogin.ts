@@ -24,9 +24,11 @@ type Login = { target: LoginTarget } & (
 );
 type Popup = Pick<Window, "opener" | "closed" | "close"> & { location: Pick<Location, "replace"> };
 type Attempt = {
-  target: LoginTarget; popup: Popup | null; client: ZetaClient | null; timer?: ReturnType<typeof setTimeout>;
+  target: LoginTarget; popup: Popup | null; client: ZetaClient | null; timer?: ReturnType<typeof setTimeout>; bound?: ReturnType<typeof setTimeout>;
   unsubscribe?: () => void; abort: AbortController; settling?: boolean;
 };
+// how long the status waits for the user to finish signing in, in the provider's tab, before it stops saying it is waiting
+export const SIGN_IN_WAIT_MS = 300_000;
 const record = (value: unknown) => value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
 function outcome(wire: unknown): Terminal | { state: "pending" } {
   const { state, error } = record(wire);
@@ -73,6 +75,7 @@ export function createAccountLogin(
   };
   const clean = (attempt: Attempt) => {
     clearTimeout(attempt.timer);
+    clearTimeout(attempt.bound);
     attempt.unsubscribe?.();
     attempt.abort.abort();
     closePopup(attempt);
@@ -84,6 +87,7 @@ export function createAccountLogin(
     if (active !== attempt || attempt.settling) return;
     attempt.settling = true;
     clearTimeout(attempt.timer);
+    clearTimeout(attempt.bound);
     attempt.unsubscribe?.();
     closePopup(attempt);
     const at = new Date();
@@ -148,6 +152,8 @@ export function createAccountLogin(
     }
     if (result.state !== "pending") return await settle(attempt, result, result.state !== "unknown");
     publish({ state: "pending", target });
+    // the user's sign-in is bounded: no result in time is unknown, and the catalog read says what zeta has. nothing is cancelled
+    attempt.bound = setTimeout(() => { if (snapshot?.state === "pending") void settle(attempt, { state: "unknown" }); }, SIGN_IN_WAIT_MS);
     schedule(attempt);
   }
 

@@ -135,3 +135,22 @@ test("popup blocked before taking control sends nothing", async () => {
     expect(h.calls).toEqual([["open", {}]]);
   } finally { h.login.stop(); }
 });
+
+// U2c minor 1: the review's wait covers only opening sign-in; the user's own sign-in in the provider's tab is this status's
+// wait. no result in it is unknown, read from the catalog; nothing is cancelled for the user
+test("a sign-in still pending at the 5 minute bound becomes unknown, rereads the catalog, and sends no cancel", async () => {
+  const realTimeout = globalThis.setTimeout;
+  const bounds: Array<[() => void, number]> = [];
+  // only the 5 minute bound is held; the 25 ms polls run for real
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => ms !== undefined && ms >= 60_000 ? (bounds.push([run, ms]), 0)
+    : realTimeout(run, ms, ...rest)) as typeof setTimeout;
+  const h = setup(pending, { state: "pending" });
+  try {
+    await deadline(h, "login_start", h.login.start({ provider: "claude" }));
+    expect(h.login.snapshot()?.state).toBe("pending");
+    expect(bounds.map(([, ms]) => ms)).toEqual([300_000]);
+    bounds[0]![0]();
+    expect((await receipt(h)).state).toBe("unknown");
+    expect(h.calls.map(([method]) => method).filter((method) => method !== "login_status")).toEqual(["open", "take", "login_start", "account_list"]);
+  } finally { h.login.stop(); globalThis.setTimeout = realTimeout; }
+});

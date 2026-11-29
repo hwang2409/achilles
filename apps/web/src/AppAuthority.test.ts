@@ -428,7 +428,7 @@ const browserLogin = (cancel: boolean): Row => {
       await click(dialog.querySelector('input[type="checkbox"]')!);
       await click(dialog.querySelector('button[type="submit"]')!);
       didWrite(writes, "login_start");
-      expect(app.getByText("Waiting for your browser")).toBeTruthy();
+      expect(app.getByText("Waiting for you to finish signing in")).toBeTruthy();
       expect(locations).toEqual([sentinel]);
       if (cancel) {
         await click(select(app, tag("accounts.login-cancel")));
@@ -843,6 +843,16 @@ test.each(heldTable)("a %s review off screen by %s while its request ends %s: ze
     globalThis.setTimeout = realTimeout;
     if (narrow) { happyViewport(viewport); window.matchMedia = nativeMatchMedia; }
   }
+});
+
+// P-2: the header's page-code versions control said "History", which read as the chat's history
+test("the chat header opens the page's code versions as Versions", async () => {
+  await withApp("controller", { attached: true, http: (path) => path.endsWith("/versions") ? Response.json({ code: [], tools: [] }) : undefined }, async (app) => {
+    const versions = await app.findByRole("button", { name: "Versions" });
+    expect(app.queryByRole("button", { name: "History" })).toBeNull();
+    await click(versions);
+    expect(app.getByRole("dialog", { name: "Versions" })).toBeTruthy();
+  });
 });
 
 test("/agents is read-only: no agent write surface, and a run says where to control it", async () => {
