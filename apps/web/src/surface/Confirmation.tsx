@@ -66,15 +66,16 @@ const kindOf = (kind: keyof Kinds): { where: string; waitMs: number; waiting?: s
 
 // `surface`: the trigger's `data-write-surface` id. `kind` sets the bounded wait and the "check" place; a caller cannot omit it.
 type Common = { action: ReviewText; keep: ReviewText; effect: ReviewText; surface?: string };
+// An external trigger mounts the review already open. A supplied opener is resolved after close.
+type External = { onKeep?(): void; opener?(): HTMLElement | null };
 type Inline = Common & Operation<Committed & { value: ReviewText }> & {
   level: 1;
   kind: ReviewKind<1>;
   disabled?: boolean;
-  label: ReviewText;
-  value: ReviewText;
   onCommitted(value: ReviewText): void;
   proof?: never;
-};
+  // its own row (label, value, trigger), or an external trigger (a switch) that owns the row
+} & ({ label: ReviewText; value: ReviewText; external?: never } | { external: External; label?: never; value?: never });
 type Review = Common & Operation<Committed> & {
   level: 2;
   kind: ReviewKind<2>;
@@ -85,8 +86,9 @@ type Review = Common & Operation<Committed> & {
   undo: ReviewText;
   fields?: readonly { label: ReviewText; value: ReviewText | { provided: boolean } }[];
   proof: { kind: "name"; name: ReviewText } | { kind: "scope"; name?: never; label?: ReviewText };
-  // An external trigger mounts the review already open. A supplied opener is resolved after close.
-  external?: { onKeep?(): void; opener?(): HTMLElement | null };
+  // technical detail the decision does not need: behind a closed Details toggle after undo
+  details?: ReviewText;
+  external?: External;
   activity?: HTMLElement;
 };
 export type ConfirmationProps = Inline | Review;
@@ -103,7 +105,7 @@ function focusDestination(mode: "inline" | "dialog" | "external-dialog", outcome
 
 export function Confirmation(props: ConfirmationProps) {
   const id = useId();
-  const [phase, setPhase] = useState<Phase>(() => props.level === 2 && props.external ? "review" : "idle");
+  const [phase, setPhase] = useState<Phase>(() => props.external ? "review" : "idle");
   const phaseRef = useRef(phase);
   const transition = (next: Phase) => { phaseRef.current = next; setPhase(next); };
   const [attempt, setAttempt] = useState<ConfirmationProps>(props);
@@ -131,7 +133,7 @@ export function Confirmation(props: ConfirmationProps) {
     const request = nextFocus.current;
     if (!request) return;
     nextFocus.current = null;
-    const external = attempt.level === 2 ? attempt.external : undefined;
+    const external = attempt.external;
     const mode = attempt.level === 1 ? "inline" : external && !external.opener ? "external-dialog" : "dialog";
     const target = focusDestination(mode, request.outcome, request.cause);
     if (target === "opener") (external?.opener?.() ?? opener.current)?.focus();
@@ -152,7 +154,7 @@ export function Confirmation(props: ConfirmationProps) {
     if (phaseRef.current !== "review" && phaseRef.current !== "unknown") return;
     nextFocus.current = { outcome: phaseRef.current === "unknown" ? "unknown" : failure ? "refusal" : "none", cause };
     transition("idle");
-    if (attempt.level === 2) attempt.external?.onKeep?.();
+    attempt.external?.onKeep?.();
   };
   const run = async (check: boolean) => {
     if (check ? phaseRef.current !== "unknown" : phaseRef.current !== "review" || !proved || failure?.final) return;
@@ -199,12 +201,12 @@ export function Confirmation(props: ConfirmationProps) {
     {receipt && props.level === 2 && <button type="button" onClick={() => { nextFocus.current = { outcome: "success", cause: "keep" }; setReceipt(null); }}>dismiss receipt</button>}
   </div>;
 
-  if (props.level === 1 && attempt.level === 1) return <section className="confirmation-inline" aria-labelledby={`${id}-label`}>
-    <div className="confirmation-row">
+  if (props.level === 1 && attempt.level === 1) return <section className="confirmation-inline" aria-labelledby={props.external ? `${id}-effect` : `${id}-label`}>
+    {!props.external && <div className="confirmation-row">
       <span id={`${id}-label`}>{props.label}</span>
       <span className="confirmation-current">{props.value}</span>
       <button ref={opener} type="button" data-write-surface={props.surface} disabled={open || props.disabled} onClick={start}>{props.action}</button>
-    </div>
+    </div>}
     {open && <div role="group" className="confirmation-bar" aria-labelledby={`${id}-effect`}
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); keep("Escape"); } }}>
       <p id={`${id}-effect`}>{attempt.effect}</p>
@@ -244,6 +246,7 @@ export function Confirmation(props: ConfirmationProps) {
               <dd>{typeof value === "string" ? value : value.provided ? "provided" : "not provided"}</dd></div>)}
             <div><dt>undo</dt><dd id={`${id}-undo`}>{attempt.undo}</dd></div>
           </dl>
+          {attempt.details && <details className="confirmation-details"><summary>Details</summary><p>{attempt.details}</p></details>}
         </div>
         <div className="confirmation-proof">
           {attempt.proof.kind === "name" ? <label className="confirmation-name">

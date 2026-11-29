@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ZetaClient } from "@fulcrum/zeta";
+import * as home from "./homeSettings";
 import { mapUpdateError, parseGet, parseUpdate, telemetryChange, type HomeSettings, type Restart } from "./homeSettings";
 
 const rev = (digit: string) => `sha256:${digit.repeat(64)}`;
@@ -24,9 +25,9 @@ function fakeZeta(replies: Partial<Record<string, Reply[]>>) {
 const lend = (client: ZetaClient) => async <T>(read: (client: ZetaClient) => Promise<T>) => ({ value: await read(client) });
 
 function change(zeta: ReturnType<typeof fakeZeta>, options: { enabled?: boolean; withControl?: Parameters<typeof telemetryChange>[0]["withControl"]; allowed?: boolean } = {}) {
-  const seen: { committed: [HomeSettings, Restart][]; rereads: number } = { committed: [], rereads: 0 };
+  const seen: { committed: [HomeSettings, Restart][]; rereads: number; refused: string[] } = { committed: [], rereads: 0, refused: [] };
   const op = telemetryChange({ before: off, enabled: options.enabled ?? true, withControl: options.withControl ?? lend(zeta.client), live: () => zeta.client,
-    committed: (settings, restart) => seen.committed.push([settings, restart]), reread: () => { seen.rereads++; }, allowed: () => options.allowed ?? true });
+    committed: (settings, restart) => seen.committed.push([settings, restart]), reread: () => { seen.rereads++; }, refused: (detail) => seen.refused.push(detail), allowed: () => options.allowed ?? true });
   return { op, seen };
 }
 const updates = (calls: [string, unknown][]) => calls.filter(([method]) => method === "home_settings_update");
@@ -60,24 +61,24 @@ describe("write", () => {
   test("update params are exactly the revision and one change, sent once inside the borrow", async () => {
     const zeta = fakeZeta({ home_settings_update: [updated(true)] });
     const { op, seen } = change(zeta);
-    expect(await op.execute()).toMatchObject({ status: "committed", receipt: "telemetry is on. restart zeta to start recording. a zeta without zeta[otel] does not start; turn it off here." });
+    expect(await op.execute()).toMatchObject({ status: "committed", receipt: "Saved. Restart zeta to start recording." });
     expect(zeta.calls).toEqual([["home_settings_update", { expected_revision: rev("a"), changes: [{ key: "telemetry.enabled", value: true }] }]]);
     expect(seen.committed).toEqual([[{ revision: rev("b"), telemetry: "on", editable: true, malformed: false }, { sessions: ["s1"], complete: true }]]);
   });
 
   test.each([
-    ["stale_revision", error(-32009, "settings.toml changed since the given revision", { code: "stale_revision", current_revision: rev("c") }), { reason: "changed", message: "not changed. the state changed elsewhere; the row now shows the current state." }, 1],
+    ["stale_revision", error(-32009, "settings.toml changed since the given revision", { code: "stale_revision", current_revision: rev("c") }), { reason: "changed", message: "Not changed. It was changed somewhere else. The switch now shows the current setting." }, 1],
     ["settings_busy", error(-32009, "another zeta process is writing settings.toml", { code: "settings_busy", retryable: true }), { reason: "not-applied" }, 0],
-    ["custom_home_setting", error(-32602, "the setting has a custom value", { code: "custom_home_setting" }), { reason: "not-applied", message: "not changed. telemetry uses a custom endpoint from settings.toml. change it there." }, 1],
+    ["custom_home_setting", error(-32602, "the setting has a custom value", { code: "custom_home_setting" }), { reason: "not-applied", message: "Not changed. Telemetry was set up by hand in your zeta settings. Change it there." }, 1],
     ["observer_read_only", error(-32008, "observer", { code: "observer_read_only" }), { reason: "refused" }, 0],
-    ["settings_malformed", error(-32000, "settings.toml does not parse or validate", { code: "settings_malformed" }), { reason: "not-applied", message: "not changed. settings.toml has an error. zeta will not start until it is fixed." }, 1],
+    ["settings_malformed", error(-32000, "settings.toml does not parse or validate", { code: "settings_malformed" }), { reason: "not-applied", message: "Not changed. Zeta's settings file has an error. Zeta will not start until it is fixed." }, 1],
     ["telemetry_unavailable", error(-32602, "invalid params", { code: "telemetry_unavailable", detail: "zeta[otel] is\nnot installed" }),
-      { reason: "not-applied", message: "not changed. zeta cannot record telemetry on this computer: zeta[otel] is not installed", final: true }, 1],
+      { reason: "not-applied", message: "Not changed. Zeta cannot record telemetry on this computer.", final: true }, 1],
     ["telemetry_unavailable without text", error(-32602, "telemetry is unavailable", { code: "telemetry_unavailable" }),
-      { reason: "not-applied", message: "not changed. zeta cannot record telemetry on this computer: telemetry is unavailable", final: true }, 1],
-    ["a telemetry_unavailable reason (not code)", error(-32602, "invalid params", { reason: "telemetry_unavailable", detail: "x" }), { reason: "not-applied", message: "not changed. zeta refused this change: invalid params" }, 0],
-    ["an unknown -32602 reason", error(-32602, "invalid params", { code: "invalid_params" }), { reason: "not-applied", message: "not changed. zeta refused this change: invalid params" }, 0],
-    ["a -32602 with no data", error(-32602, "x".repeat(400)), { reason: "not-applied", message: `not changed. zeta refused this change: ${"x".repeat(261)}` }, 0],
+      { reason: "not-applied", message: "Not changed. Zeta cannot record telemetry on this computer.", final: true }, 1],
+    ["a telemetry_unavailable reason (not code)", error(-32602, "invalid params", { reason: "telemetry_unavailable", detail: "x" }), { reason: "not-applied", message: "Not changed. Zeta refused this change: invalid params" }, 0],
+    ["an unknown -32602 reason", error(-32602, "invalid params", { code: "invalid_params" }), { reason: "not-applied", message: "Not changed. Zeta refused this change: invalid params" }, 0],
+    ["a -32602 with no data", error(-32602, "x".repeat(400)), { reason: "not-applied", message: `Not changed. Zeta refused this change: ${"x".repeat(261)}` }, 0],
   ])("%s is a known failure, with no retry", async (_name, reply, failure, rereads) => {
     const zeta = fakeZeta({ home_settings_update: [reply] });
     const { op, seen } = change(zeta);
@@ -87,10 +88,19 @@ describe("write", () => {
     expect(seen.rereads).toBe(rereads);
   });
 
+  test("zeta's own reason for telemetry_unavailable goes to the Details, not the plain line", async () => {
+    for (const [reply, detail] of [[error(-32602, "invalid params", { code: "telemetry_unavailable", detail: "zeta[otel] is\nnot installed" }), "zeta[otel] is not installed"],
+      [error(-32602, "telemetry is unavailable", { code: "telemetry_unavailable" }), "telemetry is unavailable"]] as const) {
+      const { op, seen } = change(fakeZeta({ home_settings_update: [reply] }));
+      await op.execute();
+      expect(seen.refused).toEqual([detail]);
+    }
+  });
+
   test("a controller hello without the update sends nothing", async () => {
     const zeta = fakeZeta({});
     const { op } = change(zeta, { allowed: false });
-    expect(await op.execute()).toEqual({ status: "failed", reason: "not-applied", message: "not changed. this zeta does not allow changing settings here." } as never);
+    expect(await op.execute()).toEqual({ status: "failed", reason: "not-applied", message: "Not changed. This zeta does not allow changing settings here." } as never);
     expect(zeta.calls).toEqual([]);
   });
 
@@ -117,7 +127,7 @@ describe("unknown result", () => {
     });
   }
   test("the same revision means not applied; a moved revision with the old value means changed", async () => {
-    for (const [reply, result] of [[get(false), { status: "failed", reason: "not-applied" }], [get(false, rev("c")), { status: "failed", reason: "changed", message: "not changed. the state changed elsewhere; the row now shows the current state." }]] as const) {
+    for (const [reply, result] of [[get(false), { status: "failed", reason: "not-applied" }], [get(false, rev("c")), { status: "failed", reason: "changed", message: "Not changed. It was changed somewhere else. The switch now shows the current setting." }]] as const) {
       const zeta = fakeZeta({ home_settings_update: [new Error("drop")], home_settings_get: [reply] });
       const { op, seen } = change(zeta);
       await op.execute();
@@ -138,4 +148,28 @@ describe("unknown result", () => {
 test("mapUpdateError leaves unknown codes to a read", () => {
   expect(mapUpdateError(error(-32009, "x", { code: "other" }))).toBeNull();
   expect(mapUpdateError(new Error("closed"))).toBeNull();
+});
+
+// the one line under the telemetry switch: saved choice x recording now x what this tab saved
+test.each([
+  ["on", true, null, "On. Zeta records timings and token counts on this computer."],
+  ["on", true, true, "On. Zeta records timings and token counts on this computer."],
+  // the clarity-lane bug: just turned on here, zeta not recording yet
+  ["on", null, true, "Saved. Restart zeta to start recording."],
+  ["on", false, true, "Saved. Restart zeta to start recording."],
+  ["on", false, null, "Saved, but zeta is not recording yet. Restart zeta to start."],
+  ["on", null, null, "On. Recording starts after zeta restarts, if it has not."],
+  ["off", true, null, "Off. Zeta keeps recording until it restarts."],
+  ["off", true, false, "Saved. Zeta stops recording when it restarts."],
+  ["off", null, false, "Saved. Zeta stops recording when it restarts."],
+  ["off", false, false, "Off. Nothing is recorded."],
+  ["off", false, null, "Off. Nothing is recorded."],
+  ["off", null, null, "Off. Nothing is recorded."],
+  ["custom-on", true, null, "Set up by hand in your zeta settings."],
+  ["custom-off", null, null, "Set up by hand in your zeta settings."],
+  ["unknown", null, null, "Zeta reports a telemetry setting this page does not know."],
+] as const)("telemetry line: saved %s, recording %s, changed here %s", (saved, recording, changed, line) => {
+  // read through the module: the base has no telemetryLine, so this reaches the assertion there too
+  const telemetryLine = (home as Record<string, unknown>).telemetryLine as ((...args: unknown[]) => string) | undefined;
+  expect(telemetryLine?.(saved, recording, changed)).toBe(line);
 });

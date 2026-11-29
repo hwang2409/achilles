@@ -12,6 +12,7 @@ import { supportsFeature, TELEMETRY_FEATURE } from "../zeta/connection";
 import { telemetryProblem, type TelemetryProblem } from "./telemetry-client";
 import type { TelemetryStatus } from "./telemetry-types";
 import "./telemetry.css";
+import { TelemetrySwitch, type TelemetryControl } from "./TelemetrySwitch";
 import { Button, ButtonLink } from "../surface/Button";
 import { Tabs } from "../surface/Tabs";
 import { telemetryRoute } from "../surface/routes";
@@ -29,12 +30,7 @@ const tabOf = (path: string): Tab => (path.startsWith(`${SESSION_LIST}/`) ? "ses
 const sessionOf = (path: string) => path.startsWith(`${SESSION_LIST}/`) && /^[^/]+$/.test(path.slice(SESSION_LIST.length + 1)) ? path.slice(SESSION_LIST.length + 1) : null;
 
 /** The telemetry pages: one read-only view of zeta's telemetry over the page's live connection. */
-export function TelemetryModule({ client, pathname, openTelemetrySettings }: {
-  client: ZetaClient;
-  pathname: string;
-  /** Opens the settings view with the telemetry row. Until the shell passes it, the off page shows the settings.toml hint. */
-  openTelemetrySettings?: () => void;
-}) {
+export function TelemetryModule({ client, pathname, control }: { client: ZetaClient; pathname: string; control: TelemetryControl }) {
   const [path, setPath] = useState(pathname);
   useEffect(() => setPath(pathname), [pathname]);
   useEffect(() => {
@@ -55,7 +51,7 @@ export function TelemetryModule({ client, pathname, openTelemetrySettings }: {
   if (!supportsFeature(client, TELEMETRY_FEATURE)) {
     const stateFeature = "state_read_v1";
     return (
-      <section className="module-frame">{HEADER}<ShellDockSlot /><div className="telemetry-placeholder">
+      <section className="module-frame">{HEADER}<ShellDockSlot /><TelemetrySwitch client={client} control={control} recording={null} /><div className="telemetry-placeholder">
         <section className="telemetry-notice">
           <p className="telemetry-eyebrow" role="status">telemetry · needs a newer zeta</p>
           <h1>this zeta can't show telemetry yet</h1>
@@ -80,11 +76,15 @@ export function TelemetryModule({ client, pathname, openTelemetrySettings }: {
     );
   }
   const detail = sessionOf(path);
-  if (detail && !/^[a-f0-9]{32}$/.test(detail)) return <Frame tabs={tabs} detail><DetailNotice back={(event) => go(event, SESSION_LIST)} title="session not found">this link does not have a valid session id.</DetailNotice></Frame>;
-  return <TelemetryPages client={client} tab={tab} tabs={tabs} go={go} sessionId={detail} openTelemetrySettings={openTelemetrySettings} />;
+  if (detail && !/^[a-f0-9]{32}$/.test(detail)) return <Frame top={<TelemetrySwitch client={client} control={control} recording={null} />} tabs={tabs} detail><DetailNotice back={(event) => go(event, SESSION_LIST)} title="session not found">this link does not have a valid session id.</DetailNotice></Frame>;
+  return <TelemetryPages client={client} control={control} tab={tab} tabs={tabs} go={go} sessionId={detail} />;
 }
 
-function TelemetryPages({ client, tab, tabs, go, sessionId, openTelemetrySettings }: { client: ZetaClient; tab: Tab; tabs: ReactNode; sessionId: string | null; go: (event: MouseEvent<HTMLAnchorElement>, href: string) => void; openTelemetrySettings?: () => void }) {
+// shortcut: zeta has no "recording now" field yet (zeta lane Z2). a successful export to this serve's receiver means
+// some zeta records now; nothing else tells, so the rest is unknown. read zeta's own field when it ships.
+const recordingOf = (status: TelemetryStatus | undefined) => status?.receiver === "ready" && status.last_export === "ok" ? true : null;
+
+function TelemetryPages({ client, control, tab, tabs, go, sessionId }: { client: ZetaClient; control: TelemetryControl; tab: Tab; tabs: ReactNode; sessionId: string | null; go: (event: MouseEvent<HTMLAnchorElement>, href: string) => void }) {
   const [chart, setChart] = useState<"calls" | "tokens">("calls");
   const [trace, setTrace] = useState<{ sessionId: string; id: string }>();
   useEffect(() => setTrace(undefined), [sessionId]);
@@ -95,13 +95,15 @@ function TelemetryPages({ client, tab, tabs, go, sessionId, openTelemetrySetting
   const seen = useSeenFilters(data);
   const status = data?.status;
   const problem = reads.error === undefined ? null : telemetryProblem(reads.error);
-  if (problem?.kind === "off" || status?.enabled === false) return <TelemetryOff openSettings={openTelemetrySettings} />;
+  // the switch shows the saved choice; this page shows whatever zeta recorded, on or off. no data at all: what it records
+  const top = <TelemetrySwitch client={client} control={control} recording={recordingOf(status)} />;
+  if (problem?.kind === "off") return <Frame top={top}><NothingRecorded /></Frame>;
 
   if (sessionId) {
     const back = (event: MouseEvent<HTMLAnchorElement>) => go(event, SESSION_LIST);
     const reply = shown?.data.tab === "detail" ? shown.data : undefined;
     const missingTrace = problem?.code === "trace_not_found";
-    return <Frame detail tools={<Tools status={reply?.status} refreshing={reads.phase === "refreshing"} refresh={reads.refresh} />} tabs={tabs}>
+    return <Frame top={top} detail tools={<Tools status={reply?.status} refreshing={reads.phase === "refreshing"} refresh={reads.refresh} />} tabs={tabs}>
       {missingTrace ? <section className="tm-banner" role="alert"><div><h2>trace not found</h2><p>the selected trace may have expired.{reply && " showing the last available data."}</p></div><Button onClick={traceId ? () => setTrace(undefined) : reads.refresh}>{traceId ? "show latest trace" : "retry now"}</Button></section>
         : problem && <FailedBanner problem={problem} updatedAt={reply ? reads.updatedAt : undefined} retrying={reads.retrying} retry={reads.refresh} />}
       {reply ? <div className={shown?.stale ? "tm-stale" : undefined} aria-busy={shown?.stale && !problem || undefined}><SessionDetail key={sessionId} data={reply} sessionId={sessionId} back={back} chooseTrace={(id) => setTrace({ sessionId, id })} /></div>
@@ -110,7 +112,7 @@ function TelemetryPages({ client, tab, tabs, go, sessionId, openTelemetrySetting
   }
   const banner = problem && <FailedBanner problem={problem} updatedAt={shown ? reads.updatedAt : undefined} retrying={reads.retrying} retry={reads.refresh} />;
   return (
-    <Frame tools={<Tools status={status} refreshing={reads.phase === "refreshing"} range={range} chooseRange={reads.chooseRange} refresh={reads.refresh} />} tabs={tabs}>
+    <Frame top={top} tools={<Tools status={status} refreshing={reads.phase === "refreshing"} range={range} chooseRange={reads.chooseRange} refresh={reads.refresh} />} tabs={tabs}>
       {banner}
       {shown
         ? <ShownView reads={reads} shown={shown} busy={!problem} chart={chart} setChart={setChart} seen={seen} go={go} />
@@ -166,11 +168,12 @@ function Tools({ status, refreshing, range, chooseRange, refresh }: { status?: T
 // the same page header as every other route; the read-only notice sits under it
 const HEADER = <header className="ui-page-header"><h1>Telemetry</h1></header>;
 
-function Frame({ tools, tabs, children, detail }: { tools?: ReactNode; tabs?: ReactNode; children: ReactNode; detail?: boolean }) {
+function Frame({ top, tools, tabs, children, detail }: { top: ReactNode; tools?: ReactNode; tabs?: ReactNode; children: ReactNode; detail?: boolean }) {
   return (
     <div className={detail ? "module-frame telemetry-module tm-detail-frame" : "module-frame telemetry-module"}>
       {HEADER}
       <ShellDockSlot />
+      {top}
       {tabs && <div className="tm-tabs-row">{tabs}{tools}</div>}
       <main className="tm-main">{children}</main>
     </div>
@@ -221,28 +224,16 @@ function FailedBanner({ problem, updatedAt, retrying, retry }: { problem: Teleme
   );
 }
 
-const SETTING = '[otel]\nendpoint = "http://127.0.0.1:4323/v1/traces"';
-
-/** T7. Without `openSettings` (no settings view has the telemetry row yet) the action is the settings.toml hint. */
-function TelemetryOff({ openSettings }: { openSettings?: () => void }) {
+/** No telemetry database yet: what telemetry gives you, and what it records. */
+function NothingRecorded() {
   return (
-    <Frame>
-      <section className="tm-intro">
-        <div className="tm-records">
-          <div><h2>Records</h2><ul><li>durations and status</li><li>model, provider, tokens</li><li>tool names and sizes</li><li>error types</li></ul></div>
-          <div><h2>Never records</h2><ul><li>prompts or replies</li><li>reasoning</li><li>tool arguments or results</li><li>error messages, env values</li></ul></div>
-        </div>
-        <div className="tm-turn-on">
-          <p>Telemetry is off.</p>
-          {openSettings
-            ? <Button variant="primary" onClick={openSettings}>Open settings</Button>
-            : <>
-                <p>add this to <code>settings.toml</code> in your zeta home, then restart running sessions:</p>
-                <pre>{SETTING}</pre>
-              </>}
-        </div>
-      </section>
-    </Frame>
+    <section className="tm-intro">
+      <p className="tm-intro-lead">With telemetry on, this page shows how long chats take, how many tokens they use, and which steps fail.</p>
+      <div className="tm-records">
+        <div><h2>Records</h2><ul><li>How long each step takes</li><li>Model and token counts</li><li>Tool names and sizes</li><li>Error types</li></ul></div>
+        <div><h2>Never records</h2><ul><li>What you or the agents write</li><li>Reasoning</li><li>Tool inputs or results</li><li>Error messages or environment values</li></ul></div>
+      </div>
+    </section>
   );
 }
 

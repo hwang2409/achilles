@@ -31,7 +31,7 @@ function Swatch({ theme }: { theme: ThemeChoice }) {
 
 // every choice here is one option of a few: a radio group, so arrow keys move and Tab leaves the group
 function ThemeList({ value, onChange }: { value: ThemeChoice; onChange(value: ThemeChoice): void }) {
-  return <Segmented className="theme-options" label="theme" value={value} onChange={onChange}
+  return <Segmented className="theme-options" label="Theme" value={value} onChange={onChange}
     options={themeChoices.map((theme) => ({ value: theme, label: <><span>{themeLabels[theme]}</span><Swatch theme={theme} /></> }))} />;
 }
 
@@ -40,23 +40,26 @@ function Segments<T extends string | number>({ label, value, choices, onChange, 
     options={choices.map(([choice, text]) => ({ value: choice, label: text }))} />;
 }
 
-function Toggle({ label, checked, onChange, disabled, surface, ref }: { label: string; checked: boolean; onChange(value: boolean): void; disabled?: boolean; surface: string; ref?: Ref<HTMLButtonElement> }) {
-  return <button ref={ref} className="settings-toggle" type="button" role="switch" aria-label={label} aria-checked={checked} disabled={disabled} data-write-surface={surface} onClick={() => onChange(!checked)}><span /></button>;
+export function Toggle({ label, checked, onChange, disabled, surface, describedBy, ref }: { label: string; checked: boolean; onChange(value: boolean): void; disabled?: boolean; surface: string; describedBy?: string; ref?: Ref<HTMLButtonElement> }) {
+  return <button ref={ref} className="settings-toggle" type="button" role="switch" aria-label={label} aria-checked={checked} aria-describedby={describedBy} disabled={disabled} data-write-surface={surface} onClick={() => onChange(!checked)}><span /></button>;
 }
 
-function Row({ title, description, children }: { title: string; description: string; children: ReactNode }) {
-  return <section className="settings-row"><div className="settings-row-label"><h3>{title}</h3><p>{description}</p></div><div>{children}</div></section>;
+export function Row({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+  return <section className="settings-row"><div className="settings-row-label"><h3>{title}</h3>{description && <p>{description}</p>}</div><div>{children}</div></section>;
 }
 
-// turning the default on lets new chats run tools without asking, so it goes through a confirm; turning it off does not.
-// the switch stays mounted in both states, so focus stays on it; the confirm bar opens below it.
-function AutoApprove({ on, canWrite }: { on: boolean; canWrite: boolean }) {
+const LOCKED = "Only a tab that controls zeta can change this.";
+
+// "ask" is the stored auto-approve default, inverted. turning it off lets new chats run tools without asking, so it goes
+// through a confirm; turning it on does not. the switch stays mounted in both states, so focus stays on it; the bar opens below it.
+function AskBeforeTools({ autoApprove, canWrite, forced }: { autoApprove: boolean; canWrite: boolean; forced: boolean }) {
   const toggle = useRef<HTMLButtonElement>(null);
   const allow = useRef<HTMLButtonElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const [asking, setAsking] = useState(false);
   const effectId = useId();
-  useLayoutEffect(() => { if (on) setAsking(false); }, [on]);
+  const lineId = useId();
+  useLayoutEffect(() => { if (autoApprove) setAsking(false); }, [autoApprove]);
   // at 390 px the bar opens below the fold; bring "keep asking" into view too
   useLayoutEffect(() => { if (asking) { allow.current?.focus(); bar.current?.scrollIntoView({ block: "nearest" }); } }, [asking]);
   const close = (allowTools: boolean) => {
@@ -64,16 +67,18 @@ function AutoApprove({ on, canWrite }: { on: boolean; canWrite: boolean }) {
     setAsking(false);
     toggle.current?.focus();
   };
-  const explanation = on ? "on. new chats allow tool calls by default." : "off. new chats ask before tool calls.";
-  const effect = "new chats allow tool calls without asking.";
+  const ask = forced || !autoApprove;
+  const explanation = forced ? "This server always asks before tools run." : !canWrite ? LOCKED
+    : ask ? "Agents wait for your OK before each tool." : "Agents run tools without asking.";
   return <div className="settings-auto-approve">
-    <div className="setting-explanation"><Toggle ref={toggle} label="auto-approve default" checked={on} disabled={!canWrite} surface={WRITE_SURFACE.settingsAutoApprove} onChange={(next) => { if (!canWrite) return; if (next) setAsking(true); else updateSettings({ autoApproveDefault: false }); }} /><span>{explanation}</span></div>
-    {asking && !on && canWrite && <div ref={bar} className="confirmation-inline"><div role="group" className="confirmation-bar" aria-labelledby={effectId}
+    <div className="setting-explanation"><Toggle ref={toggle} label="Ask before running tools" describedBy={lineId} checked={ask} disabled={!canWrite || forced} surface={WRITE_SURFACE.settingsAutoApprove}
+      onChange={(next) => { if (!canWrite || forced) return; if (next) updateSettings({ autoApproveDefault: false }); else setAsking(true); }} /><span id={lineId}>{explanation}</span></div>
+    {asking && !autoApprove && canWrite && <div ref={bar} className="confirmation-inline"><div role="group" className="confirmation-bar" aria-labelledby={effectId}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(false); } }}>
-      <p id={effectId}>{effect}</p>
+      <p id={effectId}>New chats will run tools without asking.</p>
       <div className="confirmation-actions">
-        <button ref={allow} type="button" className="ui-button ui-button-primary" onClick={() => close(true)}>allow without asking</button>
-        <button type="button" onClick={() => close(false)}>keep asking</button>
+        <button ref={allow} type="button" className="ui-button ui-button-primary" onClick={() => close(true)}>Run without asking</button>
+        <button type="button" onClick={() => close(false)}>Keep asking</button>
       </div>
     </div></div>}
   </div>;
@@ -87,39 +92,48 @@ function Notifications({ on }: { on: boolean }) {
   const blocked = supported && Notification.permission === "denied";
   // the setting alone is not "on": the site permission can be reset after it was given
   const showing = on && supported && Notification.permission === "granted";
-  const explanation = !supported ? "this browser cannot show notifications."
-    : blocked ? "the browser blocks notifications for this site. allow them in its site settings, then turn this on."
-    : showing ? "on. a hidden tab tells you when a chat needs you or finishes."
-    : on ? "off: the browser has no permission now. turn this on to ask again." : "off. turning it on asks the browser for permission.";
+  const explanation = !supported ? "This browser cannot show notifications."
+    : blocked ? "The browser blocks notifications for this site. Allow them in its site settings, then turn this on."
+    : showing ? "On. A hidden tab tells you when a chat needs you or finishes."
+    : on ? "Off: the browser has no permission now. Turn this on to ask again." : "Off. Turning it on asks the browser for permission.";
   const change = async (next: boolean) => {
     if (!next) { updateSettings({ notify: false }); return; }
     if (asked) return;
     setAsked(true);
     try { if (await allowNotifications()) updateSettings({ notify: true }); } finally { setAsked(false); }
   };
-  return <div className="setting-explanation"><Toggle label="notifications" checked={showing} disabled={!supported} surface={WRITE_SURFACE.settingsNotify} onChange={(next) => void change(next)} /><span>{explanation}</span></div>;
+  return <div className="setting-explanation"><Toggle label="Notifications" checked={showing} disabled={!supported} surface={WRITE_SURFACE.settingsNotify} onChange={(next) => void change(next)} /><span>{explanation}</span></div>;
 }
 
-/** This browser's display settings and the new chat default, on the Settings page. `canWrite`: this tab controls zeta. */
-export function BrowserSettings({ canWrite }: { canWrite: boolean }) {
+/** How achilles looks in this browser, and the reset of this browser's settings. `canWrite`: this tab controls zeta. */
+export function LookSettings({ canWrite }: { canWrite: boolean }) {
   const settings = useSettings();
   // aria-disabled, not disabled, once reset is done: a disabled button would drop focus to the page
   const resetDone = JSON.stringify(settings) === JSON.stringify(resetTarget(settings));
-  return <>
-    <p className="sp-dim">Saved in this browser</p>
-    <div className="settings-content">
-      <Row title="Theme" description="System follows your device’s light or dark appearance."><div data-write-surface={WRITE_SURFACE.settingsTheme}><ThemeList value={settings.theme} onChange={(theme) => updateSettings({ theme })} /></div></Row>
-      <Row title="Fonts" description="Code uses a monospace font."><div className="font-options"><span>UI</span><Segments label="UI font" value={settings.uiFont} choices={uiFonts} surface={WRITE_SURFACE.settingsUiFont} onChange={(uiFont) => updateSettings({ uiFont })} /><span>Code</span><Segments label="code font" value={settings.codeFont} choices={codeFonts} surface={WRITE_SURFACE.settingsCodeFont} onChange={(codeFont) => updateSettings({ codeFont })} /></div></Row>
-      <Row title="Size" description="App text and composers."><div className="size-density"><Segments label="font size" value={settings.size} choices={([13, 14, 15, 16] as Settings["size"][]).map((size) => [size, String(size)])} surface={WRITE_SURFACE.settingsSize} onChange={(size) => updateSettings({ size })} /><span>Density</span><Segments label="density" value={settings.density} choices={densities} surface={WRITE_SURFACE.settingsDensity} onChange={(density) => updateSettings({ density })} /></div></Row>
-      <Row title="Vim mode" description="Desktop only, in the composer."><div className="setting-explanation"><Toggle label="vim mode" checked={settings.vim} surface={WRITE_SURFACE.settingsVim} onChange={(vim) => updateSettings({ vim })} /><span>Starts in INSERT. Esc goes to NORMAL; Esc in NORMAL leaves the composer.</span></div></Row>
-      <Row title="Notifications" description="When this tab is hidden."><Notifications on={settings.notify} /></Row>
+  return <div className="settings-content">
+    <Row title="Theme" description="System follows your device."><div data-write-surface={WRITE_SURFACE.settingsTheme}><ThemeList value={settings.theme} onChange={(theme) => updateSettings({ theme })} /></div></Row>
+    <Row title="Text font"><Segments label="Text font" value={settings.uiFont} choices={uiFonts} surface={WRITE_SURFACE.settingsUiFont} onChange={(uiFont) => updateSettings({ uiFont })} /></Row>
+    <Row title="Code font"><Segments label="Code font" value={settings.codeFont} choices={codeFonts} surface={WRITE_SURFACE.settingsCodeFont} onChange={(codeFont) => updateSettings({ codeFont })} /></Row>
+    <Row title="Text size"><Segments label="Text size" value={settings.size} choices={([13, 14, 15, 16] as Settings["size"][]).map((size) => [size, String(size)])} surface={WRITE_SURFACE.settingsSize} onChange={(size) => updateSettings({ size })} /></Row>
+    <Row title="Spacing"><Segments label="Spacing" value={settings.density} choices={densities} surface={WRITE_SURFACE.settingsDensity} onChange={(density) => updateSettings({ density })} /></Row>
+    <div className="settings-reset">
+      <button type="button" className="settings-link" data-write-surface={WRITE_SURFACE.settingsReset} onClick={() => { if (canWrite && !resetDone) resetSettings(); }} disabled={!canWrite} aria-disabled={resetDone || undefined}>Reset this browser's settings</button>
+      <span>{canWrite ? "“Ask before running tools” stays as it is." : LOCKED}</span>
     </div>
-    <section aria-label="new chat defaults and reset" aria-describedby={!canWrite ? "settings-lock-note" : undefined} className="settings-session">
-      {!canWrite && <p id="settings-lock-note">only a tab that controls zeta can change auto-approve or reset.</p>}
-      <div className="settings-content">
-        <Row title="Auto-approve" description="Default for new chats."><AutoApprove on={settings.autoApproveDefault} canWrite={canWrite} /></Row>
-      </div>
-      <footer><span><button type="button" className="settings-link" data-write-surface={WRITE_SURFACE.settingsReset} onClick={() => { if (canWrite && !resetDone) resetSettings(); }} disabled={!canWrite} aria-disabled={resetDone || undefined}>reset to defaults</button> <span className="settings-reset-note">auto-approve is not reset.</span></span></footer>
-    </section>
-  </>;
+  </div>;
+}
+
+/** The browser half of "New chats": whether new chats ask before tools run. `forced`: the server always asks. */
+export function NewChatBrowserSettings({ canWrite, forced }: { canWrite: boolean; forced: boolean }) {
+  const settings = useSettings();
+  return <Row title="Ask before running tools"><AskBeforeTools autoApprove={settings.autoApproveDefault} canWrite={canWrite} forced={forced} /></Row>;
+}
+
+/** What happens in this browser while you work. */
+export function WorkSettings() {
+  const settings = useSettings();
+  return <div className="settings-content">
+    <Row title="Notifications"><Notifications on={settings.notify} /></Row>
+    <Row title="Vim keys in the message box"><div className="setting-explanation"><Toggle label="Vim keys in the message box" checked={settings.vim} surface={WRITE_SURFACE.settingsVim} onChange={(vim) => updateSettings({ vim })} /><span>Desktop only. Esc goes to normal mode.</span></div></Row>
+  </div>;
 }

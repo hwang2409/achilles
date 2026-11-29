@@ -1,7 +1,7 @@
 import "../test-dom";
 // @ts-expect-error Bun supplies this module at test time; the web project does not install Bun types.
 import { afterEach, expect, test } from "bun:test";
-import { BrowserSettings } from "../settings/BrowserSettings";
+import { LookSettings } from "../settings/BrowserSettings";
 import { resetSettings, SETTINGS_KEY } from "../settings";
 import * as views from "../mcp/McpViews";
 import type { McpRow } from "../mcp/mcpReads";
@@ -14,8 +14,8 @@ const stored = () => JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") as R
 
 // an option choice is a radio group: one Tab stop on the chosen option, arrow keys move and choose, Home and End jump
 test("settings choices are radio groups that arrow keys move through", async () => {
-  const ui = render(<BrowserSettings canWrite />);
-  const group = ui.getByRole("radiogroup", { name: "UI font", hidden: true });
+  const ui = render(<LookSettings canWrite />);
+  const group = ui.getByRole("radiogroup", { name: "Text font", hidden: true });
   const radios = within(group).getAllByRole("radio", { hidden: true });
   expect(radios.map((radio) => [radio.textContent, radio.getAttribute("aria-checked"), radio.tabIndex])).toEqual([
     ["Geist", "true", 0], ["System", "false", -1], ["JetBrains Mono", "false", -1], ["IBM Plex Sans", "false", -1], ["Inter", "false", -1]]);
@@ -29,7 +29,7 @@ test("settings choices are radio groups that arrow keys move through", async () 
   await act(async () => { fireEvent.keyDown(radios[4]!, { key: "Home" }); });
   expect([document.activeElement?.textContent, stored().uiFont]).toEqual(["Geist", "geist"]);
   // the theme choice is the same kind of control, with its swatch inside the option
-  const theme = ui.getByRole("radiogroup", { name: "theme", hidden: true });
+  const theme = ui.getByRole("radiogroup", { name: "Theme", hidden: true });
   expect(within(theme).getAllByRole("radio", { hidden: true }).map((radio) => radio.textContent)).toEqual(["System", "Light", "Dark"]);
 });
 
@@ -69,8 +69,8 @@ const hovered = <T,>(node: Element, read: () => T) => { node.setAttribute("data-
 // the chosen option keeps the selected fill under the pointer; an unchosen one takes the hover fill only where a fine pointer
 // can hover, so a tapped option on a phone never keeps a sticky hover fill
 test("a settings choice keeps its selected fill on hover, and only a fine pointer gives an unchosen option the hover fill", async () => {
-  const ui = render(<BrowserSettings canWrite />);
-  const groups = ["theme", "UI font"].map((name) => within(ui.getByRole("radiogroup", { name, hidden: true })).getAllByRole("radio", { hidden: true }));
+  const ui = render(<LookSettings canWrite />);
+  const groups = ["Theme", "Text font"].map((name) => within(ui.getByRole("radiogroup", { name, hidden: true })).getAllByRole("radio", { hidden: true }));
   const look = (touch: boolean) => withSheets(["tokens.css", "style.css", "surface/tabs.css", "settings/browser-settings.css"], touch, () => groups.map((radios) => {
     const chosen = radios.find((radio) => radio.getAttribute("aria-checked") === "true")!;
     const other = radios.find((radio) => radio.getAttribute("aria-checked") === "false")!;
