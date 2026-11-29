@@ -26,7 +26,9 @@ type EmptyState = PageAttachment & { phase: "empty"; newChat?: true };
 type ReadyState = PageAttachment & { phase: "ready"; sessionId: string; lease: SessionLease; continued?: true; controlledElsewhere?: true; settingsUnknown?: true; pendingApprovalMode: string | null; title: string; autoTitle: string; sent: boolean; rebind: boolean; cwd: string | null; model: string | null };
 // parked: zeta refused to park one more chat (parked_limit); the ids of the chats this tab keeps running
 type BusyState = PageAttachment & { phase: "busy"; busySessionId: string | null; parked?: string[] };
-type State = { phase: "loading" } | { phase: "error"; error: string } | { phase: "missing" } | EmptyState | ReadyState | BusyState;
+// error: sessionId names the chat whose open failed (a default attach tries more than one)
+type State = { phase: "loading" } | { phase: "error"; error: string; sessionId?: string } | { phase: "missing" } | EmptyState | ReadyState | BusyState;
+export type { State as ActiveChatState };
 export type ParkedChat = { sessionId: string; chat: Chat | null; finishing: boolean };
 // limit: zeta refused the swap (parked_limit: this tab keeps 3 chats running; resident_limit: zeta is full); parked: this
 // tab's parked chats, oldest first (zeta's status order); target: the chat the refused switch opens
@@ -247,7 +249,7 @@ export async function attachPage(
       catch (caught) {
         if (caught instanceof ChatBusyError) return busy(caught.sessionId);
         if (caught instanceof ParkedLimitError) return busy(null, caught.parked);
-        if (!(caught instanceof SessionNotFoundError)) throw caught;
+        if (!(caught instanceof SessionNotFoundError)) { if (caught instanceof Error) failedChat.set(caught, sessionId); throw caught; }
         if (continuing) throw new Error(sessionMissing);
         if (selectedId) throw new MissingChatError(creationInput, page.route === "/" ? "/" : page.route);
         // only a lost home chat is replaced: the replacement moves page.zeta_session_id. a lost newer chat falls back to home
@@ -275,6 +277,9 @@ export async function attachPage(
     throw caught;
   }
 }
+
+// the chat each attach error came from, for the error screen to name it
+const failedChat = new WeakMap<Error, string>();
 
 const selectedFromUrl = () => new URLSearchParams(location.search).get("chat");
 const keyFromPath = (homeAlias?: string) => location.pathname === "/" || location.pathname === homeAlias ? "home" : location.pathname.slice(1);
@@ -835,7 +840,10 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
       } else if (caught instanceof SessionControlledError && canWrite && !selectedId && !selectedFromUrl() && owner.current.current(token)) {
         // a default attach met the page's newest chat open in another tab: this tab gets its own new chat instead
         openFresh(location.pathname, true);
-      } else if (!(caught instanceof StaleAttachment) && owner.current.current(token)) applyActive(token, { kind: "state", update: { phase: "error", error: attachmentError(caught, "loading", canWrite) } });
+      } else if (!(caught instanceof StaleAttachment) && owner.current.current(token)) {
+        const sessionId = caught instanceof Error ? failedChat.get(caught) : undefined;
+        applyActive(token, { kind: "state", update: { phase: "error", error: attachmentError(caught, "loading", canWrite), ...(sessionId ? { sessionId } : {}) } });
+      }
     }).finally(() => {
       clock.clearTimeout(slowTimer);
       if (owner.current.current(token)) setAttachSlow(false);
