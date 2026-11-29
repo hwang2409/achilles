@@ -2,7 +2,7 @@ import "../test-dom";
 // @ts-expect-error Bun supplies this module at test time; the web project does not install Bun types.
 import { afterEach, expect, mock, test } from "bun:test";
 import { useState } from "react";
-import * as owner from "./Confirmation";
+import { REVIEW_KINDS } from "./reviewKinds";
 import { Confirmation, reviewText as text, type ConfirmationProps } from "./Confirmation";
 // bun links CommonJS react-dom before this file's imports run, so it loads only after the DOM above exists.
 const { act, cleanup, fireEvent, render, within } = await import("@testing-library/react");
@@ -224,12 +224,12 @@ test.each(focusCases)("level $level focus: $path", async ({ level, path }: (type
 // that names where to check, and a Close that leaves. nothing is sent again and nothing is checked on its own.
 // [kind, level, where, wait in ms, text while the request is in flight]
 const kinds = [
-  ["accountLogin", 2, "Accounts", 300_000, "Waiting for you to finish signing in"],
+  ["accountLogin", 2, "Accounts", 45_000, "Opening sign-in…"],
   ["accountLoginCancel", 1, "Accounts", 45_000, "saving…"],
   ["accountSwitch", 2, "the account shown in this chat", 55_000, "finishing…"],
   ["agentsCancel", 2, "the Agents list", 40_000, "finishing…"],
   ["agentsSpawn", 2, "the Agents list", 40_000, "finishing…"],
-  ["authLogin", 2, "Accounts", 300_000, "Waiting for you to finish signing in"],
+  ["authLogin", 2, "Accounts", 45_000, "Opening sign-in…"],
   ["mcpAdd", 2, "Connections", 55_000, "finishing…"],
   ["mcpAuth", 2, "Connections", 75_000, "finishing…"],
   ["mcpAuthCancel", 1, "Connections", 65_000, "saving…"],
@@ -329,6 +329,6 @@ test("every locked review kind x reply ok, reply error, timeout, unknown: the re
     [kind, ending, ...expected(level, where, ending)],
   ])));
   // the table covers every kind the owner knows, with its level, place and wait
-  expect(Object.entries(owner.REVIEW_KINDS).map(([kind, entry]) => [kind, entry.level, entry.where, entry.waitMs, "waiting" in entry ? entry.waiting : undefined]).sort())
-    .toEqual(kinds.map(([kind, level, where, wait, waiting]) => [kind, level, where, wait, waiting.endsWith("…") ? undefined : waiting]).sort());
+  expect(Object.entries(REVIEW_KINDS).map(([kind, entry]) => [kind, entry.level, entry.where, entry.waitMs, "waiting" in entry ? entry.waiting : undefined]).sort())
+    .toEqual(kinds.map(([kind, level, where, wait, waiting]) => [kind, level, where, wait, waiting === "saving…" || waiting === "finishing…" ? undefined : waiting]).sort());
 });

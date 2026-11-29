@@ -1,6 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Dialog } from "./Dialog";
+import { reviewKey, usePendingReviews, type Held } from "./pendingReviews";
+import { kindOf, type ReviewKind } from "./reviewKinds";
 import "./confirmation.css";
 
 declare const safeText: unique symbol;
@@ -9,7 +11,7 @@ export type ReviewText = string & { readonly [safeText]: true };
 export function reviewText<const T extends string>(text: string extends T ? never : T): ReviewText;
 export function reviewText(text: string): ReviewText { return text as ReviewText; }
 
-type Failure = "changed" | "denied" | "not-applied" | "refused";
+export type Failure = "changed" | "denied" | "not-applied" | "refused";
 const failureCopy: Record<Failure, string> = {
   changed: "not changed. the state changed elsewhere; keep the current state and refresh before trying again.",
   denied: "not changed. check your access before trying again.",
@@ -26,46 +28,12 @@ type Operation<C> = {
   // Read the outcome of the same attempt. Never repeat the write to find out if it applied.
   checkResult(): Promise<Result<C>>;
 };
-type Committed = { status: "committed"; receipt: ReviewText };
-
-// every review that locks while its write is in flight: its level, where the user checks the outcome when the review cannot
-// confirm it, and how long the review waits for its operation before it unlocks with that message. each wait is the longest
-// path the caller's own request limits allow (a takeover of control is 20 s: a 15 s hello and a 5 s project_init), plus a
-// margin; a reply the caller would still accept is never cut off. a new review adds its kind here, so the table test covers it
-const SIGN_IN = { waitMs: 300_000, waiting: "Waiting for you to finish signing in" } as const;
-export const REVIEW_KINDS = {
-  // the user signs in in another browser tab: minutes, not seconds
-  accountLogin: { level: 2, where: "Accounts", ...SIGN_IN },
-  authLogin: { level: 2, where: "Accounts", ...SIGN_IN },
-  // login_cancel 20 s, then a 20 s catalog read
-  accountLoginCancel: { level: 1, where: "Accounts", waitMs: 45_000 },
-  // three 5 s reads, the 5 s switch, then a settle of up to 30 s
-  accountSwitch: { level: 2, where: "the account shown in this chat", waitMs: 55_000 },
-  // takeover 20 s, then one 16 s limit over the reads and the write
-  agentsCancel: { level: 2, where: "the Agents list", waitMs: 40_000 },
-  agentsSpawn: { level: 2, where: "the Agents list", waitMs: 40_000 },
-  // takeover 20 s, up to 4 writes of 5 s with 3.5 s of backoff, a 5 s refresh
-  mcpAdd: { level: 2, where: "Connections", waitMs: 55_000 },
-  mcpChange: { level: 2, where: "Connections", waitMs: 55_000 },
-  mcpEnabled: { level: 1, where: "Connections", waitMs: 55_000 },
-  // takeover 20 s, a 5 s check, the 20 s request, a status settle of up to 23 s, a 5 s refresh
-  mcpAuth: { level: 2, where: "Connections", waitMs: 75_000 },
-  // takeover 20 s, the 20 s cancel, a status settle of up to 23 s
-  mcpAuthCancel: { level: 1, where: "Connections", waitMs: 65_000 },
-  // takeover 20 s, a 5 s check, then zeta's own 300 s test deadline and a 5 s close
-  mcpTest: { level: 2, where: "Connections", waitMs: 330_000 },
-  // up to 4 writes of 10 s with 3.5 s of backoff, and a 10 s re-read
-  memory: { level: 2, where: "the project's memory", waitMs: 55_000 },
-  // takeover 20 s; the update itself has no limit of its own, so 10 s for it, like the other single writes
-  telemetryOff: { level: 1, where: "Settings", waitMs: 30_000 },
-  telemetryOn: { level: 2, where: "Settings", waitMs: 30_000 },
-} as const satisfies Record<string, { level: 1 | 2; where: string; waitMs: number; waiting?: string }>;
-type Kinds = typeof REVIEW_KINDS;
-export type ReviewKind<L extends 1 | 2 = 1 | 2> = { [K in keyof Kinds]: Kinds[K]["level"] extends L ? K : never }[keyof Kinds];
-const kindOf = (kind: keyof Kinds): { where: string; waitMs: number; waiting?: string } => REVIEW_KINDS[kind];
+export type Committed = { status: "committed"; receipt: ReviewText };
 
 // `surface`: the trigger's `data-write-surface` id. `kind` sets the bounded wait and the "check" place; a caller cannot omit it.
-type Common = { action: ReviewText; keep: ReviewText; effect: ReviewText; surface?: string };
+// `at`: the review's place (a chat, a run). a review with a place outlives its view: the app holds its request there, so the
+// same review mounted again at that place shows it, and a second send waits for the first. without one, the review is this view's
+type Common = { action: ReviewText; keep: ReviewText; effect: ReviewText; surface?: string; at?: string };
 type Inline = Common & Operation<Committed & { value: ReviewText }> & {
   level: 1;
   kind: ReviewKind<1>;
@@ -101,21 +69,32 @@ function focusDestination(mode: "inline" | "dialog" | "external-dialog", outcome
   return "result";
 }
 
+let mounts = 0;
+// a held request decides the phase while it exists; the view only knows whether the user is reviewing
+const phaseOf = (held: Held | undefined, view: "idle" | "review", level: 1 | 2): Phase =>
+  !held ? view : held.phase !== "failed" ? held.phase : level === 1 ? "idle" : "review";
+
 export function Confirmation(props: ConfirmationProps) {
   const id = useId();
-  const [phase, setPhase] = useState<Phase>(() => props.level === 2 && props.external ? "review" : "idle");
-  const phaseRef = useRef(phase);
-  const transition = (next: Phase) => { phaseRef.current = next; setPhase(next); };
-  const [attempt, setAttempt] = useState<ConfirmationProps>(props);
+  const reviews = usePendingReviews();
+  const [own] = useState(() => `#${++mounts}`);
+  const key = props.at === undefined ? own : reviewKey(props.kind, props.at);
+  const held = useSyncExternalStore(reviews.subscribe, () => reviews.get(key));
+  const [view, setView] = useState<"idle" | "review">(() => props.level === 2 && props.external ? "review" : "idle");
+  const viewRef = useRef(view);
+  const show = (next: "idle" | "review") => { viewRef.current = next; setView(next); };
+  const [local, setAttempt] = useState<ConfirmationProps>(props);
+  const attempt = held?.attempt ?? local;
+  const phase = phaseOf(held, view, attempt.level);
+  const current = () => phaseOf(reviews.get(key), viewRef.current, attempt.level);
+  const failure = held?.failure ?? null;
   const [proof, setProof] = useState("");
-  const [failure, setFailure] = useState<{ reason: Failure; message?: ReviewText; final?: true } | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const initial = useRef<HTMLElement | null>(null);
   const status = useRef<HTMLParagraphElement>(null);
   const nextFocus = useRef<{ outcome: Outcome; cause: Cause } | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => reviews.release(key, props.at !== undefined), [key]);
   const open = phase !== "idle";
   // only a request in flight locks the review; an unknown result unlocks it, so the user can always leave
   const locked = phase === "pending" || phase === "checking";
@@ -131,7 +110,8 @@ export function Confirmation(props: ConfirmationProps) {
     const request = nextFocus.current;
     if (!request) return;
     nextFocus.current = null;
-    const external = attempt.level === 2 ? attempt.external : undefined;
+    // focus goes to this view's opener: a review mounted again at its place has a new one
+    const external = props.level === 2 ? props.external : undefined;
     const mode = attempt.level === 1 ? "inline" : external && !external.opener ? "external-dialog" : "dialog";
     const target = focusDestination(mode, request.outcome, request.cause);
     if (target === "opener") (external?.opener?.() ?? opener.current)?.focus();
@@ -142,50 +122,36 @@ export function Confirmation(props: ConfirmationProps) {
   });
 
   const start = () => {
+    reviews.clear(key);
     setAttempt(props);
     setProof("");
-    setFailure(null);
     setReceipt(null);
-    transition("review");
+    show("review");
   };
   const keep = (cause: Exclude<Cause, "confirm">) => {
-    if (phaseRef.current !== "review" && phaseRef.current !== "unknown") return;
-    nextFocus.current = { outcome: phaseRef.current === "unknown" ? "unknown" : failure ? "refusal" : "none", cause };
-    transition("idle");
-    if (attempt.level === 2) attempt.external?.onKeep?.();
+    const now = current();
+    if (now !== "review" && now !== "unknown") return;
+    nextFocus.current = { outcome: now === "unknown" ? "unknown" : reviews.get(key)?.failure ? "refusal" : "none", cause };
+    reviews.clear(key);
+    show("idle");
+    if (props.level === 2) props.external?.onKeep?.();
   };
   const run = async (check: boolean) => {
-    if (check ? phaseRef.current !== "unknown" : phaseRef.current !== "review" || !proved || failure?.final) return;
+    if (check ? current() !== "unknown" : current() !== "review" || !proved || reviews.get(key)?.failure?.final) return;
     nextFocus.current = { outcome: "none", cause: "confirm" };
-    transition(check ? "checking" : "pending");
-    setFailure(null);
-    // A reviewed operation can require the confirm click’s browser activation.
-    // the wait is bounded: no reply in time is an unknown result, and a later reply is ignored. nothing is sent again
-    const resolve = async <C extends Committed>(op: Operation<C>): Promise<Result<C>> => {
-      const timeout = new Promise<Result<C>>(done => { timer.current = setTimeout(() => done({ status: "unknown" }), kindOf(attempt.kind).waitMs); });
-      try { return await Promise.race([check ? op.checkResult() : op.execute(), timeout]); }
-      catch { return { status: "unknown" }; }
-      finally { clearTimeout(timer.current); }
-    };
-    const result = attempt.level === 1 ? await resolve(attempt).then(result => {
-      if (result.status === "committed") attempt.onCommitted(result.value);
-      return result;
-    }) : await resolve(attempt);
+    // A reviewed operation can require the confirm click’s browser activation, so the app's owner sends it in this tick.
+    const result = await reviews.send(key, attempt, check);
+    if (!result) return;
     nextFocus.current = { outcome: result.status === "committed" ? "success" : result.status === "failed" ? "refusal" : "unknown", cause: "confirm" };
-    if (result.status === "unknown") {
-      transition("unknown");
-    } else if (result.status === "failed") {
-      setFailure({ reason: result.reason, message: result.message, final: result.final });
-      transition(attempt.level === 1 ? "idle" : "review");
-    } else {
+    if (result.status === "committed") {
       setReceipt({ text: result.receipt, at: new Date() });
-      transition("idle");
-    }
+      show("idle");
+    } else if (result.status === "failed" && attempt.level === 1) show("idle");
   };
 
   const feedback = <p ref={status} tabIndex={-1} className="confirmation-status" data-phase={phase} role={failure ? "alert" : "status"}>
       {phase === "pending" ? kindOf(attempt.kind).waiting ?? (attempt.level === 1 ? "saving…" : "finishing…")
-        : phase === "checking" ? "checking result…"
+        : phase === "checking" ? held?.waitingFirst ? "Your first request is still running. Waiting for its answer…" : "checking result…"
         : phase === "unknown" ? `We could not confirm this. Check ${kindOf(attempt.kind).where} before trying again.`
         : failure ? failure.message ?? failureCopy[failure.reason] : null}
     </p>;
