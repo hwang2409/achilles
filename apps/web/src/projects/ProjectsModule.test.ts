@@ -219,3 +219,105 @@ test("every memory page is read without a click, so a section's count is the who
   mount(zeta, "/projects/p_target/memory");
   await waitFor(() => expect(zeta.asked("state_memory")).toBe(2));
 });
+
+// an observer page that can write memory: `start` records each write it is asked to begin.
+function writablePage(responses: typeof answers) {
+  const zeta = fakeZeta({ ...answers, ...responses });
+  const client = zeta.connect() as unknown as ZetaClient;
+  history.replaceState(null, "", "/projects/p_target/memory");
+  const control = { observer: true, dropped: new Set<string>(), withControl: async () => ({ refused: "not used" }) };
+  const started: { action: string; ids: string[] }[] = [];
+  const actions: MemoryActions = { refresh: 0, working: false, feedback: null, dialog: null, dismiss: () => {},
+    start: async (_button, _project, _name, action, rows) => { started.push({ action, ids: rows.map(({ id }) => id) }); } };
+  const element = (refresh: number) => createElement(ProjectsModule, { client, control, actions: { ...actions, refresh } });
+  return { zeta, started, element, view: render(element(0)) };
+}
+
+test("a refresh that lands with a finished page reads every page of the new request", async () => {
+  let generation = 0;
+  const cursors: (string | null)[] = [];
+  let finishFirst!: () => void;
+  const held = new Promise<void>((resolve) => { finishFirst = resolve; });
+  const { view, element } = writablePage({
+    state_memory: ({ cursor = null }) => {
+      cursors.push(cursor);
+      if (cursor === null) return page([memory("m_1", "decision")], generation ? "c2" : "c1");
+      // the old request's page 2 points at a page 3 that the new request does not have
+      if (cursor === "c1") return held.then(() => page([memory("m_old", "decision")], "c1b"));
+      if (cursor === "c1b") return page([memory("m_old_3", "decision")]);
+      return page([memory("m_2", "decision")]);
+    },
+  });
+  await waitFor(() => expect(cursors).toEqual([null, "c1"]));
+  // the old page answers and the refresh arrives in one react commit
+  await act(async () => {
+    generation = 1;
+    finishFirst();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    view.rerender(element(1));
+  });
+  await waitFor(() => expect(view.queryByText("synthetic m_2")).toBeTruthy());
+  expect(cursors.slice(2)).toEqual([null, "c2"]);
+  expect(view.queryByText("synthetic m_old")).toBeNull();
+  expect(view.queryByText("synthetic m_old_3")).toBeNull();
+});
+
+test("escape on the row button closes the open entry and keeps focus on the row", async () => {
+  const { view } = writablePage({ state_memory: () => page([memory("m_a", "decision")]) });
+  const row = await view.findByRole("button", { name: "synthetic m_a" });
+  row.focus();
+  fireEvent.click(row);
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.keyDown(row, { key: "Escape" });
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  expect(view.container.querySelector("[data-entry-detail]")).toBeNull();
+  expect(document.activeElement).toBe(row);
+});
+
+test("each automatic brief line keeps its tag, chat link and full entry, and its accept button names it", async () => {
+  const brief = (id: string, session: string) => ({ ...memory(id, "brief"), automatic: true, accepted: false, source_session_id: session });
+  const { view, started } = writablePage({ state_memory: () => page([brief("m_b1", "s_one"), brief("m_b2", "s_two")]) });
+  const scope = within(await view.findByRole("region", { name: "About" }));
+  expect(scope.getAllByText("Automatic")).toHaveLength(2);
+  expect(scope.getAllByRole("link", { name: "Open the chat it came from" }).map((link) => link.getAttribute("href"))).toEqual([
+    expect.stringContaining("/sessions/s_one"), expect.stringContaining("/sessions/s_two")]);
+  expect(scope.getByRole("button", { name: "take control and show full entry: synthetic m_b2" })).toBeTruthy();
+  fireEvent.click(scope.getByRole("button", { name: "Review and accept: synthetic m_b2" }));
+  expect(started).toEqual([{ action: "accept", ids: ["m_b2"] }]);
+});
+
+test("about shows actions only for briefs that can be accepted, and no full entry for a plain brief", async () => {
+  // 85 briefs, 51 of them automatic and not yet accepted
+  const rows = Array.from({ length: 85 }, (_, n) => ({ ...memory(`m_b${n}`, "brief"), automatic: n < 51, accepted: false, has_body: false }));
+  const { view } = writablePage({ state_memory: () => page(rows) });
+  const about = await view.findByRole("region", { name: "About" });
+  // accessible names without a role query: 85 rows make role queries slow
+  const names = [...about.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent ?? "");
+  expect(names.filter((name) => name.startsWith("Review and accept")).length).toBeLessThanOrEqual(51);
+  expect(names.filter((name) => name.endsWith("show full entry: synthetic m_b60"))).toEqual([]);
+  expect(names.filter((name) => name.includes("show full entry")).length).toBeLessThanOrEqual(51);
+});
+
+test("a failed memory page stops the paging loop and offers load more with the error", async () => {
+  const cursors: (string | null)[] = [];
+  const { view } = writablePage({
+    state_memory: ({ cursor = null }) => {
+      cursors.push(cursor);
+      return cursor === null ? page([memory("m_1", "decision")], "c1") : Promise.reject(new Error("synthetic failure"));
+    },
+  });
+  expect((await view.findByRole("alert")).textContent).toContain("could not load more");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  expect(cursors).toEqual([null, "c1"]);
+  expect(view.getByRole("button", { name: "load more" })).toBeTruthy();
+});
+
+test("manage selects entries and starts one bulk resolve for them", async () => {
+  const { view, started } = writablePage({ state_memory: () => page(["m_a", "m_b", "m_c"].map((id) => memory(id, "decision"))) });
+  fireEvent.click(await view.findByRole("button", { name: "Manage" }));
+  fireEvent.click(view.getByRole("checkbox", { name: "synthetic m_a" }));
+  fireEvent.click(view.getByRole("checkbox", { name: "synthetic m_c" }));
+  expect(view.getByText(/^2 selected/)).toBeTruthy();
+  fireEvent.click(view.getByRole("button", { name: "Review and resolve" }));
+  expect(started).toEqual([{ action: "resolve", ids: ["m_a", "m_c"] }]);
+});

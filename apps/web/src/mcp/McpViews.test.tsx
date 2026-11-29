@@ -14,7 +14,7 @@ const listed = (toolCount: number) => projectMcpList({ revision: "a".repeat(64),
   trusted: true, status: "configured", auth: "none", tool_count: toolCount, config: { transport: "stdio", command: "<redacted>" } }] } }, "user")![0] as McpRow;
 
 function tools(row: McpRow, tested?: { status: "ok" | "failed"; toolCount: number }) {
-  const ui = render(<ConnectionDetail row={row} back="/connections" detailOpen offline={false} heading={{ current: null }} shadows={() => null}
+  const ui = render(<ConnectionDetail row={row} back="/settings/connections" detailOpen offline={false} heading={{ current: null }} shadows={() => null}
     detailList={undefined} project={false} go={() => {}} failure={() => null} tested={tested ?? null}>{null}</ConnectionDetail>);
   return { heading: ui.getByRole("heading", { level: 3, name: /^Tools/ }).textContent, text: ui.container.textContent ?? "" };
 }
@@ -52,4 +52,11 @@ test("a connection's Remove is the danger button and Trust is not", () => {
   const row = { ...listed(0), scope: "project", trusted: false } as McpRow;
   const ui = render(<McpActions owner={{} as never} row={row} revision={"a".repeat(64)} online heading={{ current: null }} />);
   expect(["Trust", "Remove"].map((name) => ui.getByRole("button", { name }).className)).toEqual(["ui-button", "ui-button ui-button-danger"]);
+});
+
+// zeta #1667: a project HTTP definition is pending trust until trusted, so it needs the Trust action too
+test("a project HTTP connection offers Trust", () => {
+  const row = { ...listed(0), scope: "project", trusted: false, config: { ...listed(0).config, transport: "streamable-http" } } as McpRow;
+  const ui = render(<McpActions owner={{} as never} row={row} revision={"a".repeat(64)} online heading={{ current: null }} />);
+  expect(ui.getByRole("button", { name: "Trust" }).textContent).toBe("Trust");
 });

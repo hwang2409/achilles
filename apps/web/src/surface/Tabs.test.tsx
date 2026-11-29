@@ -1,7 +1,7 @@
 import "../test-dom";
 // @ts-expect-error Bun supplies this module at test time; the web project does not install Bun types.
 import { afterEach, expect, test } from "bun:test";
-import { SettingsDialog } from "../SettingsDialog";
+import { BrowserSettings } from "../settings/BrowserSettings";
 import { resetSettings, SETTINGS_KEY } from "../settings";
 import * as views from "../mcp/McpViews";
 import type { McpRow } from "../mcp/mcpReads";
@@ -14,7 +14,7 @@ const stored = () => JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") as R
 
 // an option choice is a radio group: one Tab stop on the chosen option, arrow keys move and choose, Home and End jump
 test("settings choices are radio groups that arrow keys move through", async () => {
-  const ui = render(<SettingsDialog open={false} onClose={() => {}} canWrite />);
+  const ui = render(<BrowserSettings canWrite />);
   const group = ui.getByRole("radiogroup", { name: "UI font", hidden: true });
   const radios = within(group).getAllByRole("radio", { hidden: true });
   expect(radios.map((radio) => [radio.textContent, radio.getAttribute("aria-checked"), radio.tabIndex])).toEqual([
@@ -43,11 +43,11 @@ test("connection scope tabs are links whose address names the scope, and a serve
     offline={false} shadows={() => null} go={() => {}} failure={() => null} />);
   const tabs = within(ui.getByRole("navigation", { name: "connection scope" })).getAllByRole("link");
   expect(tabs.map((tab) => [tab.textContent?.trim(), tab.getAttribute("href"), tab.getAttribute("aria-current")])).toEqual([
-    ["Effective", "/connections", null], ["User", "/connections/user", "page"], ["Project", "/connections/project", null]]);
-  // the list address names its scope; a detail is always /connections/<scope>/<name>, so "user" as a name never reads as a scope
-  expect(["/connections", "/connections/", "/connections/user", "/connections/project/", "/connections/user/user", "/connections/project/user", "/connections/other"]
+    ["Effective", "/settings/connections", null], ["User", "/settings/connections/user", "page"], ["Project", "/settings/connections/project", null]]);
+  // the list address names its scope; a detail is always /settings/connections/<scope>/<name>, so "user" as a name never reads as a scope
+  expect(["/settings/connections", "/settings/connections/", "/settings/connections/user", "/settings/connections/project/", "/settings/connections/user/user", "/settings/connections/project/user", "/settings/connections/other"]
     .map((path) => views.scopeOf(path))).toEqual(["effective", "effective", "user", "project", null, null, null]);
-  expect(ui.getByRole("link", { name: /^user/ }).getAttribute("href")).toBe("/connections/user/user");
+  expect(ui.getByRole("link", { name: /^user/ }).getAttribute("href")).toBe("/settings/connections/user/user");
 });
 
 // the app's real sheets in bundle order (tabs.css loads before the module sheets). happy-dom does not resolve light-dark() and
@@ -69,9 +69,9 @@ const hovered = <T,>(node: Element, read: () => T) => { node.setAttribute("data-
 // the chosen option keeps the selected fill under the pointer; an unchosen one takes the hover fill only where a fine pointer
 // can hover, so a tapped option on a phone never keeps a sticky hover fill
 test("a settings choice keeps its selected fill on hover, and only a fine pointer gives an unchosen option the hover fill", async () => {
-  const ui = render(<SettingsDialog open={false} onClose={() => {}} canWrite />);
+  const ui = render(<BrowserSettings canWrite />);
   const groups = ["theme", "UI font"].map((name) => within(ui.getByRole("radiogroup", { name, hidden: true })).getAllByRole("radio", { hidden: true }));
-  const look = (touch: boolean) => withSheets(["tokens.css", "style.css", "surface/tabs.css", "settings-dialog.css"], touch, () => groups.map((radios) => {
+  const look = (touch: boolean) => withSheets(["tokens.css", "style.css", "surface/tabs.css", "settings/browser-settings.css"], touch, () => groups.map((radios) => {
     const chosen = radios.find((radio) => radio.getAttribute("aria-checked") === "true")!;
     const other = radios.find((radio) => radio.getAttribute("aria-checked") === "false")!;
     return { rest: fillOf(chosen), chosen: hovered(chosen, () => fillOf(chosen)), other: hovered(other, () => fillOf(other)) };

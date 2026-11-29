@@ -18,6 +18,7 @@ import { createAccountLogin } from "../accounts/accountLogin";
 import { AccountSwitchProvider } from "../accounts/AccountSwitchReview";
 import { AccountsModule } from "../accounts/AccountsModule";
 import { SettingsModule } from "../settings/SettingsModule";
+import { SettingsPlace } from "../settings/SettingsPlace";
 import { HOME_SETTINGS_FEATURE } from "../settings/homeSettings";
 import { createConnection, isObserverPresentation, supportsFeature, supportsRequest, type Connection } from "../zeta";
 import { libraryMethods, type LibraryKind } from "../library/catalog";
@@ -29,12 +30,19 @@ import { subscribeRowWrites } from "../zeta/rowState";
 import { useSettings } from "../settings";
 import { notificationsSupported } from "../notify";
 import { ModuleFrame, ModuleState } from "./ModuleState";
-import { chatsRoute, createRoute, matchSurfaceRoute, newChatIntent, surfaceHref, type SurfaceRoute } from "./routes";
+import { canonicalPath, chatsRoute, createRoute, matchSurfaceRoute, newChatIntent, settingsHref, settingsRoute, surfaceHref, type SurfaceRoute } from "./routes";
 
 const connectionLabels: Partial<Record<Connection["state"]["phase"], string>> = { connected: "zeta connected", connecting: "connecting to zeta", not_running: "zeta is not running" };
 
 export function SurfaceRouter() {
   const [{ route, pathname, connection, catalog }] = useState(() => {
+    // an old address (/accounts, /connections/…, /telemetry/…) takes its Settings one in place, so Back skips it
+    const moved = canonicalPath(location.pathname, location.hash);
+    if (moved) {
+      const next = new URL(moved, location.href);
+      next.search = location.search;
+      history.replaceState(history.state, "", next);
+    }
     const pathname = location.pathname;
     const route = matchSurfaceRoute(pathname);
     const catalog = route !== undefined && route !== chatsRoute && route !== createRoute;
@@ -108,7 +116,7 @@ export function SurfaceRouter() {
   let content: ReactNode;
   if (route.id === "telemetry" || route.id === "skills" || route.id === "agent-profiles" || route.id === "projects") {
     content = client ? (route.id === "telemetry" ? <TelemetryModule client={client} pathname={pathname}
-      openTelemetrySettings={supportsFeature(client, HOME_SETTINGS_FEATURE) ? () => location.assign(surfaceHref("/settings") + "#telemetry") : undefined} />
+      openTelemetrySettings={supportsFeature(client, HOME_SETTINGS_FEATURE) ? () => location.assign(settingsHref()) : undefined} />
       : route.id === "projects" ? <ProjectsModule client={client} actions={memoryActions} control={{ observer: !controller, withControl: (read) => connection.withControl(read), dropped: projectsDropped }} />
       : <LibraryModule key={route.id} client={client} kind={route.id} reads={libraryReads(client, route.id)}
         write={libraryWrite(client, route.id, controller, takeControl, controller ? null : controlFeedback, libraryDrafts, libraryEdits, libraryWriter)} />) : <ModuleFrame title={route.label}>
@@ -120,12 +128,13 @@ export function SurfaceRouter() {
   } else if (route.id === "connections") {
     content = <McpModule client={client} owner={mcpOwner} pathname={pathname} connecting={connecting} retryConnection={() => connection.retryNow()} controller={controller} takeControl={takeControl} />;
   } else if (route.id === "settings") {
-    content = <SettingsModule client={client} connecting={connecting} withControl={(read) => connection.withControl(read)} live={liveClient} />;
+    content = <SettingsModule client={client} connecting={connecting} controller={controller} withControl={(read) => connection.withControl(read)} live={liveClient} />;
   } else if (route.id === "accounts") {
     content = <AccountsModule login={accountLogin} client={client} connecting={connecting} connection={connection} />;
   } else if (route.id !== "pages") {
     content = <ModuleFrame title={route.label}><ModuleState kind="unsupported" title="not available in this build" /></ModuleFrame>;
   }
+  if (route === settingsRoute || route.parent === settingsRoute.id) content = <SettingsPlace current={route}>{content}</SettingsPlace>;
   return <CatalogShell renderShell={renderShell} route={route} connectionStatus={connectionStatus} banner={observerBanner}
     sessions={route.id === "sessions" ? { client, connecting, retry: () => connection.retryNow(), continueSession } : undefined}>{content}{route.id === "projects" && memoryActions.dialog}</CatalogShell>;
 }

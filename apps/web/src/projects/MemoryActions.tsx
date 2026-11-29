@@ -1,7 +1,9 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { Confirmation, reviewText, type ReviewText, type Result } from "../surface/Confirmation";
-import { createMemoryWriter, memoryWriteAccess, type MemoryAction, type MemoryAttempt, type MemoryOutcome, type MemoryReceipt } from "./memoryWrites";
+import { countNotes, createMemoryWriter, memoryWriteAccess, noteNoun, type MemoryAction, type MemoryAttempt, type MemoryOutcome, type MemoryReceipt } from "./memoryWrites";
+import { memoryTitle } from "./memoryTitle";
 import { isMemoryId, type MemoryRow } from "./reads";
 
 type Feedback = { projectId: string; message: string; receipt?: MemoryReceipt; error: boolean };
@@ -88,27 +90,38 @@ export function useMemoryActions(control: { live: () => ZetaClient | null; take:
 export type MemoryActions = ReturnType<typeof useMemoryActions>;
 
 const display = (value: string, max = 300): ReviewText => value.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, max) as ReviewText;
-const exactUndo = reviewText("you can undo this exact change from its success receipt while zeta retains the transaction.");
-const entryCount = (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`;
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 type Operations = Pick<Extract<Parameters<typeof Confirmation>[0], { level: 2 }>, "execute" | "checkResult">;
 function MemoryReview({ sent, keep, execute, checkResult }: Operations & { sent: MemoryAttempt; keep: () => void }) {
   const action = sent.mutation.op;
-  const fields = [{ label: reviewText("base revision"), value: display(sent.revision.slice(0, 12)) }];
-  if (action === "undo" && sent.prior) {
-    fields.unshift({ label: reviewText("prior action"), value: display(`${sent.prior.action} ${entryCount(sent.prior.ids.length)}`) },
-      { label: reviewText("target version"), value: display(sent.prior.versionId) },
-      ...sent.prior.ids.map((id) => ({ label: reviewText("entry id"), value: display(id) })));
-  } else {
-    for (const row of sent.rows) fields.push({ label: display(row.id), value: display(`${display(row.summary, 190) || "(empty)"} · source: ${isMemoryId(row.sourceSession) ? row.sourceSession : "unknown"}`, 332) });
-  }
   const accept = action === "accept", undo = action === "undo";
-  const label = accept ? reviewText("accept entry") : undo ? reviewText("undo memory change") : display(`resolve ${entryCount(sent.rows.length)}`);
-  return <Confirmation level={2} kind="memory" external={{ onKeep: keep }} title={reviewText(`review memory ${action}`)} action={label} effect={label}
-    keep={reviewText("keep current memory")} scope={display(`${display(sent.projectName, 160)} · ${isMemoryId(sent.projectId) ? sent.projectId : "unknown id"}`)}
-    current={accept ? reviewText("automatic, not accepted") : undo ? reviewText("the accepted/resolved result") : display(`${sent.rows.length} active ${sent.rows.length === 1 ? "entry" : "entries"}`)}
-    after={accept ? reviewText("accepted by user; remains active") : undo ? reviewText("zeta restores that retained transaction while preserving later work when possible") : reviewText("resolved; removed from active project context")}
-    undo={undo ? reviewText("achilles will not offer another undo; use zeta's memory tools to inspect later history.") : exactUndo}
-    fields={fields} proof={{ kind: "scope", label: accept ? reviewText("i reviewed this memory entry") : undo ? reviewText("i reviewed the transaction") : reviewText("i reviewed these memory entries") }}
-    execute={execute} checkResult={checkResult} />;
+  const noun = noteNoun(sent.rows), count = countNotes(sent.rows), one = sent.rows.length === 1;
+  // the reader decides from titles and dates; ids and the revision the write checks against wait in a closed Details
+  const fields = undo && sent.prior ? [{ label: reviewText("Change"), value: display(sentence(sent.prior.done)) }]
+    : sent.rows.map((row) => ({ label: display(row.created === null ? "No date" : day.format(row.created)), value: display(memoryTitle(row.summary)) }));
+  const ids: [string, string][] = [["Project id", sent.projectId], ["Revision", sent.revision.slice(0, 12)],
+    ...undo && sent.prior ? [["Version id", sent.prior.versionId] as [string, string], ...sent.prior.ids.map((id): [string, string] => ["Note id", id])]
+      : sent.rows.flatMap((row): [string, string][] => [["Note id", row.id], ["From chat", isMemoryId(row.sourceSession) ? row.sourceSession : "unknown"]])];
+  // Confirmation has no slot for this, so the Details joins its scrolling body; the newest review is the last one in the page
+  const [body, setBody] = useState<Element | null>(null);
+  useLayoutEffect(() => setBody([...document.querySelectorAll(".confirmation-dialog .confirmation-body")].at(-1) ?? null), []);
+  const label = accept ? reviewText("Accept") : undo ? reviewText("Undo") : display(`Resolve ${count}`);
+  return <>
+    <Confirmation level={2} kind="memory" external={{ onKeep: keep }} action={label} keep={reviewText("Keep as is")}
+      title={accept ? display(`Accept this ${noun}?`) : undo ? reviewText("Undo this change?") : display(`Resolve ${count}?`)}
+      effect={accept ? display(`Accept this ${noun}`) : undo ? reviewText("Undo the last change") : label}
+      scope={display(sent.projectName, 160)}
+      current={accept ? reviewText("Suggested by zeta") : undo ? reviewText("Your last change") : reviewText("In use")}
+      after={accept ? reviewText("Reviewed by you") : undo ? reviewText("Back to how it was")
+        : one ? reviewText("Done: new prompts no longer include it") : reviewText("Done: new prompts no longer include them")}
+      undo={undo ? reviewText("Achilles offers one undo. Zeta keeps the older history.") : reviewText("You can undo this right after.")}
+      fields={fields} proof={{ kind: "scope", label: undo ? reviewText("I checked this change") : display(`I checked ${one ? "this" : "these"} ${noun}`) }}
+      execute={execute} checkResult={checkResult} />
+    {/* the margins match the dialog's own list above */}
+    {body && createPortal(<details style={{ marginBottom: 12 }}><summary>Details</summary>
+      <dl style={{ margin: "4px 0 0" }}>{ids.map(([name, value], index) => <div key={index}><dt>{name}</dt><dd><code>{display(value)}</code></dd></div>)}</dl>
+    </details>, body)}
+  </>;
 }

@@ -8,7 +8,7 @@ import { showsNothing } from "./toolRowState";
 import { AuthErrorRecovery } from "./AuthErrorRecovery";
 import { withChildRecovery } from "./ChildRecoveryNotice";
 import { continuationNotification } from "./continuation";
-import { surfaceHref } from "../surface/routes";
+import { settingsHref } from "../surface/routes";
 
 // copy of App.tsx renderer; U7d removes the App.tsx original and imports this
 const highlight = createHighlighter();
@@ -25,7 +25,7 @@ export function ErrorRow({ id }: { id: string }) {
   const item = useItem(id);
   const code = item?.type === "error" && item.event.type === "error" ? item.event.error.code : undefined;
   if (recovery?.id === id) return <AuthErrorRecovery key={`${recovery.sessionId}:${id}:${recovery.canWrite}`} {...recovery} code={code} />;
-  return <><Fallback id={id} />{code === "auth_error" && <a href={surfaceHref("/accounts")}>/accounts</a>}</>;
+  return <><Fallback id={id} />{code === "auth_error" && <a href={settingsHref("accounts")}>Open accounts</a>}</>;
 }
 // copy of App.tsx renderer; U7d removes the App.tsx original and imports this
 export function ChatNotification({ id }: { id: string }) {

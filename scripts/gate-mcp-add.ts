@@ -56,7 +56,9 @@ export async function gateMcpAdd(browser: Browser, origin: string, home: string,
         if (typeof error?.code === "number") errors.push(error.code);
       });
     });
+    // the old /connections address still works: it opens Connections in Settings in its place
     await tab.goto(`${origin}/connections`, opts);
+    await tab.waitForURL((url) => url.pathname === "/settings/connections", { timeout: 20_000 });
     await startAdd(tab);
     return tab;
   }

@@ -10,7 +10,7 @@ afterEach(cleanup);
 test("a connected zeta whose hello did not grant telemetry_read_v1 shows the update notice, not connecting", () => {
   let requests = 0;
   const client = { features: ["delivery_id", "served_turn_end"], request: async () => { requests++; return {}; } } as unknown as ZetaClient;
-  const view = render(createElement(TelemetryModule, { client, pathname: "/telemetry" }));
+  const view = render(createElement(TelemetryModule, { client, pathname: "/settings/telemetry" }));
   expect(view.container.querySelector(".telemetry-notice [role=status]")?.textContent).toBe("telemetry · needs a newer zeta");
   expect(view.queryByText(/connecting/i)).toBeNull();
   expect(requests).toBe(0);
@@ -28,7 +28,7 @@ test.each([
     features: ["telemetry_read_v1"],
     request: async () => ({ status, totals: { ...point, ...totals }, series: [], active_models: 0, active_tools: 0, next_cursor: null }),
   } as unknown as ZetaClient;
-  const view = render(createElement(TelemetryModule, { client, pathname: "/telemetry" }));
+  const view = render(createElement(TelemetryModule, { client, pathname: "/settings/telemetry" }));
   await view.findByRole("heading", { name: "telemetry overview" });
   expect(view.container.querySelector(".tm-m-errors .tm-metric-detail")?.firstChild?.textContent).toBe(rate);
   expect(view.container.querySelector(".tm-m-errors .tm-metric-suffix")?.textContent).toBe(" errored spans / all spans");
@@ -66,7 +66,7 @@ test.each([
       }
     },
   } as unknown as ZetaClient;
-  const view = render(createElement(TelemetryModule, { client, pathname: `/telemetry${path}` }));
+  const view = render(createElement(TelemetryModule, { client, pathname: `/settings/telemetry${path}` }));
   await view.findByRole("heading", { name: heading, exact: true });
   const element = view.container.querySelector<HTMLElement>(selector);
   expect((style ? element?.style.getPropertyValue(style) : element?.textContent) ?? null).toBe(expected);
@@ -86,7 +86,7 @@ test("a filter change turns paging off until its first page arrives, so the old 
       return page;
     },
   } as unknown as ZetaClient;
-  const view = render(createElement(TelemetryModule, { client, pathname: "/telemetry/sessions" }));
+  const view = render(createElement(TelemetryModule, { client, pathname: "/settings/telemetry/sessions" }));
   try {
     const older = () => view.getByRole("button", { name: "older sessions" }) as HTMLButtonElement;
     await waitFor(() => expect(older().disabled).toBe(false));
@@ -114,7 +114,7 @@ test("the profile listbox sends the chosen profile, and its any row clears it ev
       return { items: [{ ...session("s1"), profile: "any" }, { ...session("s2"), profile: "worker" }], next_cursor: null, as_of_ns: 1 };
     },
   } as unknown as ZetaClient;
-  const view = render(createElement(TelemetryModule, { client, pathname: "/telemetry/sessions" }));
+  const view = render(createElement(TelemetryModule, { client, pathname: "/settings/telemetry/sessions" }));
   const pick = async (index: number) => {
     await act(async () => { fireEvent.click(view.getByRole("button", { name: "profile" })); });
     await act(async () => { fireEvent.click(view.getAllByRole("option")[index]); });
@@ -129,4 +129,20 @@ test("the profile listbox sends the chosen profile, and its any row clears it ev
   await waitFor(() => expect(sessions.at(-1)).toMatchObject({ profile: "worker" }));
   await pick(0);
   await waitFor(() => expect(sessions.at(-1)?.profile ?? null).toBeNull());
+});
+
+// Telemetry is a Settings page: its view tabs and a session row's link live under /settings/telemetry
+test("the telemetry tabs and session links point under /settings/telemetry", async () => {
+  const client = {
+    features: ["telemetry_read_v1"],
+    protocolVersion: "1",
+    request: async (method: string) => method === "telemetry_overview" ? { status, totals: point, series: [], active_models: 0, active_tools: 0, next_cursor: null }
+      : { items: [session("0123456789abcdef0123456789abcdef")], next_cursor: null, as_of_ns: 1 },
+  } as unknown as ZetaClient;
+  const view = render(createElement(TelemetryModule, { client, pathname: "/settings/telemetry/sessions" }));
+  const tabs = [...view.getByRole("navigation", { name: "telemetry views" }).querySelectorAll("a")];
+  expect(tabs.map((tab) => [tab.textContent, tab.getAttribute("href"), tab.getAttribute("aria-current")])).toEqual([
+    ["Overview", "/settings/telemetry", null], ["Sessions", "/settings/telemetry/sessions", "page"], ["Models", "/settings/telemetry/models", null],
+    ["Tools", "/settings/telemetry/tools", null], ["Errors", "/settings/telemetry/errors", null]]);
+  await waitFor(() => expect(view.container.querySelector('a[href^="/settings/telemetry/sessions/"]')?.getAttribute("href")).toBe("/settings/telemetry/sessions/0123456789abcdef0123456789abcdef"));
 });
