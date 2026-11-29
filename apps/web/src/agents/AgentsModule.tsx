@@ -103,6 +103,17 @@ export function AgentsModule({ client, connecting, retry, readRuns = createAgent
   const rows = report?.rows ?? [];
   const byId = new Map(rows.map((row) => [rowKey(row.sessionId, row.runId), row]));
   const chosen = id ? byId.get(id) : undefined;
+  const linkedRoot = id ? (JSON.parse(id) as [string, string])[0] : undefined;
+  // read the run's own chat before saying it is missing; a complete read of that chat without it means it is gone
+  const missing = !!id && !chosen && !!report && report.complete && report.filters.root === linkedRoot && !report.filters.status;
+  // a link to a run (a session's child list, a sub-agent card) may name a chat whose runs are not in this read:
+  // read that chat's runs, once per link, so the detail opens
+  const followed = useRef(new Set<string>());
+  useEffect(() => {
+    if (!id || !linkedRoot || !report || refreshing || byId.has(id) || followed.current.has(id)) return;
+    followed.current.add(id);
+    if (filters.root !== linkedRoot || filters.status) setFilters({ root: linkedRoot });
+  });
   const parent = chosen?.parentRunId ? byId.get(rowKey(chosen.sessionId, chosen.parentRunId)) : undefined;
   const matches = query.trim().toLowerCase();
   const shown = matches ? rows.filter((row) => [row.agentType, row.description, row.runId, titles.get(row.sessionId)].some((value) => value?.toLowerCase().includes(matches))) : rows;
@@ -160,7 +171,7 @@ export function AgentsModule({ client, connecting, retry, readRuns = createAgent
           {!report.complete && <Button className="agents-more" disabled={!client || refreshing || paging} onClick={() => void reader?.more()}>{paging ? "Loading more…" : "Load more"}</Button>}
         </section>
         <AgentRunDetail chosen={chosen} parent={parent} title={chosen && rootTitle(chosen.sessionId)}
-          id={id} invalid={invalid} back={back} follow={follow} client={client}
+          id={id} invalid={invalid} missing={missing ? linkedRoot : undefined} back={back} follow={follow} client={client}
           reportedAt={report.reportedAt} refreshing={refreshing} refresh={refresh} />
       </div>
     </>}

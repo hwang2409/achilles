@@ -57,8 +57,10 @@ function OpenChat({ sessionId }: { sessionId: string }) {
   }}>Open chat</ButtonLink>;
 }
 
-export function AgentRunDetail({ chosen, parent, title, id, invalid, back, follow, client, send, controls, readOnly, reportedAt, refreshing, refresh }: {
+export function AgentRunDetail({ chosen, parent, title, id, invalid, missing, back, follow, client, send, controls, readOnly, reportedAt, refreshing, refresh }: {
   chosen?: AgentRun; parent?: AgentRun; title?: string; id?: string; invalid?: boolean;
+  /** the linked run's chat, read in full, has no such run */
+  missing?: string;
   back?: Ref<HTMLAnchorElement>; follow?: (event: MouseEvent<HTMLAnchorElement>) => void;
   client: ZetaClient | null; send?: ChildSendOwner; controls?: ChildControls; readOnly?: string; reportedAt: number; refreshing: boolean; refresh: () => void;
 }) {
@@ -69,6 +71,7 @@ export function AgentRunDetail({ chosen, parent, title, id, invalid, back, follo
       {back && (id || invalid) && <a className="agents-back" ref={back} href={surfaceHref("/agents")} data-back="true" onClick={follow}>‹ All agents</a>}
       {chosen ? <RunDetail key={id} client={client} row={chosen} parent={parent} rootTitle={title!} details={details} setDetails={setDetails}
           actions={<>{!controls && <OpenChat sessionId={chosen.sessionId} />}{controls && <AgentCancel key={`cancel-${id}`} client={client} row={chosen} parent={parent} title={title} owner={controls} refresh={refresh} readOnly={readOnly} />}</>} />
+        : missing ? <div className="agents-missing"><ModuleState kind="empty" title="This agent run is not available." detail="Its chat may hold what it did." /><OpenChat sessionId={missing} /></div>
         : <ModuleState kind="empty" title={id || invalid ? "This agent is not in the list" : "Select an agent"}
           detail={invalid ? "This link is not an agent address." : id ? "Clear the search or load more to find it." : "See what it is doing and what it found."} />}
       {chosen && <RunActivity client={client} row={chosen} />}

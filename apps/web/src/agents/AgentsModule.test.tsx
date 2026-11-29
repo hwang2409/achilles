@@ -89,3 +89,36 @@ test("a paused run stops counting at the pause and says how long it has been pau
     expect(meta()).toContain("10m 0s");
   } finally { ui.unmount(); time.mockRestore(); jest.useRealTimers(); }
 });
+
+// a deep link from a session's child list names a run in a chat whose runs the first read did not carry (synthetic)
+async function linked(runsOf: (root?: string) => unknown[]) {
+  history.pushState(null, "", `/agents/a/${encodeURIComponent("a:13")}`);
+  const roots: (string | undefined)[] = [];
+  const client = { features: ["agent_run_catalog_v1"], request: async (method: string, params: { root_session_id?: string }) => {
+    if (method !== "agent_run_catalog") throw Object.assign(new Error("test rpc error"), { code: -32601 });
+    roots.push(params.root_session_id);
+    return { revision: "sample", data: { items: runsOf(params.root_session_id) } };
+  } } as unknown as ZetaClient;
+  const ui = render(<AgentsModule client={client} connecting={false} retry={() => {}} readRuns={(zeta) => createAgentRunsReader(zeta, () => true)} />);
+  await settle();
+  return { ui, roots };
+}
+const other = { ...lead, run_id: "b:1", session_id: "b", description: "another chat's run" };
+const child = { ...lead, run_id: "a:13", session_id: "a", status: "completed", agent_type: "worker", description: "check the linked item", current_step: "completed", finished_at: "2026-11-08T11:59:00Z" };
+
+test("a link to a run in a chat the list did not read opens that run", async () => {
+  try {
+    const { ui, roots } = await linked((root) => root === "a" ? [child] : [other]);
+    expect(ui.container.querySelector(".agents-run-head h2")?.textContent).toBe("check the linked item");
+    expect(roots).toEqual([undefined, "a"]);
+  } finally { history.pushState(null, "", "/"); }
+});
+
+test("a link to a run its chat does not have says so and links to the chat", async () => {
+  try {
+    const { ui } = await linked((root) => root === "a" ? [] : [other]);
+    const detail = ui.container.querySelector(".agents-detail")!;
+    expect(detail.textContent).toContain("This agent run is not available.");
+    expect(detail.querySelector("a.ui-button")?.textContent).toBe("Open chat");
+  } finally { history.pushState(null, "", "/"); }
+});
