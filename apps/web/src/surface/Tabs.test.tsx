@@ -125,3 +125,23 @@ test("a tab switch the new view claims puts focus on the new current tab after a
     expect(document.activeElement?.getAttribute("href")).toBe("/fixture/b");
   } finally { app.unmount(); }
 });
+
+// review U3b m1: Back or Forward claims no tab, so focus stayed on the tab the user clicked before, which is no longer current
+test("Back with focus on a tab moves focus to the new current tab of that set, and leaves focus elsewhere alone", async () => {
+  history.replaceState(null, "", "/fixture/a");
+  const tabs = (current: string) => <><button type="button">elsewhere</button>
+    <Tabs label="fixture" tabs={["/fixture/a", "/fixture/b"].map((path) => ({ path, label: path, current: path === current }))} /></>;
+  const app = render(tabs("/fixture/a"));
+  const pop = async (path: string) => { await act(async () => { history.replaceState(null, "", path); dispatchEvent(new PopStateEvent("popstate")); }); app.rerender(tabs(path)); };
+  try {
+    app.getByText("/fixture/b").focus();
+    await act(async () => { fireEvent.click(app.getByText("/fixture/b")); });
+    app.rerender(tabs("/fixture/b"));
+    expect(document.activeElement?.getAttribute("href")).toBe("/fixture/b");
+    await pop("/fixture/a");
+    expect(document.activeElement?.getAttribute("href")).toBe("/fixture/a");
+    app.getByText("elsewhere").focus();
+    await pop("/fixture/b");
+    expect(document.activeElement?.textContent).toBe("elsewhere");
+  } finally { app.unmount(); }
+});

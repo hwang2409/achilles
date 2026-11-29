@@ -10,24 +10,34 @@ export type TabItem = { path: string; label: ReactNode; current: boolean };
 
 // a tab click moves the address in place: the page stays loaded, Back returns, and the popstate it sends lets the router and the
 // module follow the address. a modified or middle click still opens the link as a link does
-let refocus: { path: string } | null = null;
+// `from` is the tab that had focus when Back or Forward claimed the switch; a tab click claims with no `from`
+let refocus: { path: string; from: Element | null } | null = null;
+let switching = false;
 function switchTab(event: MouseEvent<HTMLAnchorElement>, path: string) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
   event.preventDefault();
   if (path === location.pathname) return;
   history.pushState(null, "", surfaceHref(path));
-  const mine = { path };
-  refocus = mine;
-  dispatchEvent(new PopStateEvent("popstate"));
-  // a switch no tab claimed ends at the next Back, Forward or switch, so a later visit never takes focus
-  addEventListener("popstate", () => { if (refocus === mine) refocus = null; }, { once: true });
+  refocus = { path, from: null };
+  switching = true;
+  try { dispatchEvent(new PopStateEvent("popstate")); } finally { switching = false; }
 }
+
+// a switch no tab claimed ends at the next Back, Forward or switch, so a later visit never takes focus. Back or Forward with
+// focus on a tab claims the new address for that tab's set, so focus follows to its new current tab
+addEventListener("popstate", () => {
+  if (switching) return;
+  const from = document.activeElement;
+  refocus = from instanceof HTMLAnchorElement && from.closest(".ui-tabs") ? { path: location.pathname, from } : null;
+});
 
 // a module whose whole view remounts on the switch gets focus back on the new current tab, never on <body>
 const keepFocus = (node: HTMLAnchorElement | null, path: string) => {
   if (!node || refocus?.path !== path || location.pathname !== path) return;
+  const { from } = refocus;
   refocus = null;
-  if (!document.activeElement || document.activeElement === document.body) node.focus();
+  const active = document.activeElement;
+  if (!active || active === document.body || (active === from && from.closest(".ui-tabs") === node.closest(".ui-tabs"))) node.focus();
 };
 
 // `navigate` replaces the in-place switch for a module that pushes the address itself.

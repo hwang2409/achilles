@@ -1,6 +1,8 @@
 import "./test-dom";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { act, createElement } from "react";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, sep } from "node:path";
 import type { RenderResult } from "@testing-library/react";
 
 import { isMac } from "./keyboard";
@@ -1181,15 +1183,27 @@ test("a typed create draft comes back after the socket drops and reconnects", as
 // clicked tab, the address names the new view and Back has one more entry. a module page has no chat, so the switch asks
 // zeta for no chat state
 const tabProject = { project_id: "p_tabs", name: "tabs", path: "/fixture/tabs", session_count: 0, memory_count: 0, inbox: { new: 0, claimed: 0, done: 0 } };
+// keyed by the file that renders the Tabs set; the guard below fails when a file renders <Tabs and has no row here
 const tabSets: [string, Options, string][] = [
-  ["Library", { ...library(false), rpc: { ...library(false).rpc, agent_profile_catalog: () => ({ result: { revision: "r", data: { items: [] } } }) } }, "/agent-profiles"],
-  ["Connections", { path: "/settings/connections", rpc: {
+  ["library/LibraryModule.tsx", { ...library(false), rpc: { ...library(false).rpc, agent_profile_catalog: () => ({ result: { revision: "r", data: { items: [] } } }) } }, "/agent-profiles"],
+  ["mcp/McpViews.tsx", { path: "/settings/connections", rpc: {
     hello: (params) => ({ result: { protocol_version: "1.2", capabilities: { features: params.features, requests: ["mcp_server_list"] } } }),
     mcp_server_list: () => ({ result: { revision: "a".repeat(64), data: { items: [] } } }),
   } }, "/settings/connections/user"],
-  ["Projects", { path: "/projects/p_tabs/memory", rpc: { state_projects: () => ({ result: { items: [tabProject], next_cursor: null, as_of_ns: 1 } }) } }, "/projects/p_tabs/inbox"],
-  ["Settings", { path: "/settings" }, "/settings/accounts"],
+  ["projects/ProjectsModule.tsx", { path: "/projects/p_tabs/memory", rpc: { state_projects: () => ({ result: { items: [tabProject], next_cursor: null, as_of_ns: 1 } }) } }, "/projects/p_tabs/inbox"],
+  ["settings/SettingsPlace.tsx", { path: "/settings" }, "/settings/accounts"],
+  ["telemetry/TelemetryModule.tsx", { path: "/settings/telemetry", rpc: { telemetry_overview: () => ({ error: { code: -32000, message: "fixture: no telemetry" } }) } },
+    "/settings/telemetry/sessions"],
 ];
+test("every file that renders <Tabs has a row in the in-place tab table", () => {
+  const root = import.meta.dir;
+  const found = (readdirSync(root, { recursive: true }) as string[])
+    .filter((file) => file.endsWith(".tsx") && !/\.test\.tsx$/.test(file))
+    .flatMap((file) => readFileSync(join(root, file), "utf8").split("\n").flatMap((line, index) => /<Tabs\b/.test(line) ? [{ file: file.split(sep).join("/"), at: `${file.split(sep).join("/")}:${index + 1}` }] : []));
+  const keys = new Set(tabSets.map(([file]) => file));
+  expect({ missing: found.filter(({ file }) => !keys.has(file)).map(({ at }) => at), stale: [...keys].filter((key) => !found.some(({ file }) => file === key)) })
+    .toEqual({ missing: [], stale: [] });
+});
 test.each(tabSets)("%s tabs switch the view in place and keep focus on the clicked tab", async (_name, options, next) => {
   await withApp("controller", options, async (app, _writes, requests) => {
     const tab = () => app.container.querySelector<HTMLAnchorElement>(`.ui-tabs a[href="${next}"]`);
