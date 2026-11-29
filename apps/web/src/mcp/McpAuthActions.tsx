@@ -69,7 +69,7 @@ export function McpAuth({ owner, row, revision, online, heading }: {
     }
     return { execute: () => perform(false), checkResult: () => perform(true) };
   }
-  const trigger = (action: "start" | "logout", disabled: boolean, surface: string) => <Button disabled={disabled}
+  const trigger = (action: "start" | "logout", disabled: boolean, surface: string) => <Button variant={action === "logout" ? "danger" : "secondary"} disabled={disabled}
     data-write-surface={surface} onClick={(event) => setReview({ id: ++reviewId.current, origin: event.currentTarget, attempt: { action, name: row.name, scope: row.scope, trusted: row.trusted, config: row.config, revision } })}>{actions[action]}</Button>;
 
   return <section className="mcp-auth" aria-label="OAuth sign-in">
@@ -95,7 +95,7 @@ function AuthReview({ review, operation, activity, close, fallback }: {
 }) {
   const { attempt, origin } = review;
   const start = attempt.action === "start";
-  return <Confirmation level={2} kind="mcpAuth" action={actions[start ? "start" : "logout"]} keep={keep} activity={activity}
+  return <Confirmation level={2} kind={start ? "mcpAuth" : "mcpAuthLogout"} action={actions[start ? "start" : "logout"]} keep={keep} activity={activity}
     external={{ onKeep: close, opener: () => origin.isConnected && !origin.disabled ? origin : fallback() }}
     title={start ? reviewText("review OAuth sign-in") : reviewText("review saved sign-in deletion")}
     scope={reviewText(attempt.scope)} current={start ? unchecked : reviewText("saved credential, if any")}

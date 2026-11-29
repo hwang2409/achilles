@@ -3,7 +3,7 @@ import "../test-dom";
 import { afterEach, expect, mock, test } from "bun:test";
 import { useState } from "react";
 import * as owner from "./Confirmation";
-import { Confirmation, reviewText as text, type ConfirmationProps } from "./Confirmation";
+import { Confirmation, REVIEW_KINDS, reviewText as text, type ConfirmationProps } from "./Confirmation";
 // bun links CommonJS react-dom before this file's imports run, so it loads only after the DOM above exists.
 const { act, cleanup, fireEvent, render, within } = await import("@testing-library/react");
 
@@ -108,19 +108,44 @@ test("name proof is exact, including case and whitespace; Escape before submit r
   expect(document.activeElement).toBe(opener);
 });
 
-// every control of a review is the Button primitive; a typed-name proof guards a loss, so its commit is the danger Button.
-// the inline row's trigger ("disable") is a secondary Button too, so it has the control edge, not a hairline
-test("a review's controls are Buttons: a name-proof commit is danger, a scope-proof commit primary", () => {
-  const variantOf = (button: HTMLElement) => [button.textContent, button.className.split(" ").filter((name) => name.startsWith("ui-button")).join(" ")];
+// every control of a review is the Button primitive. danger follows what the kind does, not the proof it asks for:
+// a destructive kind commits with the danger Button even behind a checkbox, and the inline row's trigger is a secondary Button
+const variantOf = (button: HTMLElement) => [button.textContent, button.className.split(" ").filter((name) => name.startsWith("ui-button")).join(" ")];
+test("a review's controls are Buttons: a destructive kind commits with danger under any proof, another kind with primary", () => {
   const named = review(async () => ({ status: "unknown" as const }));
   expect(named.dialog.getAllByRole("button").filter((button) => button.closest("footer")).map(variantOf))
     .toEqual([["keep current", "ui-button"], ["cancel run", "ui-button ui-button-danger"]]);
   cleanup();
   const scoped = review(async () => ({ status: "unknown" as const }), { proof: { kind: "scope" } });
-  expect(variantOf(scoped.dialog.getAllByRole("button").find((button) => button.closest("footer") && button.textContent === "cancel run")!)).toEqual(["cancel run", "ui-button ui-button-primary"]);
+  expect(variantOf(scoped.dialog.getAllByRole("button").find((button) => button.closest("footer") && button.textContent === "cancel run")!)).toEqual(["cancel run", "ui-button ui-button-danger"]);
+  cleanup();
+  const spawn = review(async () => ({ status: "unknown" as const }), { kind: "agentsSpawn" });
+  expect(variantOf(spawn.dialog.getAllByRole("button").find((button) => button.closest("footer") && button.textContent === "cancel run")!)).toEqual(["cancel run", "ui-button ui-button-primary"]);
   cleanup();
   const row = render(<Row execute={async () => ({ status: "unknown" as const })} />);
   expect(variantOf(row.getByRole("button", { name: "turn off" }))).toEqual(["turn off", "ui-button"]);
+});
+
+// the kinds whose action deletes, discards or cancels something. a new kind named for a loss must carry the mark too
+const destructiveKinds = ["accountLoginCancel", "agentsCancel", "mcpAuthCancel", "mcpAuthLogout", "mcpRemove"];
+const lossWord = /cancel|remove|delete|discard|logout|signout|revoke|clear|reset|wipe|archive|stop|kill|disconnect/i;
+test("every kind that deletes, discards or cancels is marked destructive, and only those are", () => {
+  const marked = Object.entries(REVIEW_KINDS).filter(([, kind]) => "destructive" in kind && kind.destructive).map(([name]) => name).sort();
+  expect(marked).toEqual(destructiveKinds);
+  const named = Object.keys(REVIEW_KINDS).filter((name) => lossWord.test(name));
+  expect(named.filter((name) => !marked.includes(name)), "a kind named for a loss without destructive: true").toEqual([]);
+});
+
+test.each(Object.keys(REVIEW_KINDS))("%s commits with the danger Button exactly when it is marked destructive", (kind: string) => {
+  const entry = REVIEW_KINDS[kind as keyof typeof REVIEW_KINDS];
+  const props = { ...common, execute: async () => ({ status: "unknown" as const }), checkResult: async () => ({ status: "unknown" as const }), kind: kind as never };
+  const ui = render(entry.level === 1
+    ? <Confirmation {...props} level={1} label={text("row")} value={text("on")} onCommitted={() => {}} />
+    : <Confirmation {...props} level={2} title={text("review")} scope={text("scope")} current={text("on")} after={text("off")} undo={text("undo")} proof={{ kind: "scope" }} />);
+  fireEvent.click(ui.getByRole("button", { name: "turn off" }));
+  const surface = entry.level === 2 ? document.querySelector<HTMLElement>("dialog")! : ui.container.querySelector<HTMLElement>(".confirmation-bar")!;
+  const commit = within(surface).getAllByRole("button", { name: "turn off" }).at(-1)!;
+  expect(variantOf(commit)).toEqual(["turn off", destructiveKinds.includes(kind) ? "ui-button ui-button-danger" : "ui-button ui-button-primary"]);
 });
 
 test("review invokes execute before confirm dispatch returns and maps a synchronous throw to unknown", async () => {
@@ -247,8 +272,10 @@ const kinds = [
   ["authLogin", 2, "Accounts", 300_000, "Waiting for you to finish signing in"],
   ["mcpAdd", 2, "Connections", 55_000, "Finishing…"],
   ["mcpAuth", 2, "Connections", 75_000, "Finishing…"],
+  ["mcpAuthLogout", 2, "Connections", 75_000, "Finishing…"],
   ["mcpAuthCancel", 1, "Connections", 65_000, "Saving…"],
   ["mcpChange", 2, "Connections", 55_000, "Finishing…"],
+  ["mcpRemove", 2, "Connections", 55_000, "Finishing…"],
   ["mcpEnabled", 1, "Connections", 55_000, "Saving…"],
   ["mcpTest", 2, "Connections", 330_000, "Finishing…"],
   ["memory", 2, "the project's memory", 55_000, "Finishing…"],
