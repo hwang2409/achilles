@@ -89,7 +89,7 @@ export async function gateShell(
   await page.mouse.down();
   await page.mouse.move(360, grip.y + 300, { steps: 4 });
   await page.mouse.up();
-  if (await sidebarWidth() !== 360 || await places.getByRole("link").count() !== 11) throw new Error(`dragging the sidebar edge to 360px gave ${await sidebarWidth()}px`);
+  if (await sidebarWidth() !== 360 || await places.getByRole("link").count() !== 8) throw new Error(`dragging the sidebar edge to 360px gave ${await sidebarWidth()}px`);
   await capture("v5-wide-sidebar-chat-1280x900-light.png");
   await page.reload();
   await gateWait.playwright(page.getByRole("textbox", { name: "message" }), "waitFor", { timeout: 20_000 });
