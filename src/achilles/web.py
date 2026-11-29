@@ -19,7 +19,14 @@ from starlette.routing import Mount, Route
 
 from .mcp_server import build_mcp
 from .page_build import PageBuildError
-from .pages import CHAT_PURPOSES, ChatChanged, PageStore, RecordExists
+from .pages import (
+    CHAT_PURPOSES,
+    INSTRUCTIONS_MAX_BYTES,
+    ChatChanged,
+    InstructionsRefused,
+    PageStore,
+    RecordExists,
+)
 from .records import VersionConflict, call_record
 from .validation import ValidationError, error_document
 
@@ -419,6 +426,36 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             raise HTTPException(409, str(exc)) from exc
         return JSONResponse({key: row[key] for key in ("id", "route", "title", "archived_at")})
 
+    async def instructions(request):
+        if not _same_origin(request):
+            raise HTTPException(403, "same-origin request required")
+        page_id = request.path_params["id"]
+        if request.method == "GET":
+            action = (store.instructions, page_id)
+        else:
+            body = await json_object(request)
+            text, base = body.get("text"), body.get("base")
+            if (
+                set(body) != {"text", "base"}
+                or not isinstance(text, str)
+                or not isinstance(base, str | None)
+            ):
+                raise HTTPException(400, "provide text, a string, and base, the etag you loaded")
+            try:
+                size = len(text.encode())
+            except UnicodeEncodeError as exc:  # a lone surrogate such as "\ud800"
+                raise HTTPException(400, "text must be UTF-8") from exc
+            if size > INSTRUCTIONS_MAX_BYTES:
+                raise HTTPException(413, f"text must be at most {INSTRUCTIONS_MAX_BYTES} bytes")
+            action = (store.save_instructions, page_id, text, base)
+        try:
+            result = await anyio.to_thread.run_sync(*action)
+        except KeyError as exc:
+            raise HTTPException(404, "page not found") from exc
+        except InstructionsRefused as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return JSONResponse(result, headers={"cache-control": "no-store"})
+
     async def chats(request):
         if not _same_origin(request):
             raise HTTPException(403, "same-origin request required")
@@ -761,6 +798,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             Route("/api/pages/{id}/tools/{name}/invoke", invoke_tool, methods=["POST"]),
             Route("/api/pages/{id}/tools/{name}/rollback", rollback_tool, methods=["POST"]),
             Route("/api/pages/{id}/versions", versions),
+            Route("/api/pages/{id}/instructions", instructions, methods=["GET", "PUT"]),
             Route("/api/pages/{id}/code/restore", restore_code, methods=["POST"]),
             Route("/api/pages/{id}/records/{collection}", records, methods=["GET", "POST"]),
             Route(

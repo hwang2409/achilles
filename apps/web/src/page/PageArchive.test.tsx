@@ -55,24 +55,24 @@ test("the header crumb menu renames and archives the page, and esc closes it", a
     const trigger = view.getByRole("button", { name: "reading list" });
     fireEvent.click(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.keyDown(view.getByRole("button", { name: "rename page" }), { key: "Escape" });
-    expect(view.queryByRole("button", { name: "rename page" })).toBeNull();
+    fireEvent.keyDown(view.getByRole("button", { name: "Rename page" }), { key: "Escape" });
+    expect(view.queryByRole("button", { name: "Rename page" })).toBeNull();
     expect(document.activeElement).toBe(trigger);
 
     fireEvent.click(trigger);
-    fireEvent.click(view.getByRole("button", { name: "rename page" }));
+    fireEvent.click(view.getByRole("button", { name: "Rename page" }));
     const input = view.getByRole("textbox", { name: "page title" }) as HTMLInputElement;
     expect(input.maxLength).toBe(200);
     fireEvent.change(input, { target: { value: "books" } });
     await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
     // a blank title is not sent
     fireEvent.click(view.getByRole("button", { name: "reading list" }));
-    fireEvent.click(view.getByRole("button", { name: "rename page" }));
+    fireEvent.click(view.getByRole("button", { name: "Rename page" }));
     fireEvent.change(view.getByRole("textbox", { name: "page title" }), { target: { value: "   " } });
     await act(async () => { fireEvent.keyDown(view.getByRole("textbox", { name: "page title" }), { key: "Enter" }); });
 
     fireEvent.click(view.getByRole("button", { name: "reading list" }));
-    await act(async () => { fireEvent.click(view.getByRole("button", { name: "archive page" })); });
+    await act(async () => { fireEvent.click(view.getByRole("button", { name: "Archive page" })); });
     await waitFor(() => expect(changed).toHaveLength(2), { timeout: 1000 });
     expect(fetches.calls).toEqual([
       ["/api/pages/reading", "PATCH", { title: "books" }],
