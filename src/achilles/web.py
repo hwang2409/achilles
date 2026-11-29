@@ -474,6 +474,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
                 _parse_chat_cursor(request.query_params.get("before")),
                 request.query_params.get("q"),
                 request.query_params.get("include"),
+                request.query_params.get("page"),
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc

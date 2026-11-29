@@ -987,11 +987,15 @@ class PageStore:
         before: tuple[str, str] | None = None,
         query: str | None = None,
         include: str | None = None,
+        page: str | None = None,
     ) -> list[dict[str, Any]]:
         # a chat with no message sent is listed only when the caller names it (the open chat)
         clauses: list[str] = ["(c.message_sent OR c.session_id IS ?)"]
         parameters: list[Any] = [include]
         with self._connect() as db:
+            if page is not None:
+                clauses.append("c.page_id = ?")
+                parameters.append(page)
             if before is not None:
                 updated_at, session_id = before
                 clauses.append("(c.updated_at < ? OR (c.updated_at = ? AND c.session_id < ?))")
