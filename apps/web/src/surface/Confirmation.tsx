@@ -152,7 +152,7 @@ export function Confirmation(props: ConfirmationProps) {
     if (check ? current() !== "unknown" : current() !== "review" || !proved || reviews.get(key)?.failure?.final) return;
     nextFocus.current = { outcome: "none", cause: "confirm" };
     // A reviewed operation can require the confirm click’s browser activation, so the app's owner sends it in this tick.
-    const result = await reviews.send(key, attempt, check);
+    const result = await (check ? reviews.check(key) : reviews.send(key, attempt));
     if (!result) return;
     nextFocus.current = { outcome: result.status === "committed" ? "success" : result.status === "failed" ? "refusal" : "unknown", cause: "confirm" };
     if (result.status === "committed") {

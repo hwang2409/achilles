@@ -4,12 +4,14 @@ import { createElement } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { ACCOUNT_LIST_IDLE_FEATURE, type Connection } from "../zeta";
 import { createAccountLogin } from "./accountLogin";
+import { withReviews } from "../surface/testReviews";
 
 // the review's bound; these tests never reach it
 const live = new AbortController().signal;
 
 // after test-dom: React must see the registered DOM.
-const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
+const { cleanup, fireEvent, render: bare, screen, waitFor, within } = await import("@testing-library/react");
+const render = withReviews(bare);
 const { AccountsModule } = await import("./AccountsModule");
 
 // The page reads the clock through Date.now; each test pins it and restores the real clock after.

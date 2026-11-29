@@ -4,8 +4,10 @@ import { afterEach, expect, mock, test } from "bun:test";
 import { useState } from "react";
 import { REVIEW_KINDS } from "./reviewKinds";
 import { Confirmation, reviewText as text, type ConfirmationProps } from "./Confirmation";
+import { withReviews } from "./testReviews";
 // bun links CommonJS react-dom before this file's imports run, so it loads only after the DOM above exists.
-const { act, cleanup, fireEvent, render, within } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render: bare, within } = await import("@testing-library/react");
+const render = withReviews(bare);
 
 afterEach(() => { clock?.restore(); clock = null; cleanup(); document.body.replaceChildren(); });
 

@@ -10,7 +10,9 @@ import { AggregateView } from "../telemetry/AggregateViews";
 import { Confirmation, reviewText } from "./Confirmation";
 import { Dialog } from "./Dialog";
 import { createPortal } from "react-dom";
-const { act, cleanup, fireEvent, render, within } = await import("@testing-library/react");
+import { withReviews } from "./testReviews";
+const { act, cleanup, fireEvent, render: bare, within } = await import("@testing-library/react");
+const render = withReviews(bare);
 
 const originalFetch = globalThis.fetch;
 const originalMatchMedia = window.matchMedia;

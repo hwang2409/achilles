@@ -7,7 +7,9 @@ import { AgentsModule } from "./AgentsModule";
 import { ChatAgents } from "./ChatAgents";
 import { createAgentRunsReader } from "./reads";
 import { createChildSendOwner } from "./childSend";
-const { act, cleanup, fireEvent, render } = await import("@testing-library/react");
+import { withReviews } from "../surface/testReviews";
+const { act, cleanup, fireEvent, render: bare } = await import("@testing-library/react");
+const render = withReviews(bare);
 
 // a timed-out test skips its finally: restore its clocks here, or every later file runs on fake timers
 const restore: Array<() => void> = [];

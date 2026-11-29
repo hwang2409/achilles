@@ -943,7 +943,7 @@ test("a held agents review does not take focus from a field with typed text; it 
     const attempt = { level: 2, kind: "agentsSpawn", at: "session", title: "spawn an agent", action: "spawn agent", keep: "keep draft",
       effect: "spawn worker", scope: "chat", current: "no child", after: "runs", undo: "no", proof: { kind: "scope" },
       execute: () => new Promise(() => {}), checkResult: async () => ({ status: "unknown" }) } as unknown as Parameters<typeof tabReviews.send>[1];
-    await act(async () => { void tabReviews.send(reviewKey("agentsSpawn", "session"), attempt, false); });
+    await act(async () => { void tabReviews.send(reviewKey("agentsSpawn", "session"), attempt); });
     expect([agentsDialog(), reviewDialog(), document.activeElement === field], "typing: nothing opens, focus stays").toEqual([null, null, true]);
     await act(async () => { field.blur(); fireEvent.focusOut(field); });
     await waitFor(() => expect(reviewDialog()?.querySelector(".confirmation-status")?.textContent).toBe("finishing…"));

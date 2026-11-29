@@ -43,49 +43,63 @@ export function createPendingReviews() {
       if (busy(entry)) { if (!placed) orphans.add(key); }
       else if (entry && (!placed || entry.phase === "failed")) publish(key);
     },
-    /** Send the review's request once, or check it. Refuses while a request for this place is in flight. */
-    async send(key: string, attempt: ConfirmationProps, check: boolean): Promise<Outcome | undefined> {
+    /** Send the review's request once. Refuses while a request for this place is in flight. */
+    async send(key: string, attempt: ConfirmationProps): Promise<Outcome | undefined> {
       const entry = held.get(key);
-      if (check ? entry?.phase !== "unknown" : busy(entry) || entry?.failure?.final) return undefined;
-      const operation = check ? entry!.attempt : attempt;
-      const first = sent.get(key);
-      if (!check && first) {
+      if (busy(entry) || entry?.failure?.final) return undefined;
+      if (sent.has(key)) {
         const refused = { status: "failed", reason: "not-applied", message: stillRunning } as const;
-        publish(key, { attempt: operation, phase: "failed", failure: refused });
+        publish(key, { attempt, phase: "failed", failure: refused });
         return refused;
       }
-      publish(key, { attempt: operation, phase: check ? "checking" : "pending", ...(check && first ? { waitingFirst: true } : {}) });
-      // the bound: the only timer on this write. it ends the wait as unknown and aborts what the caller still runs for it
-      const bound = new AbortController();
-      let request: Promise<Outcome>;
-      // sent in the caller's tick: an operation can need the click's browser activation
-      try { request = check ? first ?? operation.checkResult(bound.signal) : operation.execute(bound.signal); } catch { request = Promise.resolve(unknown); }
-      if (!check) {
-        sent.set(key, request);
-        const done = () => { if (sent.get(key) === request) sent.delete(key); };
-        request.then(done, done);
-      }
-      // no reply in time is an unknown result, and a later reply is ignored. nothing is sent again
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<Outcome>((done) => { timer = setTimeout(() => { done(unknown); bound.abort(); }, kindOf(operation.kind).waitMs); });
-      let result: Outcome;
-      try { result = await Promise.race([request, timeout]); } catch { result = unknown; } finally { clearTimeout(timer); }
-      if (result.status === "committed" && operation.level === 1) operation.onCommitted(result.value!);
-      publish(key, orphans.delete(key) || result.status === "committed" ? undefined
-        : result.status === "unknown" ? { attempt: operation, phase: "unknown" }
-        : { attempt: operation, phase: "failed", failure: { reason: result.reason, message: result.message, final: result.final } });
-      return result;
+      publish(key, { attempt, phase: "pending" });
+      const { request, result } = bounded(attempt, (signal) => attempt.execute(signal));
+      sent.set(key, request);
+      const done = () => { if (sent.get(key) === request) sent.delete(key); };
+      request.then(done, done);
+      return settle(key, attempt, await result);
+    },
+    /** Check an unknown result: the first request's own answer while it has not answered, else a read-only check. */
+    async check(key: string): Promise<Outcome | undefined> {
+      const entry = held.get(key);
+      if (entry?.phase !== "unknown") return undefined;
+      const first = sent.get(key);
+      publish(key, { attempt: entry.attempt, phase: "checking", ...(first ? { waitingFirst: true } : {}) });
+      return settle(key, entry.attempt, await bounded(entry.attempt, (signal) => first ?? entry.attempt.checkResult(signal)).result);
     },
   };
+  function settle(key: string, attempt: ConfirmationProps, result: Outcome) {
+    if (result.status === "committed" && attempt.level === 1) attempt.onCommitted(result.value!);
+    publish(key, orphans.delete(key) || result.status === "committed" ? undefined
+      : result.status === "unknown" ? { attempt, phase: "unknown" }
+      : { attempt, phase: "failed", failure: { reason: result.reason, message: result.message, final: result.final } });
+    return result;
+  }
+}
+// the bound: the only timer on this write. it ends the wait as unknown and aborts what the caller still runs for it.
+// `start` runs in the caller's tick: an operation can need the click's browser activation
+function bounded(attempt: ConfirmationProps, start: (signal: AbortSignal) => Promise<Outcome>) {
+  const bound = new AbortController();
+  let request: Promise<Outcome>;
+  try { request = start(bound.signal); } catch { request = Promise.resolve(unknown); }
+  // no reply in time is an unknown result, and a later reply is ignored. nothing is sent again
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<Outcome>((done) => { timer = setTimeout(() => { done(unknown); bound.abort(); }, kindOf(attempt.kind).waitMs); });
+  const result = Promise.race([request, timeout]).catch(() => unknown).finally(() => clearTimeout(timer));
+  return { request, result };
 }
 export type PendingReviews = ReturnType<typeof createPendingReviews>;
 
 export const reviewKey = (kind: ReviewKind, at: string) => `${kind}:${at}`;
-// one store for the whole app, above every route: a view that unmounts cannot take a request with it. a test that reloads
-// the app gives it a fresh one through the provider
-const context = createContext(createPendingReviews());
+// one store for the whole app, above every route: a view that unmounts cannot take a request with it. the app's root
+// provides it; with no provider there is no store, so a view rendered outside one fails at once
+const context = createContext<PendingReviews | null>(null);
 export const PendingReviewsProvider = context.Provider;
-export const usePendingReviews = () => useContext(context);
+export function usePendingReviews() {
+  const reviews = useContext(context);
+  if (!reviews) throw new Error("usePendingReviews needs a PendingReviewsProvider above it");
+  return reviews;
+}
 /** The attempt held at this place, so its owner can mount the review again. It comes one effect after the owner mounts:
  * a child's modal opens before its parent's, so a review mounted with its dialog at once would end up under that dialog. */
 export function useHeldReview(kind: ReviewKind, at: string | undefined): ConfirmationProps | undefined {
