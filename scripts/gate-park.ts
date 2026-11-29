@@ -34,7 +34,7 @@ export async function gateParkedChats(browser: Browser, origin: string, discover
   const rowIdle = async (id: string) => await tab.locator(`a[data-chat-id="${id}"]`).count() === 1 && await tab.locator(`a[data-chat-id="${id}"] .chat-row-meta`).count() === 0;
   const sentSince = (since: number) => frames.slice(since).filter((frame) => frame.dir === "sent");
   const lastParked = (since: number) => frames.slice(since).filter((frame) => Array.isArray(frame.result?.parked_sessions)).at(-1)?.result!.parked_sessions as { session_id: string }[] | undefined;
-  const notice = tab.getByRole("alert").filter({ hasText: "this tab already keeps 3 chats running" });
+  const notice = tab.getByRole("alert").filter({ hasText: "Too many chats are running in this tab" });
   try {
     // four chats, each with a busy turn: switching away from each of the first three parks it
     const ids: string[] = [];
@@ -54,19 +54,20 @@ export async function gateParkedChats(browser: Browser, origin: string, discover
     // a 4th park is refused: the notice names the 3 chats; stay keeps the shown chat
     await newChat.click();
     await notice.waitFor({ timeout: 30_000 });
+    await notice.getByText("Details", { exact: true }).click();
     const text = await notice.innerText();
     if (![1, 2, 3].every((n) => text.includes(`"park hold ${n}"`)) || text.includes("park hold 4")) throw new Error(`parked_limit notice does not name the 3 parked chats: ${text}`);
     if (screenshots) await tab.screenshot({ path: join(screenshots, "park-limit-1440.png") });
     await tab.setViewportSize({ width: 390, height: 844 });
     if (screenshots) await tab.screenshot({ path: join(screenshots, "park-limit-390.png") });
     await tab.setViewportSize({ width: 1440, height: 900 });
-    await notice.getByRole("button", { name: "stay", exact: true }).click();
+    await notice.getByRole("button", { name: "Stay", exact: true }).click();
     await waitFor(async () => urlChat() === ids[3] && await shown() === ids[3] && await notice.count() === 0, "stay keeps the shown chat");
     // stop the oldest and open the new chat: resume it, abort it, then the refused swap again
     await newChat.click();
     await notice.waitFor({ timeout: 30_000 });
     const beforeStop = frames.length;
-    await notice.getByRole("button", { name: 'stop "park hold 1" and open new chat', exact: true }).click();
+    await notice.getByRole("button", { name: 'Stop "park hold 1" and open new chat', exact: true }).click();
     // the shown chat stays under the notice until the swap lands: wait for the new chat itself, its id in the url, the notice gone
     await waitFor(async () => !ids.includes(urlChat() ?? ids[0]!) && await notice.count() === 0, "stop-oldest opened the new chat");
     const stopFrames = sentSince(beforeStop);
