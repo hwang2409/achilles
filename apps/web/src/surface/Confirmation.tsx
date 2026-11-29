@@ -147,7 +147,7 @@ export function Confirmation(props: ConfirmationProps) {
   const checkButton = phase === "unknown" && <button type="button" onClick={() => void run(true)}>check now</button>;
   const proofHint = attempt.level === 2 && !locked && !proved ? `${id}-proof-hint` : undefined;
   const confirmButton = <button ref={node => { if (attempt.level === 1) initial.current = node; }} type={attempt.level === 1 ? "button" : "submit"} onClick={attempt.level === 1 ? () => void run(false) : undefined}
-    className="confirmation-primary" aria-describedby={proofHint} disabled={locked || !proved || failure?.final}>{attempt.action}</button>;
+    className="ui-button ui-button-primary" aria-describedby={proofHint} disabled={locked || !proved || failure?.final}>{attempt.action}</button>;
   const notice = <div className="confirmation-activity">
     <div role="status">{receipt && <p>{receipt.text} at <time dateTime={receipt.at.toISOString()}>
       {receipt.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></p>}</div>

@@ -7,6 +7,7 @@ import { WRITE_SURFACE } from "../writeSurfaces";
 import { loginIdentity, type createAccountLogin, type LoginTarget } from "./accountLogin";
 import { AccountLoginStatus } from "./AccountLoginStatus";
 import "./accounts.css";
+import { Button } from "../surface/Button";
 
 type Props = {
   client: ZetaClient | null;
@@ -40,11 +41,8 @@ function staleBanner(stale: number, total: number) {
   return total === 1 ? "Usage data may be out of date." : `Usage data for all ${total} accounts may be out of date.`;
 }
 
-type SignedIn = { account: string; at: number } | null;
-const statusOf = (account: Account, now: number, signedIn: SignedIn) => accountStatus(account, now, signedIn?.account === account.account ? signedIn.at : undefined);
-
-function AccountRows({ accounts, now, stale, signedIn, signIn }: { accounts: Account[]; now: number; stale: boolean; signedIn: SignedIn; signIn?: (target: LoginTarget, opener: HTMLButtonElement) => void }) {
-  const rows = accounts.map(account => ({ ...account, status: statusOf(account, now, signedIn) }));
+function AccountRows({ accounts, now, stale, signIn }: { accounts: Account[]; now: number; stale: boolean; signIn?: (target: LoginTarget, opener: HTMLButtonElement) => void }) {
+  const rows = accounts.map(account => ({ ...account, status: accountStatus(account, now) }));
   const banner = staleBanner(rows.filter(({ status }) => status.windows.some(window => window.stale)).length, rows.length);
   return <>{banner && <p className="account-stale">{banner}</p>}<ul className="account-rows" aria-label={stale ? "Last loaded accounts" : "Model accounts"} data-stale={stale}>
     {rows.map(({ account, label, current, default: isDefault, usage, status }) => <li key={account} data-tone={status.tone}>
@@ -55,10 +53,11 @@ function AccountRows({ accounts, now, stale, signedIn, signIn }: { accounts: Acc
           {isDefault && <span className="account-default">Default</span>}
           {current && <span>In use</span>}
         </p>
-        {status.signIn && signIn && <button className="ui-button account-action" type="button" data-write-surface={WRITE_SURFACE.accountLogin}
-          aria-label={`Sign in again to ${account}`} onClick={event => signIn({ provider: account.startsWith("anthropic:") ? "claude" : "codex", account }, event.currentTarget)}>Sign in again</button>}
+        {status.signIn && signIn && <Button className="account-action" data-write-surface={WRITE_SURFACE.accountLogin}
+          aria-label={`Sign in again to ${account}`} onClick={event => signIn({ provider: account.startsWith("anthropic:") ? "claude" : "codex", account }, event.currentTarget)}>Sign in again</Button>}
       </div>
-      <div className="account-usage">
+      {/* signed out, zeta knows no usage: the row is its status and the action, no number */}
+      {!status.signIn && <div className="account-usage">
         {!usage && <p>Usage unavailable</p>}
         {usage?.capturedAt != null && status.windows.map(({ kind, minutes, usedPercent, resetsAt, passed, stale }, index) =>
           <div className="account-window" key={`${kind}-${index}`} data-stale={stale}>
@@ -68,7 +67,7 @@ function AccountRows({ accounts, now, stale, signedIn, signIn }: { accounts: Acc
               {" · last read "}<Time at={usage.capturedAt}>{ago(usage.capturedAt, now)}</Time></p>
           </div>)}
         {status.refreshError && <p className="account-refresh-failed">Usage refresh failed: {status.refreshError}</p>}
-      </div>
+      </div>}
     </li>)}
   </ul></>;
 }
@@ -77,7 +76,6 @@ export function AccountsModule({ client, connecting, connection, login }: Props)
   const attempt = useSyncExternalStore(login.subscribe, login.snapshot);
   const receipt = attempt && "at" in attempt ? attempt : null;
   const active = !!attempt && !receipt;
-  const signedIn = receipt?.state === "succeeded" ? { account: loginIdentity(receipt.target), at: receipt.at.getTime() } : null;
   const [review, setReview] = useState<{ target: LoginTarget; opener: HTMLButtonElement } | null>(null);
   const signIn = (target: LoginTarget, opener: HTMLButtonElement) => setReview({ target, opener });
   const [readAfter, setReadAfter] = useState<ReturnType<typeof login.catalog>>(null);
@@ -105,7 +103,7 @@ export function AccountsModule({ client, connecting, connection, login }: Props)
   const fresh = !!client && (refreshed ? refreshed.client === client : last?.client === client);
   const canSignIn = fresh && !!supported && !loading && !failure && !active;
   // Re-render when a reset passes or a reading turns stale, so no row reads as current after its time.
-  const next = Math.min(...rows.map(row => statusOf(row, now, signedIn).next));
+  const next = Math.min(...rows.map(row => accountStatus(row, now).next));
   useEffect(() => {
     if (!Number.isFinite(next)) return;
     const timer = setTimeout(() => setNow(Date.now()), Math.min(next - Date.now(), 2 ** 31 - 1));
@@ -172,14 +170,14 @@ export function AccountsModule({ client, connecting, connection, login }: Props)
         : !fresh ? <ModuleState kind="loading" title="Loading accounts…" />
         : !rows.length && <ModuleState kind="empty" title="No model accounts yet" detail="Sign in to a model provider to start." />}
       {wakeFailed && fresh && !failure && !loading && !!rows.length && <p className="account-stale" role="status">Could not refresh accounts. Showing the last read.</p>}
-      {!!rows.length && (!client || supported || loading) && <AccountRows accounts={rows} now={now} stale={!fresh || active || loading || !!failure} signedIn={signedIn} signIn={canSignIn ? signIn : undefined} />}
+      {!!rows.length && (!client || supported || loading) && <AccountRows accounts={rows} now={now} stale={!fresh || active || loading || !!failure} signIn={canSignIn ? signIn : undefined} />}
       {attempt && <AccountLoginStatus attempt={attempt} login={login} canSignIn={canSignIn} signIn={signIn}
         available={fresh && rows.some(row => row.account === loginIdentity(attempt.target) && row.available)} />}
       {canSignIn && !rows.length && <div className="account-actions">
-        <button className="ui-button account-action" type="button" data-write-surface={WRITE_SURFACE.accountLogin}
-          onClick={event => signIn({ provider: "claude" }, event.currentTarget)}>Sign in to Claude</button>
-        <button className="ui-button account-action" type="button" data-write-surface={WRITE_SURFACE.accountLogin}
-          onClick={event => signIn({ provider: "codex" }, event.currentTarget)}>Sign in to Codex</button>
+        <Button className="account-action" data-write-surface={WRITE_SURFACE.accountLogin}
+          onClick={event => signIn({ provider: "claude" }, event.currentTarget)}>Sign in to Claude</Button>
+        <Button className="account-action" data-write-surface={WRITE_SURFACE.accountLogin}
+          onClick={event => signIn({ provider: "codex" }, event.currentTarget)}>Sign in to Codex</Button>
       </div>}
       {review && <Confirmation level={2} external={{ onKeep: () => { setReview(null); review.opener.focus(); } }}
         action={review.target.account ? reviewText("Sign in again") : reviewText("Sign in")} keep={reviewText("Go back")}

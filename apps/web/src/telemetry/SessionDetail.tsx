@@ -6,6 +6,7 @@ import { formatCount, formatDuration, formatTime, formatTokens, shortId } from "
 import { isApproval, isRetry, SpanInspector, spanLabel, spanModel, spanTone } from "./SpanInspector";
 import type { TelemetrySpan, TelemetryTrace } from "./telemetry-types";
 import "./session-detail.css";
+import { Button } from "../surface/Button";
 
 export type SessionBack = (event: MouseEvent<HTMLAnchorElement>) => void;
 export const SESSION_LIST = "/telemetry/sessions";
@@ -39,7 +40,7 @@ export function SessionDetail({ data, sessionId, back, chooseTrace }: { data: De
         {session && <span><b>{formatCount(session.turn_count)}</b> turns</span>}
         {trace && <span><b>{formatCount(agents.length)}</b> agents <span className="td-desktop">in trace</span></span>}
         {session && <><span><b>{formatCount(session.model_count)}</b> model calls</span><span><b>{formatCount(session.tool_count)}</b> tool calls</span></>}
-        {errors !== undefined && <span><strong className={errors ? "tm-danger" : undefined}>{formatCount(errors)}</strong> errors</span>}
+        {errors !== undefined && <span><strong className={errors ? "tm-error" : undefined}>{formatCount(errors)}</strong> errors</span>}
         {session && <span><b>{formatTokens(session.total_tokens)}</b> tokens</span>}
         {!session && trace && <span><b>{formatCount(trace.span_count)}</b> spans</span>}
       </p>
@@ -115,9 +116,9 @@ function TraceView({ data, trace, sessionId, chooseTrace }: { data: DetailData; 
   return <div className="td-grid">
     <aside className="td-agents" aria-label="agents">
       <header className="td-pane-head td-desktop"><h2>agents · {formatCount(agents.length)}</h2></header>
-      <button type="button" className="td-tree-toggle tm-button" aria-controls={treeId} aria-expanded={treeOpen} onClick={() => setTreeOpen(!treeOpen)}>
+      <Button className="td-tree-toggle" aria-controls={treeId} aria-expanded={treeOpen} onClick={() => setTreeOpen(!treeOpen)}>
         <span>{ancestry.length > 0 && <span className="tm-dim td-path">{ancestry.join(" / ")} /</span>}<b>{agentName}</b> {agent && <span className="tm-accent">{agentId(agent.session_id)}</span>}</span><span className="tm-accent">tree {treeOpen ? "▴" : "▾"}</span>
-      </button>
+      </Button>
       <div id={treeId} className={treeOpen ? "td-tree td-tree-open" : "td-tree"} ref={treeRef} role="group" aria-label="agent tree">
         {tree.length === 0 && <p className="td-pane-empty tm-dim">no recorded agents</p>}
         {tree.map(({ item, depth }, index) => {
@@ -126,7 +127,7 @@ function TraceView({ data, trace, sessionId, chooseTrace }: { data: DetailData; 
           return <button key={item.session_id} type="button" className="td-agent-row" aria-pressed={selected} tabIndex={selected ? 0 : -1} data-agent-row
             style={{ paddingInlineStart: `${16 + Math.min(depth, 5) * 12}px` }} onClick={() => chooseAgent(item.session_id)}
             onKeyDown={(event) => moveRow(event, index, tree.length, (next) => { chooseAgent(tree[next].item.session_id); treeRef.current?.querySelectorAll<HTMLButtonElement>("[data-agent-row]")[next]?.focus(); })}>
-            <span className="td-split"><span className="td-clip" title={item.agent_name ?? item.session_id}><span className={item.status === "error" ? "tm-danger" : "tm-ok"} aria-label={item.status === "error" ? "has errors" : "no recorded errors"}>{item.status === "error" ? "▲" : "✓"}</span> {item.agent_name ?? (item.session_id === sessionId ? "root agent" : `agent ${agentId(item.session_id)}`)}</span><span className="tm-num">{formatDuration(item.last_ns - item.first_ns)}</span></span>
+            <span className="td-split"><span className="td-clip" title={item.agent_name ?? item.session_id}><span className={item.status === "error" ? "tm-error" : "tm-ok"} aria-label={item.status === "error" ? "has errors" : "no recorded errors"}>{item.status === "error" ? "▲" : "✓"}</span> {item.agent_name ?? (item.session_id === sessionId ? "root agent" : `agent ${agentId(item.session_id)}`)}</span><span className="tm-num">{formatDuration(item.last_ns - item.first_ns)}</span></span>
             <span className="td-clip tm-dim td-agent-meta" title={stats?.model ?? undefined}>{[stats?.model, `${formatCount(stats?.turns ?? 0)} ${stats?.turns === 1 ? "turn" : "turns"}`, item.background ? "background" : null].filter(Boolean).join(" · ")}</span>
           </button>;
         })}
@@ -138,11 +139,11 @@ function TraceView({ data, trace, sessionId, chooseTrace }: { data: DetailData; 
         {traceIds.length > 1 && <div className="td-trace-choose"><EnumListbox label="trace" value={traceOptions[traceIds.indexOf(trace.trace_id)] ?? shortId(trace.trace_id)} options={traceOptions} onChange={(label) => chooseTrace(traceIds[traceOptions.indexOf(label)])} /></div>}
         <div className="td-turn-controls">
           {turns.length > 0 && <div className="td-stepper">
-            <button type="button" className="tm-button" aria-label="older turn" disabled={turnIndex < 0 || turnIndex + 1 >= turns.length} onClick={() => chooseTurn(turns[turnIndex + 1].item.span_id)}>‹</button>
-            <button type="button" className="tm-button td-all" aria-label={turn ? `${turnLabel}, show all spans` : "all spans, show latest turn"} onClick={() => chooseTurn(turn ? "all" : turns[0].item.span_id)}>{turnLabel}{turn && <span className="tm-dim"> · {turns.length - turnIndex}/{formatCount(turns.length)}</span>}</button>
-            <button type="button" className="tm-button" aria-label="newer turn" disabled={turnIndex <= 0} onClick={() => chooseTurn(turns[turnIndex - 1].item.span_id)}>›</button>
+            <Button aria-label="older turn" disabled={turnIndex < 0 || turnIndex + 1 >= turns.length} onClick={() => chooseTurn(turns[turnIndex + 1].item.span_id)}>‹</Button>
+            <Button className="td-all" aria-label={turn ? `${turnLabel}, show all spans` : "all spans, show latest turn"} onClick={() => chooseTurn(turn ? "all" : turns[0].item.span_id)}>{turnLabel}{turn && <span className="tm-dim"> · {turns.length - turnIndex}/{formatCount(turns.length)}</span>}</Button>
+            <Button aria-label="newer turn" disabled={turnIndex <= 0} onClick={() => chooseTurn(turns[turnIndex - 1].item.span_id)}>›</Button>
           </div>}
-          <button type="button" className="tm-button td-error-filter" aria-pressed={onlyErrors} onClick={() => setOnlyErrors(!onlyErrors)}><span aria-hidden="true">{onlyErrors ? "☑" : "□"}</span> errors<span className="td-desktop"> only</span></button>
+          <Button className="td-error-filter" aria-pressed={onlyErrors} onClick={() => setOnlyErrors(!onlyErrors)}><span aria-hidden="true">{onlyErrors ? "☑" : "□"}</span> errors<span className="td-desktop"> only</span></Button>
         </div>
       </header>
       <div className="td-axis" aria-hidden="true"><span>span</span><span className="td-axis-ticks"><span>0</span><span>{formatDuration((trace.last_ns - trace.first_ns) / 2)}</span><span>{formatDuration(trace.last_ns - trace.first_ns)}</span></span><span>duration</span></div>
@@ -177,7 +178,7 @@ function TraceView({ data, trace, sessionId, chooseTrace }: { data: DetailData; 
         {turns.map(({ item }) => {
           const total = totals.get(item.span_id)!;
           return <button key={item.span_id} type="button" className="td-turn-row" aria-pressed={item === turn} aria-label={`${spanLabel(item)}, ${formatCount(total.calls)} model calls, ${formatCount(total.tools)} tool calls, ${formatCount(total.errors)} errors`} onClick={() => chooseTurn(item.span_id)}>
-            <span>{item.turn_number ?? "—"}</span><span className="tm-dim">{formatTime(item.start_ns)}</span><span className="td-turn-duration"><i aria-hidden="true" style={{ width: `${item.duration_ns / longest * 100}%` }} />{formatDuration(item.duration_ns)}</span><span>{formatCount(total.calls)}</span><span>{formatCount(total.tools)}</span><span className={total.errors ? "tm-danger" : "tm-dim"}>{formatCount(total.errors)}</span>
+            <span>{item.turn_number ?? "—"}</span><span className="tm-dim">{formatTime(item.start_ns)}</span><span className="td-turn-duration"><i aria-hidden="true" style={{ width: `${item.duration_ns / longest * 100}%` }} />{formatDuration(item.duration_ns)}</span><span>{formatCount(total.calls)}</span><span>{formatCount(total.tools)}</span><span className={total.errors ? "tm-error" : "tm-dim"}>{formatCount(total.errors)}</span>
           </button>;
         })}
       </section>}
