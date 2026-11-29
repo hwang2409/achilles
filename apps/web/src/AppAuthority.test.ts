@@ -834,6 +834,8 @@ test.each(heldTable)("a %s review off screen by %s while its request ends %s: ze
       // the review is the top modal, over its agents dialog, and holds focus
       if (shown) expect([agentsDialog()?.hasAttribute("data-covered"), reviewDialog()!.hasAttribute("data-covered"), reviewDialog()!.contains(document.activeElement)],
         "review on top with focus").toEqual([true, false, true]);
+      if (shown) expect([...reviewDialog()!.querySelectorAll<HTMLInputElement>(".confirmation-proof input")].map((input) => input.type === "checkbox" ? input.checked : input.value),
+        "the proof the user gave").toEqual([write === "spawn" ? true : "fixture-profile · ture-run"]);
       if (state === "pending" && shown) expect((reviewDialog()!.querySelector(".ui-button-primary") as HTMLButtonElement).disabled, "a pending review cannot be sent again").toBe(true);
       // the user sends the same write again while the first may still apply: zeta still gets one
       if ((state === "unknown" || state === "timeout") && shown) {

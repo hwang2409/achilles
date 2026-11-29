@@ -90,7 +90,8 @@ export function Confirmation(props: ConfirmationProps) {
   const phase = phaseOf(held, view, attempt.level);
   const current = () => phaseOf(reviews.get(key), viewRef.current, attempt.level);
   const failure = held?.failure ?? null;
-  const [proof, setProof] = useState("");
+  // a review shown again after its confirm shows the proof the user gave, not an empty one
+  const [proof, setProof] = useState(() => !held ? "" : attempt.level === 2 && attempt.proof.kind === "name" ? attempt.proof.name : "checked");
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const initial = useRef<HTMLElement | null>(null);
@@ -108,7 +109,13 @@ export function Confirmation(props: ConfirmationProps) {
   // so the warning shows before the proof field
   // a review shown again while its request runs or after it ended starts on its status line: the proof is done and disabled
   useLayoutEffect(() => {
-    if (open) (phase === "review" ? initial.current : status.current)?.focus({ preventScroll: attempt.level === 2 });
+    if (!open) return;
+    if (phase === "review") initial.current?.focus({ preventScroll: attempt.level === 2 });
+    else {
+      status.current?.focus({ preventScroll: true });
+      // centred, so the sheet's sticky footer at 390 does not cover it
+      status.current?.scrollIntoView({ block: "center" });
+    }
   }, [open]);
 
   useLayoutEffect(() => {
