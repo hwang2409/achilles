@@ -1,4 +1,4 @@
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import type { Committed, ConfirmationProps, Failure, Result, ReviewText } from "./Confirmation";
 import { kindOf, type ReviewKind } from "./reviewKinds";
 
@@ -86,8 +86,12 @@ export const reviewKey = (kind: ReviewKind, at: string) => `${kind}:${at}`;
 const context = createContext(createPendingReviews());
 export const PendingReviewsProvider = context.Provider;
 export const usePendingReviews = () => useContext(context);
-/** The attempt held at this place, so its owner can mount the review again. */
+/** The attempt held at this place, so its owner can mount the review again. It comes one effect after the owner mounts:
+ * a child's modal opens before its parent's, so a review mounted with its dialog at once would end up under that dialog. */
 export function useHeldReview(kind: ReviewKind, at: string | undefined): ConfirmationProps | undefined {
   const reviews = usePendingReviews();
-  return useSyncExternalStore(reviews.subscribe, () => at === undefined ? undefined : reviews.get(reviewKey(kind, at))?.attempt);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const attempt = useSyncExternalStore(reviews.subscribe, () => at === undefined ? undefined : reviews.get(reviewKey(kind, at))?.attempt);
+  return mounted ? attempt : undefined;
 }

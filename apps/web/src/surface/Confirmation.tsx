@@ -106,7 +106,10 @@ export function Confirmation(props: ConfirmationProps) {
 
   // the Dialog below opened its modal in its own (earlier, child) layout effect; a review keeps its body at the top,
   // so the warning shows before the proof field
-  useLayoutEffect(() => { if (open) initial.current?.focus({ preventScroll: attempt.level === 2 }); }, [open]);
+  // a review shown again while its request runs or after it ended starts on its status line: the proof is done and disabled
+  useLayoutEffect(() => {
+    if (open) (phase === "review" ? initial.current : status.current)?.focus({ preventScroll: attempt.level === 2 });
+  }, [open]);
 
   useLayoutEffect(() => {
     const request = nextFocus.current;
