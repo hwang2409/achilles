@@ -40,9 +40,11 @@ const KINDS: Record<string, Kind> = {
   fetch: { verb: "fetched", noun: "URL", plural: "URLs" },
 };
 const OTHER: Kind = { verb: "used", noun: "tool", plural: "tools" };
+const REST: Kind = { verb: "used", noun: "other tool", plural: "other tools" };
 const MOST_PARTS = 3;
 
-/** "Read 4 files", "Ran 3 commands", "Read 2 files, edited 1, ran 1 command"; past three kinds, "Used 7 tools". */
+/** "Read 4 files", "Ran 3 commands", "Read 2 files, edited 1, ran 1 command"; past three kinds the two largest stay,
+ *  "Read 14 files, ran 4 commands, used 3 other tools". */
 export function toolGroupLabel(names: readonly string[]): string {
   const counts = new Map<Kind, number>();
   for (const name of names) {
@@ -50,7 +52,12 @@ export function toolGroupLabel(names: readonly string[]): string {
     const kind = (server && server !== "achilles" ? undefined : KINDS[tool]) ?? OTHER;
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
   }
-  const parts = counts.size > MOST_PARTS ? [[OTHER, names.length] as const] : [...counts];
+  let parts = [...counts];
+  if (parts.length > MOST_PARTS) {
+    const kept = new Set(parts.filter(([kind]) => kind !== OTHER).sort((a, b) => b[1] - a[1]).slice(0, MOST_PARTS - 1).map(([kind]) => kind));
+    const rest = parts.reduce((sum, [kind, count]) => kept.has(kind) ? sum : sum + count, 0);
+    parts = [...parts.filter(([kind]) => kept.has(kind)), [REST, rest]];
+  }
   // the noun is said once while it stays the same: "read 2 files, edited 1"
   const text = parts.map(([kind, count], index) => {
     const same = index > 0 && parts[index - 1]![0].noun === kind.noun;
