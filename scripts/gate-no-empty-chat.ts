@@ -34,8 +34,8 @@ export async function gateNoEmptyChat(browser: Browser, origin: string, discover
     const load = async (tab: Page, path: string) => {
       await tab.goto(`${origin}${path}`);
       await tab.locator('.empty-chat, .chat-header [data-session-id]').first().waitFor();
-      await tab.waitForLoadState("networkidle");
-      await Bun.sleep(1_500);
+      // the page polls its records, so the network never goes idle: wait a fixed time instead
+      await Bun.sleep(2_000);
     };
     const loadEach = async (tab: Page, paths: string[], label: string) => {
       for (const path of paths) for (let n = 0; n < LOADS; n += 1) {
