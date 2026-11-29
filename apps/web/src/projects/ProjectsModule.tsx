@@ -61,6 +61,8 @@ export function ProjectsModule({ client, control, actions }: { client: ZetaClien
   };
   const projects = usePages(client, (reader, cursor, signal) => readProjects(reader, cursor, { signal }), [actions?.refresh], projectReads(client));
   const [taking, setTaking] = useState(false);
+  // set by the "N new messages" link: the Messages tab then puts focus on its New heading
+  const focusNew = useRef(false);
   const takeover: Takeover = { ...control, observer: control.observer || taking, taking: taking || !!actions?.working, withControl: async (read) => {
     setTaking(true);
     try { return await control.withControl(read); } finally { setTaking(false); }
@@ -91,7 +93,8 @@ export function ProjectsModule({ client, control, actions }: { client: ZetaClien
   </ModuleFrame>;
   const project = lookup.names.get(route.id);
   const overview = project && <p className="projects-overview">{plural(project.sessions, "chat")} · {plural(project.memory, "note")} · {project.inbox.new > 0
-    ? link(hrefOf(route.id, "inbox"), plural(project.inbox.new, "new message")) : "no new messages"}</p>;
+    ? <a href={surfaceHref(hrefOf(route.id, "inbox"))} onClick={(event) => { go(event, hrefOf(route.id, "inbox")); focusNew.current = event.defaultPrevented; }}>
+      {plural(project.inbox.new, "new message")}</a> : "no new messages"}</p>;
   const name = project?.name ?? (lookup.state === "reading" ? "…" : "Unknown project");
   if (lookup.state === "missing") return <ModuleFrame title="Projects">
     <div className="projects">
@@ -109,7 +112,7 @@ export function ProjectsModule({ client, control, actions }: { client: ZetaClien
       <ControlNote control={takeover} />
       {route.tab === "memory"
         ? <MemoryTab key={route.id} overview={overview} client={client} projectId={route.id} control={takeover} projectName={name} projectPath={project ? project.path : undefined} actions={actions} refresh={actions?.refresh ?? 0} />
-        : <InboxTab key={route.id} overview={overview} client={client} projectId={route.id} control={takeover} names={lookup.names} />}
+        : <InboxTab key={route.id} overview={overview} client={client} projectId={route.id} control={takeover} names={lookup.names} focusNew={focusNew} />}
     </div>
   </ModuleFrame>;
 }
@@ -209,7 +212,7 @@ function Paged<T extends { id: string }>({ view, noun, empty, children }: { view
   }, [rows.length]);
   if (view.state === "loading") return <ModuleState kind="loading" title={`Reading ${noun}…`} />;
   if (view.state === "failed") return <ModuleState kind="failed" title={`Could not read ${noun}: ${view.problem.message}`} action={view.problem.retry ? { label: "Retry", run: view.retry } : undefined} />;
-  if (!view.rows.length) return <ModuleState kind="empty" title={`No ${noun}`} detail={empty} />;
+  if (!view.rows.length && !view.more) return <ModuleState kind="empty" title={`No ${noun}`} detail={empty} />;
   const more = view.more;
   return <div ref={list} className="projects-paged">
     {children(view.rows)}
@@ -442,26 +445,52 @@ function About({ rows, tag, children }: { rows: string[]; tag: string | false; c
   </>;
 }
 
-function InboxTab({ overview, client, projectId, control, names }: { overview: ReactNode; client: ZetaClient; projectId: string; control: Takeover; names: ReadonlyMap<string, ProjectRow> }) {
+const inboxKind = { bug_report: "Bug report", change_request: "Change request", question: "Question", info: "Note", reply: "Reply" } satisfies Record<InboxRow["kind"], string>;
+const inboxStatus = { new: "New", claimed: "Claimed", done: "Done" } satisfies Record<InboxRow["status"], string>;
+// zeta titles often repeat their label ("Decision: decision: ship it"): keep one copy. Only an exact repeat counts.
+const inboxTitle = (summary: string) => summary.replace(/^([\w ]{1,20}): \1: /i, "$1: ") || "(no title)";
+
+/** New messages first under their own heading, then every other message. A row's title opens its text. */
+function InboxTab({ overview, client, projectId, control, names, focusNew }: { overview: ReactNode; client: ZetaClient; projectId: string; control: Takeover; names: ReadonlyMap<string, ProjectRow>; focusNew: { current: boolean } }) {
+  const fresh = usePages(client, (reader, cursor, signal) => readInbox(reader, projectId, cursor, { signal, status: "new" }), [projectId]);
   const view = usePages(client, (reader, cursor, signal) => readInbox(reader, projectId, cursor, { signal }), [projectId]);
-  return <section className="projects-tab" aria-label="inbox">
+  const heading = useRef<HTMLHeadingElement>(null);
+  // a zeta that ignored the filter would list everything as new: keep only rows that say so
+  const newRows = fresh.state === "data" ? fresh.rows.filter((row) => row.status === "new") : [];
+  const newIds = new Set(newRows.map(({ id }) => id));
+  // the rest waits for the new list, so a new message never shows under Earlier first and then jumps
+  const earlier: Pages<InboxRow> = fresh.state === "loading" ? fresh : view.state === "data" ? { ...view, rows: view.rows.filter(({ id }) => !newIds.has(id)) } : view;
+  const grouped = newRows.length > 0;
+  useEffect(() => {
+    if (grouped && focusNew.current) { focusNew.current = false; heading.current?.focus(); }
+  }, [grouped]);
+  const item = (row: InboxRow) => {
+    const title = inboxTitle(row.summary);
+    const sender = names.get(row.sender)?.name ?? row.sender;
+    const meta = <>
+      <small className="projects-inbox-meta">{inboxKind[row.kind]} · {inboxStatus[row.status]}{row.trusted && <> <span className="projects-tag">Assigned</span></>}</small>
+      <small className="projects-from" title={sender}>From {sender} · {new Date(row.createdNs / 1e6).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</small>
+    </>;
+    return <li key={row.id} data-row={row.id} tabIndex={-1} data-status={row.status}>
+      {row.hasBody ? <Reveal id={`${projectId}/${row.id}`} noun="message" context={title} client={client} control={control} opener={title}
+        load={(reader, signal) => readMessage(reader, projectId, row.id, { signal })}>{meta}</Reveal>
+        : <><h3>{title}</h3>{meta}</>}
+    </li>;
+  };
+  const list = (rows: InboxRow[]) => <ul className="projects-inbox">{rows.map(item)}</ul>;
+  const paged = <Paged view={earlier} noun="messages" empty="Messages that other projects and chats send here show up in this list.">{list}</Paged>;
+  return <section className="projects-tab" aria-label="Messages">
     {overview}
-    {view.state === "data" && view.rows.length > 0 && <p className="projects-note">newest first · titles and senders only · a message loads when you open it, is not cached, and never goes in the address</p>}
-    <Paged view={view} noun="messages" empty="No messages were sent to this project.">
-      {(rows: InboxRow[]) => <ul className="projects-inbox">
-        {rows.map((row) => {
-          const title = row.summary || "(no title)";
-          const sender = names.get(row.sender)?.name ?? row.sender;
-          return <li key={row.id} data-row={row.id} tabIndex={-1} data-status={row.status}>
-            <small>{row.kind.replace("_", " ")} · {row.status} · <span data-trusted={row.trusted || undefined}>{row.trusted ? "trusted assignment" : "information"}</span></small>
-            <h3>{title}</h3>
-            <small className="projects-from" title={sender}>from {sender} · {new Date(row.createdNs / 1e6).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</small>
-            {row.hasBody && <Reveal id={`${projectId}/${row.id}`} noun="message" context={title} client={client} control={control}
-              load={(reader, signal) => readMessage(reader, projectId, row.id, { signal })} />}
-          </li>;
-        })}
-      </ul>}
-    </Paged>
+    {grouped ? <>
+      <section className="projects-inbox-group" aria-labelledby="projects-inbox-new">
+        <h2 ref={heading} id="projects-inbox-new" tabIndex={-1}>New · {newRows.length}</h2>
+        {list(newRows)}
+      </section>
+      {(earlier.state !== "data" || earlier.rows.length > 0 || earlier.more) && <section className="projects-inbox-group" aria-labelledby="projects-inbox-earlier">
+        <h2 id="projects-inbox-earlier">Earlier</h2>
+        {paged}
+      </section>}
+    </> : paged}
   </section>;
 }
 
@@ -472,7 +501,7 @@ type Shown = null | { state: "loading" } | { state: "data"; body: Body } | { sta
  * text lives only in this instance's state: hiding it or leaving drops it. With `details` (its class name),
  * the control is the summary of a closed <details> that opens with the text.
  */
-function Reveal({ id, noun, context, client, control, load, markdown, details }: { markdown?: boolean; details?: string; id: string; noun: string; context?: string; client: ZetaClient; control: Takeover; load: (client: ZetaClient, signal: AbortSignal) => Promise<Body> }) {
+function Reveal({ id, noun, context, client, control, load, markdown, details, opener, children }: { markdown?: boolean; details?: string; opener?: string; children?: ReactNode; id: string; noun: string; context?: string; client: ZetaClient; control: Takeover; load: (client: ZetaClient, signal: AbortSignal) => Promise<Body> }) {
   // a drop remounts this view: say why the text closed instead of resetting silently.
   const [shown, setShown] = useState<Shown>(() => control.dropped.delete(id) ? { state: "failed", problem: dropped } : null);
   const pending = useRef<AbortController | null>(null);
@@ -509,7 +538,7 @@ function Reveal({ id, noun, context, client, control, load, markdown, details }:
   const hide = () => { hidden.current = true; setShown(null); };
 
   const open = !!shown && shown.state !== "loading";
-  const label = shown?.state === "loading" ? `Reading ${noun}…` : waiting ? "Reading…" : details && open ? `Hide ${noun}`
+  const label = shown?.state === "loading" ? `Reading ${noun}…` : waiting ? "Reading…" : (details || opener) && open ? `Hide ${noun}`
     : control.observer ? `Take control and show ${noun}` : `Show ${noun}`;
   const named = (text: string) => context && !waiting ? `${text}: ${context}` : undefined;
   const regions = <>
@@ -530,6 +559,14 @@ function Reveal({ id, noun, context, client, control, load, markdown, details }:
       aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={(event) => { event.preventDefault(); if (open) hide(); else void show(); }}>{label}</summary>
     {regions}
   </details>;
+  // `opener`: the title is the one toggle; the label says what a click does, the text stays the title
+  if (opener) return <>
+    <h3><Button ref={(node) => { button.current = node; }} variant="ghost" className="projects-opener" aria-expanded={open} aria-disabled={shown?.state === "loading" || waiting}
+      aria-label={named(label)} aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={() => { if (open) hide(); else void show(); }}>{opener}</Button></h3>
+    {children}
+    {shown?.state === "loading" && <p className="projects-note">Reading the {noun}…</p>}
+    {regions}
+  </>;
   return <div className="projects-reveal">
     {shown?.state === "data" ? <Button aria-label={named(`Hide ${noun}`)} onClick={hide}>Hide {noun}</Button>
       : (shown?.state !== "failed" || shown.problem.retry) &&
