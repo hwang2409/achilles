@@ -1,0 +1,179 @@
+"""POST /api/zeta/project-migration: back up and name the old page chats the browser moves into
+the "achilles pages" zeta project. Synthetic homes only (conftest points both at tmp_path)."""
+
+import json
+import os
+from pathlib import Path
+
+import homes
+from starlette.testclient import TestClient
+
+from achilles.pages import PageStore
+
+PROJECT = "p_" + "a" * 32
+OTHER = "p_" + "b" * 32
+
+
+def sid(n: int) -> str:
+    return f"{n:032x}"
+
+
+class Homes:
+    def __init__(self, tmp_path: Path, monkeypatch):
+        self.achilles = Path(os.environ["ACHILLES_HOME"])
+        self.zeta = Path(os.environ["ZETA_HOME"])
+        monkeypatch.setenv("ACHILLES_ZETA_HOME", str(self.zeta))
+        self.client = TestClient(
+            homes.app(),
+            client=("127.0.0.1", 1234),
+            headers={"host": "127.0.0.1:5190", "origin": "http://127.0.0.1:5190"},
+        )
+        self.store = PageStore(self.achilles)
+        self.pages = (self.achilles / "pages").resolve()
+        self.project(PROJECT, self.pages)
+
+    def project(self, project_id: str, root: Path) -> None:
+        folder = self.zeta / "projects" / project_id
+        folder.mkdir(parents=True)
+        document = {"project_id": project_id, "canonical_integration_root": str(root)}
+        (folder / "project.json").write_text(json.dumps(document))
+
+    def session(self, session_id, *, cwd=None, project_id=None, chat=True) -> bytes:
+        folder = self.zeta / "sessions" / session_id
+        folder.mkdir(parents=True, exist_ok=True)
+        meta = {
+            "session_id": session_id,
+            "cwd": str(cwd or self.pages / "home" / "workspace"),
+            "project_id": project_id,
+        }
+        raw = json.dumps(meta).encode()
+        (folder / "meta.json").write_bytes(raw)
+        if chat:
+            self.store.register_chat("home", session_id)
+        return raw
+
+    def post(self, project_id=PROJECT, token=True):
+        headers = {"x-achilles-shell": self.client.app.app.state.shell_token} if token else {}
+        response = self.client.post(
+            "/api/zeta/project-migration", json={"project_id": project_id}, headers=headers
+        )
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        return response.json()
+
+    def backups(self) -> dict[str, dict[str, bytes]]:
+        root = self.achilles / "backups"
+        if not root.exists():
+            return {}
+        return {
+            folder.name: {item.name: item.read_bytes() for item in folder.iterdir()}
+            for folder in root.iterdir()
+            if folder.is_dir()
+        }
+
+
+def test_old_page_chats_are_backed_up_once_and_named(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    old = h.session(sid(1))
+    h.session(sid(2), project_id=PROJECT)  # joined already
+    h.session(sid(3), cwd=tmp_path / "elsewhere")  # not a page workspace
+    h.session(sid(4), chat=False)  # a zeta session that is not an achilles chat
+    first = h.post()
+    assert first["sessions"] == [sid(1)]
+    [(folder, files)] = h.backups().items()
+    assert folder.startswith("pre-project-migration-") and first["backup"].endswith(folder)
+    assert files == {f"{sid(1)}.meta.json": old}
+    # zeta rewrites the metadata on resume: a later call keeps the first copy and the one folder
+    (h.zeta / "sessions" / sid(1) / "meta.json").write_text(json.dumps({"changed": True}))
+    h.session(sid(5))
+    second = h.post()
+    assert second["backup"] == first["backup"] and second["sessions"] == [sid(5)]
+    assert h.backups()[folder][f"{sid(1)}.meta.json"] == old
+    assert sorted(h.backups()[folder]) == [f"{sid(1)}.meta.json", f"{sid(5)}.meta.json"]
+
+
+def test_no_chat_left_writes_the_done_marker_and_later_calls_read_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    assert h.post()["sessions"] == [sid(1)]
+    h.session(sid(1), project_id=PROJECT)  # zeta moved it
+    assert h.post() == {"done": True}
+    marker = json.loads((h.achilles / "backups/project-migration-done.json").read_text())
+    assert marker["project_id"] == PROJECT
+    before = h.backups()
+    # done: even a broken zeta home is never read again, and nothing changes
+    (h.zeta / "projects" / PROJECT / "project.json").unlink()
+    h.session(sid(9))
+    assert h.post() == {"done": True}
+    assert h.backups() == before
+
+
+def test_run_cap_names_25_chats_and_backs_up_all(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    for n in range(1, 31):
+        h.session(sid(n))
+    result = h.post()
+    assert len(result["sessions"]) == 25
+    [files] = h.backups().values()
+    assert len(files) == 30
+
+
+def test_unset_zeta_home_is_a_no_op_that_reads_no_file(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    monkeypatch.delenv("ACHILLES_ZETA_HOME")
+    import achilles.project_migration as migration
+
+    opened: list[object] = []
+    real_open = migration.os.open
+    monkeypatch.setattr(
+        migration.os, "open", lambda *a, **k: opened.append(a[0]) or real_open(*a, **k)
+    )
+    assert "ACHILLES_ZETA_HOME" in h.post()["refused"]
+    assert opened == []
+    assert not (h.achilles / "backups").exists()
+
+
+def test_a_home_that_is_not_serves_refuses_before_any_backup(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    # a project id zeta never created here: this is not the home zeta serve uses
+    assert "has no project" in h.post(project_id=OTHER)["refused"]
+    # a project at another root
+    h.project(OTHER, tmp_path / "other")
+    assert "is not registered on" in h.post(project_id=OTHER)["refused"]
+    assert "zeta project id" in h.post(project_id="../../etc")["refused"]
+    # a project inside the pages root would take some chats instead of the pages project
+    h.project("p_" + "c" * 32, h.pages / "home")
+    assert "inside" in h.post()["refused"]
+    assert h.backups() == {}
+
+
+def test_symlinked_sessions_are_never_read_or_backed_up(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    meta = {"session_id": sid(1), "cwd": str(h.pages / "home/workspace"), "project_id": None}
+    (outside / "meta.json").write_text(json.dumps(meta))
+    (h.zeta / "sessions").mkdir(parents=True)
+    (h.zeta / "sessions" / sid(1)).symlink_to(outside)
+    h.store.register_chat("home", sid(1))
+    (h.zeta / "sessions" / sid(2)).mkdir()
+    meta2 = {**meta, "session_id": sid(2)}
+    (outside / "meta2.json").write_text(json.dumps(meta2))
+    (h.zeta / "sessions" / sid(2) / "meta.json").symlink_to(outside / "meta2.json")
+    h.store.register_chat("home", sid(2))
+    h.session(sid(3))
+    assert h.post()["sessions"] == [sid(3)]
+    [files] = h.backups().values()
+    assert sorted(files) == [f"{sid(3)}.meta.json"]
+
+
+def test_route_needs_the_shell_token(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    response = h.client.post("/api/zeta/project-migration", json={"project_id": PROJECT})
+    assert response.status_code == 403
+    assert h.backups() == {}

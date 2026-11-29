@@ -17,7 +17,7 @@ import { gateHomeSettings } from "./gate-home-settings";
 import { gateAgentControls, agentControlArtifacts } from "./gate-agent-controls";
 import { childRecoveryArtifacts, gateChildRecovery } from "./gate-child-recovery";
 import { gateParkedChats, parkArtifacts } from "./gate-park";
-import { gatePagesProject } from "./gate-pages-project";
+import { gatePagesProject, seedOldChat } from "./gate-pages-project";
 import { attentionArtifacts, gateAttention } from "./gate-attention";
 import { gateNotifications } from "./gate-notify";
 import { gateGraceContinue, graceArtifacts } from "./gate-grace";
@@ -232,6 +232,8 @@ try {
     ZETA_PROOF_CONTROL: control,
     ZETA_PROOF_DISCOVERY: ownDiscovery,
     ACHILLES_ZETA_DISCOVERY: ownDiscovery,
+    // the launcher started this zeta on zetaHome; the old-chat migration reads its sessions there
+    ACHILLES_ZETA_HOME: zetaHome,
     ACHILLES_APPROVAL: "ask",
   };
   browser = await chromium.launch({ headless: true });
@@ -245,6 +247,7 @@ try {
     ZETA_ACCOUNT_HOME: authAccounts,
     ACHILLES_HOME: join(temp, "auth-achilles"),
     ACHILLES_ZETA_DISCOVERY: authDiscovery,
+    ACHILLES_ZETA_HOME: authHome,
     ZETA_ALLOW_API_KEY: "0",
   };
   const serveAuth = async (scripted: boolean) => {
@@ -490,6 +493,8 @@ try {
   for (const key of ["controller_token", "observer_token"])
     if (typeof pending[key] === "string") secrets.push(pending[key]);
   const appEnv = env;
+  // a chat from before the pages project: made while zeta has no project, so it stays project-less until achilles moves it
+  const oldChat = await seedOldChat(pending, achillesHome, "gate-page-45");
   const seed = start(
     "uv",
     [
@@ -507,8 +512,11 @@ with _database() as db:
     db.execute("INSERT INTO code_revision(page_id,version,source,dependencies,digest,artifact_size,created_at) VALUES('home',1,?,'{}',?,?,datetime('now'))", (sys.argv[1], digest, len(artifact)))
     db.execute("UPDATE page SET active_code_revision=1 WHERE id='home'")
     db.executemany("INSERT INTO page(id,route,title,created_at,updated_at) VALUES(?,?,?,?,?)", [(f'gate-page-{i}', f'/gate-page-{i}', f'gate page {i}', f'2025-01-{i:02d}', f'2025-01-{i:02d}') for i in range(1,46)])
+    # unsent, so no chat list shows it
+    db.execute("INSERT INTO chat(session_id,page_id,created_at,updated_at,message_sent) VALUES(?,'gate-page-45','2025-01-01','2025-01-01',0)", (sys.argv[2],))
 `,
       gateHomePage,
+      oldChat,
     ],
     env,
   );
@@ -2533,7 +2541,7 @@ with _database() as db:
   await page.goto(`${origin}/allow?chat=${allowSession}`);
   await gateWait.playwright(allowField, "waitFor", { timeout: 20_000 });
   if (!allowSession) throw new Error("allow chat id missing");
-  await gatePagesProject(await readDiscovery(ownDiscovery), achillesHome, allowSession);
+  await gatePagesProject(await readDiscovery(ownDiscovery), achillesHome, allowSession, oldChat);
   await gateSettings(page, origin, gateWait);
   await gateCreationApprovalDefaults(page, requests, awaitApprovalMode, gateWait);
 

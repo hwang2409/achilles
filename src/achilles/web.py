@@ -27,6 +27,7 @@ from .pages import (
     PageStore,
     RecordExists,
 )
+from .project_migration import MigrationRefused, prepare
 from .records import VersionConflict, call_record
 from .validation import ValidationError, error_document
 
@@ -174,6 +175,24 @@ def _discovery(request):
             status_code=503,
             headers={"cache-control": "no-store"},
         )
+
+
+async def _project_migration(request):
+    """Back up and name the old page chats the browser moves into the pages zeta project."""
+    if not _shell_authorized(request):
+        raise HTTPException(403, "same-origin request required")
+    try:
+        project_id = (await request.json()).get("project_id")
+    except (ValueError, AttributeError) as exc:
+        raise HTTPException(400, "body must be a JSON object with project_id") from exc
+    # set only by the launcher that started zeta serve with this home; never guessed
+    zeta_home = os.environ.get("ACHILLES_ZETA_HOME")
+    home = Path(zeta_home).resolve() if zeta_home else None
+    try:
+        result = await anyio.to_thread.run_sync(prepare, _home(), home, project_id)
+    except (MigrationRefused, OSError) as exc:  # nothing moves without a full backup
+        result = {"refused": str(exc)}
+    return JSONResponse(result, headers={"cache-control": "no-store"})
 
 
 class PageAuthMiddleware(BaseHTTPMiddleware):
@@ -784,6 +803,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         lifespan=mcp_lifespan,
         routes=[
             Route("/api/zeta/discovery", _discovery),
+            Route("/api/zeta/project-migration", _project_migration, methods=["POST"]),
             Route("/api/pages", pages),
             Route("/api/chats", chats),
             Route("/api/chats/unsent", unsent_chats),
