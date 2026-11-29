@@ -833,7 +833,7 @@ with _database() as db:
         await observerTelemetry.evaluate(() => document.fonts.ready.then(() => undefined));
         const notice = observerTelemetry.locator(".telemetry-placeholder");
         if (await notice.evaluate(element => element.scrollTop) !== 0) throw new Error("telemetry recovery must be tested without scrolling");
-        for (const action of [notice.getByRole("button", { name: "check again", exact: true }), notice.getByRole("link", { name: "back to chats", exact: true })]) {
+        for (const action of [notice.getByRole("button", { name: "Check again", exact: true }), notice.getByRole("link", { name: "Back to chats", exact: true })]) {
           const geometry = await action.evaluate(element => {
             const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
             const hit = element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
@@ -846,7 +846,8 @@ with _database() as db:
           const geometry = await notice.evaluate(element => {
             element.scrollTop = element.scrollHeight;
             const pane = element.getBoundingClientRect();
-            const step = element.querySelector("ol li:last-child")!.getBoundingClientRect();
+            // the plain next step is one line now (no numbered list)
+            const step = element.querySelector(".telemetry-lead")!.getBoundingClientRect();
             const row = element.querySelector(".telemetry-actions")!.getBoundingClientRect();
             return { scrollTop: element.scrollTop, stepTop: step.top, stepBottom: step.bottom, rowTop: row.top, visible: step.top >= Math.max(0, pane.top) && step.bottom <= Math.min(innerHeight, pane.bottom, row.top) };
           });
