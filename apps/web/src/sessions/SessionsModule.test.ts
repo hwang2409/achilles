@@ -306,3 +306,15 @@ test("Load earlier messages at the top reads the next session_history_read page 
   expect(cursors).toEqual([undefined, "c-1"]);
   expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull();
 }));
+
+test("open attention shows in the summary without opening Details and links to the attention view", async () => {
+  mount({ some: 3, none: 0 }, "/sessions/some");
+  const link = await screen.findByRole("link", { name: "3 open · Review" });
+  expect(screen.getByRole("button", { name: "Details" }).getAttribute("aria-expanded")).toBe("false");
+  expect(link.closest(".sessions-title")).toBeTruthy();
+  expect(link.getAttribute("href")).toBe("/sessions/some/attention");
+  cleanup();
+  mount({ some: 3, none: 0 }, "/sessions/none");
+  await screen.findByRole("button", { name: "Details" });
+  expect(screen.queryByText(/Needs you:/)).toBeNull();
+});

@@ -77,7 +77,7 @@ export async function gateGraceContinue(browser: Browser, origin: string, serve:
       const lines = rows().map(({ at, row }) => `${((at - closedAt) / 1000).toFixed(2)} s after close: in_use=${row.in_use} resident=${row.resident}`);
       throw new Error(`grace: no list_sessions row marked the closed tab's session in use and resident within 10 s (${((performance.now() - closedAt) / 1000).toFixed(1)} s after close)\n${lines.join("\n") || "no row for the session"}\nserve's last row: ${JSON.stringify(rows().at(-1)?.row ?? null)}`);
     }
-    const button = tab.getByRole("button", { name: "continue in chat", exact: true });
+    const button = tab.getByRole("button", { name: /continue in chat/i });
     await button.and(tab.locator(":enabled")).waitFor();
     if (await tab.getByText(sessionOwned).count()) throw new Error("grace: the sessions view says another zeta process holds this serve's own session");
     if (screenshots) {
@@ -85,7 +85,7 @@ export async function gateGraceContinue(browser: Browser, origin: string, serve:
       const narrow = await browser.newPage({ viewport: { width: 390, height: 844 } });
       try {
         await narrow.goto(`${origin}/sessions/${id}`);
-        await narrow.getByRole("button", { name: "continue in chat", exact: true }).and(narrow.locator(":enabled")).waitFor(wait);
+        await narrow.getByRole("button", { name: /continue in chat/i }).and(narrow.locator(":enabled")).waitFor(wait);
         await narrow.screenshot({ path: join(screenshots, "grace-continue-390.png"), fullPage: true });
       } finally {
         await narrow.close();

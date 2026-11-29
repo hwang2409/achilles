@@ -239,7 +239,10 @@ function SessionDetail({ row, reader, view, names, chat, follow, continueSession
     row.updated && `last active ${formatAgo(Date.parse(row.updated) * 1e6)}`].filter(Boolean);
   return <>
     <div className="sessions-title"><h2 title={row.title}>{plainTitle(row.title)}</h2>
-      <p>{meta.map((part) => `${part} · `)}<StateTag state={state} held={row.inUse} /></p></div>
+      <p>{meta.map((part) => `${part} · `)}<StateTag state={state} held={row.inUse} /></p>
+      {/* what is waiting on the user is what is going on: never behind Details */}
+      {view !== "attention" && reader?.attention && !!snapshot?.attention && <p className="sessions-needs">Needs you: <a className="sessions-attention-link"
+        href={href(row.id, "attention")} onClick={(event) => follow(event, href(row.id, "attention"))}>{snapshot.attention} open · Review</a></p>}</div>
     <ContinueAction row={row} online={!!reader} run={continueSession}>
       <button type="button" className="sessions-transcript-action sessions-transcript-secondary" aria-expanded={open} aria-controls="sessions-details" onClick={() => setOpen(!open)}>Details</button>
       {reader && view !== "attention" && <button type="button" className="sessions-transcript-action sessions-transcript-secondary" disabled={transcript.refreshing} onClick={transcript.latest}>Refresh</button>}
