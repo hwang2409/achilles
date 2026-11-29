@@ -146,9 +146,10 @@
 .limit-notice:focus, .limit-state:focus { outline: none; }
 .limit-notice:focus-visible, .limit-state:focus-visible { outline: var(--g1-focus-ring); outline-offset: -2px; }
 .limit-notice .chat-held-actions, .limit-state .chat-held-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; max-width: 100%; }
-.limit-state { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 40rem; }
-.limit-state > p { margin: 0; text-wrap: pretty; }
-.limit-state .chat-held-actions { justify-content: center; }
+.limit-state { display: flex; flex-direction: column; align-items: flex-start; gap: var(--g1-space-3); }
+.limit-notice > .limit-text { flex: 1 1 16rem; min-width: 0; }
+.limit-text p { margin: 0; text-wrap: pretty; }
+.limit-text summary { display: inline-flex; align-items: center; min-height: var(--g1-touch-height); color: var(--g1-muted); cursor: pointer; }
 .limit-stop { max-width: 100%; white-space: nowrap; }
 /* on a phone the button wraps instead, so the time and id that tell same-titled chats apart stay readable */
 @media (max-width: 760px) { .limit-stop { white-space: normal; text-align: start; } }

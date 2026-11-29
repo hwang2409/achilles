@@ -5,11 +5,11 @@ import { ModuleFrame, ModuleState } from "../surface/ModuleState";
 import { surfaceHref } from "../surface/routes";
 import type { MemoryActions } from "./MemoryActions";
 import { MAX_RESOLVE, memoryWriteAccess, type MemoryAction, type MemoryReceipt } from "./memoryWrites";
-import { canAcceptMemory, hasKindText, isMemoryId, memoryKinds, projectReads, readInbox, readKindText, readMemory, readMemoryEntry, readMessage, readProjects, Unreadable,
+import { canAcceptMemory, hasKindText, isMemoryId, memoryKinds, projectReads, readInbox, readKindText, readMemory, readMemoryEntry, readMessage, readProjectChats, readProjects, Unreadable,
   type Body, type InboxRow, type MemoryKind, type MemoryRow, type MemoryPage, type Page, type ProjectRow } from "./reads";
 import { memoryTitle } from "./memoryTitle";
 import "./projects.css";
-import { Button, type ButtonVariant } from "../surface/Button";
+import { Button } from "../surface/Button";
 import { Tabs } from "../surface/Tabs";
 
 type Tab = "memory" | "inbox";
@@ -23,7 +23,7 @@ export type Control = { observer: boolean; withControl: WithControl; dropped: Se
 type Takeover = Control & { taking: boolean };
 // the selected project's name is looked up by paging the list; past this many pages it shows as unknown.
 const NAME_PAGES = 20;
-const dropped: Problem = { message: "connection dropped; show again", retry: true };
+const dropped: Problem = { message: "the connection dropped; show it again", retry: true };
 const CONTROL_NOTE = "projects-control-note";
 
 // /projects, /projects/<id>, /projects/<id>/memory, /projects/<id>/inbox. Ids are zeta project ids, never bodies.
@@ -71,19 +71,19 @@ export function ProjectsModule({ client, control, actions }: { client: ZetaClien
   const listed = projects.state === "data" ? projects.rows : [];
   const lookup = useProjectLookup(client, projectReads(client) ? route?.id ?? null : null, listed, actions?.refresh);
   if (!projectReads(client)) return <ModuleFrame title="Projects">
-    <ModuleState kind="unsupported" title="projects need a newer zeta" detail="the zeta that achilles talks to cannot list projects. update zeta, then check again. chats, pages and the library still work."
-      action={{ label: "check again", run: () => location.reload() }} />
+    <ModuleState kind="unsupported" title="Projects need a newer zeta" detail="The zeta that achilles talks to cannot list projects. Update zeta, then check again. Chats, pages and the library still work."
+      action={{ label: "Check again", run: () => location.reload() }} />
   </ModuleFrame>;
   const link = (href: string, children: ReactNode, current?: boolean) =>
     <a href={surfaceHref(href)} aria-current={current ? "page" : undefined} onClick={(event) => go(event, href)}>{children}</a>;
   if (!route) return <ModuleFrame title="Projects">
     <div className="projects">
-      <Paged view={projects} noun="projects" empty="no projects yet. zeta creates one when a chat opens in a git folder.">
+      <Paged view={projects} noun="projects" empty="Zeta creates one when a chat opens in a git folder.">
         {(rows) => <ul className="projects-list">
           {rows.map((row) => <li key={row.id}>{link(hrefOf(row.id), <>
             <strong data-row={row.id} title={row.name}>{row.name}</strong>
-            <span title={row.path ?? undefined}>{row.path ?? "no folder"}</span>
-            <small>{row.sessions} {row.sessions === 1 ? "session" : "sessions"} · {row.memory} memory · {row.inbox.new} new in inbox</small>
+            <span title={row.path ?? undefined}>{row.path ?? "No folder"}</span>
+            <small>{plural(row.sessions, "chat")} · {plural(row.memory, "note")}{row.inbox.new > 0 && ` · ${plural(row.inbox.new, "new message")}`}</small>
           </>)}</li>)}
         </ul>}
       </Paged>
@@ -92,22 +92,23 @@ export function ProjectsModule({ client, control, actions }: { client: ZetaClien
   const project = lookup.names.get(route.id);
   const overview = project && <p className="projects-overview">{plural(project.sessions, "chat")} · {plural(project.memory, "note")} · {project.inbox.new > 0
     ? link(hrefOf(route.id, "inbox"), plural(project.inbox.new, "new message")) : "no new messages"}</p>;
-  const name = project?.name ?? (lookup.state === "reading" ? "…" : "unknown project");
+  const name = project?.name ?? (lookup.state === "reading" ? "…" : "Unknown project");
   if (lookup.state === "missing") return <ModuleFrame title="Projects">
     <div className="projects">
       <div className="projects-bar">{link(hrefOf(), "‹ All projects")}</div>
-      <ModuleState kind="empty" title="no project with this id" detail="it may have been removed, or the address is wrong." />
+      <ModuleState kind="empty" title="No project with this id" detail="It may have been removed, or the address is wrong." />
     </div>
   </ModuleFrame>;
-  return <ModuleFrame title={`Projects / ${name}`} subtitle={project?.path ?? undefined}>
+  // the name only: at phone width a path beside it would cut the name. The folder is in About.
+  return <ModuleFrame title={name}>
     <div className="projects">
       <div className="projects-bar">
         {link(hrefOf(), "‹ All projects")}
-        <Tabs label="project views" navigate={go} tabs={tabs.map((tab) => ({ path: hrefOf(route.id, tab), label: tab === "memory" ? "Memory" : "Inbox", current: tab === route.tab }))} />
+        <Tabs label="Project views" navigate={go} tabs={tabs.map((tab) => ({ path: hrefOf(route.id, tab), label: tab === "memory" ? "Overview" : "Messages", current: tab === route.tab }))} />
       </div>
       <ControlNote control={takeover} />
       {route.tab === "memory"
-        ? <MemoryTab key={route.id} overview={overview} client={client} projectId={route.id} control={takeover} projectName={name} actions={actions} refresh={actions?.refresh ?? 0} />
+        ? <MemoryTab key={route.id} overview={overview} client={client} projectId={route.id} control={takeover} projectName={name} projectPath={project ? project.path : undefined} actions={actions} refresh={actions?.refresh ?? 0} />
         : <InboxTab key={route.id} overview={overview} client={client} projectId={route.id} control={takeover} names={lookup.names} />}
     </div>
   </ModuleFrame>;
@@ -206,15 +207,15 @@ function Paged<T extends { id: string }>({ view, noun, empty, children }: { view
     firstNew.current = null;
     list.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row.id)}"]`)?.closest<HTMLElement>("a, li")?.focus();
   }, [rows.length]);
-  if (view.state === "loading") return <ModuleState kind="loading" title={`reading ${noun}…`} />;
-  if (view.state === "failed") return <ModuleState kind="failed" title={`could not read ${noun}: ${view.problem.message}`} action={view.problem.retry ? { label: "retry", run: view.retry } : undefined} />;
-  if (!view.rows.length) return <ModuleState kind="empty" title={`no ${noun}`} detail={empty} />;
+  if (view.state === "loading") return <ModuleState kind="loading" title={`Reading ${noun}…`} />;
+  if (view.state === "failed") return <ModuleState kind="failed" title={`Could not read ${noun}: ${view.problem.message}`} action={view.problem.retry ? { label: "Retry", run: view.retry } : undefined} />;
+  if (!view.rows.length) return <ModuleState kind="empty" title={`No ${noun}`} detail={empty} />;
   const more = view.more;
   return <div ref={list} className="projects-paged">
     {children(view.rows)}
     {more && <div className="projects-more">
-      <Button aria-disabled={view.loadingMore} onClick={() => { firstNew.current = rows.length; more(); }}>{view.loadingMore ? "loading more…" : "load more"}</Button>
-      {view.moreProblem && <span role="alert">could not load more: {view.moreProblem.message}</span>}
+      <Button aria-disabled={view.loadingMore} onClick={() => { firstNew.current = rows.length; more(); }}>{view.loadingMore ? "Loading more…" : "Load more"}</Button>
+      {view.moreProblem && <span role="alert">Could not load more: {view.moreProblem.message}</span>}
     </div>}
   </div>;
 }
@@ -234,8 +235,8 @@ const newestFirst = (rows: MemoryRow[]) => [...rows].sort((a, b) => a.created ==
 const ControlNote = ({ control }: { control: Takeover }) => control.observer
   ? <p id={CONTROL_NOTE} className="projects-note">Zeta lets only a controlling tab read full text. This read takes control first.</p> : null;
 
-function MemoryTab({ overview, client, projectId, projectName, control, actions, refresh }: {
-  overview: ReactNode; client: ZetaClient; projectId: string; projectName: string; control: Takeover; actions?: MemoryActions; refresh: number;
+function MemoryTab({ overview, client, projectId, projectName, projectPath, control, actions, refresh }: {
+  overview: ReactNode; client: ZetaClient; projectId: string; projectName: string; projectPath: string | null | undefined; control: Takeover; actions?: MemoryActions; refresh: number;
 }) {
   const view = usePages(client, (reader, cursor, signal) => readMemory(reader, projectId, cursor, { signal }), [projectId, refresh]);
   const oldFormat = view.state === "data" && view.oldFormat;
@@ -248,6 +249,18 @@ function MemoryTab({ overview, client, projectId, projectName, control, actions,
   const [openedId, setOpenedId] = useState<string | null>(null);
   const [toggled, setToggled] = useState<ReadonlySet<MemoryKind>>(new Set());
   const [showAll, setShowAll] = useState<ReadonlySet<MemoryKind>>(new Set());
+  const [reviewing, setReviewing] = useState(false);
+  const tab = useRef<HTMLElement>(null);
+  // moving between the About text and its suggestion list: focus follows, never on the first paint
+  const moved = useRef(false);
+  useEffect(() => {
+    if (!moved.current) return;
+    moved.current = false;
+    tab.current?.querySelector<HTMLElement>(reviewing ? '[aria-labelledby="projects-head-brief"] .projects-entry' : "[data-review-suggestions]")?.focus();
+  }, [reviewing]);
+  const briefs = view.state === "data" ? view.rows.filter((row) => row.kind === "brief") : [];
+  // a project with no About says what it is from its name, folder and newest chats
+  const chats = usePages(client, (reader, _cursor, signal) => readProjectChats(reader, projectId, { signal }), [projectId], view.state === "data" && !briefs.length);
   const opened = view.state === "data" ? view.rows.find(({ id }) => id === openedId) : undefined;
   // A refresh can temporarily have no rows. Forget the id only once the new rows confirm it is gone.
   if (view.state === "data" && openedId !== null && !opened) setOpenedId(null);
@@ -263,21 +276,22 @@ function MemoryTab({ overview, client, projectId, projectName, control, actions,
   const flip = (set: ReadonlySet<MemoryKind>, kind: MemoryKind) => { const next = new Set(set); if (!next.delete(kind)) next.add(kind); return next; };
   // format 1 summaries are the files' first lines, usually a markdown heading: show the heading text.
   const summary = (text: string) => (oldFormat ? text.replace(/^#+\s*/, "") : text) || "(empty)";
-  // `context` names the row when the button is not inside the row's own region
-  const accept = (row: MemoryRow, context?: string) => canWrite && canAcceptMemory(row) && <Button data-write-surface="project.memory.accept" aria-disabled={waiting}
-    aria-label={context && `Review and accept: ${context}`} aria-describedby={control.observer ? CONTROL_NOTE : undefined}
+  const accept = (row: MemoryRow) => canWrite && canAcceptMemory(row) && <Button data-write-surface="project.memory.accept" aria-disabled={waiting}
+    aria-describedby={control.observer ? CONTROL_NOTE : undefined}
     onClick={(event) => start(event, "accept", [row])}>Review and accept</Button>;
   const entryMeta = (row: MemoryRow) => (row.automatic || row.sourceSession) && <p className="projects-entry-meta">
-    {row.automatic && <span className="projects-tag">{row.accepted ? "Accepted" : "Automatic"}</span>}
+    {row.automatic && <span className="projects-tag">{row.accepted ? "Accepted" : "Suggested by zeta"}</span>}
     {row.sourceSession && <a href={surfaceHref(`/sessions/${encodeURIComponent(row.sourceSession)}`)}>Open the chat it came from</a>}
   </p>;
+  // the list row holds only the entry's first line; the whole entry is one click away
   const entryActions = (row: MemoryRow) => <div className="projects-entry-actions">
     {accept(row)}
-    {!oldFormat && <Reveal key={row.id} id={`${projectId}/${row.id}`} noun="full entry" client={client} control={control}
+    {!oldFormat && <Reveal key={row.id} details="projects-full" id={`${projectId}/${row.id}`} noun="full entry" client={client} control={control}
       load={(reader, signal) => readMemoryEntry(reader, projectId, row.id, { signal })} markdown />}
   </div>;
-  const kindText = (kind: MemoryKind) => !oldFormat && hasKindText(kind) && <Reveal variant="ghost" id={`${projectId}/${kind}`} noun={`${kind} text`} client={client} control={control}
-    load={(reader, signal) => readKindText(reader, projectId, kind, { signal })} />;
+  // zeta's own text of a whole kind, ids and all: closed at the foot of its section
+  const rawText = (kind: MemoryKind) => !oldFormat && hasKindText(kind) && <Reveal details="projects-raw" id={`${projectId}/${kind}`} noun="raw text" context={kindLabel[kind]}
+    client={client} control={control} load={(reader, signal) => readKindText(reader, projectId, kind, { signal })} />;
 
   const entry = (row: MemoryRow) => {
     const title = memoryTitle(summary(row.summary));
@@ -313,24 +327,8 @@ function MemoryTab({ overview, client, projectId, projectName, control, actions,
     </li>;
   };
 
-  const section = (kind: MemoryKind, rows: MemoryRow[]) => {
+  const section = (kind: MemoryKind, rows: MemoryRow[], foot?: ReactNode) => {
     const head = `projects-head-${kind}`, body = `projects-body-${kind}`;
-    if (kind === "brief" && !managing) return <section key={kind} className="projects-section" aria-labelledby={head}>
-      <h2 id={head} className="projects-section-title">{kindLabel[kind]}</h2>
-      <About rows={rows.map((row) => summary(row.summary))}>{kindText(kind)}</About>
-      {/* only a brief that waits for acceptance gets a line; the full text of every brief is behind "show brief text" */}
-      {rows.filter((row) => canWrite && canAcceptMemory(row)).map((row) => {
-        const title = memoryTitle(summary(row.summary));
-        return <div key={row.id} className="projects-brief-entry">
-          <span className="projects-tag">Automatic</span>
-          <span className="projects-brief-title">{title}</span>
-          {accept(row, title)}
-          {row.sourceSession && <a href={surfaceHref(`/sessions/${encodeURIComponent(row.sourceSession)}`)}>Open the chat it came from</a>}
-          <Reveal id={`${projectId}/${row.id}`} noun="full entry" context={title} client={client} control={control}
-            load={(reader, signal) => readMemoryEntry(reader, projectId, row.id, { signal })} markdown />
-        </div>;
-      })}
-    </section>;
     const open = closedAtFirst.has(kind) === toggled.has(kind);
     const all = showAll.has(kind) || rows.length <= VISIBLE;
     const sorted = newestFirst(rows);
@@ -344,23 +342,62 @@ function MemoryTab({ overview, client, projectId, projectName, control, actions,
         <ul className="projects-entries">{shown.map(entry)}</ul>
         <div className="projects-section-foot">
           {rows.length > VISIBLE && <Button variant="ghost" onClick={() => setShowAll(flip(showAll, kind))}>{all ? "Show fewer" : `Show all ${rows.length}`}</Button>}
-          {kindText(kind)}
+          {foot}
         </div>
+        {rawText(kind)}
       </div>}
     </section>;
   };
 
-  return <section className="projects-tab" aria-label="memory" tabIndex={-1} data-memory-tab>
+  const folder = projectPath === undefined ? null : projectPath === null ? <p className="projects-note">No folder</p>
+    : <details className="projects-folder"><summary>Folder: {projectPath.split("/").filter(Boolean).slice(-2).join("/") || projectPath}</summary><code>{projectPath}</code></details>;
+  // About is the reviewed brief. Zeta's unreviewed suggestions wait behind one control, not one button each.
+  const about = (rows: MemoryRow[]) => {
+    const suggestions = newestFirst(rows.filter(canAcceptMemory));
+    if (managing && rows.length) return section("brief", rows);
+    if (reviewing && canWrite && suggestions.length) return section("brief", suggestions,
+      <Button onClick={() => { moved.current = true; setReviewing(false); }}>Done</Button>);
+    const head = "projects-head-brief";
+    const reviewed = rows.filter((row) => !canAcceptMemory(row));
+    const prose = reviewed.length ? reviewed : suggestions.slice(0, 1);
+    const count = plural(suggestions.length, "suggestion");
+    return <section key="brief" className="projects-section" aria-labelledby={head}>
+      <h2 id={head} className="projects-section-title">About</h2>
+      {prose.length ? <>
+        <About rows={prose.map((row) => summary(row.summary))} tag={!reviewed.length && "Suggested by zeta"}>
+          {suggestions.length > 0 && (canWrite
+            ? <Button data-review-suggestions aria-disabled={waiting} onClick={() => { moved.current = true; setReviewing(true); }}>Review {count}</Button>
+            : <span className="projects-note">{count} from zeta {suggestions.length === 1 ? "is" : "are"} not reviewed yet</span>)}
+        </About>
+        <div className="projects-folder-line">{folder}</div>
+        {rawText("brief")}
+      </> : <div className="projects-summary">
+        <p className="projects-summary-name"><strong>{projectName}</strong> <span className="projects-tag">Automatic summary</span></p>
+        {folder}
+        <h3 className="projects-summary-head">Recent chats</h3>
+        {chats.state === "failed" ? <p className="projects-note">Could not read recent chats.</p>
+          : chats.state === "data" && (chats.rows.length ? <>
+            <ul className="projects-chats">{chats.rows.map((chat) => <li key={chat.id}>
+              <a href={surfaceHref(`/sessions/${encodeURIComponent(chat.id)}`)}>{chat.title ?? `Untitled chat · ${dayOf(chat.updated)}`}</a>
+            </li>)}</ul>
+            <a href={surfaceHref("/sessions")}>See all chats</a>
+          </> : <p className="projects-note">No chats yet.</p>)}
+        <p className="projects-note projects-summary-next">No About yet.</p>
+      </div>}
+    </section>;
+  };
+
+  return <section ref={tab} className="projects-tab" aria-label="Overview" tabIndex={-1} data-memory-tab>
     {feedback && <aside className="projects-notice" tabIndex={-1} data-memory-feedback>
       <div role={feedback.error ? "alert" : "status"}>{feedback.message}</div>
       <div className="projects-actions">
         {feedback.receipt && canWrite && <Button data-write-surface="project.memory.undo" aria-disabled={waiting}
           aria-describedby={control.observer ? CONTROL_NOTE : undefined}
-          onClick={(event) => start(event, "undo", [], feedback.receipt)}>undo this memory change</Button>}
-        <Button onClick={(event) => { actions?.dismiss(); event.currentTarget.closest<HTMLElement>("[data-memory-tab]")?.focus(); }}>dismiss</Button>
+          onClick={(event) => start(event, "undo", [], feedback.receipt)}>Undo</Button>}
+        <Button onClick={(event) => { actions?.dismiss(); event.currentTarget.closest<HTMLElement>("[data-memory-tab]")?.focus(); }}>Dismiss</Button>
       </div>
     </aside>}
-    {actions?.working && <p className="projects-note" role="status">preparing or finishing memory review…</p>}
+    {actions?.working && <p className="projects-note" role="status">Saving…</p>}
     <div className="projects-overview-row">{overview}
     {canWrite && view.state === "data" && view.rows.some((row) => isMemoryId(row.id)) && <div className="projects-selection" data-managing={selecting || undefined}>
       {selecting && <><span role="status">{active.length} selected{active.length === MAX_RESOLVE ? " (limit reached)" : " (up to 64)"}</span>
@@ -370,20 +407,23 @@ function MemoryTab({ overview, client, projectId, projectName, control, actions,
       <Button variant="ghost" aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelection({ refresh, ids: new Set() }); }}>{selecting ? "Done" : "Manage"}</Button>
     </div>}</div>
     {oldFormat && <aside className="projects-notice" role="status">
-      <strong>this project uses the old memory format</strong>
-      <p>achilles shows its summaries only. read or edit it with <code>zeta project memory</code>.</p>
+      <strong>This project uses an older note format</strong>
+      <p>Achilles shows only the first line of each note. Read or edit them with <code>zeta project memory</code>.</p>
     </aside>}
-    <Paged view={view} noun="memory" empty="zeta has no memory entries for this project yet.">
+    {view.state === "data" && !view.rows.length ? <>
+      {about([])}
+      <ModuleState kind="empty" title="No notes yet" detail="Zeta adds notes as you chat in this project." />
+    </> : <Paged view={view} noun="notes" empty="">
       {(rows) => memoryKinds.map((kind) => {
         const group = rows.filter((row) => row.kind === kind);
-        return group.length > 0 && section(kind, group);
+        return kind === "brief" ? about(group) : group.length > 0 && section(kind, group);
       })}
-    </Paged>
+    </Paged>}
   </section>;
 }
 
 /** The project brief as text: three lines, and the rest behind "Show more" when it does not fit. */
-function About({ rows, children }: { rows: string[]; children: ReactNode }) {
+function About({ rows, tag, children }: { rows: string[]; tag: string | false; children: ReactNode }) {
   const text = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState<"fits" | "clamped" | "open">("fits");
   const source = rows.join("\n\n");
@@ -392,6 +432,7 @@ function About({ rows, children }: { rows: string[]; children: ReactNode }) {
     setMore(node && node.scrollHeight > node.clientHeight + 1 ? "clamped" : "fits");
   }, [source]);
   return <>
+    {tag && <p className="projects-entry-meta projects-about-tag"><span className="projects-tag">{tag}</span></p>}
     <div ref={text} className="projects-about" data-clamped={more !== "open" || undefined}><ReadingMarkdown source={source} /></div>
     <div className="projects-section-foot">
       {more !== "fits" && <Button variant="ghost" aria-expanded={more === "open"} onClick={() => setMore(more === "open" ? "clamped" : "open")}>
@@ -406,7 +447,7 @@ function InboxTab({ overview, client, projectId, control, names }: { overview: R
   return <section className="projects-tab" aria-label="inbox">
     {overview}
     {view.state === "data" && view.rows.length > 0 && <p className="projects-note">newest first · titles and senders only · a message loads when you open it, is not cached, and never goes in the address</p>}
-    <Paged view={view} noun="inbox messages" empty="no messages were sent to this project.">
+    <Paged view={view} noun="messages" empty="No messages were sent to this project.">
       {(rows: InboxRow[]) => <ul className="projects-inbox">
         {rows.map((row) => {
           const title = row.summary || "(no title)";
@@ -425,24 +466,23 @@ function InboxTab({ overview, client, projectId, control, names }: { overview: R
 }
 
 type Shown = null | { state: "loading" } | { state: "data"; body: Body } | { state: "failed"; problem: Problem } | { state: "refused"; reason: string };
-// a body this long gets a second "hide" at its end.
-const longBody = (text: string) => text.length > 2000 || text.split("\n").length > 30;
 
 /**
  * One explicit read per click. As an observer, the click takes control first and keeps it. The
- * text lives only in this instance's state: hiding it or leaving drops it.
+ * text lives only in this instance's state: hiding it or leaving drops it. With `details` (its class name),
+ * the control is the summary of a closed <details> that opens with the text.
  */
-function Reveal({ id, noun, context, client, control, load, markdown, variant }: { markdown?: boolean; variant?: ButtonVariant; id: string; noun: string; context?: string; client: ZetaClient; control: Takeover; load: (client: ZetaClient, signal: AbortSignal) => Promise<Body> }) {
+function Reveal({ id, noun, context, client, control, load, markdown, details }: { markdown?: boolean; details?: string; id: string; noun: string; context?: string; client: ZetaClient; control: Takeover; load: (client: ZetaClient, signal: AbortSignal) => Promise<Body> }) {
   // a drop remounts this view: say why the text closed instead of resetting silently.
   const [shown, setShown] = useState<Shown>(() => control.dropped.delete(id) ? { state: "failed", problem: dropped } : null);
   const pending = useRef<AbortController | null>(null);
   const region = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
+  const button = useRef<HTMLElement | null>(null);
   const hidden = useRef(false);
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
     if (shown && shown.state !== "loading") region.current?.focus();
-    else if (!shown && hidden.current) button.current?.focus(); // "hide" unmounts itself: focus the button that shows it again
+    else if (!shown && hidden.current) button.current?.focus(); // "hide" unmounts itself: focus the control that shows it again
     hidden.current = false;
   }, [shown]);
   // another reveal is taking control: one at a time, so this one waits.
@@ -466,24 +506,35 @@ function Reveal({ id, noun, context, client, control, load, markdown, variant }:
     }
     if (!abort.signal.aborted) { control.dropped.delete(id); setShown(next); }
   }
+  const hide = () => { hidden.current = true; setShown(null); };
 
-  const label = shown?.state === "loading" ? `reading ${noun}…` : waiting ? "reading…" : control.observer ? `take control and show ${noun}` : `show ${noun}`;
-  const hide = <Button aria-label={context ? `hide ${noun}: ${context}` : undefined} onClick={() => { hidden.current = true; setShown(null); }}>hide {noun}</Button>;
-  return <div className="projects-reveal">
-    {shown?.state === "data" ? hide
-      : (shown?.state !== "failed" || shown.problem.retry) &&
-        <Button ref={button} variant={variant} aria-disabled={shown?.state === "loading" || waiting} aria-label={context && !waiting ? `${label}: ${context}` : undefined}
-          aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={() => void show()}>{label}</Button>}
+  const open = !!shown && shown.state !== "loading";
+  const label = shown?.state === "loading" ? `Reading ${noun}…` : waiting ? "Reading…" : details && open ? `Hide ${noun}`
+    : control.observer ? `Take control and show ${noun}` : `Show ${noun}`;
+  const named = (text: string) => context && !waiting ? `${text}: ${context}` : undefined;
+  const regions = <>
     {shown?.state === "failed" && <div ref={region} tabIndex={-1} className="projects-region">
-      <p role="alert" className="projects-error">could not load the {noun}: {shown.problem.message}</p>
+      <p role="alert" className="projects-error">Could not load the {noun}: {shown.problem.message}</p>
     </div>}
     {shown?.state === "refused" && <div ref={region} tabIndex={-1} className="projects-region">
       <p role="alert" className="projects-error">{shown.reason}</p>
     </div>}
     {shown?.state === "data" && <div ref={region} tabIndex={-1} role="region" aria-label={context ? `${noun}: ${context}` : noun} className="projects-region">
-      {markdown ? <ReadingMarkdown source={shown.body.text} /> : <><p className="projects-note">plain text · never sent to a model</p><pre className="projects-body" tabIndex={0}>{shown.body.text}</pre></>}
-      {shown.body.truncated && <p className="projects-flag">cut short · the rest stays in zeta</p>}
-      {longBody(shown.body.text) && hide}
+      {markdown ? <ReadingMarkdown source={shown.body.text} /> : <pre className="projects-body" tabIndex={0}>{shown.body.text}</pre>}
+      {shown.body.truncated && <p className="projects-flag">Cut short · the rest stays in zeta</p>}
     </div>}
+  </>;
+  // the summary owns the open state: a click reads first, and the text opens only once it is here
+  if (details) return <details className={details} open={open}>
+    <summary ref={(node) => { button.current = node; }} aria-disabled={shown?.state === "loading" || waiting || undefined} aria-label={named(label)}
+      aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={(event) => { event.preventDefault(); if (open) hide(); else void show(); }}>{label}</summary>
+    {regions}
+  </details>;
+  return <div className="projects-reveal">
+    {shown?.state === "data" ? <Button aria-label={named(`Hide ${noun}`)} onClick={hide}>Hide {noun}</Button>
+      : (shown?.state !== "failed" || shown.problem.retry) &&
+        <Button ref={(node) => { button.current = node; }} aria-disabled={shown?.state === "loading" || waiting} aria-label={named(label)}
+          aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={() => void show()}>{label}</Button>}
+    {regions}
   </div>;
 }
