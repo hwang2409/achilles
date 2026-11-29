@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { Button } from "../surface/Button";
 import { NavIcon } from "../surface/SurfaceNav";
 import { useInlineRename } from "../useInlineRename";
 import { InstructionsDialog } from "./InstructionsDialog";
@@ -88,7 +89,7 @@ function useArchiveUndo(page: { id: string }, onChanged: (page: ChangedPage) => 
     onKeyDown={(event) => { if (event.key === "Escape" && shown) { event.preventDefault(); event.stopPropagation(); close(); } }}>
     {view.kind === "restored" ? <span>Restored {view.title}.</span> : <>
       <span id={describedBy}>{view.kind === "failed" ? `Could not undo: ${view.reason}. The page is still archived.` : <><strong>Archived {view.title}.</strong> Find it later in Pages, under archived pages.</>}</span>
-      <button ref={action} type="button" className="link-button" aria-describedby={describedBy} aria-disabled={view.kind === "undoing" || undefined} onClick={() => void undo()}>{view.kind === "failed" ? "Try again" : "Undo"}</button>
+      <Button ref={action} aria-describedby={describedBy} aria-disabled={view.kind === "undoing" || undefined} onClick={() => void undo()}>{view.kind === "failed" ? "Try again" : "Undo"}</Button>
     </>}
   </div>;
   return { archived, node };
