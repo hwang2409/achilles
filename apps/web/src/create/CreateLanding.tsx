@@ -8,6 +8,7 @@ import { surfaceHref } from "../surface/routes";
 import type { useActiveChat } from "../useActiveChat";
 import { buildLabel, buildRequest, groupTries, type BuildActivity, type BuildRow } from "./buildActivity";
 import { ShellDockSlot } from "../surface/ModuleState";
+import { Button } from "../surface/Button";
 import { restoreFocus } from "../keyboard";
 import "./create.css";
 
@@ -85,11 +86,11 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
           <header><h2 id="create-open">Recent builds</h2>{(activity.stale || activity.rows.some((row) => row.reason)) && <div className="create-refresh">
             {activity.stale && <span id="create-refresh-why">zeta was busy</span>}
             {/* the button unmounts once used: a keyboard user keeps their place on the first build row on screen, not <body> */}
-            <button type="button" aria-describedby={activity.stale ? "create-refresh-why" : undefined} onClick={(event) => {
+            <Button variant="ghost" aria-describedby={activity.stale ? "create-refresh-why" : undefined} onClick={(event) => {
               if (event.detail === 0 && document.activeElement === event.currentTarget) restoreFocus(...event.currentTarget.closest("section")!.querySelectorAll("li > a"));
               activity.refresh();
-            }}>Refresh</button></div>}</header>
-          {!rows.length ? catalog.error ? <p>Could not load builds. <button type="button" onClick={catalog.reload}>Retry</button></p>
+            }}>Refresh</Button></div>}</header>
+          {!rows.length ? catalog.error ? <p>Could not load builds. <Button onClick={catalog.reload}>Retry</Button></p>
             : catalog.loading ? <p role="status">Reading recent builds…</p> : <p>No builds yet. Describe a page above and press build page.</p>
             : <ul>{rows.slice(0, 4).map((row) => <BuildCard key={row.chat.session_id} row={row} onScreen={activity.onScreen} tryAgain={tryAgain} />)}</ul>}
         </section>
@@ -111,10 +112,10 @@ function BuildCard({ row, onScreen, tryAgain }: { row: BuildRow & { tries: numbe
   const seen = useOnScreen(chat.session_id, onScreen);
   return <li ref={seen} data-state={state ?? undefined} data-last-known={reason ? "" : undefined}>
     <a href={chatHref(chat)}><span><strong>{titleOf(chat)}</strong>
-      <small className="build-meta">{label && <em title={label}>{label.replaceAll(" · ", " ·\u00a0")}</em>}{tries > 1 && <span>{tries} tries</span>}<time dateTime={chat.updated_at}>{timeLabel(chat.updated_at)}</time></small></span>
+      <small className="build-meta">{label && <><em title={label}>{label.replaceAll(" · ", " ·\u00a0")}</em>{" · "}</>}{tries > 1 && `${tries} tries · `}<time dateTime={chat.updated_at}>{timeLabel(chat.updated_at)}</time></small></span>
       <b>{state === "needs you" && !reason ? "Answer" : "Open chat"}</b></a>
     {state === "failed" && <p className="build-why">{why ?? "The page could not be built"}.
-      {request && <button type="button" disabled={!tryAgain} onClick={() => tryAgain?.(request)}>Try again</button>}</p>}
+      {request && <Button disabled={!tryAgain} onClick={() => tryAgain?.(request)}>Try again</Button>}</p>}
     {tools.length > 0 && <small className="build-tools">{tools.map((tool) => tool.replace(/^achilles__/, "")).join(" ·\u00a0")}</small>}
     {results.length > 0 && <ul className="build-results" aria-label="result pages">{results.map((route) => <li key={route}><a href={surfaceHref(route)}>{route}</a></li>)}</ul>}
   </li>;

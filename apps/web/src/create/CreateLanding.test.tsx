@@ -5,7 +5,7 @@ import type { ZetaClient } from "@fulcrum/zeta";
 import { ACCOUNT_LIST_IDLE_FEATURE } from "../zeta/accounts";
 import { CreateLanding } from "./CreateLanding";
 
-const { createElement } = await import("react");
+const { createElement, useState } = await import("react");
 const { fireEvent, render, waitFor } = await import("@testing-library/react");
 
 test("a guessed missing login shows a hint but keeps the build button and submit", async () => {
@@ -25,6 +25,70 @@ test("a guessed missing login shows a hint but keeps the build button and submit
     await waitFor(() => expect(view.getByTestId("login-hint").textContent).toContain("zeta login anthropic"), { timeout: 1000 });
     fireEvent.click(view.getByRole("button", { name: "build page" }));
     expect(starts).toBe(1);
+  } finally {
+    view.unmount();
+  }
+});
+
+// N6: a stand-in build owner with a real draft state; start records the draft it rendered with, as useActiveChat's start does.
+const failed = (id: string, updated_at: string) => ({
+  chat: { session_id: id, purpose: "page_build", page_id: "home", page_route: "/", page_title: "home", title: "a synthetic reading list", first_title: "a synthetic reading list", last_state: "idle", created_at: updated_at, updated_at },
+  state: "failed", reason: null, results: [], tools: [], why: "Page build isolation is unavailable",
+});
+const madePage = (n: number) => ({ id: `p${n}`, route: `/made-${n}`, title: `made ${n}`, created_at: "2030-01-01", updated_at: "2030-01-01", create_mode: false, chat_count: 0, created_by_route: "/" });
+
+function mountLanding({ rows = [] as unknown[], pages = [] as unknown[] } = {}) {
+  const starts: string[] = [];
+  function Landing() {
+    const [draft, setDraft] = useState("");
+    const [pending, setPending] = useState(false);
+    const build = { draft, setDraft, pending, locked: false, unavailable: pending, error: null, approvalMode: "ask",
+      start: async () => { starts.push(draft); setPending(true); } };
+    const nav = { catalog: { items: [], error: null, loading: false, reload() {} }, pageCatalog: { items: pages, error: null } };
+    const activity = { rows, stale: false, refresh() {}, onScreen() {} };
+    return createElement(CreateLanding, { client: null, build, nav, activity } as unknown as Parameters<typeof CreateLanding>[0]);
+  }
+  return { view: render(createElement(Landing)), starts };
+}
+
+test("N6: a failed build row says why, and Try again starts the same request once, even on a double click", async () => {
+  const { view, starts } = mountLanding({ rows: [failed("b1", "2030-01-02T10:00:00Z")] });
+  try {
+    const row = view.container.querySelector('li[data-state="failed"]')!;
+    expect(row.textContent).toContain("Page build isolation is unavailable");
+    for (const button of view.queryAllByRole("button", { name: "Try again" })) { fireEvent.click(button); fireEvent.click(button); }
+    await waitFor(() => expect(starts).toEqual(["a synthetic reading list"]), { timeout: 1000 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(starts).toEqual(["a synthetic reading list"]);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: two builds of the same request show as one row with its number of tries", () => {
+  const { view } = mountLanding({ rows: [failed("b2", "2030-01-02T10:01:00Z"), failed("b1", "2030-01-02T10:00:00Z")] });
+  try {
+    const rows = view.container.querySelectorAll("section[aria-labelledby='create-open'] > ul > li");
+    expect([...rows].map((row) => row.textContent?.includes("2 tries"))).toEqual([true]);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: made here lists every page made from Create in the loaded catalog", () => {
+  const { view } = mountLanding({ pages: [1, 2, 3, 4, 5].map(madePage) });
+  try {
+    expect(view.container.querySelectorAll(".create-made li").length).toBe(5);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: empty lists say what to do", () => {
+  const { view } = mountLanding();
+  try {
+    expect(view.getByText(/^No builds yet\. Describe a page above/)).toBeTruthy();
+    expect(view.getByText("No pages made here yet. Pages you build appear here.")).toBeTruthy();
   } finally {
     view.unmount();
   }
