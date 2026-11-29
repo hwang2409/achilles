@@ -10,18 +10,20 @@ test.each([
   { label: "markdown is stripped", summary: "## **Use** `bun test` and [the docs](https://example.test) for _every_ check", title: "Use bun test and the docs for every check" },
   { label: "names keep their underscores", summary: "Page `agent_output` by `created_ns`", title: "Page agent_output by created_ns" },
   { label: "list marker", summary: "- [ ] write the parser", title: "write the parser" },
-  { label: "long text is clipped with an ellipsis", summary: "word ".repeat(40), title: `${"word ".repeat(17)}word…` },
+  { label: "a long first sentence stays whole", summary: `${"Keep the whole first sentence readable ".repeat(3)}and short.`.trim(), title: `${"Keep the whole first sentence readable ".repeat(3)}and short.`.trim() },
+  { label: "longer text is cut at a word edge", summary: "word ".repeat(50), title: `${"word ".repeat(31)}word…` },
+  { label: "one long word is cut by characters", summary: "a".repeat(220), title: `${"a".repeat(159)}…` },
   { label: "empty", summary: "  ", title: "(empty)" },
   { label: "a bare heading marker is skipped", summary: "##\nUse plain cards.", title: "Use plain cards." },
   { label: "a rule is skipped", summary: "---\nUse plain cards.", title: "Use plain cards." },
   { label: "a spaced rule is skipped", summary: "- - -\nUse plain cards.", title: "Use plain cards." },
   { label: "only markers", summary: "##\n---", title: "(empty)" },
-  { label: "emoji are never split", summary: "\u{1F600}".repeat(100), title: `${"\u{1F600}".repeat(89)}…` },
-  { label: "joined emoji are never split", summary: `${"a".repeat(88)}\u{1F469}\u200D\u{1F4BB} end`, title: `${"a".repeat(88)}\u{1F469}\u200D\u{1F4BB}…` },
+  { label: "emoji are never split", summary: "\u{1F600}".repeat(200), title: `${"\u{1F600}".repeat(159)}…` },
+  { label: "joined emoji are never split", summary: `${"a".repeat(158)}\u{1F469}\u200D\u{1F4BB}b end`, title: `${"a".repeat(158)}\u{1F469}\u200D\u{1F4BB}…` },
 ])("memory title: $label", ({ summary, title }) => {
   const result = memoryTitle(summary);
   expect(result).toBe(title);
-  expect(Array.from(new Intl.Segmenter().segment(result)).length).toBeLessThanOrEqual(90);
+  expect(Array.from(new Intl.Segmenter().segment(result)).length).toBeLessThanOrEqual(160);
 });
 
 test("memory title works without Intl.Segmenter and counts code points", async () => {
@@ -30,7 +32,7 @@ test("memory title works without Intl.Segmenter and counts code points", async (
   delete Intl.Segmenter;
   try {
     const { memoryTitle: title } = await import(`./memoryTitle?no-segmenter`);
-    expect(title("\u{1F600}".repeat(100))).toBe(`${"\u{1F600}".repeat(89)}…`);
+    expect(title("\u{1F600}".repeat(200))).toBe(`${"\u{1F600}".repeat(159)}…`);
   } finally {
     Intl.Segmenter = segmenter;
   }
