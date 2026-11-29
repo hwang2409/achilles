@@ -12,7 +12,7 @@ const config = (name: string, enabled: boolean, args: string[]) => ({ servers: {
   [name]: { transport: "stdio", command: "echo", args, enabled, env: { FIXTURE_VALUE: canaries[1] } },
 } });
 const connection = (scope: string, name: string) => `/connections/${scope}/${name}`;
-const confirm = (tab: Page) => tab.locator(".confirmation-actions .ui-button-primary");
+const confirm = (tab: Page) => tab.locator(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)");
 const action = (tab: Page, kind: "enabled" | "trusted" | "remove") => tab.locator(`[data-write-surface="mcp.${kind}"]`);
 const settings = (tab: Page) => tab.locator(".mcp-actions");
 
@@ -69,7 +69,7 @@ export async function gateMcpWrites(browser: Browser, origin: string, home: stri
     await confirm(tab).click(wait);
     await receipt(tab);
     await holder.close();
-    for (const word of ["disable"]) {
+    for (const word of ["Disable"]) {
       await settings(tab).getByRole("button", { name: word, exact: true }).click(wait);
       await confirm(tab).click(wait);
       await receipt(tab);
@@ -91,7 +91,7 @@ export async function gateMcpWrites(browser: Browser, origin: string, home: stri
     await confirm(tab).click(wait);
     await tab.getByText(/configuration changed elsewhere\. nothing was written/).waitFor(wait);
     await capture(tab, mcpWriteArtifacts[3]);
-    await tab.getByRole("button", { name: "keep current config" }).click(wait);
+    await tab.getByRole("button", { name: "Keep current config" }).click(wait);
     const zoom = await open(connection("project", projectName), true, zoomContext);
     await review(zoom, "remove");
     await zoom.getByText(/any OAuth credential is not deleted/).waitFor(wait);

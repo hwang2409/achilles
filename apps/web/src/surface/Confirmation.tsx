@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import "./confirmation.css";
 
@@ -184,38 +185,39 @@ export function Confirmation(props: ConfirmationProps) {
   };
 
   const feedback = <p ref={status} tabIndex={-1} className="confirmation-status" data-phase={phase} role={failure ? "alert" : "status"}>
-      {phase === "pending" ? kindOf(attempt.kind).waiting ?? (attempt.level === 1 ? "saving…" : "finishing…")
+      {phase === "pending" ? kindOf(attempt.kind).waiting ?? (attempt.level === 1 ? "Saving…" : "Finishing…")
         : phase === "checking" ? "checking result…"
         : phase === "unknown" ? `We could not confirm this. Check ${kindOf(attempt.kind).where} before trying again.`
         : failure ? failure.message ?? failureCopy[failure.reason] : null}
     </p>;
-  const checkButton = phase === "unknown" && <button type="button" onClick={() => void run(true)}>check now</button>;
+  const checkButton = phase === "unknown" && <Button onClick={() => void run(true)}>Check now</Button>;
   const proofHint = attempt.level === 2 && phase === "review" && !proved ? `${id}-proof-hint` : undefined;
-  const confirmButton = <button ref={node => { if (attempt.level === 1) initial.current = node; }} type={attempt.level === 1 ? "button" : "submit"} onClick={attempt.level === 1 ? () => void run(false) : undefined}
-    className="ui-button ui-button-primary" aria-describedby={proofHint} disabled={phase !== "review" || !proved || failure?.final}>{attempt.action}</button>;
+  // a typed-name proof guards a loss (remove, cancel, sign out): its commit is the danger action
+  const confirmButton = <Button ref={node => { if (attempt.level === 1) initial.current = node; }} type={attempt.level === 1 ? "button" : "submit"} onClick={attempt.level === 1 ? () => void run(false) : undefined}
+    variant={attempt.level === 2 && attempt.proof.kind === "name" ? "danger" : "primary"} aria-describedby={proofHint} disabled={phase !== "review" || !proved || failure?.final}>{attempt.action}</Button>;
   const notice = <div className="confirmation-activity">
     <div role="status">{receipt && <p>{receipt.text} at <time dateTime={receipt.at.toISOString()}>
       {receipt.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></p>}</div>
-    {receipt && props.level === 2 && <button type="button" onClick={() => { nextFocus.current = { outcome: "success", cause: "keep" }; setReceipt(null); }}>dismiss receipt</button>}
+    {receipt && props.level === 2 && <Button onClick={() => { nextFocus.current = { outcome: "success", cause: "keep" }; setReceipt(null); }}>Dismiss receipt</Button>}
   </div>;
 
   if (props.level === 1 && attempt.level === 1) return <section className="confirmation-inline" aria-labelledby={`${id}-label`}>
     <div className="confirmation-row">
       <span id={`${id}-label`}>{props.label}</span>
       <span className="confirmation-current">{props.value}</span>
-      <button ref={opener} type="button" data-write-surface={props.surface} disabled={open || props.disabled} onClick={start}>{props.action}</button>
+      <Button ref={opener} data-write-surface={props.surface} disabled={open || props.disabled} onClick={start}>{props.action}</Button>
     </div>
     {open && <div role="group" className="confirmation-bar" aria-labelledby={`${id}-effect`}
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); keep("Escape"); } }}>
       <p id={`${id}-effect`}>{attempt.effect}</p>
       {phase === "review" && <div className="confirmation-actions">
         {confirmButton}
-        <button type="button" onClick={() => keep("keep")}>{attempt.keep}</button>
+        <Button onClick={() => keep("keep")}>{attempt.keep}</Button>
       </div>}
       {feedback}
       {phase === "unknown" && <div className="confirmation-actions">
         {checkButton}
-        <button type="button" onClick={() => keep("keep")}>Close</button>
+        <Button onClick={() => keep("keep")}>Close</Button>
       </div>}
     </div>}
     {!open && feedback}
@@ -224,9 +226,9 @@ export function Confirmation(props: ConfirmationProps) {
 
   if (props.level !== 2 || attempt.level !== 2) return null;
   const step = phase === "pending" ? "confirming…" : phase === "checking" ? "checking…"
-    : phase === "unknown" ? "result unknown" : failure ? "not changed" : "review";
+    : phase === "unknown" ? "Result unknown" : failure ? "not changed" : "review";
   return <>
-    {!props.external && <button ref={opener} className="confirmation-trigger" type="button" data-write-surface={props.surface} onClick={start}>{props.action}</button>}
+    {!props.external && <Button ref={opener} className="confirmation-trigger" data-write-surface={props.surface} onClick={start}>{props.action}</Button>}
     {open && createPortal(<Dialog className="confirmation-dialog" data-proof={attempt.proof.kind} describedBy={`${id}-effect ${id}-undo`}
       title={attempt.title} actions={<span className="confirmation-step">{step}</span>} closeDisabled={locked} onClose={() => keep("cancel")}
       onKeyDown={event => {
@@ -259,7 +261,7 @@ export function Confirmation(props: ConfirmationProps) {
         </div>
         {feedback}
         <footer className="confirmation-actions">
-          {phase === "unknown" ? checkButton : !locked && <button type="button" onClick={() => keep("keep")}>{attempt.keep}</button>}
+          {phase === "unknown" ? checkButton : !locked && <Button onClick={() => keep("keep")}>{attempt.keep}</Button>}
           {confirmButton}
         </footer>
       </form>

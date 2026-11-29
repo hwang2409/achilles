@@ -21,8 +21,7 @@ const tsxFiles = (dir: string): string[] => readdirSync(dir, { withFileTypes: tr
 // counts per file on main at U3b. lower a number when you move a raw <button> to <Button>; never raise one
 const baseline: Record<string, number> = {
   "App.tsx": 28,
-  "AppShell.tsx": 4,
-  "EmptyChat.tsx": 1,
+  "AppShell.tsx": 3,
   "PageChatHeader.tsx": 6,
   "SettingsDialog.tsx": 4,
   "agents/AgentControlViews.tsx": 3,
@@ -41,8 +40,6 @@ const baseline: Record<string, number> = {
   "composer/VimComposer.tsx": 2,
   "create/CreateLanding.tsx": 4,
   "library/LibraryModule.tsx": 3,
-  "mcp/McpAuthActions.tsx": 3,
-  "mcp/McpModule.tsx": 2,
   "page/EnumListbox.tsx": 1,
   "page/HistoryDialog.tsx": 3,
   "page/InstructionsDialog.tsx": 2,

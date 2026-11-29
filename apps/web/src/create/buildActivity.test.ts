@@ -184,7 +184,7 @@ function mountShell({ needsYou = 0, sessionId = null as string | null, waiting =
 test("open page goes to the shown receipt's page, not the next unseen one", () => {
   const shell = mountShell();
   try {
-    act(() => { shell.view.getByText("open page").click(); });
+    act(() => { shell.view.getByText("Open page").click(); });
     expect(location.pathname).toBe("/expenses");
   } finally { shell.close(); }
 });
@@ -192,7 +192,7 @@ test("open page goes to the shown receipt's page, not the next unseen one", () =
 test("open page: a new-tab click is the browser's, Space opens like a button", () => {
   const shell = mountShell();
   try {
-    const open = shell.view.getByText("open page");
+    const open = shell.view.getByText("Open page");
     for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
       const click = new MouseEvent("click", { bubbles: true, cancelable: true, ...modifier });
       act(() => { open.dispatchEvent(click); });

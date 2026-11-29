@@ -16,8 +16,9 @@ const copy = {
   conflict: "another connection change is in progress. nothing was sent.",
   cancelled: "this change was cancelled before it was applied.",
 } as const;
-const labels = { enable: reviewText("enable"), disable: reviewText("disable"), trust: reviewText("trust"), untrust: reviewText("untrust"), remove: reviewText("remove") };
-const keep = reviewText("keep current config");
+const labels = { enable: reviewText("Enable"), disable: reviewText("Disable"), trust: reviewText("Trust"), untrust: reviewText("Untrust"), remove: reviewText("Remove") };
+const titles = { remove: reviewText("Review remove"), trust: reviewText("Review trust"), untrust: reviewText("Review untrust") };
+const keep = reviewText("Keep current config");
 const yes = reviewText("enabled"), no = reviewText("disabled");
 const running = "running sessions are unchanged until restart.";
 const trustEffect = reviewText("zeta will fingerprint the exact current project definition when you trust it. changing its command, arguments, environment, URL, headers, OAuth, or client settings clears this trust.");
@@ -93,7 +94,7 @@ function McpReview({ owner, sent, activity, opener }: {
   const action = remove ? labels.remove : trust ? labels.trust : labels.untrust;
   // The read projection guarantees a display-safe, round-tripping name; proof must be exact.
   const name = sent.name as ReviewText;
-  return <Confirmation level={2} kind="mcpChange" external={{ opener }} activity={activity} title={reviewText(`review ${action}`)} action={action} keep={keep}
+  return <Confirmation level={2} kind="mcpChange" external={{ opener }} activity={activity} title={remove ? titles.remove : trust ? titles.trust : titles.untrust} action={action} keep={keep}
     scope={reviewText(sent.scope)} proof={{ kind: "name", name }}
     current={remove ? reviewText("configuration on disk") : trust ? reviewText("not trusted") : reviewText("trusted")}
     after={remove ? reviewText("configuration deleted") : trust ? reviewText("trusted for new sessions") : reviewText("not trusted for new sessions")}

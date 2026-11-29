@@ -424,7 +424,7 @@ const browserLogin = (cancel: boolean): Row => {
       if (cancel) {
         await click(select(app, tag("accounts.login-cancel")));
         expect(writes).toEqual(["login_start"]);
-        await click(app.getByRole("group").querySelector(".confirmation-actions .ui-button-primary")!);
+        await click(app.getByRole("group").querySelector(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
         expect(writes).toEqual(["login_start", "login_cancel"]);
         expect(app.getByText(/^Signed in at/)).toBeTruthy();
         expect(requests.filter(method => method === "account_list")).toHaveLength(2);
@@ -475,7 +475,7 @@ function mcpAdd(): Row {
     expect(document.body.innerHTML).not.toContain(mcpAddCanary);
     expect(roles).toHaveLength(start);
     expect(writes).toEqual([]);
-    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions .ui-button-primary")!;
+    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!;
     expect(confirm.disabled).toBe(true);
     await click(app.getByRole("checkbox", { name: "i reviewed the scope for this connection" }));
     expect(confirm.disabled).toBe(false);
@@ -510,7 +510,7 @@ function mcpWrite(id: "mcp.enabled" | "mcp.trusted" | "mcp.remove" | "mcp.test",
     expect(roles).toHaveLength(requestStart);
     if (id === "mcp.test") await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
     else if (id !== "mcp.enabled") await change(app.getByRole("textbox", { name: "type fixture-project to confirm" }), "fixture-project");
-    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions .ui-button-primary")!;
+    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!;
     expect(confirm.disabled).toBe(false);
     if (id === "mcp.enabled") await click(confirm);
     else await act(async () => { fireEvent.submit(confirm.form!); });
@@ -599,7 +599,7 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
         await click(select(app, tag("mcp.auth-cancel")));
         const group = app.getByRole("group", { name: /started saving the credential/ });
         expect(writes).toEqual(["mcp_auth_start"]);
-        await click(group.querySelector(".confirmation-actions .ui-button-primary")!);
+        await click(group.querySelector(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
       }
       expect(writes).toEqual(action === "cancel" ? ["mcp_auth_start", "mcp_auth_cancel"] : [`mcp_auth_${action}`]);
       expect(roles.slice(initial)).toEqual([]);
@@ -659,7 +659,7 @@ function agentControl(id: "agents.spawn" | "agents.cancel"): Row {
       expect(app.getAllByText(READ_ONLY_REASON).length).toBeGreaterThan(0);
       // the click on the unavailable control opens no review
       await click(control);
-      expect(document.querySelector(".confirmation-actions .ui-button-primary") === null, "review opened").toBe(true);
+      expect(document.querySelector(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)") === null, "review opened").toBe(true);
       expect(writes.slice(written)).toEqual([]);
       return;
     }
@@ -672,7 +672,7 @@ function agentControl(id: "agents.spawn" | "agents.cancel"): Row {
     } else await click(await app.findByRole("button", { name: "cancel run" }));
     expect(roles).toHaveLength(before);
     expect(writes.slice(written)).toEqual([]);
-    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions .ui-button-primary")!;
+    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!;
     expect(confirm.disabled).toBe(true);
     if (spawning) await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
     else await change(app.getByRole("textbox", { name: /type fixture-profile · ture-run to confirm/ }), "fixture-profile · ture-run");
@@ -939,7 +939,7 @@ const rows: Record<WriteSurfaceId, Row> = {
     await click(await app.findByText("turn on telemetry", { selector: tag("settings.telemetry") }));
     const dialog = await app.findByRole("dialog", { name: "turn on telemetry" });
     await click(app.getByRole("checkbox", { name: "i understand this applies to every zeta on this computer" }));
-    await click(dialog.querySelector<HTMLElement>(".confirmation-actions .ui-button-primary")!);
+    await click(dialog.querySelector<HTMLElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
     if (authority === "observer") {
       expect((await app.findByRole("alert")).textContent).toBe("not changed. too many tabs control zeta, or another app does. close one, then try again.");
       return;
@@ -1230,10 +1230,10 @@ test.each([
       await click(await app.findByText("turn on telemetry", { selector: tag("settings.telemetry") }));
       const dialog = await app.findByRole("dialog", { name: "turn on telemetry" });
       await click(app.getByRole("checkbox", { name: "i understand this applies to every zeta on this computer" }));
-      await click(dialog.querySelector<HTMLElement>(".confirmation-actions .ui-button-primary")!);
+      await click(dialog.querySelector<HTMLElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
     } else {
       await click(await app.findByText("turn off", { selector: tag("settings.telemetry") }));
-      await click(document.querySelector<HTMLElement>("#telemetry .confirmation-actions .ui-button-primary")!);
+      await click(document.querySelector<HTMLElement>("#telemetry .confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
     }
     await app.findByText(reason);
     const turnOff = app.getByText("turn off", { selector: tag("settings.telemetry") });
@@ -1393,7 +1393,7 @@ test.each([
     const cancel = await app.findByRole("button", { name: "cancel run" });
     expect(disabled(cancel)).toBe(true);
     await click(cancel);
-    expect(document.querySelector(".confirmation-actions .ui-button-primary") === null, "review opened").toBe(true);
+    expect(document.querySelector(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)") === null, "review opened").toBe(true);
     await change(await app.findByRole("textbox", { name: "message fixture-profile" }), "fixture follow-up");
     expect(disabled(select(app, tag("agents.send")))).toBe(true);
     expect(app.getAllByText(controlledReason).length).toBeGreaterThan(0);

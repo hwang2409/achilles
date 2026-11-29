@@ -68,7 +68,7 @@ test("inline pending locks only its row; success uses the returned value and tim
   await click(within(ui.getByRole("group")).getByRole("button", { name: "turn off" }));
   expect(opener.hasAttribute("disabled")).toBe(true);
   expect(ui.getByRole("button", { name: "other row" }).hasAttribute("disabled")).toBe(false);
-  expect(ui.getByText("saving…")).toBeTruthy();
+  expect(ui.getByText("Saving…")).toBeTruthy();
   expect(ui.getByText("on")).toBeTruthy();
   await settle("deliver inline receipt", () => { pending.resolve({ status: "committed", value: text("off for new sessions"), receipt: text("github turned off") }); });
   expect(document.activeElement).toBe(opener);
@@ -108,6 +108,21 @@ test("name proof is exact, including case and whitespace; Escape before submit r
   expect(document.activeElement).toBe(opener);
 });
 
+// every control of a review is the Button primitive; a typed-name proof guards a loss, so its commit is the danger Button.
+// the inline row's trigger ("disable") is a secondary Button too, so it has the control edge, not a hairline
+test("a review's controls are Buttons: a name-proof commit is danger, a scope-proof commit primary", () => {
+  const variantOf = (button: HTMLElement) => [button.textContent, button.className.split(" ").filter((name) => name.startsWith("ui-button")).join(" ")];
+  const named = review(async () => ({ status: "unknown" as const }));
+  expect(named.dialog.getAllByRole("button").filter((button) => button.closest("footer")).map(variantOf))
+    .toEqual([["keep current", "ui-button"], ["cancel run", "ui-button ui-button-danger"]]);
+  cleanup();
+  const scoped = review(async () => ({ status: "unknown" as const }), { proof: { kind: "scope" } });
+  expect(variantOf(scoped.dialog.getAllByRole("button").find((button) => button.closest("footer") && button.textContent === "cancel run")!)).toEqual(["cancel run", "ui-button ui-button-primary"]);
+  cleanup();
+  const row = render(<Row execute={async () => ({ status: "unknown" as const })} />);
+  expect(variantOf(row.getByRole("button", { name: "turn off" }))).toEqual(["turn off", "ui-button"]);
+});
+
 test("review invokes execute before confirm dispatch returns and maps a synchronous throw to unknown", async () => {
   const execute = mock(() => { throw new Error("private operation failure"); });
   const { dialog } = review(execute);
@@ -133,10 +148,10 @@ test("pending locks dismissal and duplicate submit; unknown sends nothing again;
   await settle("submit the review twice", () => { fireEvent.submit(form); fireEvent.submit(form); });
   expect(execute).toHaveBeenCalledTimes(1);
   cancel(modal);
-  expect(dialog.getByText("finishing…")).toBeTruthy();
+  expect(dialog.getByText("Finishing…")).toBeTruthy();
   expect(activity.queryByText(/paper cancelled/)).toBeNull();
   await settle("deliver unknown result", () => { pending.reject(new Error("private transport body")); });
-  const check = dialog.getByRole("button", { name: "check now" });
+  const check = dialog.getByRole("button", { name: "Check now" });
   fireEvent.submit(form);
   expect(modal.isConnected).toBe(true);
   expect(document.activeElement?.textContent).toBe("We could not confirm this. Check the Agents list before trying again.");
@@ -148,7 +163,7 @@ test("pending locks dismissal and duplicate submit; unknown sends nothing again;
   expect(modal.isConnected).toBe(false);
   expect(document.activeElement).toBe(opener);
   expect(activity.getByText(/paper cancelled at/).querySelector("time")).toBeTruthy();
-  fireEvent.click(activity.getByRole("button", { name: "dismiss receipt" }));
+  fireEvent.click(activity.getByRole("button", { name: "Dismiss receipt" }));
   expect(activity.queryByText(/paper cancelled/)).toBeNull();
 });
 
@@ -225,20 +240,20 @@ test.each(focusCases)("level $level focus: $path", async ({ level, path }: (type
 // [kind, level, where, wait in ms, text while the request is in flight]
 const kinds = [
   ["accountLogin", 2, "Accounts", 300_000, "Waiting for you to finish signing in"],
-  ["accountLoginCancel", 1, "Accounts", 45_000, "saving…"],
-  ["accountSwitch", 2, "the account shown in this chat", 55_000, "finishing…"],
-  ["agentsCancel", 2, "the Agents list", 40_000, "finishing…"],
-  ["agentsSpawn", 2, "the Agents list", 40_000, "finishing…"],
+  ["accountLoginCancel", 1, "Accounts", 45_000, "Saving…"],
+  ["accountSwitch", 2, "the account shown in this chat", 55_000, "Finishing…"],
+  ["agentsCancel", 2, "the Agents list", 40_000, "Finishing…"],
+  ["agentsSpawn", 2, "the Agents list", 40_000, "Finishing…"],
   ["authLogin", 2, "Accounts", 300_000, "Waiting for you to finish signing in"],
-  ["mcpAdd", 2, "Connections", 55_000, "finishing…"],
-  ["mcpAuth", 2, "Connections", 75_000, "finishing…"],
-  ["mcpAuthCancel", 1, "Connections", 65_000, "saving…"],
-  ["mcpChange", 2, "Connections", 55_000, "finishing…"],
-  ["mcpEnabled", 1, "Connections", 55_000, "saving…"],
-  ["mcpTest", 2, "Connections", 330_000, "finishing…"],
-  ["memory", 2, "the project's memory", 55_000, "finishing…"],
-  ["telemetryOff", 1, "Settings", 30_000, "saving…"],
-  ["telemetryOn", 2, "Settings", 30_000, "finishing…"],
+  ["mcpAdd", 2, "Connections", 55_000, "Finishing…"],
+  ["mcpAuth", 2, "Connections", 75_000, "Finishing…"],
+  ["mcpAuthCancel", 1, "Connections", 65_000, "Saving…"],
+  ["mcpChange", 2, "Connections", 55_000, "Finishing…"],
+  ["mcpEnabled", 1, "Connections", 55_000, "Saving…"],
+  ["mcpTest", 2, "Connections", 330_000, "Finishing…"],
+  ["memory", 2, "the project's memory", 55_000, "Finishing…"],
+  ["telemetryOff", 1, "Settings", 30_000, "Saving…"],
+  ["telemetryOn", 2, "Settings", 30_000, "Finishing…"],
 ] as const;
 type Ending = "reply ok" | "reply error" | "timeout" | "unknown";
 const endings: Ending[] = ["reply ok", "reply error", "timeout", "unknown"];

@@ -70,7 +70,7 @@ const dialog = (tab: Page) => tab.getByRole("dialog", { name: "review connection
 async function review(tab: Page, expected: string) {
   await trigger(tab).click(opts);
   await dialog(tab).getByText(expected, { exact: false }).waitFor(opts);
-  const confirm = dialog(tab).getByRole("button", { name: "test connection" });
+  const confirm = dialog(tab).getByRole("button", { name: "Test connection" });
   if (await confirm.isEnabled()) throw new Error("MCP test did not require the scope proof");
   await dialog(tab).getByRole("checkbox").check(opts);
   return confirm;
