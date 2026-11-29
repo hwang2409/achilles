@@ -170,3 +170,12 @@ test("#423 minor 2: Needs you names the newest pending approval", async () => {
   await screen.findByText("hello");
   expect((await screen.findByText(/^Needs you:/, { selector: ".sessions-needs" })).textContent).toBe("Needs you: Approve “synthetic new”");
 });
+
+test("a pages chat zeta cannot read uses the shared unreadable words, with the raw error closed", async () => {
+  const { CHAT_UNREADABLE_TITLE, CHAT_UNREADABLE_DETAIL } = await import("../chat/ChatOpenFailure");
+  mount("/sessions/lost", [{ id: "lost", project_id: PAGES, history: notFound }]);
+  const state = (await screen.findByText(CHAT_UNREADABLE_TITLE)).closest(".module-state")!;
+  expect(state.textContent).toContain(CHAT_UNREADABLE_DETAIL);
+  expect(state.querySelector("details")!.open).toBe(false);
+  expect(within(detail()).queryByRole("button", { name: "Try again" })).toBeNull();
+});

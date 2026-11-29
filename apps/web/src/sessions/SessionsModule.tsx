@@ -12,6 +12,7 @@ import { ModuleState, ShellDockSlot } from "../surface/ModuleState";
 import { surfaceHref } from "../surface/routes";
 import { createSessionsReader, readError, ReadLimit, TranscriptMissing, type AttentionItem, type Collection, type SessionRow, type SessionsReader, type Transcript } from "./reads";
 import { sessionOwned } from "../chat/continuation";
+import { CHAT_MISSING_LINE, CHAT_MISSING_TITLE, CHAT_UNREADABLE_DETAIL, CHAT_UNREADABLE_TITLE } from "../chat/ChatOpenFailure";
 import { WRITE_SURFACE } from "../writeSurfaces";
 import { pendingApprovals } from "../zeta/approvals";
 import { toolPhraseParts } from "../chat/toolPhrase";
@@ -239,7 +240,7 @@ function DetailPane({ id, row, view, invalid, complete, reader, names, chat, det
       {view === "detail" ? "← All chats" : "← Chat"}
     </a>}
     {invalid ? <ModuleState kind="failed" title="Invalid chat link" /> : row ? <SessionDetail key={row.id} row={row} reader={reader} view={view} names={names}
-      chat={chat} follow={follow} continueSession={continueSession} /> : id ? <ModuleState kind="empty" title="Chat not found" detail={complete ? "It may have been removed." : "The list is incomplete."} />
+      chat={chat} follow={follow} continueSession={continueSession} /> : id ? <ModuleState kind="empty" title={CHAT_MISSING_TITLE} detail={complete ? CHAT_MISSING_LINE : "The list is incomplete."} />
       : <ModuleState kind="empty" title="Select a chat" />}
   </section>;
 }
@@ -450,8 +451,9 @@ function TranscriptFailure({ row, online, error, other, refresh }: { row: Sessio
     detail="Read and continue it there. Its messages show here after it closes there."><RawError error={error} /></ModuleState>;
   if (other !== undefined && error instanceof TranscriptMissing) return <ModuleState kind="empty" title={`This chat belongs to the ${other} project`}
     detail="Achilles reads only the chats of its own pages. Open it in Zeta:"><OpenInZeta row={row} /><RawError error={error} /></ModuleState>;
+  if (error instanceof TranscriptMissing) return <ModuleState kind="failed" title={CHAT_UNREADABLE_TITLE} detail={CHAT_UNREADABLE_DETAIL}><RawError error={error} /></ModuleState>;
   if (error instanceof ReadLimit) return <ModuleState kind="unsupported" title="Could not read this chat" detail={readError(error)} />;
-  return <ModuleState kind="failed" title="Could not read this chat" action={{ label: "Try again", run: refresh }}><RawError error={error} /></ModuleState>;
+  return <ModuleState kind="failed" title={CHAT_UNREADABLE_TITLE} action={{ label: "Try again", run: refresh }}><RawError error={error} /></ModuleState>;
 }
 
 /** the terminal command that opens the chat in zeta, from its own folder when zeta knows it */
