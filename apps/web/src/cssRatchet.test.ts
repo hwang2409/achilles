@@ -150,7 +150,7 @@ const baseline: Record<Category, Record<string, number>> = {
     "sessions/sessions.css": 26,
     "settings-dialog.css": 26,
     "settings/settings-place.css": 15,
-    "shell.css": 43,
+    "shell.css": 42,
     "style.css": 90,
     "surface/confirmation.css": 28,
     "surface/surface.css": 11,

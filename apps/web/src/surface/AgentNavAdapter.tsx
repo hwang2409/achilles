@@ -130,7 +130,8 @@ function standalone(date: Date, exact: boolean) {
 }
 
 // chats that share a title (case aside) each get a second line that tells them apart: the page when only this twin is on
-// it, else the day or time the group does not say and the page, else that with the time, else "2 of 3" by created order.
+// it, else the day or time the group does not say and the page, else that with the time, else "2 of 3" in list order
+// (top to bottom, as the rows read; `chats` is in list order).
 // two rows read the same only inside one group; `flat` says the rows sit in one list with no date groups (search). what differs leads, so an ellipsis cuts the page. each step labels every
 // twin left once and counts the labels, so this stays linear
 export function twinDetails(chats: readonly Chat[], flat = false) {
@@ -164,10 +165,9 @@ export function twinDetails(chats: readonly Chat[], flat = false) {
       }
       if (!left.length) break;
     }
-    // still the same inside one group: number them by when they were made
+    // still the same inside one group: number them in the order the list shows them
     for (const rows of tied.values()) {
       if (rows.length < 2) continue;
-      rows.sort((a, b) => a.chat.created_at.localeCompare(b.chat.created_at));
       rows.forEach(({ chat, when }, index) => details.set(chat.session_id, line(chat, `${when} · ${index + 1} of ${rows.length}`)));
     }
   }
@@ -291,7 +291,8 @@ export function useAgentNavAdapter({ parked = [], sessionId, waiting, canWrite, 
   // or moves to the top, then leave the user's scrolling alone; scroll-padding-top keeps it below the sticky heads
   const shownCurrent = useRef({ id: "", first: false });
   const currentRow = () => sessionId ? chatListElement.current?.querySelector<HTMLElement>(`a[data-chat-id="${CSS.escape(sessionId)}"]`) ?? null : null;
-  // moves only the box that scrolls the rows (the chat list, or the whole 390 drawer), never the page, and without motion
+  // moves only the box that scrolls the rows (the chat list, or the whole 390 drawer), never the page, and without motion.
+  // it keeps one row of margin under the row: the next row of its group (often its twin, which tells it apart), else its own height
   const revealCurrent = () => {
     const row = currentRow();
     let box = row?.parentElement;
@@ -300,8 +301,9 @@ export function useAgentNavAdapter({ parked = [], sessionId, waiting, canWrite, 
     const item = row.getBoundingClientRect();
     const bounds = box.getBoundingClientRect();
     const top = bounds.top + (parseFloat(getComputedStyle(box).scrollPaddingTop) || 0);
+    const bottom = bounds.bottom - (row.nextElementSibling ?? row).getBoundingClientRect().height;
     if (item.top < top) box.scrollTop += item.top - top;
-    else if (item.bottom > bounds.bottom) box.scrollTop += item.bottom - bounds.bottom;
+    else if (item.bottom > bottom) box.scrollTop += item.bottom - bottom;
   };
   useEffect(() => {
     if (!sessionId || !currentRow()) return;
@@ -370,7 +372,7 @@ export function useAgentNavAdapter({ parked = [], sessionId, waiting, canWrite, 
     recent: (close: () => void, builds: readonly BuildRow[], onScreen: (id: string, shown: boolean) => void) => {
       const projectedBuild = (chat: Chat) => chat.purpose === "page_build" ? builds.find((row) => row.chat.session_id === chat.session_id) : undefined;
       return <section ref={chatListElement} className="chat-list" id="chat-search-results" tabIndex={0} aria-label="chat list" data-list-state={listStatus(chatList)} data-loaded-count={chats.length} onKeyDown={chatListKey}>
-        <div className="list-head"><span>recent chats</span></div>
+        <div className="list-head"><span>{search ? "results" : "recent chats"}</span></div>
         {chatList.error ? <div className="page-list-error"><span>could not load chats</span><button onClick={() => void chatListOwner.current!.reload(search)}>retry</button></div> : chatList.items === null ? <SidebarSkeleton /> : search ? <div className="chat-group"><h2>{chats.length} results</h2>{chats.map((chat, index) => <ChatRow key={chat.session_id} chat={chat} twin={twins.get(chat.session_id)} build={projectedBuild(chat)} onScreen={onScreen} parked={parked.find((row) => row.session_id === chat.session_id)} current={chat.session_id === sessionId} active={index === activeResult} index={index} query={search} onSelect={onSelectChat ? (chat) => select(chat, close) : undefined} onRename={canWrite && chat.session_id !== heldChatId ? onRenameChat : undefined} onRenameRefused={chat.session_id === heldChatId ? onHeldRename : undefined} onRenameStart={startRowRename} onRenameEnd={returnRowFocus} />)}</div> : groups.map(([label, rows]) => <div className="chat-group" key={label}><h2>{label}</h2>{rows.map((chat) => <ChatRow key={chat.session_id} chat={chat} twin={twins.get(chat.session_id)} build={projectedBuild(chat)} onScreen={onScreen} parked={parked.find((row) => row.session_id === chat.session_id)} current={chat.session_id === sessionId} active={false} query="" onSelect={onSelectChat ? (chat) => select(chat, close) : undefined} onRename={canWrite && chat.session_id !== heldChatId ? onRenameChat : undefined} onRenameRefused={chat.session_id === heldChatId ? onHeldRename : undefined} onRenameStart={startRowRename} onRenameEnd={returnRowFocus} />)}</div>)}
         {chatList.next && <button className="load-older" onClick={(event) => void loadOlderChats(event.currentTarget)}>load 50 older</button>}
       </section>;

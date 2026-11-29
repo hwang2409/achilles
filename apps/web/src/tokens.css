@@ -20,6 +20,8 @@
   --g1-rule: var(--g1-border);
   --g1-border: light-dark(#E0E0E0, rgb(255 255 255 / .1));
   --g1-control-border: color-mix(in srgb, var(--g1-fg) 53%, var(--g1-bg)); /* 3:1 on the surface as well as the canvas */
+  /* a rule between groups of one list (sidebar date groups): about 2:1 on the sidebar, quieter than the control border on purpose */
+  --g1-border-group: color-mix(in srgb, var(--g1-fg) 32%, var(--g1-bg));
   --g1-fg: light-dark(#0A0A0A, #F0F0F0);
   --g1-fg-2: var(--g1-fg);
   --g1-fg-3: var(--g1-muted);
