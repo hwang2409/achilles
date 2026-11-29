@@ -41,7 +41,7 @@ export async function gateBranchAcrossTabs(browser: Browser, held: Page) {
     await until(async () => await opacity() === "1", "branch from here did not show on hover");
     // keyboard reach: Tab lands on a "branch from here", and keyboard focus shows it
     await a.mouse.move(0, 0);
-    await a.locator(".chat-heading strong").focus();
+    await a.locator(".chat-heading .chat-title").focus();
     let reached = false;
     for (let press = 0; press < 80 && !reached; press++) {
       await a.keyboard.press("Tab");

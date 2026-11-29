@@ -5,11 +5,11 @@
 
 /* nav icons sit quieter than their labels; light needs a higher mix than dark to read the same */
 .sidebar { --nav-icon: light-dark(color-mix(in srgb, var(--g1-fg) 48%, transparent), color-mix(in srgb, var(--g1-fg) 30%, transparent)); min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--g1-border); background: var(--g1-sidebar); overflow: hidden; z-index: 4; font-size: calc(var(--achilles-ui-size, var(--g1-type-chat)) - 2px); }
-/* each date group is one rounded card a touch lighter than the sidebar (orca's grouped sidebar cards); its head is the card's label.
-   card margin 8 + border 1 + padding 2 + row inset 5 = 16, so card text lands on the nav icon column and ends where "off" and ⌘K end.
-   the row radius is the card radius less the 3px (border + padding) between them, so the corners are concentric */
-.chat-group { --chat-row-inset: 5px; --chat-group-fill: light-dark(color-mix(in srgb, var(--g1-bg) 60%, var(--g1-sidebar)), color-mix(in srgb, var(--g1-fg) 4%, var(--g1-sidebar))); margin: 0 var(--g1-sidebar-padding) var(--g1-space-2); padding: 0 2px 2px; border: 1px solid var(--g1-border); border-radius: var(--g1-radius-container); background: var(--chat-group-fill); }
-.chat-group h2 { position: sticky; top: var(--g1-nav-row-height); z-index: 1; height: var(--g1-nav-row-height); box-sizing: border-box; margin: 0; padding: 0 var(--chat-row-inset); background: var(--chat-group-fill); line-height: var(--g1-nav-row-height); }
+/* the date groups are one list, not cards: each group opens with its label row, and a 1px rule separates it from the group
+   above. group margin 8 + row inset 8 = 16, so row text lands on the nav icon column and ends where "off" and ⌘K end */
+.chat-group { --chat-row-inset: var(--g1-space-2); margin: 0 var(--g1-sidebar-padding) var(--g1-space-2); }
+.chat-group + .chat-group { border-top: var(--g1-border-width) solid var(--g1-rule); }
+.chat-group h2 { position: sticky; top: var(--g1-nav-row-height); z-index: 1; height: var(--g1-nav-row-height); box-sizing: border-box; margin: 0; padding: 0 var(--chat-row-inset); background: var(--g1-sidebar); line-height: var(--g1-nav-row-height); }
 .chat-group h2::first-letter, .list-head > span::first-letter { text-transform: uppercase; }
 .main-pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 /* surfaces end where the nav pills end (8px from the edge) and text starts where nav text starts (16px), so the brand
@@ -17,18 +17,26 @@
 .brand-row { flex: 0 0 44px; display: flex; align-items: center; gap: var(--g1-space-2); padding: 0 var(--g1-sidebar-padding) 0 var(--g1-sidebar-inset); }
 .brand-row > :is(.surface-search, .drawer-close) { order: 1; }
 .list-head { width: 100%; min-height: var(--g1-nav-row-height); display: flex; align-items: center; justify-content: space-between; padding: 0 var(--g1-sidebar-inset); border: 0; font-size: calc(1em - 1px); font-weight: 600; color: var(--g1-muted); }
-.chat-row { position: relative; display: grid; grid-template-columns: minmax(50%, 1fr) auto; column-gap: var(--g1-space-2); align-items: baseline; min-height: var(--g1-nav-row-height); padding: 2px var(--chat-row-inset); border-radius: calc(var(--g1-radius-container) - 3px); align-content: center; }
-.chat-row:hover { background: var(--g1-hover); }
+.chat-row { position: relative; display: grid; grid-template-columns: minmax(50%, 1fr) auto; column-gap: var(--g1-space-2); align-items: baseline; min-height: var(--g1-nav-row-height); padding: 2px var(--chat-row-inset); border-radius: var(--g1-radius-control); align-content: center; }
 .chat-row strong { display: -webkit-box; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: inherit; line-height: 18px; }
 /* the title keeps at least half the row: a long build label ("last known building · zeta offline") ellipsizes instead of taking it */
 .chat-row-meta { overflow: hidden; min-width: 0; color: var(--g1-muted); font: calc(1em - 1px) / 16px var(--achilles-code-font, var(--g1-font-mono)); white-space: nowrap; text-overflow: ellipsis; }
+/* twins (chats with the same title) carry a second line that tells them apart: the page, or the page and time */
+.chat-row-twin { grid-column: 1 / -1; min-width: 0; overflow: hidden; color: var(--g1-muted); font-size: var(--g1-type-xs); line-height: var(--g1-space-4); white-space: nowrap; text-overflow: ellipsis; }
 /* the state rail is a short straight bar, so it stays straight inside the rounded row */
 .chat-row::before { content: ""; position: absolute; top: 8px; bottom: 8px; left: 0; width: var(--g1-selection-width); border-radius: 1px; background: var(--row-state, transparent); }
 .chat-row.state-running { --row-state: var(--g1-ok); }
 .chat-row.state-approval { --row-state: var(--g1-warn-fill); }
 .chat-row.state-failed { --row-state: var(--g1-danger-mark); }
-/* inside the card the current row is fill only (no border or shadow), so there is one level of chrome */
+/* the current row is fill only (no border or shadow). it is the one selection: while it shows, the place it lives in
+   ("Chats") drops its fill and keeps only its strong text */
 .chat-row.current { background: var(--g1-selected); }
+.sidebar:has(.chat-row.current) .place-link[aria-current="page"] { background: transparent; }
+/* hover never stacks on the selected fill, and a hovered row's muted text reads the stronger muted (4.5:1 on the tint) */
+@media (hover: hover) and (pointer: fine) {
+  .chat-row:not(.current):hover { --g1-muted: var(--g1-muted-on-selected); background: var(--g1-hover); }
+  .sidebar:has(.chat-row.current) .place-link[aria-current="page"]:hover { background: var(--g1-hover); }
+}
 /* the selected fill lowers contrast, so the meta darkens toward fg to keep 4.5:1 */
 .chat-row.current .chat-row-meta { color: color-mix(in srgb, var(--g1-muted) 80%, var(--g1-fg)); }
 .chat-row.active-result { outline: 1px solid var(--fulcrum-accent); outline-offset: -1px; }
@@ -85,7 +93,7 @@
 /* min-width: 0, not a 160px floor: the floor let a long title overflow past .chat-heading's own
    allocated box (narrow viewport + sidebar + chat-actions leave .chat-heading under 160px) and
    visually overlap .chat-actions; ellipsis alone keeps the title readable at whatever room remains. */
-.chat-heading strong { order: 1; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.chat-heading .chat-title { order: 1; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .chat-actions { display: flex; align-items: center; gap: 12px; white-space: nowrap; font-size: inherit; }
 /* actions read as buttons (body text, hover fill) */
 .chat-actions button { min-height: var(--g1-control-height); color: var(--g1-fg); font-size: inherit; }
@@ -100,8 +108,9 @@
 .page-frame { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .page-frame > iframe { flex: 1 1 auto; width: 100%; min-height: 560px; border: 0; }
 .page-error { margin: 0; padding: var(--g1-space-2) var(--g1-space-4); border-bottom: 1px solid var(--fulcrum-border); color: var(--fulcrum-danger); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chat-heading strong[role="button"] { cursor: text; border-radius: 2px; line-height: 40px; }
-.chat-heading strong[role="button"]:focus-visible { outline: var(--g1-focus-ring); outline-offset: 2px; }
+/* the rename target is the title text only, not the empty bar around it */
+.chat-heading button.chat-title { min-height: 0; padding: 0; border: 0; cursor: text; line-height: 40px; text-align: start; }
+.chat-heading button.chat-title:focus-visible { outline: var(--g1-focus-ring); outline-offset: 2px; }
 .chat-title-edit { flex: 1 1 160px; min-width: 160px; min-height: 40px; margin-inline-start: -5px; padding: 2px 4px; border: 1px solid var(--fulcrum-accent); background: var(--fulcrum-bg); font: inherit; font-size: inherit; font-weight: 600; color: inherit; }
 /* iOS Safari zooms the page when it focuses an input under 16px */
 /* editing keeps the title where it was: the border and padding sit in a negative margin, the same weight, and the accent border as the only ring */
@@ -193,13 +202,13 @@
   .shell-header { display: block; position: relative; flex: none; }
   .menu-button { position: absolute; z-index: 2; top: 2px; left: 8px; display: block; width: 44px; height: 44px; font-size: 20px; }
   .skip-link:focus { top: 56px; }
-  .chat-heading strong { max-width: calc(100vw - 150px); }
+  .chat-heading .chat-title { max-width: calc(100vw - 150px); }
   .chat-heading > span { display: block; max-width: calc(100vw - 150px); margin-top: 2px; }
   /* the page crumb shrinks with the chat title (both flex-shrink: 1), so the page title (the middle part) takes the ellipsis instead of overflowing */
   .chat-heading > .page-crumb { flex-shrink: 1; }
   .chat-header { height: 48px; flex-basis: 48px; padding-inline: 60px 8px; }
   .chat-header > [role="alert"] { top: 48px; }
-  .chat-heading strong[role="button"] { line-height: 44px; }
+  .chat-heading button.chat-title { line-height: 44px; }
   .chat-title-edit { min-width: 0; min-height: 44px; }
   .chat-actions button { min-height: 44px; min-width: 44px; }
   .page-chat-docked .transcript [data-part="timeline"] { padding-inline: 16px; }

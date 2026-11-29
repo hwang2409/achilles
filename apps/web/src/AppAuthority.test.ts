@@ -862,7 +862,7 @@ const rows: Record<WriteSurfaceId, Row> = {
   "missing.new-chat": button(tag("missing.new-chat"), "new_session", { attached: true, http: (path) => path.startsWith("/api/chats?") ? Response.json({ chats: [], next: null, approval_count: 0 }) : undefined }),
   "header.rename": { kind: "visible", absent: true, options: { attached: true }, check: async (app, authority, writes) => {
     const title = select(app, tag("header.rename"));
-    expect(title.getAttribute("role")).toBe(authority === "controller" ? "button" : null);
+    expect(title.tagName).toBe(authority === "controller" ? "BUTTON" : "STRONG");
     await click(title);
     if (authority === "controller") {
       const editor = select(app, ".chat-title-edit");
@@ -1607,7 +1607,7 @@ test("the chat header counts running background tasks and its list cancels one: 
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     expect(select(app, '[data-part="timeline"]').textContent).not.toContain("background_task_updated");
     await click(chip);
-    const dialog = await app.findByRole("dialog", { name: "background tasks in this chat" });
+    const dialog = await app.findByRole("dialog", { name: "Background tasks in this chat" });
     const rows = () => [...dialog.querySelectorAll("li")].map((row) => [row.querySelector("code")?.textContent, row.querySelector(".chat-tasks-meta")?.textContent, row.querySelector("button")?.textContent ?? null]);
     expect(rows()).toEqual([["sleep 600", "running · 1m 5s", "cancel"], ["sleep 1", "done · 1s", null]]);
     await click(within(dialog).getByRole("button", { name: "cancel sleep 600" }));
@@ -1617,8 +1617,8 @@ test("the chat header counts running background tasks and its list cancels one: 
     expect(tasksChip(app)?.textContent ?? null).toBeNull();
     expect(writes.filter((write) => write === "background_task_cancel")).toHaveLength(1);
     // the cancel button and the chip are gone: focus stays in the list, then returns to the header, never the body
-    await waitFor(() => expect(document.activeElement?.textContent).toBe("background tasks in this chat"));
-    await click(within(dialog).getByRole("button", { name: "close" }));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Background tasks in this chat"));
+    await click(within(dialog).getByRole("button", { name: "Close" }));
     expect(document.activeElement?.textContent).toBe("Agents");
   });
 });
@@ -1771,4 +1771,80 @@ test("the first message of a fresh page chat keeps the narrow page chat sheet op
     expect(select(app, "#page-chat-sheet").getAttribute("role")).toBe("dialog");
     expect(document.activeElement?.closest("#page-chat-sheet #message-composer") ?? null, `focus: ${document.activeElement?.outerHTML.slice(0, 120)}`).not.toBeNull();
   });
+});
+
+test("the palette, the shortcuts sheet and settings close on Esc and on a scrim click, and focus returns to the opener each time", async () => {
+  // the shell returns focus only to a control on screen; Happy DOM has no layout, so every element gets a small box here
+  const rect = spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(1, 1, 10, 10));
+  try { await withApp("controller", { attached: true }, async (app) => {
+    const opener = select(app, ".palette-button") as HTMLElement;
+    const open = { palette: () => click(opener), shortcuts: () => act(async () => { fireEvent.keyDown(opener, { key: "?" }); }),
+      settings: () => act(async () => { fireEvent.keyDown(opener, { key: ",", metaKey: isMac, ctrlKey: !isMac }); }) };
+    const ways = { escape: () => act(async () => { fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" }); }),
+      scrim: (dialog: HTMLDialogElement) => act(async () => { fireEvent.pointerDown(dialog); fireEvent.click(dialog); }) };
+    const seen: string[] = [];
+    for (const [name, show] of Object.entries(open)) for (const [way, close] of Object.entries(ways)) {
+      opener.focus();
+      await show();
+      const dialog = [...document.querySelectorAll("dialog")].find((node) => node.open)!;
+      // focus sits inside the open dialog, as in a browser
+      dialog.querySelector<HTMLElement>("input, button")!.focus();
+      await close(dialog);
+      seen.push(`${name} ${way}: ${[...document.querySelectorAll("dialog")].some((node) => node.open) ? "open" : "closed"}, focus ${document.activeElement === opener ? "opener" : document.activeElement?.tagName}`);
+    }
+    expect(seen).toEqual(Object.keys(open).flatMap((name) => Object.keys(ways).map((way) => `${name} ${way}: closed, focus opener`)));
+  }); } finally { rect.mockRestore(); }
+});
+
+// U7: the chat surface frame, its title, and the narrow drawer
+test("a chat that is still attaching shows the header bar, a transcript skeleton, and the composer frame", async () => {
+  await withApp("controller", { attached: true, rpc: { resume: () => new Promise(() => {}) } }, async (app) => {
+    expect(app.getByText("loading chat…")).toBeTruthy();
+    expect(app.container.querySelector(".shell-header > .chat-header"), "header bar").not.toBeNull();
+    expect(app.container.querySelector(".transcript .module-skeleton"), "transcript skeleton").not.toBeNull();
+    expect(app.container.querySelector('.page-chat-surface > [data-part="composer"]'), "composer frame").not.toBeNull();
+  });
+});
+
+test("the chat title is a rename button named for its action and sized to its text; the actions still start with Agents", async () => {
+  const style = document.createElement("style");
+  style.textContent = await Bun.file(new URL("./shell.css", import.meta.url)).text();
+  document.head.append(style);
+  try {
+    await withApp("controller", { attached: true }, async (app) => {
+      const title = app.getByRole("button", { name: "Rename chat: Fixture chat" });
+      expect(title.tagName).toBe("BUTTON");
+      expect(title.textContent).toBe("Fixture chat");
+      expect(getComputedStyle(title).flexGrow).toBe("0");
+      // BackgroundTasks falls back to the first header action on close
+      expect(app.container.querySelector(".chat-header .chat-actions > button")?.textContent).toBe("Agents");
+      await click(title);
+      expect(app.container.querySelector(".chat-title-edit")).not.toBeNull();
+    });
+  } finally { style.remove(); }
+});
+
+test("at 390 opening the drawer focuses its close button, not a text field", async () => {
+  const happyDOM = (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM;
+  const viewport = { width: innerWidth, height: innerHeight };
+  happyDOM.setViewport({ width: 390, height: 844 });
+  // happy-dom answers false for a comma-separated media list; a browser matches when any part matches
+  const nativeMatch = window.matchMedia;
+  window.matchMedia = (query: string) => {
+    const result = nativeMatch.call(window, query);
+    return Object.defineProperty(result, "matches", { value: query.split(",").some((part) => nativeMatch.call(window, part.trim()).matches) });
+  };
+  try {
+    await withApp("controller", { attached: true }, async (app) => {
+      expect(app.container.querySelector("#surface-sidebar")?.getAttribute("aria-label")).toBe("navigation menu");
+      await click(app.getByRole("button", { name: "open menu" }));
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      const focused = document.activeElement;
+      expect(focused?.matches("input, textarea, [contenteditable]"), `focus: ${focused?.outerHTML.slice(0, 120)}`).toBe(false);
+      expect(focused?.getAttribute("aria-label"), `focus: ${focused?.outerHTML.slice(0, 160)}; narrow ${matchMedia("(max-width: 760px)").matches}`).toBe("close navigation");
+    });
+  } finally {
+    window.matchMedia = nativeMatch;
+    happyDOM.setViewport(viewport);
+  }
 });

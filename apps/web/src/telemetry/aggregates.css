@@ -61,9 +61,7 @@
 .tm-ag-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .tm-ag-pages { margin-left: auto; flex-wrap: wrap; }
 .tm-ag-pages [aria-disabled="true"] { color: var(--fulcrum-muted); cursor: default; }
-.tm-ag-name-pane { position: fixed; inset: 0 0 0 auto; margin: 0; height: 100%; max-height: none; width: min(480px, 100%); max-width: 100%; box-sizing: border-box; padding: 20px; border: 0; border-left: 1px solid var(--fulcrum-border); color: var(--fulcrum-fg); background: var(--fulcrum-bg); }
-.tm-ag-name-pane header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.tm-ag-name-pane h2 { margin: 0; font-size: 1em; }
+.tm-ag-name-pane { --dialog-width: 480px; }
 .tm-ag-name-pane p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tm-ag-skeleton > b { width: 150px; height: 32px; margin: 0 0 22px; }
 .tm-ag-skeleton > div { display: flex; align-items: center; gap: 16px; min-height: 44px; padding: 8px 12px; box-sizing: border-box; border-top: 1px solid var(--tm-line); }

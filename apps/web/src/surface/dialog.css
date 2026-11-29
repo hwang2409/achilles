@@ -1,0 +1,52 @@
+/* the one modal: a firm 1px edge, the container radius, one tight floating shadow, and the token scrim behind (style.css).
+   a dialog sets --dialog-width for its own measure; a phone always gets the full width */
+.dialog {
+  width: min(var(--dialog-width, 760px), calc(100vw - 2 * var(--g1-space-4)));
+  max-width: none;
+  max-height: calc(100dvh - 2 * var(--g1-space-4));
+  padding: 0;
+  color: var(--g1-fg);
+  font: var(--achilles-ui-size, var(--g1-type-chat)) / var(--g1-leading-chat) var(--achilles-ui-font, var(--g1-font-ui));
+  background: var(--g1-bg);
+  border: var(--g1-border-width) solid color-mix(in srgb, var(--g1-fg) 14%, transparent);
+  border-radius: var(--g1-radius-container);
+  box-shadow: var(--g1-shadow-floating);
+  overflow: hidden;
+}
+.dialog[open] { display: flex; flex-direction: column; }
+
+/* one title bar: title left, then the dialog's actions, then close on the right edge */
+.dialog-bar { flex: none; display: flex; align-items: center; gap: var(--g1-space-3); min-height: calc(var(--g1-control-height) + var(--g1-space-5)); padding: 0 var(--g1-space-5); border-bottom: var(--g1-border-width) solid var(--g1-rule); }
+.dialog-title { flex: 1; min-width: 0; margin: 0; font-size: var(--g1-type-xl); font-weight: var(--g1-weight-title); text-wrap: balance; }
+.dialog-actions { display: flex; align-items: center; gap: var(--g1-space-2); color: var(--g1-muted); }
+/* the close word hangs its padding outside, so it ends on the content edge like the rows below */
+.dialog-close { flex: none; display: inline-flex; align-items: center; gap: var(--g1-space-2); margin-inline-end: calc(-1 * var(--g1-space-2)); color: var(--g1-fg); }
+.dialog-close kbd { font-family: inherit; }
+
+/* the body scrolls; a scroll that reaches its end does not move the page behind */
+.dialog-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
+.dialog-content { padding: 0 var(--g1-space-5); }
+
+@media (max-width: 680px) {
+  .dialog { margin-block: var(--g1-space-2) auto; width: calc(100vw - 2 * var(--g1-space-2)); max-height: calc(100dvh - 2 * var(--g1-space-2)); }
+  .dialog-bar, .dialog-content { padding-inline: var(--g1-space-3); }
+}
+@media (max-width: 760px), (max-height: 500px), (pointer: coarse) {
+  .dialog-bar button { min-width: var(--g1-touch-height); min-height: var(--g1-touch-height); }
+}
+
+/* a mouse-opened dialog fades and grows from .98 at the centre; it leaves faster. the palette and the shortcuts sheet have no motion */
+.dialog[data-motion], .dialog[data-motion]::backdrop {
+  transition: opacity var(--g1-dur-popover) var(--g1-ease-out), scale var(--g1-dur-popover) var(--g1-ease-out), display var(--g1-dur-popover) allow-discrete, overlay var(--g1-dur-popover) allow-discrete;
+}
+.dialog[data-motion]:not([open]) { opacity: 0; scale: .98; transition-duration: var(--g1-dur-exit); }
+.dialog[data-motion]:not([open])::backdrop { opacity: 0; transition-duration: var(--g1-dur-exit); }
+@starting-style {
+  .dialog[data-motion][open] { opacity: 0; scale: .98; }
+  .dialog[data-motion][open]::backdrop { opacity: 0; }
+}
+/* reduced motion: fewer and gentler, not none. the fade stays, the scale goes; this outranks the 0s rule in style.css */
+@media (prefers-reduced-motion: reduce) {
+  .dialog[data-motion] { scale: none !important; transition-property: opacity, display, overlay !important; transition-duration: var(--g1-dur-popover) !important; }
+  .dialog[data-motion]:not([open]) { transition-duration: var(--g1-dur-exit) !important; }
+}

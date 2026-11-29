@@ -52,7 +52,7 @@ test("every token is written once: dark values live beside the light ones, not i
 
 test("the token layer names type, weight, motion, stacking, state strength and the scrim", () => {
   const names = ["--g1-type-xs", "--g1-type-sm", "--g1-type-md", "--g1-type-lg", "--g1-type-xl", "--g1-type-input", "--g1-weight-regular", "--g1-weight-strong",
-    "--g1-ease-out", "--g1-ease-in-out", "--g1-ease-drawer", "--g1-dur-press", "--g1-dur-popover", "--g1-dur-sheet",
+    "--g1-ease-out", "--g1-ease-in-out", "--g1-ease-drawer", "--g1-dur-press", "--g1-dur-popover", "--g1-dur-sheet", "--g1-dur-exit",
     "--g1-z-sticky", "--g1-z-drawer", "--g1-z-popover", "--g1-z-modal", "--g1-z-toast", "--g1-hover", "--g1-selected", "--g1-selected-bar", "--g1-muted-on-selected", "--g1-scrim"];
   expect(Object.fromEntries(names.map((name) => [name, token(name)[0]]))).toEqual({
     "--g1-type-xs": "calc(var(--g1-type-md) - 3px)",
@@ -69,6 +69,7 @@ test("the token layer names type, weight, motion, stacking, state strength and t
     "--g1-dur-press": "120ms",
     "--g1-dur-popover": "160ms",
     "--g1-dur-sheet": "240ms",
+    "--g1-dur-exit": "120ms",
     "--g1-z-sticky": "2",
     "--g1-z-drawer": "10",
     "--g1-z-popover": "20",
@@ -78,7 +79,7 @@ test("the token layer names type, weight, motion, stacking, state strength and t
     "--g1-selected": "color-mix(in srgb, var(--g1-fg) 12%, transparent)",
     "--g1-selected-bar": "var(--g1-selection-width) solid var(--g1-selection)",
     "--g1-muted-on-selected": "light-dark(#5C5C5C, #BABABA)",
-    "--g1-scrim": "transparent",
+    "--g1-scrim": "light-dark(rgb(0 0 0 / .2), rgb(0 0 0 / .5))",
   });
 });
 
@@ -108,13 +109,32 @@ test("muted text in a selected row reads at 4.5:1 or more on the selected fill, 
     const fg = channel(sides("--g1-fg")[side]);
     const share = percents[side] ?? percents[0];
     const sidebar = channel(sides("--g1-sidebar")[side]);
-    // the sidebar's chat-group card (shell.css --chat-group-fill): light 60% canvas over the sidebar, dark 4% text over it
-    const card = side === 0 ? channel(sides("--g1-bg")[0]).map((v, i) => 0.6 * v + 0.4 * sidebar[i]) : sidebar.map((v, i) => 0.04 * fg[i] + 0.96 * v);
-    return [channel(sides("--g1-bg")[side]), channel(sides("--g1-bg-subtle")[side]), sidebar, card].map((surface) => {
+    return [channel(sides("--g1-bg")[side]), channel(sides("--g1-bg-subtle")[side]), sidebar].map((surface) => {
       const fill = surface.map((v, i) => share * fg[i] + (1 - share) * v);
       return Math.round(contrast(channel(muted[side]), fill) * 100) / 100;
     });
   });
   expect(ratios.filter((ratio) => ratio < 4.5)).toEqual([]);
-  expect(ratios).toEqual([5.14, 4.73, 4.73, 4.97, 6.78, 5.57, 5.2, 4.66]);
+  expect(ratios).toEqual([5.14, 4.73, 4.73, 6.78, 5.57, 5.2]);
+});
+
+test("a hovered sidebar chat row: hover is pointer-only, never stacks on the selected row, and its muted text reads at 4.5:1 or more", () => {
+  const shell = readFileSync(join(root, "shell.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const gated = [...shell.matchAll(/@media \(hover: hover\) and \(pointer: fine\) \{((?:[^{}]*\{[^}]*\})*)\s*\}/g)].map((m) => m[1]);
+  const hoverRules = (text: string) => [...text.matchAll(/([^{}]*)\{([^}]*)\}/g)]
+    .map((m) => ({ selector: m[1].trim(), body: m[2] })).filter((rule) => /(^|[\s,])\.chat-row[^\s,]*:hover/.test(rule.selector));
+  const outside = gated.reduce((text, block) => text.replace(block, ""), shell);
+  expect(hoverRules(outside).map((rule) => rule.selector)).toEqual([]);
+  const rules = gated.flatMap(hoverRules);
+  expect(rules.map((rule) => rule.selector)).toEqual([".chat-row:not(.current):hover"]);
+  const muted = rules[0]!.body.match(/--g1-muted:\s*var\((--[\w-]+)\)/)?.[1];
+  expect(muted).toBe("--g1-muted-on-selected");
+  // the hover tint (light 7%, dark 8% text) over the sidebar, under the muted value the hovered row reads
+  const percents = [...token("--g1-hover")[0]!.matchAll(/(\d+)%/g)].map((m) => Number(m[1]) / 100);
+  const ratios = ([0, 1] as const).map((side) => {
+    const fg = channel(sides("--g1-fg")[side]);
+    const fill = channel(sides("--g1-sidebar")[side]).map((v, i) => percents[side]! * fg[i] + (1 - percents[side]!) * v);
+    return Math.round(contrast(channel(sides(muted!)[side]), fill) * 100) / 100;
+  });
+  expect(ratios).toEqual([5.29, 5.88]);
 });
