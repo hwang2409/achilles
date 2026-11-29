@@ -20,12 +20,10 @@ const tsxFiles = (dir: string): string[] => readdirSync(dir, { withFileTypes: tr
 
 // counts per file on main at U3b. lower a number when you move a raw <button> to <Button>; never raise one
 const baseline: Record<string, number> = {
-  "App.tsx": 28,
+  "App.tsx": 23,
   "AppShell.tsx": 3,
   "PageChatHeader.tsx": 6,
   "agents/AgentControlViews.tsx": 3,
-  "agents/AgentRunDetail.tsx": 1,
-  "agents/AgentsModule.tsx": 3,
   "agents/ChatAgents.tsx": 2,
   "agents/ChildComposer.tsx": 2,
   "chat/AuthErrorRecovery.tsx": 3,
