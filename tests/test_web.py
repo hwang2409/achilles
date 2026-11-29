@@ -1590,6 +1590,12 @@ def test_discovery_allows_browser_same_origin(monkeypatch, tmp_path: Path) -> No
     assert response.status_code == 200
     assert response.json()["url"] == "ws://127.0.0.1:8765"
     assert response.json()["controller_token"] == "controller-secret"
+    # absolute, so the zeta host resolves the same folder whatever its own cwd
+    pages_root = response.json().get("pages_root")
+    assert isinstance(pages_root, str), "discovery names no pages root for project_init"
+    pages_root = Path(pages_root)
+    assert pages_root.is_absolute() and pages_root.is_dir()
+    assert pages_root == (Path(os.environ["ACHILLES_HOME"]) / "pages").resolve()
 
 
 def test_forged_browser_headers_cannot_read_shell_secrets(monkeypatch, tmp_path: Path) -> None:

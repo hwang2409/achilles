@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ZetaError, type ZetaDiscovery } from "@fulcrum/zeta";
-import { createConnection, FEATURES, isObserverPresentation, type ConnectionState } from "./connection";
+import { createConnection, FEATURES, isObserverPresentation, TAKEOVER_FAILED, type ConnectionState } from "./connection";
+import { PROJECT_INIT_FEATURE } from "./project";
 
 const discovery: ZetaDiscovery = { url: "ws://127.0.0.1:8765", controller_token: "c", observer_token: "o", origins: [] };
 
@@ -253,4 +254,105 @@ describe("withControl runs on the controller, and an observer takes control once
       expect(connection.state).toEqual({ phase: "connected", authority: end });
     } finally { connection.stop(); }
   });
+});
+
+test("asks zeta for project_init", () => {
+  expect(FEATURES).toContain(PROJECT_INIT_FEATURE);
+});
+
+// fulcrum's close: pending requests reject, and only the close listeners present at that moment run
+function closableClient() {
+  const listeners = new Set<() => void>();
+  const pending = new Set<(error: Error) => void>();
+  let closes = 0;
+  return {
+    features: [PROJECT_INIT_FEATURE],
+    get closes() { return closes; },
+    get pendingRequests() { return pending.size; },
+    request() { return new Promise((_, reject) => { pending.add(reject); }); },
+    onClose(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    close() {
+      if (closes++) return;
+      pending.forEach((reject) => reject(new ZetaError("closed", 1006)));
+      pending.clear();
+      [...listeners].forEach((listener) => listener());
+    },
+  };
+}
+
+test("a socket that closes during project_init is not connected, and a reconnect follows", async () => {
+  const clients: Array<ReturnType<typeof closableClient>> = [];
+  const timers: Array<() => void> = [];
+  const withRoot = { ...discovery, pages_root: "/synthetic/pages" } as ZetaDiscovery;
+  const connection = createConnection({
+    origin: "http://localhost", discover: async () => withRoot,
+    connect: async () => { const next = closableClient(); clients.push(next); return next as never; },
+    setTimer: (callback) => { timers.push(callback); return timers.length; }, clearTimer: () => {},
+  });
+  try {
+    await flush();
+    expect(clients[0].pendingRequests).toBe(1);
+    clients[0].close();
+    await flush();
+    expect(connection.state.phase).toBe("dropped");
+    expect(connection.client).toBeNull();
+    timers.at(-1)!();
+    await flush();
+    expect(clients.length).toBe(2);
+    expect(connection.state.phase).toBe("connecting");
+  } finally { connection.stop(); }
+});
+
+test("a controller that closes during project_init on take-control keeps the live observer", async () => {
+  let full = true;
+  const observer = closableClient();
+  let controller: ReturnType<typeof closableClient> | null = null;
+  const withRoot = { ...discovery, pages_root: "/synthetic/pages" } as ZetaDiscovery;
+  const connection = createConnection({
+    origin: "http://localhost", discover: async () => withRoot,
+    connect: async (_d: ZetaDiscovery, role: "controller" | "observer") => {
+      if (role === "observer") return observer as never;
+      if (full) throw new ZetaError("busy", -32001);
+      controller = closableClient();
+      return controller as never;
+    },
+  });
+  try {
+    await flush();
+    expect(connection.state).toEqual({ phase: "connected", authority: "observer" });
+    full = false;
+    const outcome = connection.takeControl();
+    await flush();
+    expect(controller!.pendingRequests).toBe(1);
+    controller!.close();
+    expect(await outcome).toBe(TAKEOVER_FAILED);
+    expect(connection.state).toEqual({ phase: "connected", authority: "observer" });
+    expect(connection.client).toBe(observer as never);
+    expect(observer.closes).toBe(0);
+  } finally { connection.stop(); }
+});
+
+test("a controller registers the pages root as a zeta project before the page sees it connected", async () => {
+  const calls: Array<{ method: string; params: unknown }> = [];
+  let release = () => {};
+  const client = {
+    features: ["project_init_v1"],
+    request(method: string, params: unknown) {
+      calls.push({ method, params });
+      return new Promise((resolve) => { release = () => resolve({ data: { project_id: "p_pages", name: "achilles pages", root: "/synthetic/pages", created: true } }); });
+    },
+    onClose() { return () => {}; },
+    close() {},
+  };
+  const withRoot = { ...discovery, pages_root: "/synthetic/pages" } as ZetaDiscovery;
+  const connection = createConnection({ origin: "http://localhost", discover: async () => withRoot, connect: async () => client as never });
+  try {
+    await flush();
+    expect(calls).toEqual([{ method: "project_init", params: { directory: "/synthetic/pages", name: "achilles pages" } }]);
+    // a chat created now would start before the project exists and stay outside it
+    expect(connection.state.phase).toBe("connecting");
+    release();
+    await flush();
+    expect(connection.state).toEqual({ phase: "connected", authority: "controller" });
+  } finally { connection.stop(); }
 });
