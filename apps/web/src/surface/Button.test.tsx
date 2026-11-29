@@ -3,20 +3,21 @@ import "../test-dom";
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 const { render } = await import("@testing-library/react");
 
-const root = join(import.meta.dir, "..");
+const root = fileURLToPath(new URL("..", import.meta.url));
 const files = (dir: string, ext: RegExp): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
   entry.isDirectory() ? files(join(dir, entry.name), ext) : ext.test(entry.name) && !/\.test\./.test(entry.name) ? [join(dir, entry.name)] : []);
 const css = (path: string) => readFileSync(join(root, path), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
 // one button system: the module classes that drew their own buttons are gone from every sheet and component
-test("no module draws its own button or tab classes", () => {
+test("no module draws its own button or tab classes", async () => {
   const retired = /tm-button|tm-primary|tm-danger|library-primary|library-danger|confirmation-primary|mcp-remove/;
   const found = files(root, /\.(tsx|css)$/).flatMap((path) => readFileSync(path, "utf8").split("\n")
     .map((line, index) => retired.test(line) ? `${relative(root, path)}:${index + 1}` : null).filter(Boolean));
   expect(found).toEqual([]);
-  const { Button, ButtonLink } = require("./Button") as typeof import("./Button");
+  const { Button, ButtonLink } = await import("./Button");
   const ui = render(<><Button>keep</Button><Button variant="primary">save</Button><Button variant="danger">remove</Button><ButtonLink variant="primary" href="/">new chat</ButtonLink></>);
   expect([...ui.container.children].map((node) => [node.tagName, node.className, node.getAttribute("type")])).toEqual([
     ["BUTTON", "ui-button", "button"], ["BUTTON", "ui-button ui-button-primary", "button"], ["BUTTON", "ui-button ui-button-danger", "button"], ["A", "ui-button ui-button-primary", null]]);
