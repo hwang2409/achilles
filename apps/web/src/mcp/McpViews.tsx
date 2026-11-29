@@ -120,8 +120,8 @@ export function FailedRead({ failure, project, retry, reading, offline }: { fail
     <ModuleState kind="failed" title="zeta could not read mcp configuration" detail={project ? "zeta’s current project is unavailable or its configuration could not be read."
       : failure.reason === "operation_busy" ? "zeta is busy. try again." : "retry to read the current configuration from disk."} />
     {!offline && <div className="mcp-failure-actions">
-      <Button variant="primary" onClick={retry} disabled={reading}>{reading ? "reading…" : "retry"}</Button>
-      <Button onClick={() => void copy()}>copy details</Button>
+      <Button variant="primary" onClick={retry} disabled={reading}>{reading ? "Reading…" : "Retry"}</Button>
+      <Button onClick={() => void copy()}>Copy details</Button>
       <span role="status">{copied}</span>
     </div>}
   </div>;

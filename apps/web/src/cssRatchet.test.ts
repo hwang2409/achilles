@@ -178,7 +178,6 @@ const baseline: Record<Category, Record<string, number>> = {
     "page/EnumListbox.css": 1,
     "page/pages-landing.css": 1,
     "sessions/sessions.css": 5,
-    "settings-dialog.css": 1,
     "shell.css": 2,
     "surface/confirmation.css": 1,
     "surface/surface.css": 2,

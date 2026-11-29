@@ -171,8 +171,8 @@ export function McpAdd({ owner, snapshot, defaultScope, online, reviewTrust, clo
       <p className="mcp-add-limits">name: 1–256 characters. other fields: up to 8192 characters, no NUL. up to 128 arguments, environment entries, and headers each. entry keys cannot be empty. check the command or URL before confirming.</p>
       {error && <p role="alert">{error}</p>}
       <div className="mcp-add-buttons">
-        <Button ref={opener} type="submit" variant="primary" disabled={!online}>review connection</Button>
-        <Button onClick={() => { clear(); close(); }}>cancel add</Button>
+        <Button ref={opener} type="submit" variant="primary" disabled={!online}>Review connection</Button>
+        <Button onClick={() => { clear(); close(); }}>Cancel add</Button>
       </div>
     </form>
     <div ref={setActivity} />

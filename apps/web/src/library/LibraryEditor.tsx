@@ -73,8 +73,8 @@ function EditorActions({ dirty, what, onDiscard, save, status }: { dirty: boolea
   if (confirm) return <div key="confirm" role="group" aria-label="discard changes?" className="library-editor-actions">
     {/* a long name breaks after its hyphens, like the editor heading (copy gives the real name); "?" stays in view */}
     <span>discard your changes to <span className="library-name">{what.split("-").flatMap((part, index) => index ? ["-", <wbr key={index} />, part] : [part])}?</span></span>
-    <Button ref={keep} onClick={() => setConfirm(false)}>keep editing</Button>
-    <Button variant="danger" onClick={onDiscard}>discard changes</Button>
+    <Button ref={keep} onClick={() => setConfirm(false)}>Keep editing</Button>
+    <Button variant="danger" onClick={onDiscard}>Discard changes</Button>
   </div>;
   return <div key="bar" className="library-editor-actions">
     {status}

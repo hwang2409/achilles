@@ -3,6 +3,7 @@ import "../test-dom";
 import { afterEach, expect, test } from "bun:test";
 import { projectMcpList, type McpRow } from "./mcpReads";
 import { ConnectionDetail } from "./McpViews";
+import { McpActions } from "./McpActions";
 // bun links CommonJS react-dom before this file's imports run, so it loads only after the DOM above exists.
 const { cleanup, render } = await import("@testing-library/react");
 
@@ -44,4 +45,11 @@ test("a test with 0 tools says no tools reported, whatever the list count says",
   expect(view.heading).toBe("Tools (0)");
   expect(view.text).toContain("No tools reported");
   expect(view.text).not.toContain("tools not loaded");
+});
+
+// Remove deletes the configuration, so it is the one danger action in the detail; Trust stays a plain action
+test("a connection's Remove is the danger button and Trust is not", () => {
+  const row = { ...listed(0), scope: "project", trusted: false } as McpRow;
+  const ui = render(<McpActions owner={{} as never} row={row} revision={"a".repeat(64)} online heading={{ current: null }} />);
+  expect(["Trust", "Remove"].map((name) => ui.getByRole("button", { name }).className)).toEqual(["ui-button", "ui-button ui-button-danger"]);
 });

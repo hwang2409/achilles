@@ -291,7 +291,7 @@ export function LibraryModule({ client, kind, reads, write = null }: { client: Z
         <Tabs label="library catalogs" tabs={tabs.map((tab) => ({ path: tab.path, label: tab.label, current: tab.id === kind }))} />
         <div className="library-snapshot">
           <span data-live={reads.catalog || undefined}>{reads.catalog ? "Effective scope" : "Session snapshot may be stale"}</span>
-          <Button aria-disabled={!catalog} onClick={refresh}>refresh</Button>
+          <Button aria-disabled={!catalog} onClick={refresh}>Refresh</Button>
           {write && !creating && !editing && <Button variant="ghost" className="library-new" data-write-surface="library.create" aria-disabled={taking || !write.allowed || !write.controller}
             ref={newButton}
             aria-describedby={controlDescription(write.allowed, controlFeedback)} onClick={() => withControl(openCreate)}>{taking ? "taking control…" : `+ new ${noun}`}</Button>}
@@ -385,7 +385,7 @@ function LibraryList({ view, kind, title, live, selected, query, onQuery, more, 
       </section>;
     })}
     {view.nextOffset !== null && <div className="library-more">
-      <Button aria-disabled={more === "loading"} onClick={onLoadMore}>{more === "loading" ? "loading more…" : "load more"}</Button>
+      <Button aria-disabled={more === "loading"} onClick={onLoadMore}>{more === "loading" ? "Loading more…" : "Load more"}</Button>
       {typeof more === "object" && <span role="alert">could not load more: {more.message}</span>}
     </div>}
     {view.skipped && <SkippedFiles skipped={view.skipped} />}

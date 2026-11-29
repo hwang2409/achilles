@@ -13,7 +13,7 @@ const startAdd = (tab: Page) => tab.locator(`[data-write-surface="${WRITE_SURFAC
 const control = (tab: Page, name: string) => addForm(tab).locator(`[name="${name}"]`);
 const button = (tab: Page, name: string) => tab.getByRole("button", { name, exact: true });
 const review = async (tab: Page) => {
-  await button(tab, "review connection").click(opts);
+  await button(tab, "Review connection").click(opts);
   await tab.getByRole("dialog", { name: "review new connection" }).waitFor(opts);
   if (await button(tab, "add connection").isEnabled()) throw new Error("add review bypasses scope proof");
 };
