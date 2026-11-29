@@ -79,6 +79,9 @@ export async function gatePalette(page: Page, chatId: string, waitFor: WaitFor, 
   await page.goBack();
   await gateWait.playwright(field, "waitFor", { state: "visible", timeout: 20_000 });
   if (page.url() !== chatUrl) throw new Error(`Back from settings went to ${page.url()}, not ${chatUrl}`);
+  // Back loads the chat again and the composer takes focus, where ? is text; the checks below start outside it, as before
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await waitFor(async () => !(await isFocused(field)), "focus is outside the composer after Back");
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.press("ControlOrMeta+k");
