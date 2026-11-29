@@ -2240,10 +2240,17 @@ describe("one failure frame for every chat that cannot open", () => {
 
   test("the slow-attach Try again keeps keyboard focus on the pressed button while the chat attaches", async () => {
     const realTimeout = globalThis.setTimeout;
-    globalThis.setTimeout = ((handler: () => void, delay?: number, ...rest: unknown[]) => realTimeout(handler, delay === 15_000 ? 0 : delay, ...rest)) as typeof setTimeout;
+    // only the switch's slow-attach mark (15 s) comes at once: the retry's own mark stays at 15 s, so "Trying…" holds
+    let armed = false;
+    globalThis.setTimeout = ((handler: () => void, delay?: number, ...rest: unknown[]) => {
+      const now = armed && delay === 15_000;
+      if (now) armed = false;
+      return realTimeout(handler, now ? 0 : delay, ...rest);
+    }) as typeof setTimeout;
     try {
       await withApp("controller", { attached: true, extraChat: other, rpc: { resume: (params) => params.session_id === "other" ? new Promise(() => {}) as never : undefined } }, async (app) => {
         await waitFor(() => select(app, '[data-part="composer"] textarea'));
+        armed = true;
         await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
         const retry = await app.findByRole("button", { name: "Try again" }, { timeout: 3000 });
         await act(async () => retry.focus());
