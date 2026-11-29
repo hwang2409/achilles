@@ -14,7 +14,7 @@
 /* the search sits in the brand row beside the name, so it is a compact field that takes the free width */
 .surface-search { position: relative; flex: 1; min-width: 0; }
 .surface-search .search-skeleton { min-height: 28px; }
-.surface-search .chat-search { background: color-mix(in srgb, var(--g1-fg) 5%, transparent); min-height: 28px; display: flex; align-items: center; gap: 6px; padding-inline: 6px 40px; border: 0; border-radius: var(--g1-radius-control); font-size: inherit; font-weight: 500; }
+.surface-search .chat-search { background: color-mix(in srgb, var(--g1-fg) 5%, transparent); min-height: 28px; display: flex; align-items: center; gap: 6px; padding-inline: 6px 40px; border: var(--g1-border-width) solid var(--g1-control-border); border-radius: var(--g1-radius-control); font-size: inherit; font-weight: 500; }
 .surface-search .chat-search:hover { background: color-mix(in srgb, var(--g1-fg) 8%, transparent); }
 /* the ⌕ glyph is drawn as a 14px line icon in the nav icon color, so it matches the nav icons */
 .surface-search .chat-search > span { flex: none; width: 14px; height: 14px; font-size: 0; background: var(--nav-icon); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.2'%3E%3Cpath d='M7 3a4 4 0 1 1 0 8a4 4 0 1 1 0-8z M10 10l3.5 3.5'/%3E%3C/svg%3E") center / 14px no-repeat; }
@@ -44,10 +44,6 @@
 .module-frame > header :is(h1, .ui-meta) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .module-frame > header :is(h1, p) { margin: 0; }
 .module-frame > header > button { flex: none; }
-.ui-tabs { display: flex; flex-wrap: wrap; gap: var(--g1-space-1); }
-.ui-tabs :is(button, a) { min-height: var(--g1-control-height); display: inline-flex; align-items: center; gap: var(--g1-space-1); padding-inline: var(--g1-space-2); color: var(--g1-muted); border-radius: var(--g1-radius-control); }
-@media (max-width: 760px), (pointer: coarse) { .ui-tabs :is(button, a) { min-height: var(--g1-touch-height); } }
-.ui-tabs :is([aria-pressed="true"], [aria-current="page"]) { background: var(--g1-selected); color: var(--g1-fg); }
 .module-frame > header h1::first-letter, .module-state h2::first-letter { text-transform: uppercase; }
 .module-body > :not(.module-state), .agents-split, .sessions-split { width: 100%; }
 .module-body { flex: 1; min-height: 0; overflow: auto; }

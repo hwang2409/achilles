@@ -664,7 +664,7 @@ with _database() as db:
     if (!await newerZeta.isVisible()) throw new Error("telemetry route did not show the newer-zeta state");
     console.log("telemetry route: hello succeeded, newer-zeta state visible, no page attachment or agent RPCs");
     await telemetryChatPage.goto(origin);
-    const newChat = telemetryChatPage.getByRole("button", { name: "new chat" });
+    const newChat = telemetryChatPage.locator('[data-write-surface="shell.new-chat"]');
     const takeControl = telemetryChatPage.getByRole("button", { name: "take control", exact: true });
     await waitFor(async () => await newChat.isEnabled() || await takeControl.isVisible(), "chat role after telemetry opened first");
     if (!await newChat.isEnabled()) telemetryFailures.push("chat opened after telemetry did not get controller");
@@ -810,7 +810,7 @@ with _database() as db:
   };
   try {
     if (telemetryFailures.length) throw new Error(telemetryFailures.join("\n"));
-    await waitFor(async () => await telemetryChatPage.getByRole("button", { name: "new chat" }).isEnabled(), "chat controller for telemetry banner check");
+    await waitFor(async () => await telemetryChatPage.locator('[data-write-surface="shell.new-chat"]').isEnabled(), "chat controller for telemetry banner check");
     const observerTelemetry = await browser.newPage({ viewport: { width: 390, height: 844 } });
     try {
       await legacyTelemetry(observerTelemetry);

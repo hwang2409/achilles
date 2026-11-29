@@ -46,7 +46,7 @@
 .td-stepper { display: flex; min-width: 0; }
 .td-stepper button + button { margin-left: -1px; }
 .td-stepper button:focus-visible { z-index: 1; }
-.td-turn-controls .tm-button { padding-inline: 9px; min-height: 30px; font-size: inherit; }
+.td-turn-controls .ui-button { padding-inline: 9px; min-height: 30px; font-size: inherit; }
 .td-error-filter[aria-pressed="true"] { border-color: var(--fulcrum-danger); color: var(--fulcrum-danger); }
 .td-axis, .td-span-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) 66px; align-items: center; gap: 12px; }
 .td-axis { border-bottom: 1px solid var(--tm-line); padding: 7px var(--td-gap); color: var(--fulcrum-muted); font-size: inherit; }
@@ -89,7 +89,7 @@
 .td-events { list-style: none; margin: 8px 0 0; padding: 0; }
 .td-events p, .td-privacy { margin: 4px 0 0; font-size: inherit; }
 .td-events li + li { margin-top: 8px; }
-.td-fields + .tm-button { margin-top: 12px; }
+.td-fields + .ui-button { margin-top: 12px; }
 .td-privacy { margin-top: 12px; }
 .td-skeleton > div { padding: 16px var(--td-gap); }
 .td-skeleton > div + div { border-left: 1px solid var(--tm-line); }
@@ -112,7 +112,7 @@
   .td-tree { border: 1px solid var(--tm-line); border-top: 0; }
   .td-waterfall-head { padding: 8px 0; border: 0; }
   .td-turn-controls, .td-stepper { flex: 1; }
-  .td-turn-controls .tm-button, .td-full-fields { min-width: 44px; min-height: 44px; }
+  .td-turn-controls .ui-button, .td-full-fields { min-width: 44px; min-height: 44px; }
   .td-all { flex: 1; }
   .td-span { border-top: 1px solid var(--tm-line); }
   .td-span-row { grid-template-columns: minmax(0, 1fr) auto; min-height: 50px; padding: 8px 0; gap: 5px 8px; }
