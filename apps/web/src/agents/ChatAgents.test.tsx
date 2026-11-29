@@ -64,6 +64,9 @@ test("a suspended child says when zeta retries, counts down, offers cancel and n
     expect(row.textContent).toContain("retrying now…");
     expect(ui.container.querySelector('[data-write-surface="agents.cancel"]')).toBeTruthy();
     expect(ui.container.querySelector(".agents-composer")).toBeNull();
+    // the retry times are technical detail: behind Details
+    expect(ui.container.querySelector(".agents-run-head")?.textContent).not.toContain("gives up at");
+    fireEvent.click(ui.getByRole("button", { name: "Details" }));
     expect(ui.container.querySelector(".agents-run-head")?.textContent).toContain("gives up at");
   } finally { ui.unmount(); time.mockRestore(); jest.useRealTimers(); }
 });
@@ -189,7 +192,12 @@ test("the agents place and the chat dialog show the same step and elapsed after 
   const chat = render(<ChatAgents client={client} store={store} sessionId="a" title="chat" controls={{} as never} send={send}
     initialRun="a:1" opener={null} onClose={() => {}} readRuns={(zeta) => createAgentRunsReader(zeta, () => true)} />);
   const settle = async () => { for (let tick = 0; tick < 20; tick++) await act(() => new Promise((resolve) => setTimeout(resolve, 0))); };
-  const field = (label: string) => [...chat.container.querySelectorAll(".agents-run-head dl div")].find((row) => row.querySelector("dt")?.textContent === label)?.querySelector("dd")?.textContent;
+  const field = (label: string) => {
+    if (label === "elapsed") return chat.container.querySelector(".agents-run-meta .agents-elapsed")?.textContent ?? undefined;
+    const details = chat.getByRole("button", { name: "Details" });
+    if (details.getAttribute("aria-expanded") !== "true") fireEvent.click(details);
+    return [...chat.container.querySelectorAll(".agents-run-head dl div")].find((row) => row.querySelector("dt")?.textContent === label)?.querySelector("dd")?.textContent;
+  };
   try {
     await settle();
     expect([field("current step"), field("elapsed")]).toEqual(["turn 1: admitting request", undefined]);
@@ -199,7 +207,7 @@ test("the agents place and the chat dialog show the same step and elapsed after 
     await settle();
     expect([field("current step"), field("elapsed"), field("tool calls")]).toEqual(["turn 1: thinking", "9s", "1"]);
     const row = place.container.querySelector(".agents-catalog .agents-row");
-    expect([row?.querySelector("small")?.textContent, row?.querySelector(".agents-elapsed")?.textContent]).toEqual(["running · turn 1: thinking", "9s"]);
+    expect([row?.querySelector(".agents-state")?.textContent, row?.querySelector(".agents-elapsed")?.textContent]).toEqual(["Thinking", "9s"]);
   } finally { chat.unmount(); place.unmount(); store.dispose(); time.mockRestore(); monotonic.mockRestore(); }
 });
 
@@ -220,7 +228,12 @@ test("the open dialog follows the session store a replay rejoin installs", async
     initialRun="a:1" opener={null} onClose={() => {}} readRuns={(zeta) => createAgentRunsReader(zeta, () => true)} />;
   const chat = render(dialog(first));
   const settle = async () => { for (let tick = 0; tick < 20; tick++) await act(() => new Promise((resolve) => setTimeout(resolve, 0))); };
-  const field = (label: string) => [...chat.container.querySelectorAll(".agents-run-head dl div")].find((row) => row.querySelector("dt")?.textContent === label)?.querySelector("dd")?.textContent;
+  const field = (label: string) => {
+    if (label === "elapsed") return chat.container.querySelector(".agents-run-meta .agents-elapsed")?.textContent ?? undefined;
+    const details = chat.getByRole("button", { name: "Details" });
+    if (details.getAttribute("aria-expanded") !== "true") fireEvent.click(details);
+    return [...chat.container.querySelectorAll(".agents-run-head dl div")].find((row) => row.querySelector("dt")?.textContent === label)?.querySelector("dd")?.textContent;
+  };
   const state = () => chat.container.querySelector(".agents-run-head .agents-state")?.textContent;
   try {
     await settle();
@@ -235,7 +248,7 @@ test("the open dialog follows the session store a replay rejoin installs", async
     expect([field("current step"), field("tool calls")]).toEqual(["turn 1: thinking", "1"]);
     await act(async () => { for (const event of fromZetaEvent({ event: "child_question", session_id: "a", data: { child_instance_id: "a:1", notification_id: "n-q", question: "continue?" } })) replaced.dispatch(event); });
     await settle();
-    expect(state()).toBe("needs input");
+    expect(state()).toBe("Waiting for your answer");
   } finally { chat.unmount(); first.dispose(); replaced.dispose(); time.mockRestore(); }
 });
 
@@ -266,9 +279,9 @@ async function bothViews(runId: string, reads: Array<{ at: number; status?: stri
   await pass(reads[1].at - reads[0].at);
   const place = render(<AgentsModule client={client} connecting={false} retry={() => {}} readRuns={(zeta) => createAgentRunsReader(zeta, () => true)} />);
   await settle();
-  const shown = () => [[...chat.container.querySelectorAll(".agents-run-head dl div")].find((row) => row.querySelector("dt")?.textContent === "elapsed")?.querySelector("dd")?.textContent,
+  const shown = () => [chat.container.querySelector(".agents-run-meta .agents-elapsed")?.textContent,
     place.container.querySelector(".agents-catalog .agents-row .agents-elapsed")?.textContent];
-  const refresh = async (at: number) => { await pass(at - mono); fireEvent.click(place.getByRole("button", { name: "refresh now" })); await settle(); };
+  const refresh = async (at: number) => { await pass(at - mono); fireEvent.click([...place.container.querySelectorAll(".agents-filters button")].find((button) => button.textContent === "Refresh")!); await settle(); };
   restore.push(() => { time.mockRestore(); monotonic.mockRestore(); jest.useRealTimers(); });
   return { shown, pass, refresh };
 }
@@ -292,11 +305,13 @@ test("two views that read the run at different times show the same second", asyn
 test("a run a restarted zeta resumed shows zeta's banked elapsed, which leaves out the downtime", async () => {
   // started 10 min ago on zeta's clock; zeta banked 30 s, the rest was downtime. a later read with a lower number wins
   const views = await bothViews("a:banked", [{ at: 600_000, elapsed: 600, status: "suspended" }, { at: 600_000, elapsed: 600, status: "suspended" }, { at: 602_000, elapsed: 30 }]);
-  expect(views.shown()).toEqual(["10m 0s", "10m 0s"]);
+  // while paused, zeta's number is wall time since the start, downtime included: a paused run shows no count
+  expect(views.shown()).toEqual([undefined, undefined]);
   await views.refresh(602_000);
-  expect(views.shown()).toEqual(["30s", "30s"]);
+  // the place read the resumed run; the dialog still holds its paused read until it reads again
+  expect(views.shown()).toEqual([undefined, "30s"]);
   await views.pass(4000);
-  expect(views.shown()).toEqual(["34s", "34s"]);
+  expect(views.shown()).toEqual([undefined, "34s"]);
 });
 
 test("a page open across a zeta restart shows zeta's banked elapsed, not the downtime", async () => {
