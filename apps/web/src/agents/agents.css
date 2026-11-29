@@ -19,13 +19,15 @@
 .agents-lane-note p + p { margin-top: 4px; }
 .agents-lane { border-top: 1px solid var(--fulcrum-border); }
 .agents-lane h2 { margin: 0; font-size: inherit; }
-/* a chat's group: its title and its summary, one row that opens and closes the list; no motion, it is opened often */
-.agents-lane .agents-lane-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--g1-space-2); width: 100%; min-height: var(--g1-list-row-height); padding: var(--g1-space-2) var(--g1-page-gutter); border-radius: 0; font-weight: var(--g1-weight-strong); text-align: start; overflow-wrap: anywhere; }
+/* a chat's group: its title and its summary, one row that opens and closes the list; no motion, it is opened often.
+   the chevron and its gap hang in the gutter, so the title starts where a row's task does */
+.agents-lane .agents-lane-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 var(--g1-space-2); width: 100%; min-height: var(--g1-list-row-height); padding: var(--g1-space-2) var(--g1-page-gutter) var(--g1-space-2) calc(var(--g1-page-gutter) - var(--g1-space-3)); border-radius: 0; font-weight: var(--g1-weight-strong); text-align: start; overflow-wrap: anywhere; }
 .agents-lane .agents-lane-head:active { scale: none; }
-.agents-lane-head::before { content: ""; flex: none; align-self: center; width: var(--g1-space-1); height: var(--g1-space-1); margin-inline-end: var(--g1-space-1); border: solid var(--fulcrum-muted); border-width: 0 1px 1px 0; rotate: -45deg; }
+.agents-lane-head::before { content: ""; width: var(--g1-space-1); height: var(--g1-space-1); border: solid var(--fulcrum-muted); border-width: 0 1px 1px 0; rotate: -45deg; }
 .agents-lane-head[aria-expanded="true"]::before { rotate: 45deg; }
 .agents-lane :is(.agents-lane-head small, h3) { color: var(--fulcrum-muted); font-weight: 400; }
-.agents-lane-head small { margin-inline-start: auto; font-size: inherit; font-variant-numeric: tabular-nums; }
+/* the summary sits under the title, as a row's doing line sits under its task */
+.agents-lane-head small { grid-column: 2; font-size: inherit; font-variant-numeric: tabular-nums; }
 .agents-lane h3 { margin: 8px 16px 4px; font-size: inherit; }
 .agents-lane ul { margin: 0 0 8px; padding: 0; list-style: none; }
 .agents-row { display: flex; align-items: center; gap: 8px; min-height: var(--g1-list-row-height); padding: 4px var(--g1-page-gutter) 4px calc(var(--g1-page-gutter) - var(--g1-selection-width)); border-inline-start: var(--g1-selection-width) solid transparent; border-bottom: 1px solid var(--g1-rule); }
