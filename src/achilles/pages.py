@@ -1086,9 +1086,9 @@ class PageStore:
             for key in changes
         ]
         # updated_at is the last user message time, so the list order and time follow user sends
-        # only: states (a stop, a re-park, an agent turn), renames and approvals never move a chat
-        moved = "1" if message else "NOT message_sent" if sent else "0"
-        assignments.append(f"updated_at=CASE WHEN {moved} THEN ? ELSE updated_at END")
+        # only: states (a stop, a re-park, an agent turn), renames, approvals and a first_message
+        # without `message` (the history repair on open, an old message) never move a chat
+        assignments.append(f"updated_at=CASE WHEN {int(message)} THEN ? ELSE updated_at END")
         if "last_state" in changes:
             # the compare-and-set key: it only grows, so a state seen before can never match again
             assignments.append("state_version=state_version+1")
