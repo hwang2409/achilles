@@ -77,33 +77,35 @@ test("the state filter offers suspended only when zeta negotiated child recovery
 const waiting = { runId: "a:1", sessionId: "a", parentRunId: null, agentType: "run", status: "suspended" as const, description: "work", currentStep: "suspended",
   turnsUsed: 0, toolCount: 0, elapsedSeconds: 0, startedAt: now, retry: retrying(40) };
 
+// the same child once it runs: a paused run does not count on (synthetic)
+const working = { ...waiting, status: "running" as const, retry: undefined };
+
 test("a run that never ran a turn shows no elapsed time; one that ran shows it; a live run counts on from zeta's number", () => {
   // a live run's elapsed counts on the page's monotonic clock from zeta's number as of its read; a finished run keeps zeta's number
   let mono = 50_000;
   const time = spyOn(Date, "now").mockImplementation(() => now + mono);
   const monotonic = spyOn(performance, "now").mockImplementation(() => mono);
   let run = 0;
-  const fields = (row: typeof waiting, readAgo = 0) => {
+  const fields = (row: typeof working, readAgo = 0) => {
     const read = { ...row, runId: `a:elapsed-${run++}` };
     anchorElapsed(read, mono - readAgo);
     const ui = render(<AgentRunDetail chosen={read} title="chat" id={read.runId} client={null} reportedAt={now} refreshing={false} refresh={() => {}} />);
-    const labels = [...ui.container.querySelectorAll(".agents-run-head dt")].map((node) => node.textContent);
-    const value = [...ui.container.querySelectorAll(".agents-run-head div")].find((node) => node.querySelector("dt")?.textContent === "elapsed")?.querySelector("dd")?.textContent;
+    const value = ui.container.querySelector(".agents-run-meta .agents-elapsed")?.textContent ?? undefined;
     ui.unmount();
-    return { labels, value };
+    return { labels: value === undefined ? [] : ["elapsed"], value };
   };
   try {
-    expect(fields(waiting).labels).not.toContain("elapsed");
+    expect(fields(working).labels).not.toContain("elapsed");
     // real zeta reports a fraction of a second
-    expect(fields({ ...waiting, elapsedSeconds: 0.4 }).labels).not.toContain("elapsed");
-    expect(fields({ ...waiting, elapsedSeconds: 3.2 }).value).toBe("3s");
-    expect(fields({ ...waiting, turnsUsed: 1, elapsedSeconds: 5 }).value).toBe("5s");
+    expect(fields({ ...working, elapsedSeconds: 0.4 }).labels).not.toContain("elapsed");
+    expect(fields({ ...working, elapsedSeconds: 3.2 }).value).toBe("3s");
+    expect(fields({ ...working, turnsUsed: 1, elapsedSeconds: 5 }).value).toBe("5s");
     // read 4 s ago, at 15 s: the count goes on from there, whatever started_at says
-    expect(fields({ ...waiting, startedAt: now - 600_000, elapsedSeconds: 15 }, 4000).value).toBe("19s");
+    expect(fields({ ...working, startedAt: now - 600_000, elapsedSeconds: 15 }, 4000).value).toBe("19s");
     // a finished one-turn child under 1 s did work: "<1s", not "0s"
-    expect(fields({ ...waiting, status: "completed", retry: undefined, finishedAt: now + 400, turnsUsed: 1, elapsedSeconds: 0.4 } as unknown as typeof waiting, 4000).value).toBe("<1s");
+    expect(fields({ ...working, status: "completed", retry: undefined, finishedAt: now + 400, turnsUsed: 1, elapsedSeconds: 0.4 } as unknown as typeof working, 4000).value).toBe("<1s");
     // stored agent state has no elapsed: none is made up from its start
-    expect(fields({ ...waiting, startedAt: now - 5000, elapsedSeconds: undefined } as unknown as typeof waiting).labels).not.toContain("elapsed");
+    expect(fields({ ...working, startedAt: now - 5000, elapsedSeconds: undefined } as unknown as typeof working).labels).not.toContain("elapsed");
   } finally { time.mockRestore(); monotonic.mockRestore(); }
 });
 
@@ -124,25 +126,25 @@ test("an empty first read of a running run stays loading and rereads on the next
   try {
     await settle();
     expect(reads).toHaveLength(1);
-    expect(ui.container.textContent).toContain("reading child history");
-    expect(ui.container.textContent).not.toContain("run changed");
+    expect(ui.container.textContent).toContain("Reading activity");
+    expect(ui.container.textContent).not.toContain("did more since");
     ui.rerender(<RunHistory client={client} row={{ ...live, currentStep: "turn 1: thinking" }} />);
     await settle();
     expect(reads).toHaveLength(2);
-    expect(ui.container.textContent).not.toContain("reading child history");
-    expect(ui.container.textContent).not.toContain("run changed");
+    expect(ui.container.textContent).not.toContain("Reading activity");
+    expect(ui.container.textContent).not.toContain("did more since");
   } finally { ui.unmount(); }
 });
 
-test("a running run that is still empty after one reread says no activity yet", async () => {
+test("a running run that is still empty after one reread says No activity yet", async () => {
   const client = historyClient([[]]);
   const ui = render(<RunHistory client={client} row={live} />);
   try {
     await settle();
     ui.rerender(<RunHistory client={client} row={{ ...live, currentStep: "turn 1: thinking" }} />);
     await settle();
-    expect(ui.container.textContent).not.toContain("reading child history");
-    expect(ui.container.textContent).toContain("no activity yet");
+    expect(ui.container.textContent).not.toContain("Reading activity");
+    expect(ui.container.textContent).toContain("No activity yet");
   } finally { ui.unmount(); }
 });
 
@@ -159,14 +161,14 @@ test("a running run whose history read fails after open shows the warning, not t
     await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
     expect(reads).toBe(2);
     expect(ui.container.textContent).toContain("could not read child history from zeta.");
-    expect(ui.container.textContent).not.toContain("reading child history");
+    expect(ui.container.textContent).not.toContain("Reading activity");
   } finally { ui.unmount(); }
 });
 
 // the original bug: a paused child with 0 turns and an empty transcript kept the skeleton forever
 test.each([
-  ["suspended", "no activity yet"], ["idle", "no activity yet"], ["waiting", "no activity yet"], ["unknown", "no activity yet"],
-  ["completed", "no stored messages"], ["canceled", "no stored messages"],
+  ["suspended", "No activity yet"], ["idle", "No activity yet"], ["waiting", "No activity yet"], ["unknown", "No activity yet"],
+  ["completed", "No activity"], ["canceled", "No activity"],
 ])("a %s run with an empty transcript shows its final text, never the skeleton", async (status: string, words: string) => {
   const reads: number[] = [];
   const client = historyClient([[]], reads);
@@ -174,16 +176,16 @@ test.each([
   const ui = render(<RunHistory client={client} row={row} />);
   try {
     await settle();
-    expect(ui.container.textContent).not.toContain("reading child history");
+    expect(ui.container.textContent).not.toContain("Reading activity");
     expect(ui.container.textContent).toContain(words);
     // and a row change rereads to the same final text
     ui.rerender(<RunHistory client={client} row={{ ...row, currentStep: "later" }} />);
     await settle();
     expect(reads).toHaveLength(2);
-    expect(ui.container.textContent).not.toContain("reading child history");
+    expect(ui.container.textContent).not.toContain("Reading activity");
     expect(ui.container.textContent).toContain(words);
   } finally { ui.unmount(); }
 });
 
-test.each([[0, true, "0 runs in view"], [1, true, "1 run in view"], [2, true, "2 runs in view"], [1, false, "1 loaded result"], [2, false, "2 loaded results"]])(
+test.each([[0, true, "0 agents"], [1, true, "1 agent"], [2, true, "2 agents"], [1, false, "Showing 1"], [100, false, "Showing 100"]])(
   "countText %p %p", (count: number, complete: boolean, words: string) => { expect(countText(count, complete)).toBe(words); });

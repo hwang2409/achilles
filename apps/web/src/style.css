@@ -174,8 +174,6 @@ fieldset[disabled] { min-width: 0; border: 0; margin: 0; padding: 0; }
 .connection-banner { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-left: 2px solid var(--fulcrum-danger); border-bottom: 1px solid color-mix(in srgb, var(--fulcrum-danger) 25%, var(--fulcrum-border)); padding: 8px 24px; color: var(--fulcrum-fg); background: color-mix(in srgb, var(--fulcrum-danger) 8%, transparent); font-size: inherit; }
 .connection-banner button { padding: 6px 10px; }
 .full-state { flex: 1; min-height: 0; overflow-y: auto; display: grid; place-content: center; gap: 20px; padding: 32px; }
-.not-found-state > div { display: flex; gap: 12px; }
-.not-found-state .primary { display: inline-block; padding: 12px 18px; color: var(--fulcrum-bg); background: var(--fulcrum-fg); border: 1px solid var(--fulcrum-border); }
 .connection-state { display: block; width: min(720px, 100%); margin: auto; }
 .connection-state > p { color: var(--fulcrum-muted); }
 /* 26ch, not 20ch: the short phase headings ("zeta is busy elsewhere", 22 chars) must not wrap; the
@@ -191,8 +189,6 @@ fieldset[disabled] { min-width: 0; border: 0; margin: 0; padding: 0; }
 .command code { grid-column: 1 / -1; padding: 18px 12px; white-space: pre-wrap; word-break: break-all; }
 .connection-state > .primary { margin-top: 24px; padding: 12px 18px; color: var(--fulcrum-bg); background: var(--fulcrum-fg); }
 .full-state > .primary { justify-self: start; min-height: 40px; padding: 0 16px; }
-.full-state-actions { display: flex; flex-wrap: wrap; gap: 12px; }
-.full-state-actions > button { min-height: 40px; padding: 0 16px; }
 .kept-message { margin: 0; max-width: min(60ch, 100%); }
 .kept-message figcaption { color: var(--fulcrum-muted); }
 .kept-message blockquote { margin: 4px 0 0; padding: 8px 12px; max-height: 12em; overflow-y: auto; border-left: 2px solid var(--fulcrum-border); white-space: pre-wrap; overflow-wrap: anywhere; }

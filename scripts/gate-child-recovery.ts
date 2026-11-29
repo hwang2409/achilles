@@ -71,9 +71,11 @@ export async function gateChildRecovery(browser: Browser, origin: string, discov
       return false;
     }, "suspended child row with its retry time");
     await row.click();
+    // the retry times are behind Details
+    await agents.getByRole("button", { name: "Details" }).click();
     await agents.locator(".agents-run-head", { hasText: "gives up at" }).waitFor();
     // a child with no turn yet never shows "0s", and its history read ends
-    if (/elapsed\s+0s/.test(await agents.locator(".agents-run-head").innerText())) throw new Error("a child that never ran a turn shows 0s elapsed");
+    if (/(?:^|\s)0s(?:\s|$)/.test(await agents.locator(".agents-run-meta").innerText())) throw new Error("a child that never ran a turn shows 0s elapsed");
     await agents.locator('.agents-activity [data-state="loading"]').waitFor({ state: "detached" });
     // zeta f5efa62d: child_run_list says a provider-suspended child this server owns accepts a send, which wakes it
     await agents.locator(".agents-composer", { hasText: "sending wakes it now." }).waitFor();
@@ -96,8 +98,9 @@ export async function gateChildRecovery(browser: Browser, origin: string, discov
       await place.goto(`${origin}/agents`);
       const listed = place.locator(".agents-catalog .agents-row", { hasText: task });
       await listed.filter({ hasText: /retries in \d/ }).waitFor();
-      if (!(await place.getByRole("combobox", { name: "state" }).locator("option").allTextContents()).includes("suspended")) throw new Error("the state filter has no suspended choice");
+      if (!(await place.getByRole("combobox", { name: "State" }).locator("option").allTextContents()).includes("Paused")) throw new Error("the state filter has no paused choice");
       await listed.click();
+      await place.getByRole("button", { name: "Details" }).click();
       await place.locator(".agents-run-head", { hasText: "gives up at" }).waitFor();
       await place.locator('.agents-activity [data-state="loading"]').waitFor({ state: "detached" });
       await assertAgentsBackInPanel(place);
