@@ -70,6 +70,8 @@ export function readError(error: unknown) {
   }
 }
 export class ReadLimit extends Error {}
+/** zeta lists the session but has no transcript for it (`session_not_found`) */
+export class TranscriptMissing extends ReadLimit {}
 
 // A continuation can be invalidated by a live catalog change. Restart the walk once, never publish a mixed generation.
 async function walk<T extends { id: string }, C extends string | number>(load: (cursor: C | null) => Promise<{
@@ -271,7 +273,7 @@ export function createSessionsReader(client: ZetaClient, advertised = (method: s
           if (rpcCode(error) === -32009 && attempt === 0) { prior = undefined; continue; }
           if (rpcCode(error) === -32601 && kind === "other") throw new ReadLimit(oldHistory);
           if (rpcCode(error) === -32602 && kind === "other" && isObject(error) && isObject(error.data) &&
-              error.data.code === "session_not_found") throw new ReadLimit("the transcript is not available");
+              error.data.code === "session_not_found") throw new TranscriptMissing("the transcript is not available");
           throw error;
         }
       }
