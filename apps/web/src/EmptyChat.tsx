@@ -7,7 +7,19 @@ import { READ_ONLY_REASON, WRITE_SURFACE } from "./writeSurfaces";
 
 type Starter = { text: string; detail?: string; tag?: string; onSelect: () => void | Promise<void> };
 
-const GENERIC_STARTERS = ["make a page that tracks something you care about", "add a tool to this page"];
+// With no page tools yet, starters fit where the chat is: home suggests making a page; any other
+// page suggests things for that page, by name. `create` starters edit the page, so they need create mode.
+function genericStarters(page: Page): { text: string; create: boolean }[] {
+  if (page.route === "/") return [
+    { text: "Make a page that tracks something you care about", create: true },
+    { text: "Add a tool to this page", create: true },
+  ];
+  return [
+    { text: `Explain what ${page.title} shows`, create: false },
+    { text: `Change how ${page.title} looks`, create: true },
+    { text: `Add a tool to ${page.title}`, create: true },
+  ];
+}
 
 const STARTER_TEXT_MAX = 80;
 
@@ -73,10 +85,10 @@ export function EmptyChat({ page, sessionId, send, continueWaiting, toggleCreate
           const detail = tool.description.trim();
           return { text, detail: detail && detail !== text ? detail : undefined, onSelect: () => send1(text) };
         })
-      : GENERIC_STARTERS.map((text): Starter => ({ text, onSelect: () => sendWithCreateMode(text) }));
+      : genericStarters(page).map(({ text, create }): Starter => ({ text, onSelect: () => create ? sendWithCreateMode(text) : send1(text) }));
   const starters: Starter[] = [
     ...pageStarters,
-    ...(hasWaitingChat ? [{ text: "continue your waiting chat", tag: "waiting chat", onSelect: continueWaiting }] : []),
+    ...(hasWaitingChat ? [{ text: "Continue your waiting chat", tag: "Waiting chat", onSelect: continueWaiting }] : []),
   ];
   // Guards a double click (or two different starters clicked fast): only one starter runs at a
   // time, so a second click never fires a second send or a second create-mode toggle.
@@ -89,7 +101,7 @@ export function EmptyChat({ page, sessionId, send, continueWaiting, toggleCreate
     try { await onSelect(); } finally { sendingRef.current = false; setSending(false); }
   };
   return <div className="empty-chat">
-    <h1 title={`new chat on ${page.title}`}>new chat on {page.title}</h1>
+    <h1 title={`New chat on ${page.title}`}>New chat on {page.title}</h1>
     <div className="chat-starters" data-write-surface={WRITE_SURFACE.emptySend}>{starters.map((starter, index) => <button key={index} title={!canWrite ? disabledReason : undefined} aria-describedby={!canWrite ? "read-only-reason" : undefined} disabled={sending || !canWrite} onClick={(event) => { keyboardFocusToComposer(event); void select(starter.onSelect); }}><span title={starter.detail ?? starter.text}>{starter.text}</span>{starter.tag ? <i>{starter.tag}</i> : null}</button>)}</div>
   </div>;
 }
