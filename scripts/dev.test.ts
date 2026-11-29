@@ -8,6 +8,8 @@ import { mcpDecision, ownedProcessMatches, processIdentity, serveDecision, webIn
 
 const root = resolve(new URL("..", import.meta.url).pathname);
 const agentShellWarning = "warning: this shell was started by an agent (ZETA_TOOL_SUBPROCESS is set). zeta will refuse project memory changes from the browser. start `make dev` from your own terminal to allow them.";
+const AGENT_SERVE_RESTARTED = "restarted zeta because an agent had started it; memory changes from the browser now work.";
+const AGENT_SERVE_BUSY = "zeta is busy with a running chat, so make dev kept the agent-started zeta; memory changes stay blocked until it is restarted.";
 const zetaCommand = "/usr/local/bin/zeta serve --port 43001 --ws 43003 --provider ollama --model 'test model'";
 
 async function freePort(): Promise<number> {
@@ -325,7 +327,13 @@ if (args[0] === "serve") {
   mkdirSync(resolve(discovery, ".."), { recursive: true });
   const started = Bun.spawnSync(["ps", "-p", String(process.pid), "-o", "lstart="]).stdout.toString().trim();
   const command = Bun.spawnSync(["ps", "-o", "args=", "-p", String(process.pid)]).stdout.toString().trim();
-  writeFileSync(discovery, JSON.stringify({ pid: process.pid, started, command, port: ws, origins }));
+  // answers the observer read make dev uses to ask whether a chat runs; FAKE_ZETA_RUNNING exists = one turn runs
+  Bun.serve({ port: ws, hostname: "127.0.0.1", fetch(request, server) { return server.upgrade(request) ? undefined : new Response("", { status: 400 }); }, websocket: { message(socket, data) {
+    const call = JSON.parse(String(data));
+    const items = call.method === "state_sessions" && call.params.status === "running" && existsSync(process.env.FAKE_ZETA_RUNNING!) ? [{ session_id: "s1", status: "running" }] : [];
+    socket.send(JSON.stringify({ jsonrpc: "2.0", id: call.id, result: call.method === "hello" ? { capabilities: { features: ["serve_observers", "state_read_v1"] } } : { items } }));
+  } } });
+  writeFileSync(discovery, JSON.stringify({ pid: process.pid, started, command, port: ws, origins, observer_token: "observer-test-token" }));
   for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => process.exit(0));
   const parent = Number(process.env.FAKE_PARENT_PID);
   const watchdog = setInterval(() => {
@@ -375,6 +383,7 @@ exec /usr/bin/git "$@"
     FAKE_ZETA_ENV: serveEnv,
     ZETA_TOOL_SUBPROCESS: "1",
     FAKE_PARENT_PID: String(process.pid),
+    FAKE_ZETA_RUNNING: resolve(temp, "turn-running"),
   };
   const track = async (args: string[], options: Parameters<typeof Bun.spawn>[1]) => {
     const tracked = await spawnTracked(args, options);
@@ -412,6 +421,7 @@ exec /usr/bin/git "$@"
 
     const attached = await runDev({ ...baseEnv, ACHILLES_ZETA_DISCOVERY: resolve(achillesHome, "run/serve.json") });
     expect(attached.exitCode, attached.stderr).toBe(0);
+    expect(attached.stderr, "attaching to a running serve must not print the fresh-start warning").not.toContain(agentShellWarning);
     expect(alive(firstZetaState.pid), "attached discovery must not restart the external zeta serve").toBe(true);
 
     const second = await runDev();
@@ -474,6 +484,76 @@ exec /usr/bin/git "$@"
     const finalZetaState = JSON.parse(await readFile(resolve(devCache, "zeta-serve.json"), "utf8")) as ProcessIdentity;
     discovered.push(finalZetaState);
     zetaPid = finalZetaState.pid;
+
+    // zeta refuses memory writes while its serve has ZETA_TOOL_SUBPROCESS: a make dev from the user's own shell
+    // replaces a serve that make dev started from an agent shell, unless a chat runs in it
+    const { ZETA_TOOL_SUBPROCESS: _agentShell, ...userEnv } = baseEnv;
+    const zetaState = async () => JSON.parse(await readFile(resolve(devCache, "zeta-serve.json"), "utf8")) as ProcessIdentity & { agentShell?: boolean; pin: string };
+    const serveStarts = async () => (await readFile(calls, "utf8")).trim().split("\n").filter((line) => { const args = JSON.parse(line) as string[]; return args[0] === "serve" && !args.includes("--help"); }).length;
+    const lastServeEnv = async () => JSON.parse((await readFile(serveEnv, "utf8")).trim().split("\n").at(-1)!) as string | null;
+    const agentServe = await zetaState();
+    expect(agentServe.agentShell, "make dev must record that an agent shell started the serve").toBe(true);
+
+    const agentReuse = await runDev();
+    expect(agentReuse.exitCode, agentReuse.stderr).toBe(0);
+    expect((await zetaState()).pid, "an agent shell keeps reusing an agent-started serve").toBe(agentServe.pid);
+    expect(agentReuse.stdout).not.toContain(AGENT_SERVE_RESTARTED);
+    expect(agentReuse.stderr, "reusing a serve must not print the fresh-start warning").not.toContain(agentShellWarning);
+
+    // a state written before make dev recorded the shell reads as user-started: reused as before
+    const { agentShell: _recorded, ...oldState } = agentServe;
+    await writeFile(resolve(devCache, "zeta-serve.json"), JSON.stringify(oldState));
+    const oldStateRun = await runDev(userEnv);
+    expect(oldStateRun.exitCode, oldStateRun.stderr).toBe(0);
+    expect((await zetaState()).pid, "a state without agentShell must be reused").toBe(agentServe.pid);
+    expect(oldStateRun.stdout).not.toContain(AGENT_SERVE_RESTARTED);
+    expect(oldStateRun.stdout).not.toContain(AGENT_SERVE_BUSY);
+    await writeFile(resolve(devCache, "zeta-serve.json"), JSON.stringify(agentServe));
+
+    await writeFile(resolve(temp, "turn-running"), "1");
+    const busyRun = await runDev(userEnv);
+    expect(busyRun.exitCode, busyRun.stderr).toBe(0);
+    expect(busyRun.stdout, "a running chat keeps the agent-started serve and says so").toContain(AGENT_SERVE_BUSY);
+    expect((await zetaState()).pid, "make dev must not stop a serve with a running chat").toBe(agentServe.pid);
+    expect(alive(agentServe.pid)).toBe(true);
+    await rm(resolve(temp, "turn-running"));
+
+    const startsBeforeRestart = await serveStarts();
+    const restartRun = await runDev(userEnv);
+    expect(restartRun.exitCode, restartRun.stderr).toBe(0);
+    expect(restartRun.stdout, "a user shell replaces an idle agent-started serve and says so").toContain(AGENT_SERVE_RESTARTED);
+    const userServe = await zetaState();
+    discovered.push(userServe);
+    expect(userServe.pid).not.toBe(agentServe.pid);
+    expect(alive(agentServe.pid), "the agent-started serve must stop").toBe(false);
+    expect(await serveStarts()).toBe(startsBeforeRestart + 1);
+    expect(await lastServeEnv(), "the new serve must not get ZETA_TOOL_SUBPROCESS").toBeNull();
+    expect(userServe.agentShell).toBe(false);
+    expect(restartRun.stderr).not.toContain(agentShellWarning);
+
+    const userReuse = await runDev(userEnv);
+    expect(userReuse.exitCode, userReuse.stderr).toBe(0);
+    expect((await zetaState()).pid, "a user shell reuses a user-started serve").toBe(userServe.pid);
+    expect(userReuse.stdout).not.toContain(AGENT_SERVE_RESTARTED);
+    expect(userReuse.stdout).not.toContain(AGENT_SERVE_BUSY);
+
+    // two reasons at once (a new pin and an agent-started serve) still mean exactly one restart
+    await writeFile(resolve(testRoot, "zeta.rev"), "agent-pin\n");
+    expect((await runDev()).exitCode).toBe(0);
+    const agentAgain = await zetaState();
+    discovered.push(agentAgain);
+    expect(agentAgain.agentShell).toBe(true);
+    await writeFile(resolve(testRoot, "zeta.rev"), "user-pin\n");
+    const startsBeforeBoth = await serveStarts();
+    const bothRun = await runDev(userEnv);
+    expect(bothRun.exitCode, bothRun.stderr).toBe(0);
+    expect(await serveStarts(), "a new pin plus an agent-started serve must restart zeta once").toBe(startsBeforeBoth + 1);
+    const bothState = await zetaState();
+    discovered.push(bothState);
+    expect(alive(agentAgain.pid)).toBe(false);
+    expect(bothState.agentShell).toBe(false);
+    expect(await lastServeEnv()).toBeNull();
+    zetaPid = bothState.pid;
 
     await writeFile(webStamp, "test-web-stamp-2");
     const third = await runDev();

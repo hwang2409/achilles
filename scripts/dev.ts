@@ -10,11 +10,12 @@ const home = resolve(process.env.ZETA_HOME ?? `${process.env.HOME}/.zeta`);
 const achillesHome = resolve(process.env.ACHILLES_HOME ?? `${process.env.HOME}/.local/share/achilles`);
 const cache = resolve(root, ".cache/dev");
 
-type Discovery = { pid: number; port: number; origins: string[] };
+type Discovery = { pid: number; port: number; origins: string[]; observer_token?: string };
 export type ServeDecision = { kind: "reuse"; document: Discovery; origin: string } | { kind: "start" } | { kind: "origin-missing"; command: string };
 export type ProcessIdentity = { pid: number; started: string; command: string };
 type AchillesState = ProcessIdentity & { stamp: string };
-type ZetaServeState = ProcessIdentity & { executable: string; pin: string };
+// agentShell: make dev started this serve with ZETA_TOOL_SUBPROCESS set; a state from before the field reads as false
+type ZetaServeState = ProcessIdentity & { executable: string; pin: string; agentShell?: boolean };
 export type AchillesDecision = { kind: "start" } | { kind: "restart"; saved: AchillesState } | { kind: "reuse" } | { kind: "foreign"; pid: number };
 type McpConfig = { transport?: string; url?: string };
 export type McpDecision = { kind: "add" } | { kind: "unchanged" } | { kind: "different"; command: string };
@@ -137,6 +138,38 @@ export function toolSubprocessWarning(env: Record<string, string | undefined>): 
   if (!env.ZETA_TOOL_SUBPROCESS) return null;
   return "warning: this shell was started by an agent (ZETA_TOOL_SUBPROCESS is set). zeta will refuse project memory changes from the browser. start `make dev` from your own terminal to allow them.";
 }
+const AGENT_SERVE_RESTARTED = "restarted zeta because an agent had started it; memory changes from the browser now work.";
+const AGENT_SERVE_BUSY = "zeta is busy with a running chat, so make dev kept the agent-started zeta; memory changes stay blocked until it is restarted.";
+/** True when the serve behind `document` has a chat with a running turn or one that waits for an approval. */
+export async function serveHasRunningTurn(document: Discovery, timeoutMs = 5_000): Promise<boolean> {
+  const socket = new WebSocket(`ws://127.0.0.1:${document.port}/`, ["zeta.v1", `zeta.bearer.${document.observer_token}`]);
+  let nextId = 1;
+  const pending = new Map<number, { ok: (value: any) => void; fail: (error: Error) => void }>();
+  const failAll = (error: Error) => { for (const waiter of pending.values()) waiter.fail(error); pending.clear(); };
+  socket.onmessage = (message) => {
+    let value: { id?: number; result?: unknown; error?: { message?: string } };
+    try { value = JSON.parse(String(message.data)); } catch { return; }
+    const waiter = value.id === undefined ? undefined : pending.get(value.id); if (!waiter) return;
+    pending.delete(value.id!);
+    if (value.error) waiter.fail(new Error(value.error.message ?? "zeta rpc error")); else waiter.ok(value.result);
+  };
+  socket.onclose = () => failAll(new Error("zeta websocket closed"));
+  const request = (method: string, params: Record<string, unknown>) => new Promise<any>((ok, fail) => {
+    const id = nextId++; pending.set(id, { ok, fail }); socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      (async () => {
+        await new Promise<void>((ok, fail) => { socket.onopen = () => ok(); socket.onerror = () => fail(new Error("zeta websocket failed")); });
+        await request("hello", { protocol_version: "1.1", client_version: "1.1", features: ["serve_observers", "state_read_v1"], role: "observer" });
+        for (const status of ["running", "approval"]) if ((await request("state_sessions", { status, limit: 1 }))?.items?.length) return true;
+        return false;
+      })(),
+      new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new Error("zeta did not answer in time")), timeoutMs); }),
+    ]);
+  } finally { clearTimeout(timer); socket.close(); }
+}
 export function zetaCacheError(status: string): string | null {
   return status ? ".cache/zeta has local changes; make dev will not change it" : null;
 }
@@ -179,14 +212,25 @@ async function attachServe(discovery: string, requestedOrigin: string): Promise<
 async function chooseOwnedServe(discovery: string, requestedOrigin: string, executable: string, pin: string): Promise<{ origin: string; discovery: string }> {
   let saved: ZetaServeState | null = null;
   try { saved = JSON.parse(await readFile(resolve(cache, "zeta-serve.json"), "utf8")); } catch {}
+  let replacingAgentServe = false;
   const savedIdentity = saved ? await processIdentity(saved.pid) : null;
   const document = await readDiscovery(discovery) as Partial<Discovery> | null;
   const discoveryIdentity = document?.pid === saved?.pid ? savedIdentity : document?.pid ? await processIdentity(document.pid) : null;
   const decision = serveDecision(document, requestedOrigin, discoveryIdentity?.command ?? null);
   if (saved && ownedProcessMatches(saved, savedIdentity)) {
     if (saved.executable === executable && saved.pin === pin && document?.pid === saved.pid && decision.kind === "reuse") {
-      console.log(`reusing achilles zeta serve on port ${decision.document.port}`);
-      return { origin: decision.origin, discovery };
+      // zeta refuses memory writes while its serve has ZETA_TOOL_SUBPROCESS, so a user shell replaces an agent-started serve
+      replacingAgentServe = saved.agentShell === true && !process.env.ZETA_TOOL_SUBPROCESS;
+      let kept = false;
+      if (replacingAgentServe) {
+        // stopping the serve would end a running chat, so keep it when zeta says one runs or cannot say
+        try { kept = await serveHasRunningTurn(decision.document); if (kept) console.log(AGENT_SERVE_BUSY); }
+        catch (error) { kept = true; console.log(`make dev kept the agent-started zeta because it could not check for a running chat (${error instanceof Error ? error.message : error}); memory changes stay blocked until it is restarted.`); }
+      }
+      if (!replacingAgentServe || kept) {
+        console.log(`reusing achilles zeta serve on port ${decision.document.port}`);
+        return { origin: decision.origin, discovery };
+      }
     }
     await stopAchilles(saved, "owned zeta serve");
   }
@@ -205,8 +249,8 @@ async function chooseOwnedServe(discovery: string, requestedOrigin: string, exec
     throw new Error(zetaStoredFormatMessage(logTail, home, process.env.ACHILLES_USE_PATH_ZETA === "1", (await readFile(resolve(root, "zeta.rev"), "utf8")).trim()) ?? `zeta serve exited during startup. fix the error and retry:\n${logTail}`);
   }
   const identityAfter = await processIdentity(child.pid); if (!identityAfter) throw new Error("zeta serve disappeared during startup");
-  await writeFile(resolve(cache, "zeta-serve.json"), JSON.stringify({ ...identityAfter, executable, pin })); child.unref();
-  console.log(`started achilles zeta serve on port ${ws}`); return { origin: alternate, discovery };
+  await writeFile(resolve(cache, "zeta-serve.json"), JSON.stringify({ ...identityAfter, executable, pin, agentShell: Boolean(process.env.ZETA_TOOL_SUBPROCESS) })); child.unref();
+  console.log(replacingAgentServe ? AGENT_SERVE_RESTARTED : `started achilles zeta serve on port ${ws}`); return { origin: alternate, discovery };
 }
 async function chooseServe(requestedOrigin: string, executable: string, pin: string): Promise<{ origin: string; discovery: string }> {
   const attached = process.env.ACHILLES_ZETA_DISCOVERY;
