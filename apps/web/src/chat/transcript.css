@@ -39,10 +39,10 @@ html[data-density="compact"] .transcript { line-height: 1.35; }
 
 /* a chat that is still attaching: the skeleton sits where the first message will, in the transcript's own column */
 /* no inset of its own (the column has it) and body-size copy, as the first message it stands in for */
-.transcript:is(.chat-loading, .chat-open-failed) > .module-state { width: min(var(--g1-content-max), calc(100% - 48px)); margin: var(--g1-space-4) auto 0; padding-top: var(--g1-space-8); padding-inline: 0; }
+.transcript:is(.chat-loading, .chat-open-failed) > :is(.module-state, .limit-state) { width: min(var(--g1-content-max), calc(100% - 48px)); margin: var(--g1-space-4) auto 0; padding-top: var(--g1-space-8); padding-inline: 0; }
 .transcript:is(.chat-loading, .chat-open-failed) > .module-state h2 { font-size: var(--g1-type-md); }
-@media (max-width: 760px), (max-height: 500px) { .transcript:is(.chat-loading, .chat-open-failed) > .module-state { width: 100%; } }
+@media (max-width: 760px), (max-height: 500px) { .transcript:is(.chat-loading, .chat-open-failed) > :is(.module-state, .limit-state) { width: 100%; } }
 /* a chat that could not be opened: its raw reason behind a toggle, then its two ways on */
 .transcript.chat-open-failed summary { display: inline-flex; align-items: center; min-height: var(--g1-touch-height); margin-top: var(--g1-space-2); color: var(--g1-muted); cursor: pointer; }
-.transcript.chat-open-failed details > p { margin-top: 0; font-family: var(--achilles-code-font, var(--g1-font-mono)); }
+.transcript.chat-open-failed .module-state details > p { margin-top: 0; font-family: var(--achilles-code-font, var(--g1-font-mono)); }
 .transcript.chat-open-failed .module-state-actions { display: flex; flex-wrap: wrap; gap: var(--g1-space-3); }

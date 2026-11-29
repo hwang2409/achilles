@@ -970,8 +970,8 @@ with _database() as db:
   await assertServerAskWins(page, first, requests, awaitApprovalMode);
   await expectBrowserErrors(page, [{ method: "GET", url: expectedNotFoundUrl, status: 404 }], async () => {
     await page.goto(`${origin}/not-a-real-page`);
-  await gateWait.playwright(page.getByRole("alert").filter({ hasText: "page not found" }), "waitFor", { timeout: 20_000 });
-  await page.getByRole("main").getByRole("button", { name: "new chat", exact: true }).click();
+  await gateWait.playwright(page.getByRole("alert").filter({ hasText: "This page no longer exists." }), "waitFor", { timeout: 20_000 });
+  await page.getByRole("main").getByRole("button", { name: "New chat", exact: true }).click();
   await gateWait.playwright(page.getByRole("textbox", { name: "message", exact: true }), "waitFor", { timeout: 20_000 });
   });
   const unknownRouteSession = await homeSessionId();
@@ -2579,7 +2579,7 @@ with _database() as db:
     } else await route.fallback();
   });
   const newSessionsBeforeOrphan = requests().filter((frame) => frame.method === "new_session").length;
-  const retryRegistration = page.getByRole("button", { name: "retry creating chat" });
+  const retryRegistration = page.getByRole("button", { name: "Try again", exact: true });
   const registrationFailure = (response: { request(): { method(): string }; url(): string; status(): number }) => response.request().method() === "POST" && response.url() === registrationFailureUrl && response.status() === 503;
   await expectBrowserErrors(page, registrationExpected, async () => {
     const firstFailure = gateWait.playwright(page, "waitForResponse", registrationFailure);

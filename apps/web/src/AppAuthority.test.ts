@@ -794,7 +794,7 @@ const rows: Record<WriteSurfaceId, Row> = {
       });
       observer.observe(app.container, { childList: true, subtree: true });
       try { await waitFor(() => expect(control).not.toBeNull(), { timeout: 4000 }); } finally { observer.disconnect(); }
-      expect(control!.textContent).toBe('stop "Parked chat" and open new chat');
+      expect(control!.textContent).toBe('Stop "Parked chat" and open new chat');
       expect(disabled(control!)).toBe(false);
       await waitFor(() => didWrite(writes.slice(before), "new_session"));
       // the kept chat's reopen and the stop's resume of the stopped chat, its abort, then the refused swap again
@@ -2051,7 +2051,7 @@ test("the slow-attach Retry in the switch frame keeps the frame until the select
       await app.findByText("Fixture history title", {}, { timeout: 3000 });
       const header = () => select(app, ".shell-header > .chat-header");
       await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
-      await click(await app.findByRole("button", { name: "Retry" }, { timeout: 3000 }));
+      await click(await app.findByRole("button", { name: "Try again" }, { timeout: 3000 }));
       await waitFor(() => expect(answers.length).toBe(2));
       expect(app.queryByText("Fixture history title") === null, "the old transcript came back after Retry").toBe(true);
       expect(header().textContent, "the old title came back after Retry").not.toContain("Fixture chat");
@@ -2167,5 +2167,110 @@ test("a chat that fails to open because zeta does not trust achilles shows the s
     const alert = await app.findByRole("alert", {}, { timeout: 3000 });
     expect(alert.textContent, "the instruction is read with the alert").toContain("add it to $ZETA_HOME/mcp.json, then restart zeta serve.");
     expect(alert.closest(".module-state")?.querySelector("details") ?? null, "no toggle hides it").toBeNull();
+  });
+});
+
+// ux U7c N1, N3, N4: every chat that cannot open goes through one frame (ChatOpenFailure), whatever the reason; the
+// missing-session route used to show a bare "this chat no longer exists" screen with an empty header and no current row
+describe("one failure frame for every chat that cannot open", () => {
+  const other = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+  const notFound = { error: { code: -32003, message: "session not found", data: { code: "session_not_found" } } };
+  const broken = { error: { code: -32603, message: "fixture internal failure 4242" } };
+  const full = { error: { code: -32004, message: "resident limit", data: { reason: "resident_limit" } } };
+  type Row = {
+    name: string; options: Options; switchTo?: string;
+    header: string[]; line: string; details: "none" | "closed"; actions: string[]; focus: "heading" | "notice"; current: string[];
+  };
+  const rows: Row[] = [
+    { name: "missing: a listed chat whose session was deleted, opened from the sidebar", options: { attached: true, extraChat: other, rpc: { resume: (params) => params.session_id === "other" ? notFound : undefined } }, switchTo: "other",
+      header: ["Home", "/", "Other fixture chat"], line: "This chat no longer exists.", details: "none", actions: ["New chat", "Back to chats"], focus: "heading", current: ["other"] },
+    { name: "missing: a random chat id in the address", options: { path: "/?chat=deadbeef", extraChat: chat, rpc: { resume: (params) => params.session_id === "deadbeef" ? notFound : undefined } },
+      header: ["Home", "/", "Chat not found"], line: "This chat no longer exists.", details: "none", actions: ["New chat", "Back to chats"], focus: "heading", current: [] },
+    { name: "error: a generic failure, opened from the sidebar", options: { attached: true, extraChat: other, rpc: { resume: (params) => params.session_id === "other" ? broken : undefined } }, switchTo: "other",
+      header: ["Home", "/", "Other fixture chat"], line: "This chat could not be opened", details: "closed", actions: ["Try again", "New chat"], focus: "heading", current: ["other"] },
+    { name: "error: home's default chat (no chat in the address) names the chat it tried", options: { extraChat: chat, rpc: { resume: () => broken } },
+      header: ["Home", "/", "Fixture chat"], line: "This chat could not be opened", details: "closed", actions: ["Try again", "New chat"], focus: "heading", current: [] },
+    { name: "refused: zeta has no room for another open chat", options: { path: "/?chat=other", extraChat: other, rpc: { resume: () => full } },
+      header: ["Home", "/", "Other fixture chat"], line: "Too many chats are open: try again in a minute, or stay.", details: "closed", actions: ["Try again", "Stay"], focus: "notice", current: ["other"] },
+  ];
+  test.each(rows)("$name", async (row) => {
+    await withApp("controller", row.options, async (app) => {
+      if (row.switchTo) {
+        await waitFor(() => select(app, '[data-part="composer"] textarea'));
+        await click(await waitFor(() => select(app, `a[data-chat-id="${row.switchTo}"]`)));
+      }
+      const frame = await waitFor(() => select(app, ".page-chat-surface > section.transcript.chat-open-failed"), { timeout: 4000 });
+      const header = select(app, ".shell-header > .chat-header");
+      expect([...header.querySelectorAll(".chat-heading > *")].map((part) => part.textContent), "header crumb and title").toEqual(row.header);
+      const alerts = [...frame.querySelectorAll('[role="alert"]')];
+      expect(alerts.length, "one alert in the frame").toBe(1);
+      const line = alerts[0]!.querySelector("h2, .limit-text > p")?.textContent;
+      expect(line, "the plain line").toBe(row.line);
+      const details = frame.querySelector("details");
+      expect(details ? details.open ? "open" : "closed" : "none", "Details").toBe(row.details);
+      const actions = [...frame.querySelectorAll<HTMLElement>("button, a.ui-button")].filter((control) => !control.closest("details")).map((control) => control.textContent);
+      expect(actions, "the ways on").toEqual(row.actions);
+      const focused = row.focus === "heading" ? frame.querySelector(".module-state h2") : frame.querySelector(".limit-state");
+      expect(document.activeElement === focused, `focus is on ${document.activeElement?.tagName}.${document.activeElement?.className}, not the ${row.focus}`).toBe(true);
+      expect([...app.container.querySelectorAll('a[data-chat-id][aria-current="page"]')].map((link) => link.getAttribute("data-chat-id")), "the current sidebar row").toEqual(row.current);
+      expect(app.container.querySelector(".full-state"), "the old bare screen").toBeNull();
+    });
+  });
+
+  // ux U7c N2: Try again dropped keyboard focus to the page body while it ran, and after it failed again
+  test("Try again keeps keyboard focus on the pressed button while it runs and after it fails again", async () => {
+    const answers: Array<() => void> = [];
+    let resumes = 0;
+    await withApp("controller", { attached: true, extraChat: other, rpc: {
+      resume: (params) => params.session_id !== "other" ? undefined : ++resumes === 1 ? broken : new Promise<object>((resolve) => { answers.push(() => resolve(broken)); }) as never,
+    } }, async (app) => {
+      await waitFor(() => select(app, '[data-part="composer"] textarea'));
+      await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+      const retry = await app.findByRole("button", { name: "Try again" }, { timeout: 4000 });
+      await act(async () => retry.focus());
+      await click(retry);
+      await waitFor(() => expect(answers.length).toBe(1));
+      expect(document.activeElement === retry, `while trying, focus is on ${document.activeElement?.tagName}`).toBe(true);
+      expect([retry.textContent, retry.getAttribute("aria-disabled")], "the pressed button says it is trying").toEqual(["Trying…", "true"]);
+      await act(async () => answers[0]!());
+      await waitFor(() => expect(retry.textContent).toBe("Try again"));
+      expect(document.activeElement === retry, `after the second failure, focus is on ${document.activeElement?.tagName}`).toBe(true);
+    });
+  });
+
+  test("the slow-attach Try again keeps keyboard focus on the pressed button while the chat attaches", async () => {
+    const realTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = ((handler: () => void, delay?: number, ...rest: unknown[]) => realTimeout(handler, delay === 15_000 ? 0 : delay, ...rest)) as typeof setTimeout;
+    try {
+      await withApp("controller", { attached: true, extraChat: other, rpc: { resume: (params) => params.session_id === "other" ? new Promise(() => {}) as never : undefined } }, async (app) => {
+        await waitFor(() => select(app, '[data-part="composer"] textarea'));
+        await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+        const retry = await app.findByRole("button", { name: "Try again" }, { timeout: 3000 });
+        await act(async () => retry.focus());
+        await click(retry);
+        expect(document.activeElement === retry, `focus is on ${document.activeElement?.tagName}`).toBe(true);
+        expect(retry.textContent).toBe("Trying…");
+      });
+    } finally {
+      globalThis.setTimeout = realTimeout;
+    }
+  });
+
+  // ux U7c N5: the refused-switch notice was a long line of zeta terms; now one sentence, the rest behind Details
+  test("a refused switch says so in one plain sentence, with the chats that hold the slots behind Details", async () => {
+    const parked = { ...chat, session_id: "parked", title: "Parked chat", updated_at: "2026-01-03" };
+    await withApp("controller", { attached: true, extraChat: other, rpc: {
+      resume: (params) => params.session_id === "other" ? { error: { code: -32004, message: "parked limit", data: { reason: "parked_limit", parked: ["parked"] } } } : undefined,
+      status: () => ({ result: { session: { session_id: "session" }, state: "idle", parked_sessions: [{ session_id: "parked", state: "running", pending_approvals: 0 }] } }),
+    }, http: (path) => path.startsWith("/api/chats?") ? Response.json({ chats: [chat, other, parked], next: null, approval_count: 0 }) : undefined }, async (app) => {
+      await waitFor(() => select(app, '[data-part="composer"] textarea'));
+      await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+      const notice = await waitFor(() => select(app, ".limit-notice"), { timeout: 4000 });
+      expect(notice.querySelector(".limit-text > p")?.textContent, "one plain sentence").toBe('Too many chats are running in this tab: stop one to open "Other fixture chat", or stay.');
+      const details = notice.querySelector("details");
+      expect([details?.querySelector("summary")?.textContent, details?.open], "Details, closed").toEqual(["Details", false]);
+      expect(details?.textContent, "the slots and zeta's rule").toBe('DetailsRunning here: "Parked chat". Zeta keeps up to 3 chats running in each tab.');
+      expect([...notice.querySelectorAll(".chat-held-actions button")].map((button) => button.textContent)).toEqual(['Stop "Parked chat" and switch', "Stay"]);
+    });
   });
 });
