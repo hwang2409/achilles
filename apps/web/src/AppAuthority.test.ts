@@ -2278,12 +2278,12 @@ test("the Telemetry page has one on/off: after this tab turns it on and zeta rec
   });
 });
 
-test("the turn-on review says what happens in at most two plain sentences; file, address and package names only in Details", async () => {
+test("the turn-on review says what it records in one plain sentence; file, address and package names only in Details", async () => {
   await withApp("controller", homeSettings, async (app) => {
     await click(await waitFor(() => select(app, tag("settings.telemetry"))));
     const dialog = await app.findByRole("dialog");
     const what = dialog.querySelector("dd")!.textContent!;
-    expect(what.split(/(?<=\.)\s+/).length).toBeLessThanOrEqual(2);
+    expect(what.split(/(?<=\.)\s+/).length).toBe(1);
     expect(visibleText(dialog).match(/settings\.toml|127\.0\.0\.1|zeta\[otel\]/g)).toBeNull();
     expect(dialog.querySelector("details")?.textContent).toContain("127.0.0.1:4323");
   });

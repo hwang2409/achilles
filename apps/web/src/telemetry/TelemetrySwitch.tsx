@@ -102,7 +102,7 @@ function SavedSwitch({ id, heading, client, control: { withControl, live }, reco
       onCommitted={() => { close(); toggle.current?.focus(); }} {...op(settings, false)} />}
     {settings && asking?.enabled && settings.telemetry === "off" && <Confirmation key={asking.key} level={2} kind="telemetryOn" surface={WRITE_SURFACE.settingsTelemetry}
       external={{ onKeep: close, opener }} title={reviewText("Turn on telemetry?")}
-      effect={reviewText("Zeta will record how long things take and how many tokens they use, on this computer. It never records what you or the agents write.")}
+      effect={reviewText("Zeta will record how long things take and how many tokens they use, never what you or the agents write.")}
       scope={reviewText("Every zeta on this computer.")} current={reviewText("Off")} after={reviewText("On after zeta restarts")}
       undo={reviewText("Turn it off here at any time.")}
       details={reviewText("Saves [otel] in settings.toml in your zeta home and sends traces to the built-in receiver on 127.0.0.1:4323. Zeta needs zeta[otel] installed; this zeta checks itself first and refuses with the reason here. Another zeta install without zeta[otel] will not start until you turn this off.")}

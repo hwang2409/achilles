@@ -72,7 +72,10 @@ describe("write", () => {
     ["custom_home_setting", error(-32602, "the setting has a custom value", { code: "custom_home_setting" }), { reason: "not-applied", message: "Not changed. Telemetry was set up by hand in your zeta settings. Change it there." }, 1],
     ["observer_read_only", error(-32008, "observer", { code: "observer_read_only" }), { reason: "refused" }, 0],
     ["settings_malformed", error(-32000, "settings.toml does not parse or validate", { code: "settings_malformed" }), { reason: "not-applied", message: "Not changed. Zeta's settings file has an error. Zeta will not start until it is fixed." }, 1],
-    ["telemetry_unavailable", error(-32602, "invalid params", { code: "telemetry_unavailable", detail: "zeta[otel] is\nnot installed" }),
+    // the add-on is missing: the plain next step, the command to run (U4a strict pass M3)
+    ["telemetry_unavailable", error(-32602, "invalid params", { code: "telemetry_unavailable", detail: "OpenTelemetry support is not installed; install zeta[otel]" }),
+      { reason: "not-applied", message: "Not changed. Zeta needs its telemetry add-on first. In your zeta folder, run uv tool install --editable '.[otel]', restart zeta, then turn this on again.", final: true }, 1],
+    ["telemetry_unavailable for another reason", error(-32602, "invalid params", { code: "telemetry_unavailable", detail: "port in use" }),
       { reason: "not-applied", message: "Not changed. Zeta cannot record telemetry on this computer.", final: true }, 1],
     ["telemetry_unavailable without text", error(-32602, "telemetry is unavailable", { code: "telemetry_unavailable" }),
       { reason: "not-applied", message: "Not changed. Zeta cannot record telemetry on this computer.", final: true }, 1],

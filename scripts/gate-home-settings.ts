@@ -47,7 +47,7 @@ export async function gateHomeSettings(browser: Browser, origin: string, zetaHom
     const dialog = await confirmOn();
     const refusal = dialog.getByRole("alert");
     // the plain line in the review; zeta's own start error goes to the page's Details
-    const refused = "Not changed. Zeta cannot record telemetry on this computer.";
+    const refused = "Not changed. Zeta needs its telemetry add-on first. In your zeta folder, run uv tool install --editable '.[otel]', restart zeta, then turn this on again.";
     await waitFor(async () => await refusal.textContent().catch(() => "") === refused, "telemetry on refused in plain words");
     if ((await bytes()) !== seeded) throw new Error("a refused telemetry change wrote settings.toml");
     if (screenshotDir) await tab.screenshot({ path: join(screenshotDir, "settings-telemetry-refused-1440x900.png") });

@@ -70,6 +70,8 @@ export const MALFORMED = reviewText("Not changed. Zeta's settings file has an er
 export const UNSAFE = reviewText("Not changed. Zeta's settings file is a link or a shared file, so zeta does not change it.");
 export const STALE = reviewText("Not changed. It was changed somewhere else. The switch now shows the current setting.");
 export const UNAVAILABLE = reviewText("Not changed. Zeta cannot record telemetry on this computer.");
+// zeta's start error when its telemetry add-on is missing names the extra; the next step is the install command from zeta's docs/otel.md
+export const MISSING_ADDON = reviewText("Not changed. Zeta needs its telemetry add-on first. In your zeta folder, run uv tool install --editable '.[otel]', restart zeta, then turn this on again.");
 
 /** The update's error, mapped. `reread`: the row must read the file again. null: unknown, a read must settle it. */
 export function mapUpdateError(error: unknown): { result: Failed; reread: boolean; detail?: string } | null {
@@ -82,7 +84,8 @@ export function mapUpdateError(error: unknown): { result: Failed; reread: boolea
       if (data.code === "telemetry_unavailable") {
         const reason = typeof data.detail === "string" && data.detail.trim() !== "" ? data.detail : message;
         // the same request cannot succeed until the install changes; the reread shows a state another tab may have changed
-        return { result: { ...failed("not-applied", UNAVAILABLE), final: true }, reread: true, detail: plain(reason) };
+        const missing = /not installed/i.test(reason) && /otel/i.test(reason);
+        return { result: { ...failed("not-applied", missing ? MISSING_ADDON : UNAVAILABLE), final: true }, reread: true, detail: plain(reason) };
       }
       if (data.code === "custom_home_setting") return { result: failed("not-applied", CUSTOM), reread: true };
       return { result: failed("not-applied", plain(`Not changed. Zeta refused this change: ${message}`)), reread: false };
