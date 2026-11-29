@@ -73,6 +73,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-browser-checks
+      # eval setup looks for each zeta pin at .cache/zeta-<sha>: the pinned one is the checkout above, and the baseline
+      # achilles revision a5a8ea4a below pins dbcb2570; checked out here, so no eval clones zeta at runtime
+      - run: ln -s "$PWD/.cache/zeta" ".cache/zeta-$(tr -d '[:space:]' < zeta.rev)"
+      - uses: actions/checkout@v4
+        with:
+          repository: hwang2409/zeta
+          ref: dbcb2570e94500f09ec02f1a85356438ad23c08d
+          path: .cache/zeta-dbcb2570e94500f09ec02f1a85356438ad23c08d
       - name: eval make target prepares fresh web dependencies
         timeout-minutes: 2
         run: |
@@ -209,6 +217,14 @@ jobs:
           repository: hwang2409/fulcrum
           ref: ${{ steps.pin.outputs.sha }}
           path: .cache/fulcrum
+      # eval setup in `bun test ./scripts/` looks for the pinned zeta here, so it clones nothing
+      - id: zeta-pin
+        run: echo "sha=$(tr -d '[:space:]' < zeta.rev)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: hwang2409/zeta
+          ref: ${{ steps.zeta-pin.outputs.sha }}
+          path: .cache/zeta-${{ steps.zeta-pin.outputs.sha }}
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.8.17"

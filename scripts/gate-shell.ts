@@ -75,8 +75,8 @@ export async function gateShell(
     throw new Error("chat selection discarded the theme query");
 
   await page.goto(`${new URL(page.url()).origin}/?theme=g1-light&chat=foreign-session`);
-  await gateWait.playwright(page.getByRole("alert").filter({ hasText: "this chat no longer exists" }), "waitFor", { timeout: 20_000 });
-  await gateWait.playwright(page.getByRole("main").getByRole("button", { name: "new chat", exact: true }), "waitFor", { timeout: 20_000 });
+  await gateWait.playwright(page.getByRole("alert").filter({ hasText: "This chat no longer exists." }), "waitFor", { timeout: 20_000 });
+  await gateWait.playwright(page.getByRole("main").getByRole("button", { name: "New chat", exact: true }), "waitFor", { timeout: 20_000 });
   if (new URL(page.url()).searchParams.get("chat") !== "foreign-session")
     throw new Error("missing chat state discarded the selected chat query");
   await page.goto(`${new URL(page.url()).origin}/?theme=g1-light&chat=${firstSessionId}`);
@@ -184,7 +184,7 @@ export async function gateStablePlace(tab: Page, origin: string, gateWait: GateW
   await gateWait.playwright(frame.getByRole("heading", { name: "Agents", exact: true, level: 1 }), "waitFor");
   await gateWait.playwright(tab.locator('.surface-connection[data-connected="true"]'), "waitFor");
   if (sockets !== 1) throw new Error(`agents opened ${sockets} zeta connections`);
-  if (await frame.getByRole("heading", { name: "not available in this build" }).count() || await tab.getByText("page not found", { exact: true }).count()) throw new Error("agents rendered a placeholder or page-not-found state");
+  if (await frame.getByRole("heading", { name: "not available in this build" }).count() || await tab.getByText("This page no longer exists.", { exact: true }).count()) throw new Error("agents rendered a placeholder or page-not-found state");
   if (await tab.locator('.place-nav [aria-current="page"]').innerText() !== "Agents") throw new Error("agents route did not select agents");
   if (!process.env.SCREENSHOT_DIR) return;
   for (const theme of ["dark", "light"]) {
