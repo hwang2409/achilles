@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { groupAgentRuns, runSummary, type RunBranch } from "./groupAgentRuns";
+import * as grouping from "./groupAgentRuns";
+import { groupAgentRuns, type RunBranch } from "./groupAgentRuns";
 import type { AgentRun } from "./reads";
 
 const row = (runId: string, parentRunId: string | null, startedAt: number | undefined, sessionId = "alpha", extra: Partial<AgentRun> = {}): AgentRun => ({ runId, parentRunId, sessionId, startedAt, status: "running", ...extra });
@@ -26,6 +27,7 @@ test.each([
 });
 
 test("a chat's summary counts its runs by state word", () => {
+  const { runSummary } = grouping;
   const rows = [...Array.from({ length: 31 }, (_, index) => done(`d${index}`, index)), row("f", null, 40, "alpha", { status: "failed" })];
   expect(runSummary(rows)).toBe("32 agents · 31 done · 1 failed");
   expect(runSummary([row("a", null, 1), row("b", null, 2, "alpha", { waiting: "needs input" }), row("c", null, 3, "alpha", { currentStep: "turn 2: rate-limited until 14:05 (x)" })]))

@@ -138,8 +138,8 @@ test("every chat shows on first load, as one summary line that opens and closes"
   const busy = [...batch("a", 98), { ...batch("a", 99)[98]!, status: "failed", current_step: "failed" }, { ...batch("a", 100, "running")[99]! }];
   // zeta pages one chat's runs before the next chat's: the second chat is on the second page
   const ui = await place(busy, batch("b", 3));
+  expect(ui.container.querySelectorAll(".agents-lane")).toHaveLength(2);
   const [first, second] = groups(ui);
-  expect(groups(ui)).toHaveLength(2);
   // the chat with a run at work comes first and is open; the small finished one is open too
   expect(first?.textContent).toContain("100 agents · 1 working · 98 done · 1 failed");
   expect(first?.getAttribute("aria-expanded")).toBe("true");
@@ -169,10 +169,10 @@ test("a big finished batch starts closed: its summary, no rows", async () => {
 test("a run held at a rate limit reads Paused, and its time stops", async () => {
   const held = { ...lead, current_step: "turn 2: rate-limited until 14:05 (provider asks 3m); checking again in 1m" };
   const ui = await place([held]);
-  expect(ui.container.querySelector(".agents-lane-head")?.textContent).toContain("1 paused");
   const row = ui.container.querySelector(".agents-row")!;
-  expect(row.querySelector(".agents-state")?.textContent).toBe("Paused: rate limited until 14:05");
   expect(row.querySelector(".agents-elapsed")).toBeNull();
+  expect(row.querySelector(".agents-state")?.textContent).toBe("Paused: rate limited until 14:05");
+  expect(ui.container.querySelector(".agents-lane-head")?.textContent).toContain("1 paused");
 });
 
 test("the detail of a run whose cancel is under way stays when the run leaves the chat's read", () => {
