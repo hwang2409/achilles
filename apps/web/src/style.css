@@ -118,9 +118,10 @@ fieldset[disabled] { min-width: 0; border: 0; margin: 0; padding: 0; }
 :root[data-code-font]:not([data-code-font="system-mono"]) .main-pane [data-part="composer"] :is(textarea, .cm-editor) { font-family: var(--achilles-code-font, var(--g1-font-mono)); }
 /* touch: text fields are 16px or more, so the phone does not zoom in when one takes focus */
 @media (pointer: coarse) {
-  /* html body: beats the bare-tag font reset, still loses to any class rule (the 20px rename fields keep their size) */
-  html body :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select),
-  .main-pane [data-part="composer"] :is(textarea, .cm-editor) { font-size: var(--g1-type-input); }
+  /* one floor for every field: important, so no module rule (a `font: inherit` select, a 13px filter) takes a field under it.
+     a field that wants more than the floor sets --g1-field-size (the 20px rename fields) */
+  :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select) { font-size: max(var(--g1-type-input), var(--g1-field-size, var(--g1-type-input))) !important; }
+  .main-pane [data-part="composer"] .cm-editor { font-size: var(--g1-type-input); }
 }
 [data-part="composer-queue"] { display: grid; gap: 1px; margin: 0; padding: 6px var(--inset) 0; list-style: none; font-size: inherit; line-height: 20px; }
 [data-part="composer-queued"] { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding: 2px 0 2px 8px; border-left: 1px solid var(--fulcrum-border); color: var(--fulcrum-fg); }
