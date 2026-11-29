@@ -143,7 +143,7 @@ const sessionDetail = (metadata: object = {}): Options => ({
   rpc: { status: () => ({ result: { session: null, state: "idle" } }), list_sessions: () => ({ result: { sessions: [{ session_id: "session", name: "Fixture session", project_id: "other-project", parent_session_id: null, in_use: false, ...metadata }], next_offset: null } }) },
 });
 
-type Row = { kind: "visible" | "command" | "passive" | "local-only"; absent?: true; options?: Options; check: (app: RenderResult, authority: Authority, writes: string[], requests: string[], emit: (event: object) => void) => Promise<void> };
+type Row = { kind: "visible" | "command" | "passive" | "local-only"; absent?: true; options?: Options; setup?: () => () => void; check: (app: RenderResult, authority: Authority, writes: string[], requests: string[], emit: (event: object) => void) => Promise<void> };
 const tag = (id: WriteSurfaceId) => `[data-write-surface="${id}"]`;
 const disabled = (element: HTMLElement) => element.matches(":disabled") || element.getAttribute("aria-disabled") === "true";
 const didWrite = (writes: string[], prefix: string) => expect(writes.some((write) => write.startsWith(prefix)), `${prefix}; got ${JSON.stringify(writes)}`).toBe(true);
@@ -153,8 +153,8 @@ const button = (selector: string, write: string, options?: Options): Row => ({ k
   await click(control);
   if (authority === "controller") didWrite(writes, write);
 } });
-const setting = (id: WriteSurfaceId, key: keyof ReturnType<typeof getSettings>, child = "", locksApprovalDefault = false): Row => ({ kind: "visible", options: { browserPreference: locksApprovalDefault ? undefined : key }, check: async (app, authority, writes) => {
-  await keydown(window, ",", { ctrlKey: !isMac, metaKey: isMac });
+// the display settings sit inline on the Settings place's General page; only the new chat default and reset lock for an observer
+const setting = (id: WriteSurfaceId, key: keyof ReturnType<typeof getSettings>, child = "", locksApprovalDefault = false): Row => ({ kind: "visible", options: { path: "/settings", browserPreference: locksApprovalDefault ? undefined : key }, check: async (app, authority, writes) => {
   const control = select(app, tag(id) + child);
   const before = getSettings()[key];
   const storageBefore = localStorage.getItem(SETTINGS_KEY);
@@ -174,20 +174,24 @@ const setting = (id: WriteSurfaceId, key: keyof ReturnType<typeof getSettings>, 
   expect(writes).toEqual([]);
 } });
 // the browser's notification permission, answered "granted" on the first ask; the tab leader lock is never granted
-const withNotifications = (row: Row): Row => ({ ...row, check: async (...args) => {
-  const asks: string[] = [];
-  class FakeNotification { static permission: NotificationPermission = "default"; static async requestPermission() { asks.push("ask"); FakeNotification.permission = "granted"; return FakeNotification.permission; } }
-  const hadLocks = Boolean(navigator.locks);
-  Object.assign(globalThis, { Notification: FakeNotification });
-  if (!hadLocks) Object.defineProperty(navigator, "locks", { configurable: true, value: { request: () => new Promise(() => {}) } });
-  try {
+// installed before the app renders: the switch reads the browser's support when it renders, on the page
+const withNotifications = (row: Row): Row => {
+  let asks: string[] = [];
+  return { ...row, setup: () => {
+    asks = [];
+    class FakeNotification { static permission: NotificationPermission = "default"; static async requestPermission() { asks.push("ask"); FakeNotification.permission = "granted"; return FakeNotification.permission; } }
+    const hadLocks = Boolean(navigator.locks);
+    Object.assign(globalThis, { Notification: FakeNotification });
+    if (!hadLocks) Object.defineProperty(navigator, "locks", { configurable: true, value: { request: () => new Promise(() => {}) } });
+    return () => {
+      Reflect.deleteProperty(globalThis, "Notification");
+      if (!hadLocks) Reflect.deleteProperty(navigator, "locks");
+    };
+  }, check: async (...args) => {
     await row.check(...args);
     expect(asks).toEqual(["ask"]);
-  } finally {
-    Reflect.deleteProperty(globalThis, "Notification");
-    if (!hadLocks) Reflect.deleteProperty(navigator, "locks");
-  }
-} });
+  } };
+};
 const change = (element: HTMLElement, value: string) => act(async () => {
   fireEvent.change(element, { target: { value } });
   fireEvent.input(element, { target: { value } });
@@ -327,7 +331,7 @@ const recoveryWrite = (id: WriteSurfaceId, request: string): Row => {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   return { kind: "visible", options: accountFixture(calls), check: async (app, authority, writes, requests) => {
     const card = select(app, ".transcript .chat-auth-error");
-    expect(card.querySelector('a[href="/accounts"]')).not.toBeNull();
+    expect(card.querySelector('a[href="/settings/accounts"]')?.textContent).toBe("Open accounts");
     const control = select(app, tag(id));
     expect(disabled(control)).toBe(authority === "observer");
     if (authority === "observer") {
@@ -393,7 +397,7 @@ test("chat account switch busy refusal permits one retry; a dropped reply is set
 
 const browserLogin = (cancel: boolean): Row => {
   const sentinel = "https://signin.invalid/browser-only-fixture";
-  return { kind: "visible", options: { path: "/accounts", rpc: {
+  return { kind: "visible", options: { path: "/settings/accounts", rpc: {
     account_list: () => ({ result: { revision: "a".repeat(64), data: { accounts: [] } } }),
     login_start: () => ({ result: { state: "pending", authorization_url: sentinel } }),
     login_status: () => ({ result: { state: "pending" } }),
@@ -446,7 +450,7 @@ function mcpAdd(): Row {
   const after = { revision: "b".repeat(64), data: { items: [{ name: "fixture-user", scope: "user", enabled: true,
     trusted: true, status: "configured", auth: "none", tool_count: 0, config: { transport: "stdio", command: "<redacted>" } }] } };
   let applied = false;
-  return { kind: "visible", options: { path: "/connections", roles, rpc: {
+  return { kind: "visible", options: { path: "/settings/connections", roles, rpc: {
     hello: (params) => ({ result: { protocol_version: "1.2", capabilities: { features: params.features,
       requests: ["mcp_server_list", ...(params.role === "controller" ? [method] : [])] } } }),
     mcp_server_list: ({ scope }) => ({ result: applied && scope !== "project" ? after : before }),
@@ -495,7 +499,7 @@ function mcpWrite(id: "mcp.enabled" | "mcp.trusted" | "mcp.remove" | "mcp.test",
     auth: "none", tool_count: 0, config: { transport: "stdio", command: "<redacted>" } };
   const view = (items: object[] = [fixture]) => ({ revision: "a".repeat(64), data: { items } });
   const roles: string[] = [];
-  return { kind: "visible", options: { path: "/connections/project/fixture-project", roles, rpc: {
+  return { kind: "visible", options: { path: "/settings/connections/project/fixture-project", roles, rpc: {
     hello: (params) => ({ result: { protocol_version: "1.2", capabilities: { features: params.features,
       requests: ["mcp_server_list", ...(params.role === "controller" ? [method] : [])] } } }),
     mcp_server_list: ({ scope }) => ({ result: view(scope === "user" ? [] : [fixture]) }),
@@ -533,7 +537,7 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
   let edited = false;
   const fixture = { name, scope: "user", enabled: true, trusted: true, status: "configured", auth: "none", tool_count: 0,
     config: { transport: "streamable-http", url: "<redacted-url>", auth: { type: "oauth" } } };
-  return { kind: "visible", options: { path: `/connections/user/${name}`, roles, rpc: {
+  return { kind: "visible", options: { path: `/settings/connections/user/${name}`, roles, rpc: {
     hello: (params) => ({ result: { protocol_version: "1.2", capabilities: { features: params.features,
       requests: ["mcp_server_list", "mcp_auth_status", ...(params.role === "controller" ? ["mcp_auth_start", "mcp_auth_cancel", "mcp_auth_logout"] : [])] } } }),
     mcp_server_list: ({ scope }) => {
@@ -1017,7 +1021,8 @@ test.each(WRITE_SURFACES)("public authority: $id", async ({ id, visibility }) =>
   const row = rows[id]!;
   expect(row.kind === "local-only" ? "visible" : row.kind).toBe(visibility);
   for (const authority of ["observer", "controller"] as const) {
-    await withApp(authority, row.options ?? {}, (app, writes, requests, emit) => row.check(app, authority, writes, requests, emit));
+    const undo = row.setup?.();
+    try { await withApp(authority, row.options ?? {}, (app, writes, requests, emit) => row.check(app, authority, writes, requests, emit)); } finally { undo?.(); }
   }
 });
 
@@ -1135,13 +1140,13 @@ test("+ new skill on an observer tab takes control and opens the editor in one c
   });
 });
 
-test("an observer on /connections that takes control from the banner reads again and drops the observer note", async () => {
+test("an observer on Connections that takes control from the banner reads again and drops the observer note", async () => {
   // zeta refuses observer reads (-32003); a module that does not read again on the new client keeps the observer note
   const freed = { current: false };
   const roles: string[] = [];
   const list = { revision: "a".repeat(64), data: { items: [{ name: "fixture-user", scope: "user", enabled: true,
     trusted: true, status: "configured", auth: "none", tool_count: 0, config: { transport: "stdio", command: "<redacted>" } }] } };
-  await withApp("observer", { path: "/connections", freed, roles, rpc: {
+  await withApp("observer", { path: "/settings/connections", freed, roles, rpc: {
     hello: (params) => ({ result: { protocol_version: "1.2", capabilities: { features: params.features, requests: ["mcp_server_list"] } } }),
     mcp_server_list: () => roles.at(-1) === "observer" ? { error: { code: -32003, message: "observer" } } : { result: list },
   } }, async (app) => {
@@ -1775,13 +1780,12 @@ test("the first message of a fresh page chat keeps the narrow page chat sheet op
   });
 });
 
-test("the palette, the shortcuts sheet and settings close on Esc and on a scrim click, and focus returns to the opener each time", async () => {
+test("the palette and the shortcuts sheet close on Esc and on a scrim click, and focus returns to the opener each time", async () => {
   // the shell returns focus only to a control on screen; Happy DOM has no layout, so every element gets a small box here
   const rect = spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(1, 1, 10, 10));
   try { await withApp("controller", { attached: true }, async (app) => {
     const opener = select(app, ".palette-button") as HTMLElement;
-    const open = { palette: () => click(opener), shortcuts: () => act(async () => { fireEvent.keyDown(opener, { key: "?" }); }),
-      settings: () => act(async () => { fireEvent.keyDown(opener, { key: ",", metaKey: isMac, ctrlKey: !isMac }); }) };
+    const open = { palette: () => click(opener), shortcuts: () => act(async () => { fireEvent.keyDown(opener, { key: "?" }); }) };
     const ways = { escape: () => act(async () => { fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" }); }),
       scrim: (dialog: HTMLDialogElement) => act(async () => { fireEvent.pointerDown(dialog); fireEvent.click(dialog); }) };
     const seen: string[] = [];
@@ -2170,4 +2174,57 @@ test("a chat that fails to open because zeta does not trust achilles shows the s
     expect(alert.textContent, "the instruction is read with the alert").toContain("add it to $ZETA_HOME/mcp.json, then restart zeta serve.");
     expect(alert.closest(".module-state")?.querySelector("details") ?? null, "no toggle hides it").toBeNull();
   });
+});
+
+// U4a: Settings is one place. Accounts, Connections and Telemetry are its pages, never sidebar places of their own
+const settingsNav = (app: RenderResult) => within(app.getByRole("navigation", { name: "Settings" }));
+const currentPage = (app: RenderResult) => settingsNav(app).getAllByRole("link").filter((link) => link.getAttribute("aria-current") === "page").map((link) => link.textContent);
+
+test.each([
+  ["/accounts", "/settings/accounts", "Accounts"],
+  ["/connections/user/user", "/settings/connections/user/user", "Connections"],
+  ["/telemetry/sessions", "/settings/telemetry/sessions", "Telemetry"],
+  ["/settings#telemetry", "/settings/telemetry", "Telemetry"],
+] as const)("the old address %s opens %s in place of it, so Back skips it", async (old, next, page) => {
+  const pushes = spyOn(history, "pushState");
+  try {
+    await withApp("controller", { path: old, rpc: { telemetry_overview: () => ({ error: { code: -32000, message: "fixture: no telemetry" } }) } }, async (app) => {
+      expect(location.pathname + location.hash).toBe(next);
+      expect(currentPage(app)).toEqual([page]);
+      expect(pushes).not.toHaveBeenCalled();
+    });
+  } finally { pushes.mockRestore(); }
+});
+
+test("on a Settings page the sidebar lists Settings once, current, and never Accounts, Connections or Telemetry", async () => {
+  await withApp("controller", { path: "/settings/connections/user" }, async (app) => {
+    const sidebar = within(select(app, "#surface-sidebar"));
+    const manage = within(sidebar.getByRole("navigation", { name: "places" })).getByRole("region", { name: "manage" });
+    expect(within(manage).getAllByRole("link").map((link) => [link.textContent, link.getAttribute("aria-current")])).toEqual([["settings", "page"]]);
+    expect(sidebar.queryAllByRole("link").map((link) => link.textContent?.trim()).filter((text) => /accounts|connections|telemetry/i.test(text ?? ""))).toEqual([]);
+    expect(settingsNav(app).getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["General", "/settings"], ["Accounts", "/settings/accounts"], ["Connections", "/settings/connections"], ["Telemetry", "/settings/telemetry"]]);
+    expect(currentPage(app)).toEqual(["Connections"]);
+  });
+});
+
+test("General shows the display settings on the page, with no dialog and no Display settings button", async () => {
+  await withApp("controller", { path: "/settings" }, async (app) => {
+    for (const name of ["theme", "UI font", "code font", "font size", "density"]) expect(app.getByRole("radiogroup", { name, hidden: true }).closest("dialog"), name).toBeNull();
+    for (const name of ["vim mode", "notifications", "auto-approve default"]) expect(app.getByRole("switch", { name, hidden: true }).closest("dialog"), name).toBeNull();
+    expect(app.queryByRole("button", { name: "Display settings" })).toBeNull();
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(app.getByRole("heading", { level: 1 }).textContent).toBe("General");
+  });
+});
+
+test("the settings shortcut in a chat goes to the Settings place; it opens no dialog", async () => {
+  const assign = spyOn(location, "assign").mockImplementation(() => {});
+  try {
+    await withApp("controller", { attached: true }, async () => {
+      await keydown(window, ",", { ctrlKey: !isMac, metaKey: isMac });
+      expect(assign.mock.calls).toEqual([["/settings"]]);
+      expect([...document.querySelectorAll("dialog")].filter((dialog) => dialog.open).length).toBe(0);
+    });
+  } finally { assign.mockRestore(); }
 });
