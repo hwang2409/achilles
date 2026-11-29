@@ -76,22 +76,42 @@ let mounts = 0;
 const phaseOf = (held: Held | undefined, view: "idle" | "review", level: 1 | 2): Phase =>
   !held ? view : held.phase !== "failed" ? held.phase : level === 1 ? "idle" : "review";
 
-export function Confirmation(props: ConfirmationProps) {
-  const id = useId();
+// the review's place in the app's store, what the store holds there, and this view's own state around it
+function useHeldAttempt(props: ConfirmationProps) {
   const reviews = usePendingReviews();
   const [own] = useState(() => `#${++mounts}`);
   const key = props.at === undefined ? own : reviewKey(props.kind, props.at);
   const held = useSyncExternalStore(reviews.subscribe, () => reviews.get(key));
   const [view, setView] = useState<"idle" | "review">(() => props.level === 2 && props.external ? "review" : "idle");
   const viewRef = useRef(view);
-  const show = (next: "idle" | "review") => { viewRef.current = next; setView(next); };
   const [local, setAttempt] = useState<ConfirmationProps>(props);
   const attempt = held?.attempt ?? local;
-  const phase = phaseOf(held, view, attempt.level);
-  const current = () => phaseOf(reviews.get(key), viewRef.current, attempt.level);
+  return { reviews, key, held, attempt, setAttempt, phase: phaseOf(held, view, attempt.level),
+    current: () => phaseOf(reviews.get(key), viewRef.current, attempt.level),
+    show: (next: "idle" | "review") => { viewRef.current = next; setView(next); } };
+}
+// a review shown again after its confirm shows the proof the user gave, not an empty one
+const givenProof = (held: Held | undefined, attempt: ConfirmationProps) =>
+  !held ? "" : attempt.level === 2 && attempt.proof.kind === "name" ? attempt.proof.name : "checked";
+const focusStatus = (status: HTMLElement | null, block: ScrollLogicalPosition) => {
+  status?.focus({ preventScroll: true });
+  status?.scrollIntoView({ block });
+};
+// focus goes to this view's opener: a review mounted again at its place has a new one
+function returnFocus(request: { outcome: Outcome; cause: Cause }, props: ConfirmationProps, attempt: ConfirmationProps,
+  opener: HTMLElement | null, status: HTMLElement | null) {
+  const external = props.level === 2 ? props.external : undefined;
+  const mode = attempt.level === 1 ? "inline" : external && !external.opener ? "external-dialog" : "dialog";
+  const target = focusDestination(mode, request.outcome, request.cause);
+  if (target === "opener") (external?.opener?.() ?? opener)?.focus();
+  if (target === "result") focusStatus(status, "nearest");
+}
+
+export function Confirmation(props: ConfirmationProps) {
+  const id = useId();
+  const { reviews, key, held, attempt, setAttempt, phase, current, show } = useHeldAttempt(props);
   const failure = held?.failure ?? null;
-  // a review shown again after its confirm shows the proof the user gave, not an empty one
-  const [proof, setProof] = useState(() => !held ? "" : attempt.level === 2 && attempt.proof.kind === "name" ? attempt.proof.name : "checked");
+  const [proof, setProof] = useState(() => givenProof(held, attempt));
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const initial = useRef<HTMLElement | null>(null);
@@ -111,26 +131,15 @@ export function Confirmation(props: ConfirmationProps) {
   useLayoutEffect(() => {
     if (!open) return;
     if (phase === "review") initial.current?.focus({ preventScroll: attempt.level === 2 });
-    else {
-      status.current?.focus({ preventScroll: true });
-      // centred, so the sheet's sticky footer at 390 does not cover it
-      status.current?.scrollIntoView({ block: "center" });
-    }
+    // centred, so the sheet's sticky footer at 390 does not cover it
+    else focusStatus(status.current, "center");
   }, [open]);
 
   useLayoutEffect(() => {
     const request = nextFocus.current;
     if (!request) return;
     nextFocus.current = null;
-    // focus goes to this view's opener: a review mounted again at its place has a new one
-    const external = props.level === 2 ? props.external : undefined;
-    const mode = attempt.level === 1 ? "inline" : external && !external.opener ? "external-dialog" : "dialog";
-    const target = focusDestination(mode, request.outcome, request.cause);
-    if (target === "opener") (external?.opener?.() ?? opener.current)?.focus();
-    if (target === "result") {
-      status.current?.focus({ preventScroll: true });
-      status.current?.scrollIntoView({ block: "nearest" });
-    }
+    returnFocus(request, props, attempt, opener.current, status.current);
   });
 
   const start = () => {

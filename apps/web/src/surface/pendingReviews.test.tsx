@@ -1,5 +1,6 @@
 import "../test-dom";
 
+// @ts-expect-error Bun supplies this module at test time; the web project does not install Bun types.
 import { afterEach, expect, test } from "bun:test";
 import type { ConfirmationProps } from "./Confirmation";
 import { createPendingReviews, usePendingReviews } from "./pendingReviews";
