@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { Confirmation, reviewText as t } from "../surface/Confirmation";
+import { useHeldReview } from "../surface/pendingReviews";
 import { WRITE_SURFACE } from "../writeSurfaces";
 import { supportsFeature } from "../zeta/connection";
 import { controlFeature, displayControl as display, elapsed, isTerminal, newerControls, nowSample, stateWord, readControlParent, runDisplayId, type ChildControls, type ControlParent } from "./childControls";
-import type { AgentRun } from "./reads";
+import { rowKey, type AgentRun } from "./reads";
 
 // readOnly: why this tab cannot write (an observer tab); the controls stay visible but disabled.
 type Props = { client: ZetaClient | null; owner: ChildControls; refresh: () => void; readOnly?: string };
@@ -21,6 +22,8 @@ export function AgentSpawn({ client, owner, refresh, sessionId, title, readOnly 
   const [note, setNote] = useState("");
   const [activity, setActivity] = useState<HTMLDivElement | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  // a spawn sent from this chat that a route took off screen: its review comes back as the app holds it
+  const held = useHeldReview("agentsSpawn", sessionId);
   const unavailable = readOnly ?? reason(client);
   useEffect(() => {
     if (!open || !client || unavailable) return;
@@ -56,7 +59,8 @@ export function AgentSpawn({ client, owner, refresh, sessionId, title, readOnly 
       <button ref={opener} type="submit" aria-disabled={!!unavailable || !profile || !task.trim() || undefined} data-write-surface={WRITE_SURFACE.agentsSpawn}>review spawn</button>
     </form>}
     <div ref={setActivity} />
-    {review && <Confirmation key={review.id} level={2} kind="agentsSpawn" title={t("spawn an agent")} action={t("spawn agent")} keep={t("keep draft")}
+    {!review && held?.level === 2 && <Confirmation {...held} external={{ opener: () => opener.current }} activity={activity ?? undefined} />}
+    {review && <Confirmation key={review.id} level={2} kind="agentsSpawn" at={sessionId} title={t("spawn an agent")} action={t("spawn agent")} keep={t("keep draft")}
       effect={display(`spawn ${review.profile.name}`)} scope={display(title || "this chat")} current={t("no child created by this request")}
       after={t("runs in the background; the parent receives its completion.")} undo={t("no. you can request cancellation after it starts.")}
       fields={[
@@ -83,6 +87,7 @@ export function AgentCancel({ client, owner, refresh, row, title, parent, readOn
   const [review, setReview] = useState<{ id: number; row: AgentRun; title?: string; parent?: AgentRun; elapsed?: string }>();
   const [activity, setActivity] = useState<HTMLDivElement | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const held = useHeldReview("agentsCancel", row && rowKey(row.sessionId, row.runId));
   const [focused, setFocused] = useState(false);
   const finished = !!row && isTerminal(row.status);
   const unavailable = readOnly ?? reason(client);
@@ -97,6 +102,7 @@ export function AgentCancel({ client, owner, refresh, row, title, parent, readOn
       {unavailable && <small>{unavailable}</small>}
     </div>}
     <div ref={setActivity} className="agents-cancel-activity" />
+    {!review && held?.level === 2 && <Confirmation {...held} external={{ opener: () => opener.current }} activity={activity ?? undefined} />}
     {review && <CancelReview key={review.id} {...review} owner={owner} refresh={refresh} activity={activity ?? undefined} opener={() => opener.current} />}
   </>;
 }
@@ -105,7 +111,7 @@ function CancelReview({ row, title, parent, elapsed, owner, refresh, activity, o
   row: AgentRun; title?: string; parent?: AgentRun; elapsed?: string; owner: ChildControls; refresh: () => void;
   activity?: HTMLElement; opener: () => HTMLElement | null;
 }) {
-  return <Confirmation level={2} kind="agentsCancel" title={t("cancel this run?")} action={t("cancel run")} keep={t("keep run")}
+  return <Confirmation level={2} kind="agentsCancel" at={rowKey(row.sessionId, row.runId)} title={t("cancel this run?")} action={t("cancel run")} keep={t("keep run")}
     effect={display(`${row.agentType || "agent"} · ${row.description || "no task summary"}`)}
     scope={display(`${title || "this chat"}${row.parentRunId ? ` · parent ${runDisplayId(parent?.agentType, row.parentRunId)}` : ""}`, 750)}
     // "0 turns" during the first turn reads as "did nothing", so it says nothing

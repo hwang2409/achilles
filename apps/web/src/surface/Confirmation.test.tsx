@@ -332,3 +332,24 @@ test("every locked review kind x reply ok, reply error, timeout, unknown: the re
   expect(Object.entries(REVIEW_KINDS).map(([kind, entry]) => [kind, entry.level, entry.where, entry.waitMs, "waiting" in entry ? entry.waiting : undefined]).sort())
     .toEqual(kinds.map(([kind, level, where, wait, waiting]) => [kind, level, where, wait, waiting === "saving…" || waiting === "finishing…" ? undefined : waiting]).sort());
 });
+
+// U2c minor 3: "check now" after the bound, while the first request has still not answered, read the result through the
+// caller's check; the memory writer then refused it as "another memory action is in progress. nothing was sent", which is
+// false for the first write. the owner knows that request is in flight, so the check waits for its own answer and says so
+test("check now while the first request is still in flight waits for that request's answer, says so, and runs no check", async () => {
+  const time = fakeClock();
+  const first = deferred<{ status: "committed"; receipt: ReturnType<typeof text> }>();
+  const checkResult = mock(async () => ({ status: "failed" as const, reason: "not-applied" as const, message: text("nothing was sent.") }));
+  const ui = review(() => first.promise, { checkResult, external: undefined });
+  fireEvent.change(ui.dialog.getByRole("textbox"), { target: { value: "paper" } });
+  await act(async () => { fireEvent.submit(ui.modal.querySelector("form")!); });
+  await act(async () => { time.advance(40_000); });
+  expect(message()).toBe("We could not confirm this. Check the Agents list before trying again.");
+  await act(async () => { fireEvent.click(ui.dialog.getByRole("button", { name: "check now" })); });
+  expect(message()).toBe("Your first request is still running. Waiting for its answer…");
+  expect(checkResult).not.toHaveBeenCalled();
+  await act(async () => { first.resolve({ status: "committed", receipt: text("run cancelled") }); });
+  expect(document.querySelector("dialog[open]")).toBeNull();
+  expect(ui.activity.getByText(/run cancelled/)).toBeTruthy();
+  expect(checkResult).not.toHaveBeenCalled();
+});

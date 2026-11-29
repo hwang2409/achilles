@@ -3,6 +3,7 @@ import type { createRunStore } from "@fulcrum/core";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { childRecoveryNotice } from "../chat/ChildRecoveryNotice";
 import { Dialog } from "../surface/Dialog";
+import { usePendingReviews } from "../surface/pendingReviews";
 import { AgentSpawn } from "./AgentControlViews";
 import { AgentRunDetail, RetryLine, StateTag } from "./AgentRunDetail";
 import type { ChildControls } from "./childControls";
@@ -21,7 +22,12 @@ export function ChatAgents({ client, store, sessionId, title, controls, send, re
 }) {
   const reader = useMemo(() => client ? readRuns(client) : undefined, [client]);
   const snapshot = useSyncExternalStore(reader?.subscribe ?? idle, reader?.snapshot ?? (() => none));
-  const [chosenRun, choose] = useState(initialRun);
+  const reviews = usePendingReviews();
+  // a cancel this chat sent before a route took it off screen opens on its run, so its review shows again
+  const [chosenRun, choose] = useState(() => {
+    const held = reviews.find("agentsCancel", rowKey(sessionId, "").slice(0, -3));
+    return initialRun ?? (held ? (JSON.parse(held) as string[])[1] : undefined);
+  });
   const refresh = () => void reader?.refresh({ root: sessionId });
   useEffect(() => { refresh(); return () => reader?.stop(); }, [reader, sessionId]);
   // zeta keeps the old retry time until its probe ends: a paused or resumed notice in this chat rereads the list once
