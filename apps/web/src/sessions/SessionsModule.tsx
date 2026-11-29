@@ -99,7 +99,7 @@ const otherProjectChat = (row: SessionRow, names: ProjectNames | undefined) =>
 
 // a first message often starts with markdown ("# Orchestrate", "> quote", "**bold**"); a title shows the words only.
 // "__" stays: it is more often a name (`__init__`) than bold
-const plainTitle = (title: string) => title.replace(/^\s*(?:(?:#{1,6}|>|[-*+]|\d+[.)])\s+)+/, "").replace(/\*\*|`/g, "").trim() || title;
+export const plainTitle = (title: string) => title.replace(/^\s*(?:(?:#{1,6}|>|[-*+]|\d+[.)])\s+)+/, "").replace(/\*\*|`/g, "").trim() || title;
 
 type ProjectNames = ReadonlyMap<string, string>;
 // shortcut: reads at most 20 pages of projects; a later project shows as "Unknown project" until zeta pages faster
