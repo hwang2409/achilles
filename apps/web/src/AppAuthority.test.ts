@@ -495,7 +495,9 @@ function mcpAdd(): Row {
 
 
 function mcpWrite(id: "mcp.enabled" | "mcp.trusted" | "mcp.remove" | "mcp.test", method: string): Row {
-  const fixture = { name: "fixture-project", scope: "project", enabled: true, trusted: id === "mcp.test", status: id === "mcp.test" ? "configured" : "pending trust",
+  // test and the enabled toggle exist only for a trusted project row; trust and remove start from an untrusted one
+  const trusted = id === "mcp.test" || id === "mcp.enabled";
+  const fixture = { name: "fixture-project", scope: "project", enabled: true, trusted, status: trusted ? "configured" : "pending trust",
     auth: "none", tool_count: 0, config: { transport: "stdio", command: "<redacted>" } };
   const view = (items: object[] = [fixture]) => ({ revision: "a".repeat(64), data: { items } });
   const roles: string[] = [];
