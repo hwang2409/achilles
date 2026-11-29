@@ -41,7 +41,7 @@ import { IMAGE_FEATURE, IMAGE_REQUEST } from "./composer/images";
 import { TOO_MANY_CHATS } from "./zeta/session";
 import { parkedRows, subscribeParked } from "./zeta/parked";
 import { keepRowWrites, subscribeRowWrites, verifyChatStates } from "./zeta/rowState";
-import { trackQueuedSteer, useActiveChat, type Page, type ParkedChat, type StopState } from "./useActiveChat";
+import { explainsItself, trackQueuedSteer, useActiveChat, type Page, type ParkedChat, type StopState } from "./useActiveChat";
 import { useInlineRename } from "./useInlineRename";
 import { watchJumpToLatest } from "./jumpToLatest";
 import "./style.css";
@@ -609,12 +609,13 @@ function openingChat(active: { swapping: boolean; selectedId: string | null }, r
 
 /**
  * A chat that could not be opened: the chat frame stays (the header above keeps its crumb and title), one plain sentence
- * says so, the raw reason waits behind a toggle, and both ways on are offered.
+ * says so, zeta's raw reason waits behind a toggle (achilles's own instruction shows under the sentence), and both ways
+ * on are offered.
  */
 function ChatOpenFailed({ error, retry, newChat, canWrite }: { error: string; retry: () => void; newChat: () => void; canWrite: boolean }) {
   return <div className="page-view"><div className="page-chat"><div className="page-chat-surface"><section className="transcript chat-open-failed">
-    <ModuleState kind="failed" title="This chat could not be opened">
-      <details><summary>Details</summary><p>{error}</p></details>
+    <ModuleState kind="failed" title="This chat could not be opened" detail={explainsItself(error) ? error : undefined}>
+      {!explainsItself(error) && <details><summary>Details</summary><p>{error}</p></details>}
       <div className="module-state-actions">
         <button type="button" className="ui-button" onClick={retry}>Try again</button>
         <button type="button" className="ui-button" data-write-surface={WRITE_SURFACE.missingNewChat} onClick={newChat} disabled={!canWrite}>New chat</button>

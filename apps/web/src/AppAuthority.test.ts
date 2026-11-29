@@ -2155,3 +2155,17 @@ test("at 390 the header gives the title more room: tighter gaps and action paddi
     happyDOM.setViewport(viewport);
   }
 });
+
+// the gate's mcp setup check: achilles's own instruction for a failed open is read at once, not behind the toggle
+test("a chat that fails to open because zeta does not trust achilles shows the setup instruction in the alert, with no toggle", async () => {
+  const other = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+  await withApp("controller", { attached: true, extraChat: other, rpc: {
+    resume: (params) => params.session_id === "other" ? { error: { code: -32602, message: "MCP server is not a trusted global server: achilles" } } : undefined,
+  } }, async (app) => {
+    await waitFor(() => select(app, '[data-part="composer"] textarea'));
+    await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+    const alert = await app.findByRole("alert", {}, { timeout: 3000 });
+    expect(alert.textContent, "the instruction is read with the alert").toContain("add it to $ZETA_HOME/mcp.json, then restart zeta serve.");
+    expect(alert.closest(".module-state")?.querySelector("details") ?? null, "no toggle hides it").toBeNull();
+  });
+});

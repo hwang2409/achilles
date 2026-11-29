@@ -108,14 +108,18 @@ export async function persistChatTitle(sessionId: string, title: string | null, 
   } catch { return false; }
 }
 
+const UNAVAILABLE = "achilles is unavailable while ";
+const NOT_OPEN = "this chat is not open in any tab. take control to open it here.";
+const NOT_TRUSTED = "achilles is not trusted by zeta. add it to $ZETA_HOME/mcp.json, then restart zeta serve.";
+// achilles's own words for an attach error say what to do: they show as they are; any other error is zeta's raw text
+export const explainsItself = (error: string) => error.startsWith(UNAVAILABLE) || error === NOT_OPEN || error === NOT_TRUSTED;
+
 function attachmentError(caught: unknown, context: "loading" | "creation" = "loading", canWrite = true): string {
   const message = caught instanceof Error ? caught.message : String(caught);
-  if (message === "Failed to fetch" || message === "Load failed") return `achilles is unavailable while ${context === "creation" ? "creating the chat" : "loading the chat"}.`;
+  if (message === "Failed to fetch" || message === "Load failed") return `${UNAVAILABLE}${context === "creation" ? "creating the chat" : "loading the chat"}.`;
   // only an observer (zeta was full) reads a chat without resuming it, and zeta refuses that when no tab has the chat open
-  if (!canWrite && message.includes("server has no active session")) return "this chat is not open in any tab. take control to open it here.";
-  return message.includes("MCP server is not a trusted global server: achilles")
-    ? "achilles is not trusted by zeta. add it to $ZETA_HOME/mcp.json, then restart zeta serve."
-    : message;
+  if (!canWrite && message.includes("server has no active session")) return NOT_OPEN;
+  return message.includes("MCP server is not a trusted global server: achilles") ? NOT_TRUSTED : message;
 }
 
 // the newest listed chat (the sidebar's order) that matches
