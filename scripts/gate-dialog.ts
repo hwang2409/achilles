@@ -46,7 +46,9 @@ export async function gateDialog(page: Page, origin: string, chatId: string) {
       const without = await corner();
       await page.keyboard.press("ControlOrMeta+,");
       await settings.waitFor({ timeout: 10_000 });
-      await page.waitForTimeout(400);
+      // read the scrim once it is fully drawn: its fade ends at opacity 1, and no transition in the dialog still runs
+      await settings.evaluate((d) => Promise.all(d.getAnimations({ subtree: true }).map((animation) => animation.finished)));
+      await page.waitForFunction(() => getComputedStyle(document.querySelector("dialog[open]")!, "::backdrop").opacity === "1", undefined, { timeout: 10_000 });
       const behind = await corner();
       const expected = without * (1 - alpha);
       if (Math.abs(behind - expected) > 2) failed.push(`${theme}: the scrim is not ${alpha * 100}% black (luminance ${without.toFixed(1)} without a dialog, ${behind.toFixed(1)} behind one, expected ${expected.toFixed(1)})`);

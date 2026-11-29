@@ -11,7 +11,7 @@ import { AggregateView } from "../telemetry/AggregateViews";
 import { Confirmation, reviewText } from "./Confirmation";
 import { Dialog } from "./Dialog";
 import { createPortal } from "react-dom";
-const { act, cleanup, fireEvent, render } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render, within } = await import("@testing-library/react");
 
 const originalFetch = globalThis.fetch;
 const originalMatchMedia = window.matchMedia;
@@ -82,7 +82,8 @@ test("confirmation: Esc and a scrim click keep the state, write nothing, and foc
     effect={text("stops the run")} scope={text("child of lead")} current={text("running")} after={text("cancelled")} undo={text("work in progress can be lost")}
     proof={{ kind: "scope" }} execute={async () => { writes.push("execute"); return { status: "committed", receipt: text("done") }; }}
     checkResult={async () => ({ status: "unknown" })} />);
-  const trigger = () => ui.getByRole("button", { name: "cancel run" });
+  // the review portals to the body: scoping to the render container finds only the trigger, so a review left open fails below
+  const trigger = () => within(ui.container).getByRole("button", { name: "cancel run" });
   expect([await closeBy(ui, escape, trigger), await closeBy(ui, scrimClick, trigger)]).toEqual([{ closed: true, focus: true }, { closed: true, focus: true }]);
   expect(writes).toEqual([]);
 });
@@ -159,6 +160,17 @@ test("a text drag that starts inside and ends on the scrim does not close the di
   expect(closes).toEqual([]);
 });
 
+test("a press that starts on the scrim and ends on the dialog content does not close the dialog", async () => {
+  const closes: string[] = [];
+  const ui = render(<SettingsDialog open onClose={() => closes.push("close")} canWrite />);
+  const node = ui.baseElement.querySelector("dialog")!;
+  fireEvent.pointerDown(node);
+  fireEvent.pointerUp(node.querySelector("h2")!);
+  // the click then targets the common ancestor: the dialog box, the same node as the scrim
+  fireEvent.click(node);
+  expect(closes).toEqual([]);
+});
+
 test("background tasks: when the opener left while the list was open, focus goes to the control beside it, with no header markup", async () => {
   function Header() {
     const [opener, setOpener] = useState<HTMLElement | null>(null);
@@ -206,4 +218,34 @@ test("an unmounting shell-owned dialog is removed without close(); one with an o
   } finally {
     HTMLDialogElement.prototype.close = original;
   }
+});
+
+// chromium's close watcher: once a cancel was prevented, a later Esc with no user activation is not cancelable and closes the
+// <dialog> natively. a locked review (here: result unknown) must stay open, visible and usable, and send nothing
+test("a locked confirmation stays open with its check control after three Esc presses; nothing is sent", async () => {
+  const writes: string[] = [];
+  const ui = render(<Confirmation level={2} surface="test" title={text("cancel paper?")} action={text("cancel run")} keep={text("keep running")}
+    effect={text("stops the run")} scope={text("child of lead")} current={text("running")} after={text("cancelled")} undo={text("work in progress can be lost")}
+    proof={{ kind: "scope" }} execute={async () => { writes.push("execute"); return { status: "unknown" }; }}
+    checkResult={async () => { writes.push("check"); return { status: "unknown" }; }} />);
+  fireEvent.click(ui.getByRole("button", { name: "cancel run" }));
+  const node = document.querySelector("dialog")!;
+  fireEvent.click(node.querySelector("input[type=checkbox]")!);
+  await act(async () => { fireEvent.submit(node.querySelector("form")!); });
+  expect(writes).toEqual(["execute"]);
+  // two prevented cancels, then the third Esc closes the native dialog with no cancel event
+  await act(async () => { escape(node); escape(node); node.close(); });
+  const check = [...node.querySelectorAll("button")].find((button) => button.textContent === "check now");
+  expect([node.isConnected, node.open, check?.isConnected]).toEqual([true, true, true]);
+  expect(writes).toEqual(["execute"]);
+});
+
+test("a native close of an unlocked dialog (the third Esc) asks its owner to close once", async () => {
+  const closes: string[] = [];
+  const ui = render(<Dialog title="History" onClose={() => closes.push("close")} onEscape={() => {}}><p>x</p></Dialog>);
+  const node = ui.baseElement.querySelector("dialog")!;
+  await act(async () => { escape(node); escape(node); node.close(); });
+  expect(closes).toEqual(["close"]);
+  ui.unmount();
+  expect(closes).toEqual(["close"]);
 });
