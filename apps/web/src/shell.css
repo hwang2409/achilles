@@ -210,6 +210,8 @@
   .chat-header > [role="alert"] { top: 48px; }
   .chat-heading button.chat-title { line-height: 44px; }
   .chat-title-edit { min-width: 0; min-height: 44px; }
+  /* renaming takes the whole bar: the crumb and the actions step aside until the field closes */
+  .chat-header:has(.chat-title-edit) > .chat-actions, .chat-heading:has(> .chat-title-edit) > span { display: none; }
   .chat-actions button { min-height: 44px; min-width: 44px; }
   .page-chat-docked .transcript [data-part="timeline"] { padding-inline: 16px; }
   .page-chat-docked .page-chat-surface [data-part="composer"] { width: calc(100% - 32px); }
