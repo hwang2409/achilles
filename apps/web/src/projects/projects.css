@@ -78,7 +78,8 @@
 .projects-entry[aria-expanded="true"] .projects-entry-title { font-weight: var(--g1-weight-strong); }
 .projects-entry-detail { display: grid; gap: var(--g1-space-2); padding: var(--g1-space-2) var(--g1-space-2) var(--g1-space-4); }
 .projects-entry-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--g1-space-1) var(--g1-space-3); margin: 0; color: var(--fulcrum-muted); }
-.projects-tag { padding: 0 var(--g1-space-1); border: 1px solid var(--g1-border); border-radius: var(--g1-radius-control); }
+/* a label, not a control: small, muted, filled, no border */
+.projects-tag { padding: 0 var(--g1-space-1); font-size: var(--g1-type-xs); color: var(--g1-muted); background: var(--g1-bg-subtle); border-radius: var(--g1-radius-control); }
 .projects-entry-actions { display: flex; flex-wrap: wrap; align-items: start; gap: var(--g1-space-2); }
 .projects-entry-actions > .projects-reveal { margin-top: 0; flex: 1 1 100%; }
 .projects-overview-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--g1-space-2) var(--g1-space-4); }
@@ -111,6 +112,10 @@
 .projects-summary-head { margin: var(--g1-space-2) 0 0; font-size: inherit; font-weight: var(--g1-weight-strong); }
 .projects-chats li { padding-block: var(--g1-space-1); }
 .projects-summary a, .projects-entry-meta a { text-decoration: underline; text-underline-offset: 2px; }
+.projects-about-block { display: contents; }
+.projects-review-top { align-self: stretch; padding-inline: var(--g1-space-2); }
+.projects-readme { display: grid; justify-items: start; gap: var(--g1-space-1); margin: 0; }
+.projects-readme blockquote { margin: 0; }
 .projects-about-tag { padding-inline: var(--g1-space-2); margin-bottom: var(--g1-space-1); }
 /* the tab fills the page, so the reading panel and its border run to the bottom */
 .projects { min-height: 100%; }
