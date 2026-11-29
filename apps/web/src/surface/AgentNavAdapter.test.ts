@@ -1,5 +1,5 @@
 import "../test-dom";
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, setSystemTime, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createElement } from "react";
@@ -23,6 +23,11 @@ const px = (value: string) => value || "0px";
 const fill = (value: string) => !value || value === "rgba(0, 0, 0, 0)" ? "transparent" : value;
 
 afterEach(() => { cleanup(); (window as unknown as { happyDOM: { settings: { fetch: { interceptor: unknown } } } }).happyDOM.settings.fetch.interceptor = null; });
+
+// pin the clock to midday, so fixtures hours old stay on "today" whatever time the suite runs (bun tests run in UTC)
+setSystemTime(new Date("2026-11-25T12:00:00Z"));
+// the sheets and the pinned clock are this file's alone: later files in the same run get neither
+afterAll(() => { style.remove(); setSystemTime(); });
 
 const hour = 3_600_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -86,9 +91,10 @@ test("chats with the same title show a second line that differs: the page, else 
     `${twin} | Reading`,
     `${twin} | ${timeLabel(chats[2]!.updated_at)} · Home`,
   ]);
-  // titles that differ only in case are twins too: both are on "Habits", so each leads with its time or date
+  // titles that differ only in case are twins too: both are on "Habits" on the same weekday, so each leads with its full date and time
   const habits = rows.filter((row) => row.querySelector("strong")?.textContent?.toLowerCase() === "habit log").map(rowText);
-  expect(habits).toEqual([expect.stringMatching(/^Habit log \| .+ · Habits$/), expect.stringMatching(/^habit log \| .+ · Habits$/)]);
+  const fullTime = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  expect(habits).toEqual([`Habit log | ${fullTime.format(new Date(chats[3]!.updated_at))} · Habits`, `habit log | ${fullTime.format(new Date(chats[4]!.updated_at))} · Habits`]);
   expect(new Set(habits.map((text) => text.split(" | ")[1])).size).toBe(2);
   // a title with no twin keeps one line
   expect(rows.filter((row) => row.querySelector("strong")?.textContent === "Draft the release notes").map(rowText)).toEqual(["Draft the release notes"]);
