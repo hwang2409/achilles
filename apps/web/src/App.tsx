@@ -306,8 +306,14 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   if (agents && readySessionId && agents.sessionId !== readySessionId) setAgents(null);
   // a spawn or cancel review this chat still holds (Back, a chat switch or a closed drawer took it off screen) shows again
   // when the chat is back, so the user sees its request end and cannot send it twice
+  // the store holds only a request in flight or a result that needs the user (unknown, failed); a success is gone, so it
+  // never reopens. it waits while the user types in a field, and opens when that field loses focus
   const reviews = usePendingReviews();
-  const heldRun = useSyncExternalStore(reviews.subscribe, () => readySessionId ? JSON.stringify(heldAgentReview(reviews, readySessionId) ?? null) : "null");
+  const heldRun = useSyncExternalStore(useCallback((listener: () => void) => {
+    const stop = reviews.subscribe(listener);
+    document.addEventListener("focusout", listener);
+    return () => { stop(); document.removeEventListener("focusout", listener); };
+  }, [reviews]), () => readySessionId && !typing() ? JSON.stringify(heldAgentReview(reviews, readySessionId) ?? null) : "null");
   if (!agents && readySessionId && heldRun !== "null") setAgents({ sessionId: readySessionId, run: (JSON.parse(heldRun) as { run?: string }).run, opener: null });
   // this chat's background tasks: only the tab that holds the chat can list or cancel them (zeta's run_work)
   const backgroundTasks = useBackgroundTasks(client, ready && !ready.controlledElsewhere ? ready.sessionId : undefined, canWrite && !!client && supportsFeature(client, RUN_WORK_FEATURE));
@@ -793,6 +799,13 @@ const HELD_TEXT = {
 // sized to the largest of its texts, so a text change does not move the layout; only the shown text is read out
 function StableText({ text, reserve }: { text: string; reserve: string[] }) {
   return <span className="stable-text"><span>{text}</span>{reserve.filter((other) => other !== text).map((other) => <span key={other} aria-hidden="true">{other}</span>)}</span>;
+}
+
+// a field the user has typed into has focus (a focusout fires before focus moves on, so it is read once the move is done)
+function typing() {
+  const field = document.activeElement;
+  if (!(field instanceof HTMLElement) || !field.matches("input:not([type=checkbox]):not([type=radio]), textarea, [contenteditable]:not([contenteditable=false])")) return false;
+  return ((field as HTMLInputElement).value ?? field.textContent ?? "").trim() !== "";
 }
 
 function ChatHeader({ page, docked, sessionId, title, state, stateLabel, onRename, onRenameRefused, onHistory, onAgents, tasks, onPageChanged, branch, canWrite, readOnlyReason }: { canWrite: boolean; readOnlyReason?: string; page: Page; docked: boolean; sessionId: string | null; title: string; state: string; stateLabel: string; onRename?: (sessionId: string, title: string) => void; onRenameRefused?: () => void; onHistory: (opener: HTMLElement | null) => void; onAgents?: (opener: HTMLElement | null) => void; tasks?: { count: number; open: (opener: HTMLElement | null) => void }; onPageChanged: () => void; branch?: ReactNode }) {

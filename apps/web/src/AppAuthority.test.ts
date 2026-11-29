@@ -9,7 +9,7 @@ import { getSettings, SETTINGS_KEY, updateSettings } from "./settings";
 import { READ_ONLY_REASON, WRITE_SURFACES, type WriteSurfaceId } from "./writeSurfaces";
 import { controlledRetry } from "./zeta/session";
 import { forgetRowWrites } from "./zeta/rowState";
-import { createPendingReviews, PendingReviewsProvider } from "./surface/pendingReviews";
+import { createPendingReviews, PendingReviewsProvider, reviewKey } from "./surface/pendingReviews";
 
 const { fireEvent, render, waitFor, within } = await import("@testing-library/react");
 // each test is a fresh tab: no chats held from an earlier test for the reload reclaim to take back
@@ -99,7 +99,7 @@ async function withApp(authority: Authority, options: Options, check: (app: Rend
     updateSettings({ vim: options.vim ?? false, size: 14 });
     const { SurfaceRouter } = await import("./surface/SurfaceRouter");
     // each tab holds its own reviews
-    const tab = () => createElement(PendingReviewsProvider, { value: createPendingReviews() }, createElement(SurfaceRouter));
+    const tab = () => createElement(PendingReviewsProvider, { value: tabReviews = createPendingReviews() }, createElement(SurfaceRouter));
     app = render(tab());
     await act(async () => {});
     // an observer connects after a refused controller hello: give that fallback a few turns to land
@@ -153,6 +153,8 @@ const sessionDetail = (metadata: object = {}): Options => ({
 });
 
 type Row = { kind: "visible" | "command" | "passive" | "local-only"; absent?: true; options?: Options; check: (app: RenderResult, authority: Authority, writes: string[], requests: string[], emit: (event: object) => void) => Promise<void> };
+// the review store of the tab rendered last
+let tabReviews = createPendingReviews();
 const tag = (id: WriteSurfaceId) => `[data-write-surface="${id}"]`;
 const disabled = (element: HTMLElement) => element.matches(":disabled") || element.getAttribute("aria-disabled") === "true";
 const didWrite = (writes: string[], prefix: string) => expect(writes.some((write) => write.startsWith(prefix)), `${prefix}; got ${JSON.stringify(writes)}`).toBe(true);
@@ -827,6 +829,8 @@ test.each(heldTable)("a %s review off screen by %s while its request ends %s: ze
       const app = await route.back(left);
 
       const shown: Held = routeName === "reload" ? null : heldStates[state];
+      // a settled success needs nothing from the user: the chat does not reopen its agents dialog
+      if (state === "ok" && route.unmounts) expect(agentsDialog(), "no reopen after a success").toBeNull();
       await waitFor(() => {
         const review = reviewDialog();
         expect(review && [review.querySelector(".confirmation-step")?.textContent, review.querySelector(".confirmation-status")?.textContent]).toEqual(shown && [...shown]);
@@ -903,6 +907,24 @@ test.each(["hung login_start", "go back"] as const)("sign-in review, %s: it neve
       expect(writes).toEqual(["login_start"]);
     });
   } finally { globalThis.setTimeout = realTimeout; window.open = originalOpen; }
+});
+
+// the chat shows a held spawn or cancel again only while it needs the user: a request in flight, or a result that is unknown
+// or failed. a settled success never reopens it, and it waits while the user types in a field
+test("a held agents review does not take focus from a field with typed text; it opens when the field loses focus", async () => {
+  await withApp("controller", { attached: true }, async (app) => {
+    await loaded(app, "session");
+    const field = app.getByRole("textbox", { name: "message" });
+    await change(field, "a draft in progress");
+    await act(async () => { field.focus(); });
+    const attempt = { level: 2, kind: "agentsSpawn", at: "session", title: "spawn an agent", action: "spawn agent", keep: "keep draft",
+      effect: "spawn worker", scope: "chat", current: "no child", after: "runs", undo: "no", proof: { kind: "scope" },
+      execute: () => new Promise(() => {}), checkResult: async () => ({ status: "unknown" }) } as unknown as Parameters<typeof tabReviews.send>[1];
+    await act(async () => { void tabReviews.send(reviewKey("agentsSpawn", "session"), attempt, false); });
+    expect([agentsDialog(), reviewDialog(), document.activeElement === field], "typing: nothing opens, focus stays").toEqual([null, null, true]);
+    await act(async () => { field.blur(); fireEvent.focusOut(field); });
+    await waitFor(() => expect(reviewDialog()?.querySelector(".confirmation-status")?.textContent).toBe("finishing…"));
+  });
 });
 
 test("/agents is read-only: no agent write surface, and a run says where to control it", async () => {
