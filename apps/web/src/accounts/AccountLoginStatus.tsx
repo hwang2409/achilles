@@ -39,7 +39,7 @@ export function AccountLoginStatus({ attempt, login, available, canSignIn, signI
       ? "The catalog shows this account as available for new chats."
       : "Check the catalog to see which accounts are available for new chats."}</p>}
   </div>
-  {(attempt.state === "pending" || attempt.state === "cancelling") && <Confirmation level={1}
+  {(attempt.state === "pending" || attempt.state === "cancelling") && <Confirmation level={1} kind="accountLoginCancel"
     surface={WRITE_SURFACE.accountLoginCancel} label={reviewText("Browser sign-in")} value={reviewText("pending")}
     action={reviewText("Cancel sign-in")} keep={reviewText("Keep signing in")}
     effect={reviewText("cancel this pending browser sign-in? a credential commit already in progress may still finish.")}

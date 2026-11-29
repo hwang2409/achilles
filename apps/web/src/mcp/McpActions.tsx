@@ -68,7 +68,7 @@ export function McpActions({ owner, row, revision, online, heading }: {
   const enable = row && revision && { action: "enabled", name: row.name, scope: row.scope, revision, value: !row.enabled } as const;
   return <>
     {row && <section className="mcp-actions" aria-label="configuration actions">
-      {enable && <Confirmation level={1} label={reviewText("new sessions")} value={row.enabled ? yes : no}
+      {enable && <Confirmation level={1} kind="mcpEnabled" label={reviewText("new sessions")} value={row.enabled ? yes : no}
         action={row.enabled ? labels.disable : labels.enable} disabled={!available} surface={WRITE_SURFACE.mcpEnabled}
         keep={keep} effect={row.enabled ? reviewText(`new sessions will not receive this configured server; ${running}`)
           : reviewText(`new sessions can receive this configured server if it meets the trust and configuration requirements; ${running}`)}
@@ -93,7 +93,7 @@ function McpReview({ owner, sent, activity, opener }: {
   const action = remove ? labels.remove : trust ? labels.trust : labels.untrust;
   // The read projection guarantees a display-safe, round-tripping name; proof must be exact.
   const name = sent.name as ReviewText;
-  return <Confirmation level={2} external={{ opener }} activity={activity} title={reviewText(`review ${action}`)} action={action} keep={keep}
+  return <Confirmation level={2} kind="mcpChange" external={{ opener }} activity={activity} title={reviewText(`review ${action}`)} action={action} keep={keep}
     scope={reviewText(sent.scope)} proof={{ kind: "name", name }}
     current={remove ? reviewText("configuration on disk") : trust ? reviewText("not trusted") : reviewText("trusted")}
     after={remove ? reviewText("configuration deleted") : trust ? reviewText("trusted for new sessions") : reviewText("not trusted for new sessions")}
