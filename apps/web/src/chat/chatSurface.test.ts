@@ -48,9 +48,9 @@ test("at 390 a shell tool row is name and status on line one, then the command o
   expect([summary.gridRow, summary.gridColumn, summary.whiteSpace, summary.textOverflow, summary.overflow]).toEqual(["2", "2 / -1", "nowrap", "ellipsis", "hidden"]);
 });
 
-test("empty-chat starters carry the secondary button hairline", () => {
+test("empty-chat starters carry the secondary button border", () => {
   // a plain color for the token: happy-dom does not resolve light-dark()
-  const { container } = render(React.createElement("div", { className: "chat-starters", style: { "--g1-border": "rgb(1, 2, 3)" } }, React.createElement("button", { type: "button" }, "make a page")));
+  const { container } = render(React.createElement("div", { className: "chat-starters", style: { "--g1-control-border": "rgb(1, 2, 3)" } }, React.createElement("button", { type: "button" }, "make a page")));
   expect(getComputedStyle(container.querySelector("button")!).borderTopColor).toBe("rgb(1, 2, 3)");
 });
 
@@ -107,4 +107,16 @@ test("at 390 a starter without a tag is one touch-height line; one with a tag ke
   const tagged = getComputedStyle(container.querySelector("#tagged")!);
   expect([plain.minHeight, plain.gridTemplateRows]).toEqual(["44px", ""]);
   expect([tagged.minHeight, tagged.gridTemplateRows]).toEqual(["60px", "auto auto"]);
+});
+
+// ux U7b N4: the composer showed no focus at all (its textarea has no outline, and the box border did not change).
+// happy-dom matches no :focus-within and drops a border whose var() holds light-dark(), so this reads the rule the
+// browser applies from the sheet itself (chromium's computed value is in the slice's screenshots log)
+test("focus inside the composer darkens its 1px border to the control border, the same weight, no glow", () => {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(readFileSync(join(import.meta.dir, "..", "composer/composer.css"), "utf8"));
+  const rules = [...sheet.cssRules].filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule);
+  const focus = rules.filter((rule) => rule.selectorText.split(",").some((part) => part.trim() === '.main-pane [data-part="composer"]:focus-within'));
+  expect(focus.map((rule) => rule.style.getPropertyValue("border-color")), "the composer's focus rule").toEqual(["var(--g1-control-border)"]);
+  for (const property of ["border-width", "border-top-width", "border", "box-shadow", "outline", "filter", "backdrop-filter"]) expect(focus[0]!.style.getPropertyValue(property), `focus sets ${property}`).toBe("");
 });

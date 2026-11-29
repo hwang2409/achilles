@@ -75,7 +75,7 @@ test("a create save that lands after discard does not close or clear a form open
   await fill("fixture-first");
   await act(async () => { fireEvent.click(view.getByRole("button", { name: "save skill" })); });
   await act(async () => { fireEvent.click(view.getByRole("button", { name: "discard" })); });
-  await act(async () => { fireEvent.click(view.getByRole("button", { name: "discard changes" })); });
+  await act(async () => { fireEvent.click(view.getByRole("button", { name: "Discard changes" })); });
   expect(document.activeElement?.textContent).toBe("+ new skill");
   fireEvent.click(view.getByRole("button", { name: "+ new skill" }));
   await fill("fixture-second");
@@ -248,16 +248,16 @@ test("discarding unsaved text asks first, and keep editing keeps it", async () =
   expect(view.queryByRole("button", { name: "+ new skill" })).toBeNull();
   await type(view, `${fileText}more\n`);
   await press(view, "discard");
-  expect(document.activeElement?.textContent).toBe("keep editing");
-  await press(view, "keep editing");
+  expect(document.activeElement?.textContent).toBe("Keep editing");
+  await press(view, "Keep editing");
   expect(textarea(view, /file text/).value).toBe(`${fileText}more\n`);
   // focus returns to "discard": Enter (a click on the focused button) asks again and never saves.
   expect(document.activeElement?.textContent).toBe("discard");
   await act(async () => { fireEvent.click(document.activeElement!); });
   expect(zeta.writes()).toEqual([]);
-  await press(view, "keep editing");
+  await press(view, "Keep editing");
   await press(view, "discard");
-  await press(view, "discard changes");
+  await press(view, "Discard changes");
   expect(view.container.querySelector(".library-editor")).toBeNull();
   expect(zeta.writes()).toEqual([]);
 });

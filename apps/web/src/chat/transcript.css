@@ -16,9 +16,9 @@ html[data-density="compact"] .transcript { line-height: 1.35; }
 .page-chat-docked .empty-chat { padding-top: var(--g1-space-4); padding-inline: var(--g1-space-4); }
 .page-chat-docked .chat-starters { margin-inline: calc(-1 * var(--g1-space-2)); }
 .page-chat-docked .empty-chat h1 { font-size: var(--g1-type-title); line-height: 1.35; }
-/* starters are secondary buttons: the same hairline at rest as .ui-button, the shared gated hover fill */
+/* starters are secondary buttons: the same control border at rest as .ui-button (3:1 on every surface), the shared gated hover fill */
 .chat-starters { display: grid; gap: var(--g1-space-2); margin-top: 24px; }
-.chat-starters button { border-color: var(--g1-border); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--g1-space-2); width: 100%; padding: var(--g1-space-2); text-align: start; }
+.chat-starters button { border-color: var(--g1-control-border); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--g1-space-2); width: 100%; padding: var(--g1-space-2); text-align: start; }
 .chat-starters span { text-wrap: pretty; }
 .chat-starters i { color: var(--fulcrum-muted); font-style: normal; font-size: inherit; }
 
@@ -39,6 +39,10 @@ html[data-density="compact"] .transcript { line-height: 1.35; }
 
 /* a chat that is still attaching: the skeleton sits where the first message will, in the transcript's own column */
 /* no inset of its own (the column has it) and body-size copy, as the first message it stands in for */
-.transcript.chat-loading > .module-state { width: min(var(--g1-content-max), calc(100% - 48px)); margin: var(--g1-space-4) auto 0; padding-top: var(--g1-space-8); padding-inline: 0; }
-.transcript.chat-loading > .module-state h2 { font-size: var(--g1-type-md); }
-@media (max-width: 760px), (max-height: 500px) { .transcript.chat-loading > .module-state { width: 100%; } }
+.transcript:is(.chat-loading, .chat-open-failed) > .module-state { width: min(var(--g1-content-max), calc(100% - 48px)); margin: var(--g1-space-4) auto 0; padding-top: var(--g1-space-8); padding-inline: 0; }
+.transcript:is(.chat-loading, .chat-open-failed) > .module-state h2 { font-size: var(--g1-type-md); }
+@media (max-width: 760px), (max-height: 500px) { .transcript:is(.chat-loading, .chat-open-failed) > .module-state { width: 100%; } }
+/* a chat that could not be opened: its raw reason behind a toggle, then its two ways on */
+.transcript.chat-open-failed summary { display: inline-flex; align-items: center; min-height: var(--g1-touch-height); margin-top: var(--g1-space-2); color: var(--g1-muted); cursor: pointer; }
+.transcript.chat-open-failed details > p { margin-top: 0; font-family: var(--achilles-code-font, var(--g1-font-mono)); }
+.transcript.chat-open-failed .module-state-actions { display: flex; flex-wrap: wrap; gap: var(--g1-space-3); }
