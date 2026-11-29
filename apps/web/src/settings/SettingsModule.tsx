@@ -1,6 +1,6 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
-import { DisplaySettings } from "../AppShell";
+import { BrowserSettings } from "./BrowserSettings";
 import { Confirmation, reviewText, type ReviewText } from "../surface/Confirmation";
 import { ModuleFrame } from "../surface/ModuleState";
 import { WRITE_SURFACE } from "../writeSurfaces";
@@ -9,16 +9,15 @@ import { HOME_SETTINGS_FEATURE, NEEDS_OTEL, plain, readHomeSettings, receipt, ST
 import "./settings-place.css";
 
 type WithControl = <T>(read: (client: ZetaClient) => Promise<T>) => Promise<{ value: T } | { refused: string }>;
-type Props = { client: ZetaClient | null; connecting: boolean; withControl: WithControl; live: () => ZetaClient | null };
+type Props = { client: ZetaClient | null; connecting: boolean; controller: boolean; withControl: WithControl; live: () => ZetaClient | null };
 
 export function SettingsModule(props: Props) {
-  const openBrowserSettings = useContext(DisplaySettings);
-  return <ModuleFrame title="Settings">
+  return <ModuleFrame title="General">
     <div className="sp">
       <div className="sp-content">
         <section id="browser" aria-labelledby="settings-browser">
           <h2 id="settings-browser">This browser</h2>
-          <button className="ui-button" type="button" onClick={openBrowserSettings}>Display settings</button>
+          <BrowserSettings canWrite={props.controller} />
         </section>
         <section id="zeta-defaults" aria-labelledby="settings-zeta">
           <h2 id="settings-zeta">Zeta defaults</h2>
