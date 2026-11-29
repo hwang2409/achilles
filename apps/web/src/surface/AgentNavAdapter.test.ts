@@ -271,17 +271,14 @@ const wide = { width: innerWidth, height: innerHeight };
 
 test("at 390 the drawer opens with the open chat's row scrolled into view, in one step", async () => {
   happyDOM.setViewport({ width: 390, height: 844 });
-  const original = Element.prototype.getBoundingClientRect;
   try {
     const sidebar = await mountSidebar(chats, "old");
     const box = sidebar.querySelector<HTMLElement>(".sidebar-destinations")!;
     const row = sidebar.querySelector<HTMLElement>('.chat-row[data-chat-id="old"]')!;
-    // the drawer box shows 0-700; the row sits at 900-944 until the box scrolls
-    Element.prototype.getBoundingClientRect = function (this: Element) {
-      if (this === box) return DOMRect.fromRect({ x: 0, y: 0, width: 320, height: 700 });
-      if (this === row) return DOMRect.fromRect({ x: 0, y: 900 - box.scrollTop, width: 320, height: 44 });
-      return original.call(this);
-    };
+    // the drawer box shows 0-700; the row sits at 900-944 until the box scrolls. set on the two elements, not a prototype:
+    // a spy restored on HTMLElement.prototype by an earlier file leaves an own method there that hides Element.prototype
+    box.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 320, height: 700 });
+    row.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 900 - box.scrollTop, width: 320, height: 44 });
     box.scrollTop = 0;
     // happy-dom does not expand surface.css's `overflow` shorthand: spell out what the 390 sheet gives these two boxes
     Object.assign(box.style, { overflowY: "auto" });
@@ -289,7 +286,6 @@ test("at 390 the drawer opens with the open chat's row scrolled into view, in on
     await act(async () => { sidebar.querySelector<HTMLButtonElement>(".menu-button")!.click(); });
     expect({ open: sidebar.querySelector(".app-shell")?.classList.contains("drawer-open"), scrollTop: box.scrollTop }).toEqual({ open: true, scrollTop: 244 });
   } finally {
-    Element.prototype.getBoundingClientRect = original;
     happyDOM.setViewport(wide);
   }
 });
