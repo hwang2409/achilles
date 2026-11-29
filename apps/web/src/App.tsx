@@ -9,6 +9,7 @@ import { createHighlighter } from "@fulcrum/highlight";
 import { Markdown, type Fences, type MarkdownProps } from "@fulcrum/markdown/react";
 import { CodeFence } from "./chat/CodeFence";
 import { CompactTool, ToolDisclosure } from "./chat/CompactTool";
+import { renderers as chatRenderers } from "./chat/renderers";
 import { Approval, Fallback, Message, Notification, RunProvider, SubAgentNavigationProvider, Timeline, useItem, type ComposerProps, type Renderers, type TimelineViewport } from "@fulcrum/react";
 import { ChatAgents } from "./agents/ChatAgents";
 import { BackgroundTasks, RUN_WORK_FEATURE, useBackgroundTasks } from "./chat/BackgroundTasks";
@@ -77,7 +78,7 @@ function ChatNotification({ id }: { id: string }) {
   return <p className="chat-continuation" role="status">{item.event.data.text}</p>;
 }
 
-const renderers: Renderers = { notification: withChildRecovery(ChatNotification), unknown: withChildRecovery(Fallback), message: ({ id }) => <Message id={id} markdown={RichMarkdown} />, tool: CompactTool, error: ErrorRow };
+const renderers: Renderers = { ...chatRenderers, error: ErrorRow };
 // a steer zeta accepted but has not delivered yet shows once: in the composer with its "queued" status, not as a bubble
 // inside the reply that is still streaming. it shows here once delivery settles (a drop its turn did not read stays
 // hidden while it goes out again as a new message, which then takes over this row).

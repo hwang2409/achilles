@@ -2476,7 +2476,7 @@ with _database() as db:
   }, "running tool output shown before the reload");
   await page.reload();
   await waitFor(async () => await page.locator(".run-state, .page-chat-readouts").filter({ hasText: /^running$/ }).first().isVisible(), "reloaded page shows the running tool's turn");
-  const runningTool = page.locator('[data-part="tool"][data-state="streaming"]').filter({ hasText: "tool-line before-reload" });
+  const runningTool = page.locator('[data-part="tool"][data-state="running"]').filter({ hasText: "tool-line before-reload" });
   await waitFor(async () => {
     await revealReloadTool();
     return (await runningTool.count()) === 1;
