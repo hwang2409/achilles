@@ -271,9 +271,9 @@ function MemoryTab({ overview, client, projectId, projectName, control, actions,
     {row.automatic && <span className="projects-tag">{row.accepted ? "Accepted" : "Automatic"}</span>}
     {row.sourceSession && <a href={surfaceHref(`/sessions/${encodeURIComponent(row.sourceSession)}`)}>Open the chat it came from</a>}
   </p>;
-  const entryActions = (row: MemoryRow, context?: string) => <div className="projects-entry-actions">
-    {accept(row, context)}
-    {!oldFormat && <Reveal key={row.id} id={`${projectId}/${row.id}`} noun="full entry" context={context} client={client} control={control}
+  const entryActions = (row: MemoryRow) => <div className="projects-entry-actions">
+    {accept(row)}
+    {!oldFormat && <Reveal key={row.id} id={`${projectId}/${row.id}`} noun="full entry" client={client} control={control}
       load={(reader, signal) => readMemoryEntry(reader, projectId, row.id, { signal })} markdown />}
   </div>;
   const kindText = (kind: MemoryKind) => !oldFormat && hasKindText(kind) && <Reveal variant="ghost" id={`${projectId}/${kind}`} noun={`${kind} text`} client={client} control={control}
@@ -318,10 +318,18 @@ function MemoryTab({ overview, client, projectId, projectName, control, actions,
     if (kind === "brief" && !managing) return <section key={kind} className="projects-section" aria-labelledby={head}>
       <h2 id={head} className="projects-section-title">{kindLabel[kind]}</h2>
       <About rows={rows.map((row) => summary(row.summary))}>{kindText(kind)}</About>
-      {rows.map((row) => <div key={row.id} className="projects-brief-entry">
-        {entryMeta(row)}
-        {entryActions(row, memoryTitle(summary(row.summary)))}
-      </div>)}
+      {/* only a brief that waits for acceptance gets a line; the full text of every brief is behind "show brief text" */}
+      {rows.filter((row) => canWrite && canAcceptMemory(row)).map((row) => {
+        const title = memoryTitle(summary(row.summary));
+        return <div key={row.id} className="projects-brief-entry">
+          <span className="projects-tag">Automatic</span>
+          <span className="projects-brief-title">{title}</span>
+          {accept(row, title)}
+          {row.sourceSession && <a href={surfaceHref(`/sessions/${encodeURIComponent(row.sourceSession)}`)}>Open the chat it came from</a>}
+          <Reveal id={`${projectId}/${row.id}`} noun="full entry" context={title} client={client} control={control}
+            load={(reader, signal) => readMemoryEntry(reader, projectId, row.id, { signal })} markdown />
+        </div>;
+      })}
     </section>;
     const open = closedAtFirst.has(kind) === toggled.has(kind);
     const all = showAll.has(kind) || rows.length <= VISIBLE;

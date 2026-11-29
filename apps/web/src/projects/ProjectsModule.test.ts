@@ -286,6 +286,32 @@ test("each automatic brief line keeps its tag, chat link and full entry, and its
   expect(started).toEqual([{ action: "accept", ids: ["m_b2"] }]);
 });
 
+test("about shows actions only for briefs that can be accepted, and no full entry for a plain brief", async () => {
+  // 85 briefs, 51 of them automatic and not yet accepted
+  const rows = Array.from({ length: 85 }, (_, n) => ({ ...memory(`m_b${n}`, "brief"), automatic: n < 51, accepted: false, has_body: false }));
+  const { view } = writablePage({ state_memory: () => page(rows) });
+  const about = await view.findByRole("region", { name: "About" });
+  // accessible names without a role query: 85 rows make role queries slow
+  const names = [...about.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent ?? "");
+  expect(names.filter((name) => name.startsWith("Review and accept")).length).toBeLessThanOrEqual(51);
+  expect(names.filter((name) => name.endsWith("show full entry: synthetic m_b60"))).toEqual([]);
+  expect(names.filter((name) => name.includes("show full entry")).length).toBeLessThanOrEqual(51);
+});
+
+test("a failed memory page stops the paging loop and offers load more with the error", async () => {
+  const cursors: (string | null)[] = [];
+  const { view } = writablePage({
+    state_memory: ({ cursor = null }) => {
+      cursors.push(cursor);
+      return cursor === null ? page([memory("m_1", "decision")], "c1") : Promise.reject(new Error("synthetic failure"));
+    },
+  });
+  expect((await view.findByRole("alert")).textContent).toContain("could not load more");
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  expect(cursors).toEqual([null, "c1"]);
+  expect(view.getByRole("button", { name: "load more" })).toBeTruthy();
+});
+
 test("manage selects entries and starts one bulk resolve for them", async () => {
   const { view, started } = writablePage({ state_memory: () => page(["m_a", "m_b", "m_c"].map((id) => memory(id, "decision"))) });
   fireEvent.click(await view.findByRole("button", { name: "Manage" }));
