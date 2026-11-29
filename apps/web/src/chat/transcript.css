@@ -46,3 +46,7 @@ html[data-density="compact"] .transcript { line-height: 1.35; }
 .transcript.chat-open-failed summary { display: inline-flex; align-items: center; min-height: var(--g1-touch-height); margin-top: var(--g1-space-2); color: var(--g1-muted); cursor: pointer; }
 .transcript.chat-open-failed .module-state details > p { margin-top: 0; font-family: var(--achilles-code-font, var(--g1-font-mono)); }
 .transcript.chat-open-failed .module-state-actions { display: flex; flex-wrap: wrap; gap: var(--g1-space-3); }
+/* a way on that is a link (Back to chats, Go home) stands like its button neighbours */
+.transcript.chat-open-failed .module-state-actions > a { min-height: var(--g1-touch-height); margin-top: var(--g1-space-4); }
+/* the sentence takes focus only so a keyboard user is not left on the page body: no ring around plain text */
+.transcript.chat-open-failed .module-state h2:focus { outline: none; }

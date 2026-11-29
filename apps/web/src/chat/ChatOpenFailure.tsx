@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { ButtonLink } from "../surface/Button";
 import { ModuleState } from "../surface/ModuleState";
 import { chatsRoute, surfaceHref } from "../surface/routes";
 import { explainsItself } from "../useActiveChat";
@@ -77,8 +78,8 @@ export function ChatOpenFailure({ failure, canWrite, trying, onRetry, onNewChat,
       {raw && !explainsItself(raw) && <details><summary>Details</summary><p>{raw}</p></details>}
       {kept.map((text, index) => <figure key={index} className="kept-message"><figcaption>Kept, not sent</figcaption><blockquote>{text}</blockquote></figure>)}
       <div className="module-state-actions">
-        {failure.kind === "missing" ? <>{button("New chat", onNewChat, WRITE_SURFACE.missingNewChat, true)}<a className="ui-button" href={surfaceHref(chatsRoute.path)}>Back to chats</a></>
-          : failure.kind === "page-missing" ? <><a className="ui-button" href="/">Go home</a>{button("New chat", onNewChat, WRITE_SURFACE.missingNewChat, true)}</>
+        {failure.kind === "missing" ? <>{button("New chat", onNewChat, WRITE_SURFACE.missingNewChat, true)}<ButtonLink href={surfaceHref(chatsRoute.path)}>Back to chats</ButtonLink></>
+          : failure.kind === "page-missing" ? <><ButtonLink href="/">Go home</ButtonLink>{button("New chat", onNewChat, WRITE_SURFACE.missingNewChat, true)}</>
           : failure.kind === "create" ? <>{retry}{button("Start over", onDiscard, WRITE_SURFACE.createDiscard, true)}</>
           : <>{retry}{button("New chat", onNewChat, WRITE_SURFACE.missingNewChat, true)}</>}
       </div>
