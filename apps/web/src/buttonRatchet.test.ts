@@ -45,7 +45,6 @@ const baseline: Record<string, number> = {
   "page/InstructionsDialog.tsx": 2,
   "page/PageArchive.tsx": 5,
   "page/PagesLanding.tsx": 5,
-  "projects/ProjectsModule.tsx": 1,
   "sessions/SessionsModule.tsx": 10,
   "settings/SettingsModule.tsx": 2,
   "telemetry/AggregateViews.tsx": 2,
