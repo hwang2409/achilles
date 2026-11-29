@@ -5,8 +5,9 @@ import React from "react";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { displayPath, formatToolArguments, summarizeToolOutput, ToolSummaryBody, toolArgumentSummary } from "./ToolSummary";
 import { RunProvider, type ToolBodyProps, type ToolItem } from "@fulcrum/react";
-import { createRunStore } from "@fulcrum/core";
-import { CompactTool } from "./CompactTool";
+import { createRunStore, resolveToolView } from "@fulcrum/core";
+import { zetaTools } from "@fulcrum/zeta";
+import { CompactTool, ToolDisclosure } from "./CompactTool";
 
 const output = (text: string, extra: Partial<ToolBodyProps["output"]> = {}): ToolBodyProps["output"] => ({
   version: 1, length: text.length, bytes: text.length, lines: text.split("\n").length, retainedBytes: text.length,
@@ -152,8 +153,74 @@ test.each([
   } };
   const store = { ...createRunStore(), getItem: () => tool };
   const mounted = render(React.createElement(RunProvider, { store }, React.createElement(CompactTool, { id: tool.id })));
-  fireEvent.click(mounted.getByText("list_books"));
+  fireEvent.click(mounted.getByText("List books"));
   const reasoning = mounted.container.querySelector<HTMLDetailsElement>('details[data-part="reasoning"]')!;
   await act(async () => { reasoning.open = true; });
   expect(reasoning.querySelector('[data-part="reasoning-body"]')?.textContent).toBe(expected);
+});
+
+// one quiet line per call over zeta's real tool names and argument shapes (zeta src/zeta/tools/*): the views come from
+// fulcrum's zeta tool map, as in the live chat. closed: the phrase only; open (one click): what it ran on, output, time.
+// zeta names MCP tools `<server>__<tool>` (zeta src/zeta/mcp/config.py); the `mcp__` prefix is the shape other hosts use.
+describe("a tool call is one quiet line", () => {
+  const cases = [
+    ["bash", { command: "npm install", timeout: 120 }, "added 3 packages", "Ran npm install"],
+    ["read", { path: "/repo/src/app.ts", limit: 40 }, "export const app = 1;", "Read app.ts"],
+    ["edit", { path: "/repo/src/app.ts", old_string: "1", new_string: "2" }, "edited /repo/src/app.ts", "Edited app.ts"],
+    ["write", { path: "/repo/notes.md", content: "# notes" }, "wrote 7 bytes", "Wrote notes.md"],
+    ["websearch", { query: "orca ui" }, "1. Orca UI kit", 'Searched the web for "orca ui"'],
+    ["agent", { prompt: "count the lines", description: "count lines", agent_type: "worker" }, "child agent-1 started", "Started agent: count lines"],
+    ["github__create_issue", { title: "parser bug", body: "steps" }, "created issue 12", "Used create issue (github)"],
+    ["mcp__github__create_issue", { title: "parser bug" }, "created issue 13", "Used create issue (github)"],
+  ] as const;
+  const mount = (name: string, args: Record<string, unknown>, content: string, is_error = false) => {
+    const store = createRunStore((job) => job());
+    const call = { id: "call", name, arguments: args };
+    const view = resolveToolView(zetaTools, call);
+    store.dispatch({ type: "tool_start", tool_call: call, ...(view ? { view } : {}) });
+    store.dispatch({ type: "tool_end", tool_call: call, tool_result: { tool_call_id: call.id, content, is_error }, ...(view ? { view: { ...view, durationMs: 1234 } } : {}) });
+    const id = "tool:call";
+    const mounted = render(React.createElement(RunProvider, { store }, React.createElement(ToolDisclosure, { sessionId: "s" }, React.createElement(CompactTool, { id }))));
+    return { mounted, header: mounted.container.querySelector<HTMLElement>('[data-part="tool-header"]')! };
+  };
+
+  test.each(cases)("%s closed reads as a phrase, opens to its output in one click", async (name, args, content, phrase) => {
+    const { mounted, header } = mount(name, args, content);
+    expect(header.textContent).toBe(phrase);
+    if (name.includes("_")) expect(header.textContent).not.toContain(name);
+    expect(header.textContent).not.toMatch(/\bdone\b|\d\s*ms\b|1\.2/);
+    expect(header.querySelector('[data-part="tool-status"]')).toBeNull();
+    expect(header.tagName).toBe("SUMMARY");
+    await act(async () => { fireEvent.click(header); });
+    expect(mounted.container.querySelector("details")!.open).toBe(true);
+    const body = mounted.container.querySelector('[data-part="tool-body"]')!.textContent!;
+    expect(body).toContain(content);
+    // zeta's adapter reports no duration today; a host that does gets it in the open body only
+    if (resolveToolView(zetaTools, { id: "call", name, arguments: args })) expect(body).toContain("took 1.2 s");
+  });
+
+  test.each(cases)("a failed %s shows its failure mark and error line while closed", (name, args, _content, phrase) => {
+    const { header } = mount(name, args, "boom: no such file", true);
+    expect(header.querySelector('[data-part="tool-status"][data-status="failed"]')?.getAttribute("aria-label")).toBe("Failed");
+    expect(header.querySelector(".compact-tool-error")?.textContent).toBe("failed: boom: no such file");
+    expect(header.textContent).toStartWith(phrase);
+    expect(header.textContent).not.toMatch(/\bdone\b|\d\s*ms\b/);
+  });
+
+  test("the open body shows the full command, not only the phrase", async () => {
+    const { mounted, header } = mount("bash", { command: "cd /repo && npm test" }, "ok");
+    await act(async () => { fireEvent.click(header); });
+    expect(mounted.container.querySelector('[data-part="tool-argument"]')?.textContent).toBe("cd /repo && npm test");
+  });
+
+  test("a running call shows only a running mark", () => {
+    const store = createRunStore((job) => job());
+    const call = { id: "call", name: "bash", arguments: { command: "sleep 5" } };
+    store.dispatch({ type: "tool_start", tool_call: call, view: resolveToolView(zetaTools, call) });
+    const id = "tool:call";
+    const { container } = render(React.createElement(RunProvider, { store }, React.createElement(CompactTool, { id })));
+    const header = container.querySelector('[data-part="tool-header"]')!;
+    expect(header.textContent).toBe("Ran sleep 5");
+    expect(header.querySelector('[data-part="tool-status"]')?.getAttribute("aria-label")).toBe("Running");
+  });
 });
