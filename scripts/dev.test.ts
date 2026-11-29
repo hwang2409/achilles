@@ -265,6 +265,7 @@ test("the real dev entry preserves MCP wiring and owns its process lifecycle", a
     cp(resolve(root, "scripts/dev.ts"), resolve(testRoot, "scripts/dev.ts")),
     cp(resolve(root, "scripts/stop.ts"), resolve(testRoot, "scripts/stop.ts")),
     cp(resolve(root, "scripts/zetaEnv.ts"), resolve(testRoot, "scripts/zetaEnv.ts")),
+    cp(resolve(root, "scripts/serveRoot.ts"), resolve(testRoot, "scripts/serveRoot.ts")),
     cp(resolve(root, "scripts/locked.py"), resolve(testRoot, "scripts/locked.py")),
     cp(resolve(root, "src/achilles"), resolve(testRoot, "src/achilles"), { recursive: true }),
   ]);
@@ -680,6 +681,7 @@ test("web dependencies reinstall when apps/web changed even if the fulcrum build
     cp(resolve(root, "fulcrum.rev"), resolve(testRoot, "fulcrum.rev")),
     cp(resolve(root, "scripts/dev.ts"), resolve(testRoot, "scripts/dev.ts")),
     cp(resolve(root, "scripts/zetaEnv.ts"), resolve(testRoot, "scripts/zetaEnv.ts")),
+    cp(resolve(root, "scripts/serveRoot.ts"), resolve(testRoot, "scripts/serveRoot.ts")),
     cp(resolve(root, "apps/web/package.json"), resolve(testRoot, "apps/web/package.json")),
     cp(resolve(root, "apps/web/bun.lock"), resolve(testRoot, "apps/web/bun.lock")),
   ]);

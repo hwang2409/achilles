@@ -7,6 +7,7 @@ import { moveOldChats, PAGES_PROJECT_NAME } from "../apps/web/src/zeta/project";
 import { registerPagesProject } from "./dev";
 import { seedOldChat } from "./gate-pages-project";
 import { closeAfter } from "./gate-diagnostics";
+import { assertServeAtPagesRoot } from "./serveRoot";
 import { zetaEnv } from "./zetaEnv";
 
 // zeta #1671 (open): when serve's launch scope is None and a project_init registers the project that contains serve's
@@ -14,7 +15,7 @@ import { zetaEnv } from "./zetaEnv";
 // the pre-registration in scripts/dev.ts nor a restart. off: the pinned zeta fixes the scope at start only.
 export const ZETA_RESCOPES_ON_PROJECT_INIT = false;
 
-type Discovery = { port: number; controller_token: string };
+type Discovery = { pid: number; port: number; controller_token: string };
 type Client = ReturnType<typeof createClient>;
 const FEATURES = ["multi_controller", "session_cwd", "resume_attach", "state_read_v1", "project_init_v1", "session_history_read_v1", "list_sessions_paging", "delivery_id"];
 const GRACE_SECONDS = 1;
@@ -103,6 +104,8 @@ export async function gateServeCwd(zetaCheckout: string, start: (args: string[],
       if (!data?.project_id || data.created !== ZETA_RESCOPES_ON_PROJECT_INIT || data.name !== PAGES_PROJECT_NAME) throw new Error(`serve cwd: unexpected project_init result ${JSON.stringify(data)}`);
       return data.project_id;
     });
+    // with zeta #1671 only a project rooted exactly at serve's cwd can become its launch project
+    await assertServeAtPagesRoot(fresh.discovery);
     const moved = await moveOldChats(projectId, () => connect(fresh.discovery), async () => ({ sessions: [oldChat] }));
     if (moved === null || moved === "done" || JSON.stringify(moved.moved) !== JSON.stringify([oldChat])) throw new Error(`serve cwd: the old chat did not move: ${JSON.stringify(moved)}`);
     const after = await using("serve cwd: list", fresh.discovery, listIds);

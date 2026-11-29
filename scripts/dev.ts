@@ -3,6 +3,7 @@ import { constants, existsSync } from "node:fs";
 import { chmod, mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
+import { PAGES_PROJECT } from "./serveRoot";
 import { zetaEnv, type ZetaHomes } from "./zetaEnv";
 
 export const root = resolve(process.env.ACHILLES_ROOT ?? new URL("..", import.meta.url).pathname);
@@ -180,8 +181,7 @@ async function waitForSpawnedServe(path: string, pid: number, ws: number) {
 export function registerPagesProject(executable: string, directory: string, env: NodeJS.ProcessEnv, homes: ZetaHomes): void {
   const homeEnv = zetaEnv({ ...env, PWD: directory }, homes);
   if (Bun.spawnSync(["git", "-C", directory, "rev-parse", "--is-inside-work-tree"], { env: homeEnv, stdout: "ignore", stderr: "ignore" }).exitCode === 0) return;
-  // the name is PAGES_PROJECT_NAME in apps/web/src/zeta/project.ts (dev.test.ts checks they match)
-  const result = Bun.spawnSync([executable, "project", "init", directory, "--name", "achilles pages", "--scope", "directory"], { cwd: directory, env: zetaEnv(homeEnv, homes), stdout: "pipe", stderr: "pipe" });
+  const result = Bun.spawnSync([executable, "project", "init", directory, "--name", PAGES_PROJECT, "--scope", "directory"], { cwd: directory, env: zetaEnv(homeEnv, homes), stdout: "pipe", stderr: "pipe" });
   if (result.exitCode !== 0) throw new Error(`zeta project init ${directory} failed; fix it and retry make dev: ${`${result.stderr}${result.stdout}`.trim()}`);
 }
 async function attachServe(discovery: string, requestedOrigin: string): Promise<{ origin: string; discovery: string }> {
