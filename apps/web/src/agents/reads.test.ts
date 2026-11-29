@@ -2,7 +2,7 @@ import { expect, jest, test } from "bun:test";
 import { createRunStore } from "@fulcrum/core";
 import { fromZetaEvent, type ZetaClient } from "@fulcrum/zeta";
 import { readSessionTitles } from "../sessions/reads";
-import { createAgentRunsReader, sourceNote } from "./reads";
+import { createAgentRunsReader, readRunOutcome, sourceNote } from "./reads";
 
 const rich = (id = "a:1") => ({ run_id: id, session_id: "a", parent_run_id: null, status: "completed", agent_type: "worker", description: "check sample", accepts_follow_ups: false, turns_used: 2, tool_count: 0, current_step: "completed", started_at: "2026-01-02T00:00:00Z", finished_at: null, elapsed_seconds: 5 });
 const catalog = (items: unknown[], next_cursor?: string) => ({ revision: "sample", data: { items, ...(next_cursor ? { next_cursor } : {}) } });
@@ -209,4 +209,27 @@ test("the catalog reads accepts_send once per report and reuses it for continuat
   expect(calls.map(([method]) => method)).toEqual(["agent_run_catalog", "status", "child_run_list", "agent_run_catalog"]);
   expect(reader.snapshot().report?.rows.map((row) => [row.runId, row.acceptsSend])).toEqual([["a:1", false], ["a:2", true]]);
   reader.stop();
+});
+
+// the parent's completion notice for a child as zeta's history sends it (server/handlers/history_projection.py; synthetic text)
+const completion = (run: string, status: string, said: string) => {
+  const text = `${said} · 0 turns · 0.2s · 0 tool calls · error=${status === "error"} · canceled=false`;
+  return { id: `n-${run}`, role: "system", content: [{ type: "text", text }], tool_result: null,
+    notification: { child_instance_id: run, kind: "agent_completion", origin: "notification", status, description: "fetch the feed", text } };
+};
+test("a finished run's outcome comes from its chat's transcript, the chat card's source", async () => {
+  const pages = [{ messages: [completion("a:2", "error", "agent error: provider HTTP 400: synthetic")], next_cursor: "older" },
+    { messages: [completion("a:1", "completed", "found 3 issues")], next_cursor: null }];
+  const calls: string[] = [];
+  const client = { features: ["session_history_read_v1"], request: async (method: string) => {
+    calls.push(method);
+    return method === "status" ? { session: null } : pages.shift();
+  } } as unknown as ZetaClient;
+  const signal = new AbortController().signal;
+  // the receipt's stats suffix is not part of what the run said
+  expect(await readRunOutcome(client, { sessionId: "a", runId: "a:2" }, signal, () => true)).toBe("agent error: provider HTTP 400: synthetic");
+  expect(calls.filter((call) => call === "session_history_read")).toHaveLength(1);
+  // an older page holds the other run's ending
+  pages.unshift({ messages: [], next_cursor: "older" });
+  expect(await readRunOutcome(client, { sessionId: "a", runId: "a:1" }, signal, () => true)).toBe("found 3 issues");
 });

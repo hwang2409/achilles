@@ -177,6 +177,10 @@ def _discovery(request):
         )
 
 
+# failed chat ids kept in memory per process; the oldest reports drop first
+FAILED_CAP = 200
+
+
 async def _project_migration(request):
     """Back up and name the old page chats the browser moves into the pages zeta project."""
     if not _shell_authorized(request):
@@ -187,11 +191,14 @@ async def _project_migration(request):
     except (ValueError, AttributeError) as exc:
         raise HTTPException(400, "body must be a JSON object with project_id") from exc
     # chats the browser could not move: tried last from now on, in memory for this server process
-    failed = request.app.state.migration_failed
+    failed = request.app.state.migration_failed  # insertion-ordered: oldest report first
     if isinstance(reported, list):
-        failed.update(
-            i for i in reported[:RUN_CAP] if isinstance(i, str) and SESSION_ID.fullmatch(i)
-        )
+        for i in reported[:RUN_CAP]:
+            if isinstance(i, str) and SESSION_ID.fullmatch(i):
+                failed.pop(i, None)
+                failed[i] = None
+        for oldest in list(failed)[: max(0, len(failed) - FAILED_CAP)]:
+            del failed[oldest]
     # set only by the launcher that started zeta serve with this home; never guessed
     zeta_home = os.environ.get("ACHILLES_ZETA_HOME")
     home = Path(zeta_home).resolve() if zeta_home else None
@@ -854,7 +861,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
     )
     app.state.shell_token = shell_token
     app.state.store = store
-    app.state.migration_failed = set()
+    app.state.migration_failed = {}
     return PageAuthMiddleware(app, store)
 
 
