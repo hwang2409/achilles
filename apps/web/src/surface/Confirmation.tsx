@@ -246,7 +246,7 @@ export function Confirmation(props: ConfirmationProps) {
               <dd>{typeof value === "string" ? value : value.provided ? "provided" : "not provided"}</dd></div>)}
             <div><dt>undo</dt><dd id={`${id}-undo`}>{attempt.undo}</dd></div>
           </dl>
-          {attempt.details && <details className="confirmation-details"><summary>Details</summary><p>{attempt.details}</p></details>}
+          {attempt.details && <details className="ui-details confirmation-details"><summary>Details</summary><p>{attempt.details}</p></details>}
         </div>
         <div className="confirmation-proof">
           {attempt.proof.kind === "name" ? <label className="confirmation-name">

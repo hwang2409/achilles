@@ -70,8 +70,17 @@
 .tm-records { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 0 0 8px; margin-bottom: 24px; }
 .tm-records h2 { margin-top: 0; }
 .tm-records ul { margin: 0; padding: 0; list-style: none; line-height: 1.8; }
-.tm-turn-on p { margin: 0 0 12px; }
-.tm-turn-on pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tm-intro-lead { margin: 0 0 var(--g1-space-6); }
+/* the one telemetry switch, under the page title: the saved choice, one plain line, and Details */
+.tm-setting { flex: none; display: flex; flex-direction: column; gap: var(--g1-space-1); max-width: var(--g1-content-max); padding: var(--g1-space-2) var(--g1-page-gutter) var(--g1-space-5); }
+.tm-setting-row { display: flex; align-items: center; gap: var(--g1-space-4); }
+.tm-setting h2 { margin: 0; font-size: inherit; font-weight: var(--g1-weight-strong); }
+.tm-setting p { margin: 0; }
+.tm-setting-line { color: var(--g1-muted); }
+.tm-setting-line .settings-link { margin-inline-start: var(--g1-space-2); }
+.tm-setting-note { color: var(--g1-warn); }
+.tm-setting-note[role="alert"] { color: var(--g1-danger); }
+.tm-setting-skeleton { display: inline-block; width: 24ch; height: 1em; vertical-align: middle; background: var(--g1-hover); border-radius: var(--g1-radius-control); }
 
 /* overview */
 .tm-strip { display: flex; flex-wrap: wrap; gap: 8px 40px; margin: 0 0 28px; padding: 0 0 18px; list-style: none; border-bottom: 1px solid var(--tm-line); }
@@ -105,10 +114,6 @@
 .tm-tooltip b { display: block; margin-bottom: 4px; }
 .tm-tooltip dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 24px; margin: 0; }
 .tm-tooltip dt { color: var(--fulcrum-muted); }
-.tm-coming { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--tm-line); color: var(--fulcrum-muted); font-size: inherit; }
-.tm-coming h2 { margin: 0; font-size: inherit; font-weight: 400; }
-.tm-coming ul { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0; padding: 0; list-style: none; }
-.tm-coming code { color: var(--fulcrum-muted); }
 .tm-tooltip dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 
 /* sessions */
@@ -162,6 +167,7 @@
 @media (max-width: 760px) {
   .telemetry-module { --tm-pad: 16px; }
   .tm-tabs-row, .tm-main { padding-left: 16px; padding-right: 16px; }
+  .tm-setting { padding-inline: var(--g1-space-4); }
   .tm-tabs-row { gap: 0 12px; }
   .tm-refresh, .tm-strip, .tm-toggle, .tm-m-tools, .tm-m-tokens .tm-metric-detail, .tm-metric-mark, .tm-chart-now, .tm-tick:not(.tm-tick-key) { display: none; }
   .tm-tick.tm-tick-now { display: block; }

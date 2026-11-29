@@ -4,7 +4,7 @@ import { supportsFeature } from "../zeta";
 import { ACCOUNT_LIST_IDLE_FEATURE, readAccounts } from "../zeta/accounts";
 import { parseDefaults } from "../settings/SettingsModule";
 import { chatHref, timeLabel, titleOf, useOnScreen, type useAgentNavAdapter } from "../surface/AgentNavAdapter";
-import { surfaceHref } from "../surface/routes";
+import { settingsHref, surfaceHref } from "../surface/routes";
 import type { useActiveChat } from "../useActiveChat";
 import { buildLabel, type BuildActivity, type BuildRow } from "./buildActivity";
 import { ShellDockSlot } from "../surface/ModuleState";
@@ -52,7 +52,7 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
     <div className="create-scroll">
       <div className="create-landing">
         <h1>what should we build?</h1>
-        {missingLogin && <p data-testid="login-hint">no model login found. if builds fail, run <code>{missingLogin}</code> in a terminal or sign in on the <a href={surfaceHref("/settings/accounts")}>Accounts page</a>.</p>}
+        {missingLogin && <p data-testid="login-hint">no model login found. if builds fail, run <code>{missingLogin}</code> in a terminal or sign in on the <a href={settingsHref("accounts")}>Accounts page</a>.</p>}
         <form onSubmit={(event) => { event.preventDefault(); void build.start(); }} aria-busy={build.pending}>
           <textarea ref={prompt} aria-label="describe your page" aria-describedby="create-build-status" value={build.draft}
             readOnly={build.pending || build.locked} placeholder="a page to track…" onChange={(event) => build.setDraft(event.target.value)} />

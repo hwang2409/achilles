@@ -109,7 +109,7 @@ function SavedSwitch({ id, heading, client, control: { withControl, live }, reco
       proof={{ kind: "scope", label: reviewText("I understand this applies to every zeta on this computer.") }}
       action={reviewText("Turn on telemetry")} keep={reviewText("Keep it off")} {...op(settings, true)} />}
     {note && <p className="tm-setting-note" tabIndex={-1} role={stale ? "alert" : "status"}>{note}</p>}
-    <details className="tm-setting-details">
+    <details className="ui-details tm-setting-details">
       <summary>Details</summary>
       <TelemetryDetails settings={settings} change={change} reason={reason} />
     </details>

@@ -42,12 +42,11 @@ export function Overview({ overview, bucket, chart, setChart, empty }: { overvie
           <Metric label="sessions" value={formatCount(totals.sessions)} className="tm-m-sessions" />
           <Metric label="model calls" mark="■" markClass="tm-accent" value={formatCount(totals.model_calls)} className="tm-m-calls" />
           <Metric label="tool calls" mark="■" markClass="tm-tool" value={formatCount(totals.tool_calls)} className="tm-m-tools" />
-          <Metric label="errors" mark="▲" markClass="tm-error" tone="danger" value={formatCount(totals.errors)} detail={rate} detailSuffix=" errored spans / all spans" className="tm-m-errors" />
+          <Metric label="failed steps" mark="▲" markClass="tm-error" tone="danger" value={formatCount(totals.errors)} detail={rate} detailSuffix=" of all steps" className="tm-m-errors" />
           <Metric label="tokens" value={formatTokens(totals.total_tokens)} detail={`in ${formatTokens(totals.input_tokens)} · out ${formatTokens(totals.output_tokens)}`} className="tm-m-tokens" />
           <Segmented className="tm-toggle" label="chart shows" value={chart} options={CHARTS} onChange={setChart} />
         </div>
         <TrendChart series={series} chart={chart} bucket={bucket} />
-        <ComingNext />
       </>}
     </div>
   );
@@ -62,18 +61,6 @@ function Metric({ label, value, detail, detailSuffix, mark, markClass, tone, cla
         {detail && <span className="tm-metric-detail">{detail}{detailSuffix && <span className="tm-metric-suffix">{detailSuffix}</span>}</span>}
       </span>
     </div>
-  );
-}
-
-/** The T1 sections zeta does not serve yet, each with the zeta read that brings it. */
-function ComingNext() {
-  return (
-    <section className="tm-coming" aria-label="coming next">
-      <h2>coming next</h2>
-      <ul>
-        <li>running now <span>— with zeta state slice 6c (<code>state_sessions</code>, <code>state_agents</code>)</span></li>
-      </ul>
-    </section>
   );
 }
 

@@ -2941,9 +2941,9 @@ with _database() as db:
   try {
     await observerSettingsPage.goto(`${origin}/settings`);
     const observerSettings = observerSettingsPage.locator(".settings-place");
-    await gateWait.playwright(observerSettings.getByText("only a tab that controls zeta can change auto-approve or reset.", { exact: true }), "waitFor", { state: "visible" });
+    await gateWait.playwright(observerSettings.getByText("Only a tab that controls zeta can change this.", { exact: true }).first(), "waitFor", { state: "visible" });
     if (await observerSettingsPage.locator("dialog[open]").count()) throw new Error("the observer settings place opened a dialog");
-    for (const control of [observerSettings.getByRole("switch", { name: "auto-approve default", exact: true }), observerSettings.getByRole("button", { name: "reset to defaults", exact: true })]) {
+    for (const control of [observerSettings.getByRole("switch", { name: "Ask before running tools", exact: true }), observerSettings.getByRole("button", { name: "Reset this browser's settings", exact: true })]) {
       if (!await control.isDisabled()) throw new Error("observer could edit new-chat defaults or reset them");
     }
     for (const id of ["theme", "ui-font", "code-font", "size", "density", "vim"]) {
@@ -3138,7 +3138,7 @@ with _database() as db:
   const settingsBeforeRestore = await storageSnapshot(observerPage);
   // the shortcut opens the settings place; the chat comes back with Back
   await observerPage.keyboard.press(appShortcut("Comma"));
-  const restoredVim = observerPage.locator(".settings-place").getByRole("switch", { name: "vim mode", exact: true });
+  const restoredVim = observerPage.locator(".settings-place").getByRole("switch", { name: "Vim keys in the message box", exact: true });
   await gateWait.playwright(restoredVim, "waitFor", { state: "visible" });
   const before = await restoredVim.getAttribute("aria-checked");
   await restoredVim.click();

@@ -31,7 +31,10 @@ test.each([
   const view = render(createElement(TelemetryModule, { client, pathname: "/settings/telemetry" }));
   await view.findByRole("heading", { name: "telemetry overview" });
   expect(view.container.querySelector(".tm-m-errors .tm-metric-detail")?.firstChild?.textContent).toBe(rate);
-  expect(view.container.querySelector(".tm-m-errors .tm-metric-suffix")?.textContent).toBe(" errored spans / all spans");
+  expect(view.container.querySelector(".tm-m-errors .tm-metric-suffix")?.textContent).toBe(" of all steps");
+  // a failed span is a failed step, not an "error" the user saw; no internal roadmap on the page
+  expect(view.container.querySelector(".tm-m-errors .tm-metric-label")?.textContent).toBe("▲ failed steps");
+  expect(view.queryByText(/coming next|slice/i)).toBeNull();
 });
 
 const failedTools = { ...point, spans: 12, errors: 9, tool_calls: 9, model_calls: 1 };
@@ -42,7 +45,7 @@ const modelBucket = { ...point, spans: 1, model_calls: 1 };
 const currentHour = Math.floor(Date.now() / 3.6e6) * 3.6e12;
 
 test.each([
-  { name: "overview metric", path: "", heading: "telemetry overview", selector: ".tm-m-errors .tm-metric-detail", expected: "75% errored spans / all spans" },
+  { name: "overview metric", path: "", heading: "telemetry overview", selector: ".tm-m-errors .tm-metric-detail", expected: "75% of all steps" },
   { name: "overview chart", path: "", heading: "telemetry overview", selector: ".tm-bar-error", style: "height", expected: null },
   { name: "models row", path: "/models", heading: "models", selector: "[data-selected] [role=cell]:nth-child(4)", expected: "errors 9 · 100%" },
   { name: "tools row", path: "/tools", heading: "tools", selector: ".tm-ag-failure-rate", expected: "100%" },

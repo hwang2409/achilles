@@ -93,6 +93,9 @@
   --g1-page-padding: var(--g1-space-6) var(--g1-page-gutter);
   --g1-list-row-height: 52px;
   --g1-content-max: 736px;
+  /* the page title row on a narrow screen (the menu button sits in it), and the Settings page list beside a page */
+  --g1-header-height-narrow: 56px;
+  --g1-subnav-width: 176px;
   /* the 1px border carries the edge; the floating shadow is short and tight, not a soft glow */
   --g1-shadow-floating: 0 4px 8px -4px rgb(0 0 0 / .2);
   --g1-press-scale: .96;

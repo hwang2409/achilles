@@ -20,6 +20,11 @@ test.each([
   ["/settings/accounts", "", null],
   ["/chats", "", null],
   ["/accountsx", "", null],
+  ["/settings/", "", "/settings"],
+  ["/settings/", "#telemetry", "/settings/telemetry"],
+  ["/settings/accounts/", "#x", "/settings/accounts#x"],
+  ["/chats/", "", "/chats"],
+  ["/settings/telemetry/", "", null],
 ] as const)("%s%s -> %s", (pathname, hash, next) => {
   expect(canonicalPath(pathname, hash)).toBe(next);
 });

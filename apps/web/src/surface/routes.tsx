@@ -49,10 +49,13 @@ export const settingsHref = (page?: "accounts" | "connections" | "telemetry") =>
 const MOVED = ["accounts", "connections", "telemetry"];
 const SETTINGS_SECTIONS: Record<string, string> = { "#telemetry": "/settings/telemetry", "#browser": "/settings", "#zeta-defaults": "/settings" };
 /** The new path (with the hash to keep) for an old Settings address, or null when the address is current. */
-export function canonicalPath(pathname: string, hash: string): string | null {
-  if (pathname === settingsRoute.path) return SETTINGS_SECTIONS[hash] ?? null;
+export function canonicalPath(address: string, hash: string): string | null {
+  // one trailing slash on a place with no pages under it (`/settings/`, `/settings/accounts/`) is that place
+  const trimmed = address.length > 1 && address.endsWith("/") ? address.slice(0, -1) : null;
+  const pathname = trimmed !== null && surfaceRoutes.some((route) => route.children !== true && route.path === trimmed) ? trimmed : address;
+  if (pathname === settingsRoute.path) return SETTINGS_SECTIONS[hash] ?? (pathname === address ? null : `${pathname}${hash}`);
   const moved = MOVED.find((id) => pathname === `/${id}` || pathname.startsWith(`/${id}/`));
-  if (!moved) return null;
+  if (!moved) return pathname === address ? null : `${pathname}${hash}`;
   const rest = pathname.slice(moved.length + 1);
   // `/accounts/` has no pages under it: it is the Accounts page
   return `${settingsRoute.path}/${moved}${moved === "accounts" ? "" : rest}${hash}`;

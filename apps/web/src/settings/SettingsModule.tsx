@@ -98,7 +98,7 @@ function ZetaDefaults({ client, connecting }: { client: ZetaClient | null; conne
       <p className="sp-value">{value(({ depth }) => `${depth} ${depth === 1 ? "level" : "levels"}`)}</p>
       <p className="sp-dim">An agent can start helpers up to this many levels down.</p>
     </Row>
-    {(shown.kind === "ready" || shown.kind === "failed") && <details className="sp-details">
+    {(shown.kind === "ready" || shown.kind === "failed") && <details className="ui-details">
       <summary>Details</summary>
       {shown.kind === "ready" ? <SavedDefaults defaults={shown.defaults} /> : <p>Could not read zeta's defaults. {shown.detail}</p>}
     </details>}

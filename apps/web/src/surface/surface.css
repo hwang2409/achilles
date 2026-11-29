@@ -103,3 +103,11 @@
 @media (max-width: 760px) {
   .ui-reading-panel { position: fixed; width: 100%; z-index: 10; }
 }
+
+/* "Details": technical words (file names, keys, addresses) a decision does not need. closed by default, one plain summary */
+.ui-details { color: var(--g1-muted); }
+.ui-details > summary { display: inline-flex; align-items: center; min-height: var(--g1-control-height); color: var(--g1-fg); cursor: pointer; }
+.ui-details > summary:focus-visible { outline: var(--g1-focus-ring); outline-offset: 2px; }
+.ui-details > :not(summary) { margin: var(--g1-space-1) 0 0; }
+.ui-details code { color: var(--g1-fg); overflow-wrap: anywhere; }
+@media (max-width: 760px), (pointer: coarse) { .ui-details > summary { min-height: var(--g1-touch-height); } }
