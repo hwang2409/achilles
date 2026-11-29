@@ -2713,6 +2713,8 @@ with _database() as db:
     await gateWait.playwright(modeSwitch(page, name, checked), "waitFor");
   };
   const headerGeometry = async () => {
+    // "Earlier chats" appears once the page's chat list loads (the header loads it again after each chat switch)
+    await gateWait.playwright(dockHead(page).locator('[aria-haspopup="listbox"]'), "waitFor");
     const dimensions = await dockHead(page).evaluate((head) => {
       const title = head.querySelector("strong")!;
       // row 1: the title (and close in the sheet); row 2: "Earlier chats" and "New chat" side by side
