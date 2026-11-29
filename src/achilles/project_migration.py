@@ -9,9 +9,12 @@ Restore (undo the move by hand):
 2. per chat, set `project_id` back to null in `<zeta home>/sessions/<id>/meta.json`, using
    `$ACHILLES_HOME/backups/pre-project-migration-<utc>/<id>.meta.json`. copy the whole backup file
    only for chats not used since the backup time; else reset only `project_id`.
-3. remove those chats' rows from `<zeta home>/projects/<pid>/sessions.jsonl`.
-4. delete `<zeta home>/projects/<pid>/transcript-index-v5.sqlite3*` (derived; zeta rebuilds it).
-5. delete `$ACHILLES_HOME/backups/project-migration-done.json`.
+3. delete `<zeta home>/sessions/<id>/project_link_pending.json` if present (zeta reconcile re-adds
+   the row on next open).
+4. remove those chats' rows from `<zeta home>/projects/<pid>/sessions.jsonl`. keep that file at
+   mode 0600 with a single hard link (edit it in place), or zeta refuses it.
+5. delete `<zeta home>/projects/<pid>/transcript-index-v5.sqlite3*` (derived; zeta rebuilds it).
+6. delete `$ACHILLES_HOME/backups/project-migration-done.json`.
 """
 
 from __future__ import annotations
