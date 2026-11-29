@@ -75,7 +75,8 @@ export async function gateHomeSettings(browser: Browser, origin: string, zetaHom
     await tab.reload();
     const confirmOff = async () => {
       await toggle.click();
-      const group = row.getByRole("group");
+      // the inline confirm, not the row's Details (a <details> is a group too)
+      const group = row.getByRole("group").filter({ has: tab.getByRole("button", { name: "Turn off", exact: true }) });
       await group.getByRole("button", { name: "Turn off", exact: true }).click();
       return group;
     };
