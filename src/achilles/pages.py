@@ -1063,6 +1063,12 @@ class PageStore:
             raise KeyError(session_id)
         return chat_row(row)
 
+    def chat_session_ids(self) -> list[str]:
+        """Every chat's zeta session id, oldest first (the old-chat migration's candidates)."""
+        with self._connect() as db:
+            rows = db.execute("SELECT session_id FROM chat ORDER BY created_at").fetchall()
+        return [row["session_id"] for row in rows]
+
     def update_chat(
         self,
         session_id: str,
