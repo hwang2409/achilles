@@ -142,7 +142,11 @@ test("a per-chat failure is logged once and does not stop the rest", async () =>
   // the close error is logged, and the results above still count
   expect(lines.filter((line) => line.includes("did not close")).length).toBe(1);
   expect(String(info.mock.calls[0]?.[0])).toContain("moved 1 old chats");
-  expect(posts.length).toBe(1);
+  // the failed ones go back to the server, which names them last from now on; no done marker request
+  expect(posts).toEqual([
+    { url: "/api/zeta/project-migration", body: { project_id: PROJECT } },
+    { url: "/api/zeta/project-migration", body: { project_id: PROJECT, failed: ["broken", "refusing"] } },
+  ]);
 });
 
 test("a socket that closes mid-run leaves the rest for the next connect", async () => {
@@ -153,4 +157,32 @@ test("a socket that closes mid-run leaves the rest for the next connect", async 
   });
   expect(calls.map((call) => `${call.method} ${call.params.session_id}`)).toEqual(["resume a", "slash_run a", "resume b"]);
   expect(posts.length).toBe(1);
+});
+
+test("a server that does not know serve's zeta home answers quietly, once per page load", async () => {
+  answers = [{ not_configured: "ACHILLES_ZETA_HOME is not set" }];
+  const closers: Array<() => void> = [];
+  const retries: Array<() => void> = [];
+  let inits = 0;
+  const page = () => ({
+    features: ["project_init_v1"],
+    async request() { inits++; return { data: { project_id: PROJECT } }; },
+    onClose(listener: () => void) { closers.push(listener); return () => {}; },
+    close() {},
+  });
+  const connection = createConnection({
+    origin: "http://localhost", discover: async () => discovery,
+    connect: async (_d, _role, _opened, wanted) => { if (wanted) throw new Error("no migration socket expected"); return page() as never; },
+    setTimer: (callback, ms) => { if (ms === MOVE_DELAY_MS) callback(); else if (ms < 15_000) retries.push(callback); return 1; },
+    clearTimer: () => {},
+  });
+  try {
+    await flush();
+    closers.at(-1)?.(); // the page socket drops and reconnects: project_init runs again
+    retries.splice(0).forEach((retry) => retry());
+    await flush();
+    expect(inits).toBe(2);
+    expect(posts.length).toBe(1);
+    expect(warn).not.toHaveBeenCalled();
+  } finally { connection.stop(); }
 });

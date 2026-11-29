@@ -44,34 +44,37 @@ const MIGRATION_TIMEOUT_MS = 10_000;
 // -32014 session_controlled (another tab or a parked turn), -32004 busy (a running turn, or another zeta process)
 const IN_USE = new Set([-32014, -32004]);
 export type MoveResult = { moved: string[]; skipped: string[]; failed: string[] };
-type Prepared = { sessions?: unknown; refused?: unknown };
+type Prepared = { sessions?: unknown; refused?: unknown; done?: unknown; not_configured?: unknown };
 
-/** Asks the achilles server to back up and name the old chats; it answers `done` once none is left. */
-async function prepareOnServer(projectId: string): Promise<Prepared> {
+/** Asks the achilles server to back up and name the old chats; it answers `done` once none is left. `failed` names
+ * chats this run could not move, so the server tries them last. */
+async function prepareOnServer(projectId: string, failed?: string[]): Promise<Prepared> {
   const response = await fetch("/api/zeta/project-migration", {
-    method: "POST", cache: "no-store", body: JSON.stringify({ project_id: projectId }),
+    method: "POST", cache: "no-store", body: JSON.stringify(failed ? { project_id: projectId, failed } : { project_id: projectId }),
     headers: { ...shellHeaders(), "content-type": "application/json" },
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return await response.json() as Prepared;
 }
 
-let running: Promise<MoveResult | null> | null = null;
+let running: Promise<MoveResult | "done" | null> | null = null;
 
 /**
  * Moves the chats that predate the pages project into it: zeta's `/project init` on each one, on its own short-lived
  * controller socket, after the server backed up every session's metadata. A chat in use is skipped and tried again on
- * a later connect. Never throws; one run at a time per page.
+ * a later connect. Never throws; one run at a time per page. `"done"`: nothing to move (or the server does not know
+ * serve's zeta home), so the caller asks no more on this page load.
  */
-export function moveOldChats(projectId: string, open: () => Promise<ZetaClient>, prepare = prepareOnServer): Promise<MoveResult | null> {
+export function moveOldChats(projectId: string, open: () => Promise<ZetaClient>, prepare = prepareOnServer): Promise<MoveResult | "done" | null> {
   running ??= moveOnce(projectId, open, prepare)
     .catch((error) => { warnOnce(`achilles could not move old chats into zeta project ${projectId}: ${String(error)}`); return null; })
     .finally(() => { running = null; });
   return running;
 }
 
-async function moveOnce(projectId: string, open: () => Promise<ZetaClient>, prepare: typeof prepareOnServer): Promise<MoveResult | null> {
+async function moveOnce(projectId: string, open: () => Promise<ZetaClient>, prepare: typeof prepareOnServer): Promise<MoveResult | "done" | null> {
   const prepared = await prepare(projectId);
+  if (prepared.done === true || typeof prepared.not_configured === "string") return "done";
   if (typeof prepared.refused === "string") { warnOnce(`achilles old chats stay outside zeta project ${projectId}: ${prepared.refused}`); return null; }
   const ids = Array.isArray(prepared.sessions) ? prepared.sessions.filter((id): id is string => typeof id === "string") : [];
   if (!ids.length) return null;
@@ -104,7 +107,9 @@ async function moveOnce(projectId: string, open: () => Promise<ZetaClient>, prep
     try { client.close(); } catch (error) { console.warn(`achilles migration socket did not close: ${String(error)}`); }
   }
   if (result.moved.length) console.info(`achilles moved ${result.moved.length} old chats into zeta project ${projectId}${result.skipped.length ? `; ${result.skipped.length} in use, tried again on a later connect` : ""}`);
+  // the server tries these last, so a chat that always fails cannot hold back the rest
+  if (result.failed.length) await prepare(projectId, result.failed);
   // nothing left: the server writes its done marker, so later connects make no zeta call
-  if (!result.skipped.length && !result.failed.length) await prepare(projectId);
+  else if (!result.skipped.length) await prepare(projectId);
   return result;
 }

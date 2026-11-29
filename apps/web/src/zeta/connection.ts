@@ -77,7 +77,8 @@ export type ConnectionDeps = {
   discover?: () => Promise<ZetaDiscovery | { start: string } | null>;
   connect?: (discovery: ZetaDiscovery, role: ZetaRole, opened?: (close: () => void) => void, features?: readonly string[]) => Promise<ZetaClient>;
   /** Runs once the pages project is known: moves the chats that predate it (`moveOldChats`). */
-  moveChats?: (projectId: string, open: () => Promise<ZetaClient>) => unknown;
+  /** `"done"` stops further moves for this page load. */
+  moveChats?: (projectId: string, open: () => Promise<ZetaClient>) => Promise<unknown>;
   now?: () => number;
   setTimer?: (callback: () => void, ms: number) => unknown;
   clearTimer?: (timer: unknown) => void;
@@ -185,6 +186,7 @@ export function createConnection({
   let retainedObserver = false;
   let liveDiscovery: ZetaDiscovery | null = null;
   let moveTimer: unknown = null;
+  let movesDone = false;
   let takingControl = false;
   const listeners = new Set<() => void>();
   const send = (event: ConnectionEvent) => {
@@ -233,9 +235,10 @@ export function createConnection({
     let projectId: string | null = null;
     try { projectId = await joinPagesProject(next, root); } finally { off(); }
     // in the background, after a pause: the page first opens its own chat (an old one too), and the move then skips it
-    if (projectId && !dropped && moveTimer === null) moveTimer = setTimer(() => {
+    if (projectId && !dropped && moveTimer === null && !movesDone) moveTimer = setTimer(() => {
       moveTimer = null;
-      if (!stopped) void moveChats(projectId, () => connect(discovery, "controller", undefined, MIGRATION_FEATURES));
+      if (!stopped) void moveChats(projectId, () => connect(discovery, "controller", undefined, MIGRATION_FEATURES))
+        .then((result) => { if (result === "done") movesDone = true; });
     }, MOVE_DELAY_MS);
     return !dropped;
   };
