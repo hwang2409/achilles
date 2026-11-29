@@ -90,6 +90,8 @@
 .projects-about .ui-reading-markdown > * { margin-block: 0 var(--g1-space-2); }
 .projects-select-entry { flex-shrink: 0; display: grid; place-items: center; width: 44px; }
 .projects-section > .projects-section-foot { padding-bottom: var(--g1-space-3); }
+.projects-brief-entry { display: flex; flex-direction: column; align-items: flex-start; gap: var(--g1-space-2); padding: 0 var(--g1-space-2) var(--g1-space-3); }
+.projects-brief-entry > .projects-entry-actions { align-self: stretch; }
 /* the tab fills the page, so the reading panel and its border run to the bottom */
 .projects { min-height: 100%; }
 .projects-tab { flex: 1; }
