@@ -139,6 +139,33 @@ test("a hovered sidebar chat row: hover is pointer-only, never stacks on the sel
   expect(ratios).toEqual([5.29, 5.88]);
 });
 
+// the chat title is a rename button sitting in a text line: its hover fill needs room, it must not shrink on press, and at
+// phone width a one-letter title is still a 44px target
+test("the chat title button: inline room for the hover fill without moving the text, no press shrink, a 44px target when narrow", () => {
+  const style = sheets.find(({ path }) => path === "style.css")!.text;
+  const press = style.match(/:where\(:not\(([^)]*)\)\):active\s*\{\s*scale:\s*var\(--g1-press-scale\)/);
+  expect((press?.[1].split(",").map((part) => part.trim()) ?? []).includes(".chat-title")).toBe(true);
+  const shell = sheets.find(({ path }) => path === "shell.css")!.text;
+  const rules = [...shell.matchAll(/\.chat-heading button\.chat-title\s*\{([^}]*)\}/g)].map((m) => m[1]!);
+  const decl = (body: string, prop: string) => body.match(new RegExp(`(?:^|;)\\s*${prop}:\\s*([^;]+)`))?.[1]?.trim();
+  expect([decl(rules[0]!, "padding"), decl(rules[0]!, "margin-inline")]).toEqual(["0 var(--g1-space-1)", "calc(-1 * var(--g1-space-1))"]);
+  const narrow = [...shell.matchAll(/@media \(max-width: 760px\)[^{]*\{([\s\S]*?)\n\}/g)].map((m) => m[1]!).join("\n");
+  const narrowTitle = narrow.match(/\.chat-heading button\.chat-title\s*\{([^}]*)\}/)?.[1] ?? "";
+  expect(decl(narrowTitle, "min-width")).toBe("var(--g1-touch-height)");
+});
+
+// a phone zooms into a field under 16px. one floor for every text field on touch, important so no module rule
+// (a select with `font: inherit`, a 13px filter) can go under it; a field that wants more sets --g1-field-size
+test("on touch every text field has one 16px floor that no module rule can undercut", () => {
+  const style = sheets.find(({ path }) => path === "style.css")!.text;
+  const coarse = [...style.matchAll(/@media \(pointer: coarse\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]!).join("\n");
+  const floor = coarse.match(/:where\(input:not\(\[type="checkbox"\], \[type="radio"\], \[type="range"\], \[type="color"\]\), textarea, select\)\s*\{\s*font-size:\s*([^;}]+)/)?.[1]?.trim();
+  expect(floor).toBe("max(var(--g1-type-input), var(--g1-field-size, var(--g1-type-input))) !important");
+  // the rename fields keep their 20px through the hook, not by out-ranking the floor
+  const shell = sheets.find(({ path }) => path === "shell.css")!.text;
+  expect(shell).toContain("@media (pointer: coarse) { .chat-row-edit, .chat-title-edit { --g1-field-size: var(--g1-type-title); } }");
+});
+
 test("sidebar lines rank by structure: the sidebar edge and the search box are the strongest, the date-group rule about 2:1", () => {
   const css = sheets.filter((sheet) => ["shell.css", "surface/surface.css"].includes(sheet.path)).map((sheet) => sheet.text).join("\n");
   // the color token a rule's declaration draws with (`border-right: 1px solid var(--g1-x)`; a border of 0 draws none)

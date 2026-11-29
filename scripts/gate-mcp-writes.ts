@@ -12,7 +12,7 @@ const config = (name: string, enabled: boolean, args: string[]) => ({ servers: {
   [name]: { transport: "stdio", command: "echo", args, enabled, env: { FIXTURE_VALUE: canaries[1] } },
 } });
 const connection = (scope: string, name: string) => `/connections/${scope}/${name}`;
-const confirm = (tab: Page) => tab.locator(".confirmation-primary");
+const confirm = (tab: Page) => tab.locator(".confirmation-actions .ui-button-primary");
 const action = (tab: Page, kind: "enabled" | "trusted" | "remove") => tab.locator(`[data-write-surface="mcp.${kind}"]`);
 const settings = (tab: Page) => tab.locator(".mcp-actions");
 
@@ -78,10 +78,10 @@ export async function gateMcpWrites(browser: Browser, origin: string, home: stri
     await action(tab, "trusted").waitFor(wait);
     await capture(tab, mcpWriteArtifacts[0]);
     await tab.setViewportSize({ width: 390, height: 844 });
-    for (const word of ["trust", "untrust"]) {
+    for (const word of ["Trust", "Untrust"]) {
       if (await action(tab, "trusted").innerText(wait) !== word) throw new Error("MCP trust did not reflect the project definition");
       await review(tab, "trusted");
-      if (word === "trust") await capture(tab, mcpWriteArtifacts[1]);
+      if (word === "Trust") await capture(tab, mcpWriteArtifacts[1]);
       await confirm(tab).click(wait);
       await receipt(tab);
     }

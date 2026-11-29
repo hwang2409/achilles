@@ -48,9 +48,9 @@ test("at 390 a shell tool row is name and status on line one, then the command o
   expect([summary.gridRow, summary.gridColumn, summary.whiteSpace, summary.textOverflow, summary.overflow]).toEqual(["2", "2 / -1", "nowrap", "ellipsis", "hidden"]);
 });
 
-test("empty-chat starters carry the secondary button hairline", () => {
+test("empty-chat starters carry the secondary button border", () => {
   // a plain color for the token: happy-dom does not resolve light-dark()
-  const { container } = render(React.createElement("div", { className: "chat-starters", style: { "--g1-border": "rgb(1, 2, 3)" } }, React.createElement("button", { type: "button" }, "make a page")));
+  const { container } = render(React.createElement("div", { className: "chat-starters", style: { "--g1-control-border": "rgb(1, 2, 3)" } }, React.createElement("button", { type: "button" }, "make a page")));
   expect(getComputedStyle(container.querySelector("button")!).borderTopColor).toBe("rgb(1, 2, 3)");
 });
 

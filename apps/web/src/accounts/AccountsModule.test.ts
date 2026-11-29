@@ -98,6 +98,12 @@ test("no row shows Available together with a full or stale bar", async () => {
   mount(shapes.map(({ name, used, reset, options }) => account(name, used, reset, options)));
   for (const { name, label, options } of shapes) {
     const scope = await row(name, "provider" in options ? options.provider : "anthropic");
+    // a signed-out row has no usage number: zeta cannot know it until the account signs in again
+    if (label === "Sign-in expired" || label === "Needs sign-in") {
+      expect([name, scope.queryByRole("meter"), scope.queryByText(/% used$|last read/)]).toEqual([name, null, null]);
+      expect([name, scope.getByText(label, { selector: ".account-availability" }).textContent]).toEqual([name, label]);
+      continue;
+    }
     const meter = scope.getByRole("meter") as HTMLMeterElement;
     // a passed or old reading has no live limit colour (base marked it with data-reset-passed)
     const stale = meter.closest(".account-window")!.matches('[data-stale="true"], [data-reset-passed="true"]');
@@ -108,22 +114,21 @@ test("no row shows Available together with a full or stale bar", async () => {
 });
 
 const orchardRow = () => account("orchard", 0, "2026-12-09T10:59:00Z", { error: "authentication failed; log in again", provider: "codex", read: "2026-11-09T15:59:00Z" });
-// The auth error reads as one status, one read-time line, and one sign-in action; zeta's "log in" wording never shows.
+// The auth error reads as one status and one sign-in action, with no usage number; zeta's "log in" wording never shows.
 async function expectSignInExpired(orchard: ReturnType<typeof within>) {
   expect(orchard.getByText("Sign-in expired").className).toBe("account-availability");
   expect(orchard.getByRole("heading").closest("li")!.textContent).not.toMatch(/log in|authentication failed|refresh failed/i);
-  expect(windowLine(orchard)).toBe(`Resets ${at.format(Date.parse("2026-12-09T10:59:00Z"))} · last read 18 days ago`);
+  expect([orchard.queryByRole("meter"), orchard.queryByText(/% used$/), orchard.queryByText(/last read/)]).toEqual([null, null, null]);
   expect(orchard.getByRole("button", { name: "Sign in again to codex:orchard" }).textContent).toBe("Sign in again");
 }
 
-test("a usage refresh that failed on sign-in says so once, with the read time and a sign-in action", async () => {
+test("a usage refresh that failed on sign-in says so once, with a sign-in action and no usage number", async () => {
   mount([orchardRow()]);
   const orchard = await row("orchard", "codex");
   expect(orchard.queryByText(/^available$/i)).toBeNull();
   // m-4: the action sits with the status, not in a row of its own (casing checked below)
   expect(orchard.getByRole("button", { name: /^sign in again to codex:orchard$/i }).parentElement!.className).toBe("account-identity");
   await expectSignInExpired(orchard);
-  expect(orchard.getByRole("meter").closest(".account-window")!.getAttribute("data-stale")).toBe("true");
   fireEvent.click(orchard.getByRole("button", { name: "Sign in again to codex:orchard" }));
   const dialog = await screen.findByRole("dialog", { name: "Review browser sign-in" });
   expect(dialog.textContent).toContain("start browser sign-in for codex:orchard");
@@ -192,33 +197,26 @@ test("another usage refresh error keeps its line next to the status", async () =
   expect(busy.getByText("Available")).toBeTruthy();
 });
 
-test("after a good sign-in from this page, the row drops zeta's older auth error from its label and its lines", async () => {
-  const { login } = mount([account("orchard", 0, "2026-12-09T10:59:00Z", { error: "authentication failed; log in again", provider: "codex", read: "2026-11-09T15:59:00Z" })]);
-  const orchard = await row("orchard", "codex");
-  expect(orchard.getByText("Sign-in expired")).toBeTruthy();
+// zeta's data alone decides the row: zeta clears its own auth error on a new login (zeta #1663), and this page never hides it
+test("after a sign-in, the row reads Signed in only once zeta's account list drops the auth error", async () => {
+  const accounts = [orchardRow()];
+  const { login } = mount(accounts);
+  await expectSignInExpired(await row("orchard", "codex"));
+  accounts[0] = account("orchard", 0, "2026-12-09T10:59:00Z", { provider: "codex", read: "2026-11-09T15:59:00Z" });
   await login.start({ provider: "codex", account: "codex:orchard" });
-  // zeta's re-read catalog still carries the error: only a usage refresh rewrites it
   await waitFor(() => expect(screen.getByText(/^signed in at/i)).toBeTruthy(), { timeout: 500 });
   const list = within(screen.getByRole("list", { name: "Model accounts" }));
   const after = within(list.getByRole("heading", { name: "codex:orchard" }).closest("li")!);
-  expect(after.getByText("Signed in", { selector: ".account-availability" })).toBeTruthy();
-  expect(after.queryByText("Sign-in expired")).toBeNull();
+  await waitFor(() => expect(after.getByText("Signed in", { selector: ".account-availability" })).toBeTruthy(), { timeout: 500 });
   expect(after.queryByRole("button", { name: "Sign in again to codex:orchard" })).toBeNull();
-  // the label and the lines come from one status, so no red auth line stays under "Signed in"
   expect(list.getByRole("listitem").textContent).not.toMatch(/log in|authentication failed|refresh failed/i);
 });
 
-// Only a succeeded sign-in to this same account hides zeta's auth error.
-const otherSignIns: [string, unknown, { provider: "codex"; account: string }][] = [
-  ["a failed sign-in", { state: "failed", error: { code: "login_failed" } }, { provider: "codex", account: "codex:orchard" }],
-  ["a cancelled sign-in", { state: "cancelled" }, { provider: "codex", account: "codex:orchard" }],
-  ["a sign-in to another account", { state: "succeeded" }, { provider: "codex", account: "codex:other" }],
-];
-for (const [name, started, target] of otherSignIns) test(`${name} does not hide the auth error`, async () => {
-  const { login } = mount([orchardRow()], started);
+test("a succeeded sign-in does not override zeta: while its account list keeps the auth error, the row reads Sign-in expired", async () => {
+  const { login } = mount([orchardRow()]);
   await row("orchard", "codex");
-  await login.start(target);
-  await waitFor(() => expect(login.snapshot() && "at" in login.snapshot()!).toBe(true), { timeout: 500 });
+  await login.start({ provider: "codex", account: "codex:orchard" });
+  await waitFor(() => expect(screen.getByText(/^signed in at/i)).toBeTruthy(), { timeout: 500 });
   const list = within(await screen.findByRole("list", { name: "Model accounts" }));
   await expectSignInExpired(within(list.getByRole("heading", { name: "codex:orchard" }).closest("li")!));
 });
