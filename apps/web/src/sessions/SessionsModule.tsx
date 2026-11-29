@@ -246,7 +246,7 @@ function SessionDetail({ row, reader, view, names, chat, follow, continueSession
     <div className="sessions-title"><h2 title={row.title}>{plainTitle(row.title)}</h2>
       <p>{meta.map((part) => `${part} · `)}<StateTag state={state} held={row.inUse} /></p>
       {/* what is waiting on the user is what is going on: never behind Details */}
-      {view !== "attention" && <NeedsYou row={row} approval={state === "approval"} open={snapshot?.attention ?? 0} transcript={transcript} reader={reader} follow={follow} />}</div>
+      {view !== "attention" && <NeedsYou row={row} approval={state === "approval"} open={snapshot?.attention ?? 0} transcript={transcript} reader={reader} chat={chat} follow={follow} />}</div>
     <ContinueAction resume={resume}>
       <Button aria-expanded={open} aria-controls="sessions-details" onClick={() => setOpen(!open)}>Details</Button>
       {reader && view !== "attention" && <Button disabled={transcript.refreshing} onClick={transcript.latest}>Refresh</Button>}
@@ -257,8 +257,8 @@ function SessionDetail({ row, reader, view, names, chat, follow, continueSession
 }
 
 /** One line on what waits on the user: a pending approval, open attention items, or both; nothing when neither. */
-function NeedsYou({ row, approval, open, transcript, reader, follow }: {
-  row: SessionRow; approval: boolean; open: number; transcript: TranscriptRead; reader?: SessionsReader; follow: Follow;
+function NeedsYou({ row, approval, open, transcript, reader, chat, follow }: {
+  row: SessionRow; approval: boolean; open: number; transcript: TranscriptRead; reader?: SessionsReader; chat?: Chat; follow: Follow;
 }) {
   if (!approval && !open) return null;
   // zeta's state names no tool: the pending call is the read transcript's open approval, when it has one
@@ -267,7 +267,9 @@ function NeedsYou({ row, approval, open, transcript, reader, follow }: {
   return <p className="sessions-needs">Needs you: {approval && (ask?.name ? `Approve “${toolPhrase(ask.name, ask.arguments)}”` : "Approve a tool call")}
     {approval && !!open && " · "}
     {/* offline or an older zeta: the cached count stays, without a link to a list that cannot load */}
-    {!!open && (reader?.attention ? <a className="sessions-attention-link" href={link} onClick={(event) => follow(event, link)}>{open} open · Review</a> : `${open} open`)}</p>;
+    {!!open && (reader?.attention ? <a className="sessions-attention-link" href={link} onClick={(event) => follow(event, link)}>{open} open · Review</a> : `${open} open`)}
+    {/* only the chat that holds the session can answer an approval */}
+    {approval && chat && <> · <a className="sessions-attention-link" href={chatHref(chat)}>Open in chat</a></>}</p>;
 }
 
 /** The technical facts behind the Details toggle: ids, paths, counts, and read problems. */

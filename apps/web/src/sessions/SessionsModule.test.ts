@@ -407,3 +407,9 @@ test("Load earlier messages keeps the reader's place at the message that was on 
   // the old top row (40) stays in view; the newest row (79), where a fresh read opens, is far below it
   expect([shown().includes(40), shown().includes(79)]).toEqual([true, false]);
 }));
+
+test("a pending approval in an achilles chat links to that chat, the only place that can answer it", async () => {
+  mountApproval(0, [{ session_id: "s-1", purpose: "chat", page_id: "page", page_route: "/fixture", page_title: "fixture", title: "synthetic chat", last_state: "approval", created_at: "2026-01-01", updated_at: "2026-01-01" }]);
+  const needs = await screen.findByText(/^Needs you:/, { selector: ".sessions-needs" });
+  expect(within(needs).getByRole("link", { name: "Open in chat" }).getAttribute("href")).toBe("/fixture?chat=s-1");
+});
