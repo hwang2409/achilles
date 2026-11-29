@@ -89,11 +89,12 @@ export const chatHref = (chat: Pick<Chat, "page_route" | "session_id">) => {
 };
 // a sent chat with no title (an older row) is "untitled"; "new chat" means nothing was sent yet
 export const titleOf = (chat: Pick<Chat, "title" | "first_title" | "message_sent">) => chat.title?.trim() || chat.first_title?.trim() || (chat.message_sent ? "untitled chat" : "new chat");
-function groupLabel(value: string) {
+function groupLabel(value: string | Date) {
   const date = new Date(value);
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const day = Math.floor((start - new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()) / 86_400_000);
+  // round, not floor: a day across a daylight-saving change is 23 or 25 hours long
+  const day = Math.round((start - new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()) / 86_400_000);
   if (day <= 0) return "today";
   if (day === 1) return "yesterday";
   if (day < 7) return "this week";
@@ -104,35 +105,70 @@ function groupLabel(value: string) {
 const clock = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
 const weekday = new Intl.DateTimeFormat([], { weekday: "short" });
 const dayOfMonth = new Intl.DateTimeFormat([], { month: "short", day: "numeric" });
-const fullTime = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 export function timeLabel(value: string) {
   const group = groupLabel(value);
   return (group === "today" ? clock : group === "yesterday" || group === "this week" ? weekday : dayOfMonth).format(new Date(value));
 }
 
+// inside a date group a row says only what the group label does not: the time in today and yesterday, the weekday in
+// this week, the weekday and day of the month ("Mon 19") in a month; `exact` adds the time to the last two
+const weekdayAt = new Intl.DateTimeFormat([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+function inGroup(group: string, date: Date, exact: boolean) {
+  if (group === "today" || group === "yesterday") return clock.format(date);
+  if (group === "this week") return (exact ? weekdayAt : weekday).format(date);
+  // shortcut: weekday then day, English order (the UI is English); ICU's own weekday+day order differs between engines
+  const day = `${weekday.format(date)} ${date.getDate()}`;
+  return exact ? `${day}, ${clock.format(date)}` : day;
+}
+
+// in a flat list (search results) no group label sits above a row, so its date stands alone: "Nov 24", with the year
+// when it is not this year; `exact` adds the time ("Nov 24, 9:30 AM", joined here: engines join a date and a time differently)
+const dayOfYear = new Intl.DateTimeFormat([], { month: "short", day: "numeric", year: "numeric" });
+function standalone(date: Date, exact: boolean) {
+  const day = (date.getFullYear() === new Date().getFullYear() ? dayOfMonth : dayOfYear).format(date);
+  return exact ? `${day}, ${clock.format(date)}` : day;
+}
+
 // chats that share a title (case aside) each get a second line that tells them apart: the page when only this twin is on
-// it, else the time and the page, else the full date and time and the page. the time leads, so an ellipsis cuts the
-// page and not the part that differs. each step labels every twin once and counts the labels, so this stays linear
-export function twinDetails(chats: readonly Chat[]) {
+// it, else the day or time the group does not say and the page, else that with the time, else "2 of 3" by created order.
+// two rows read the same only inside one group; `flat` says the rows sit in one list with no date groups (search). what differs leads, so an ellipsis cuts the page. each step labels every
+// twin left once and counts the labels, so this stays linear
+export function twinDetails(chats: readonly Chat[], flat = false) {
   const byTitle = new Map<string, Chat[]>();
   for (const chat of chats) { const key = titleOf(chat).toLowerCase(); const twins = byTitle.get(key); if (twins) twins.push(chat); else byTitle.set(key, [chat]); }
-  const ladder = [
-    (chat: Chat) => chat.page_title,
-    (chat: Chat) => `${timeLabel(chat.updated_at)} · ${chat.page_title}`,
-    (chat: Chat) => `${fullTime.format(new Date(chat.updated_at))} · ${chat.page_title}`,
-  ];
+  const dated = (exact: boolean) => (chat: Chat) => {
+    const date = new Date(chat.updated_at);
+    if (flat) return { key: "", when: standalone(date, exact) };
+    const group = groupLabel(date);
+    return { key: group, when: inGroup(group, date, exact) };
+  };
+  const ladder = [(_chat: Chat) => ({ key: "", when: "" }), dated(false), dated(true)];
+  const line = (chat: Chat, when: string) => when ? `${when} · ${chat.page_title}` : chat.page_title;
   const details = new Map<string, string>();
   for (const twins of byTitle.values()) {
     if (twins.length < 2) continue;
     let left = twins;
-    for (const [step, label] of ladder.entries()) {
-      const labels = left.map(label);
-      const counts = new Map<string, number>();
-      for (const text of labels) counts.set(text, (counts.get(text) ?? 0) + 1);
-      // the last step labels everyone left, unique or not
-      const last = step === ladder.length - 1;
-      left = left.filter((chat, index) => { const done = last || counts.get(labels[index]!) === 1; if (done) details.set(chat.session_id, labels[index]!); return !done; });
+    let tied = new Map<string, { chat: Chat; when: string }[]>();
+    for (const label of ladder) {
+      tied = new Map();
+      for (const chat of left) {
+        const { key, when } = label(chat);
+        const same = `${key}\n${line(chat, when)}`;
+        const rows = tied.get(same);
+        if (rows) rows.push({ chat, when }); else tied.set(same, [{ chat, when }]);
+      }
+      left = [];
+      for (const rows of tied.values()) {
+        if (rows.length === 1) details.set(rows[0]!.chat.session_id, line(rows[0]!.chat, rows[0]!.when));
+        else left.push(...rows.map((row) => row.chat));
+      }
       if (!left.length) break;
+    }
+    // still the same inside one group: number them by when they were made
+    for (const rows of tied.values()) {
+      if (rows.length < 2) continue;
+      rows.sort((a, b) => a.chat.created_at.localeCompare(b.chat.created_at));
+      rows.forEach(({ chat, when }, index) => details.set(chat.session_id, line(chat, `${when} · ${index + 1} of ${rows.length}`)));
     }
   }
   return details;
@@ -228,10 +264,10 @@ export function useAgentNavAdapter({ parked = [], sessionId, waiting, canWrite, 
   const waitingTotal = Math.max(currentIsBuild ? 0 : waiting, chatList.meta);
   const groups = useMemo(() => {
     const values = new Map<string, Chat[]>();
-    for (const chat of chats ?? []) { const group = groupLabel(chat.updated_at); values.set(group, [...(values.get(group) ?? []), chat]); }
+    for (const chat of chats ?? []) { const group = groupLabel(chat.updated_at); const rows = values.get(group); if (rows) rows.push(chat); else values.set(group, [chat]); }
     return [...values];
   }, [chats]);
-  const twins = useMemo(() => twinDetails(chats), [chats]);
+  const twins = useMemo(() => twinDetails(chats, Boolean(search)), [chats, search]);
   const select = (chat: Chat, close: () => void) => {
     close();
     if (onSelectChat) onSelectChat(chat);
@@ -254,20 +290,26 @@ export function useAgentNavAdapter({ parked = [], sessionId, waiting, canWrite, 
   // the current row can land above a scrolled list (a new chat's first send moves it to the top): show it when it appears
   // or moves to the top, then leave the user's scrolling alone; scroll-padding-top keeps it below the sticky heads
   const shownCurrent = useRef({ id: "", first: false });
+  const currentRow = () => sessionId ? chatListElement.current?.querySelector<HTMLElement>(`a[data-chat-id="${CSS.escape(sessionId)}"]`) ?? null : null;
+  // moves only the box that scrolls the rows (the chat list, or the whole 390 drawer), never the page, and without motion
+  const revealCurrent = () => {
+    const row = currentRow();
+    let box = row?.parentElement;
+    while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    if (!row || !box) return;
+    const item = row.getBoundingClientRect();
+    const bounds = box.getBoundingClientRect();
+    const top = bounds.top + (parseFloat(getComputedStyle(box).scrollPaddingTop) || 0);
+    if (item.top < top) box.scrollTop += item.top - top;
+    else if (item.bottom > bounds.bottom) box.scrollTop += item.bottom - bounds.bottom;
+  };
   useEffect(() => {
-    const row = sessionId ? chatListElement.current?.querySelector<HTMLElement>(`a[data-chat-id="${CSS.escape(sessionId)}"]`) : null;
-    if (!sessionId || !row) return;
+    if (!sessionId || !currentRow()) return;
     const first = chats[0]?.session_id === sessionId;
     const shown = shownCurrent.current;
     shownCurrent.current = { id: sessionId, first };
-    const list = chatListElement.current;
-    if (!list || (shown.id === sessionId && (!first || shown.first))) return;
-    // Only the chat list moves; its selected row must not scroll the places out of view.
-    const item = row.getBoundingClientRect();
-    const bounds = list.getBoundingClientRect();
-    const top = bounds.top + parseFloat(getComputedStyle(list).scrollPaddingTop);
-    if (item.top < top) list.scrollTop += item.top - top;
-    else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
+    if (shown.id === sessionId && (!first || shown.first)) return;
+    revealCurrent();
   }, [sessionId, chats]);
   useEffect(() => { if (returnRowFocus()) renamedRow.current = null; }, [chats]);
   useEffect(() => {
@@ -283,12 +325,14 @@ export function useAgentNavAdapter({ parked = [], sessionId, waiting, canWrite, 
     if (!rows.length) return;
     event.preventDefault();
     const current = rows.indexOf(document.activeElement as HTMLElement);
+    // from the list itself, the arrows start on the open chat's row when it has one
+    const open = rows.findIndex((row) => row.classList.contains("current"));
     let next = current;
     switch (event.key) {
       case "Home": next = 0; break;
       case "End": next = rows.length - 1; break;
-      case "ArrowDown": next = current < 0 ? 0 : current + 1; break;
-      case "ArrowUp": next = current < 0 ? rows.length - 1 : current - 1; break;
+      case "ArrowDown": next = current >= 0 ? current + 1 : open >= 0 ? open : 0; break;
+      case "ArrowUp": next = current >= 0 ? current - 1 : open >= 0 ? open : rows.length - 1; break;
     }
     if (next >= 0 && next < rows.length) rows[next].focus();
   };
@@ -314,7 +358,7 @@ export function useAgentNavAdapter({ parked = [], sessionId, waiting, canWrite, 
   };
 
   return {
-    loading, query, pageEntries, searchChats,
+    loading, query, pageEntries, searchChats, revealCurrent,
     pageCatalog: pageList, recentChats,
     reloadPages: () => void pageListOwner.current!.reload(null),
     morePages: loadOlder,

@@ -6,17 +6,19 @@ import { createElement } from "react";
 import { AppShell } from "../AppShell";
 import { ShellDockSlot } from "./ModuleState";
 import { chatsRoute } from "./routes";
-import { timeLabel, twinDetails, useAgentNavAdapter, type Chat } from "./AgentNavAdapter";
+import { twinDetails, useAgentNavAdapter, type Chat } from "./AgentNavAdapter";
 // react-dom/client reads `window` once when it loads, so it loads after the DOM above exists
-const { act, cleanup, render } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render } = await import("@testing-library/react");
 
 // the real sheets, so the computed styles are the ones the sidebar ships with
 // happy-dom resolves neither light-dark() nor color-mix(), and drops a declaration that reads such a token: pin each
-// light-dark() token to its light side, and the selected fill to its light value (12% of #0A0A0A)
+// light-dark() token to its light side, the selected fill to its light value (12% of #0A0A0A), and the control border
+// to its light value (53% of #0A0A0A over #FFFFFF, as chromium computes it)
 const sheets = ["tokens.css", "style.css", "surface/surface.css", "shell.css"].map((file) => readFileSync(join(import.meta.dir, "..", file), "utf8"));
 const lightSide = [...sheets[0]!.matchAll(/(--g1-[\w-]+):\s*light-dark\((#[0-9A-Fa-f]{6}),/g)].map((m) => `${m[1]}: ${m[2]};`).join(" ");
 const style = document.createElement("style");
-style.textContent = [...sheets, `:root { ${lightSide} --g1-selected: rgba(10, 10, 10, 0.12); }`].join("\n");
+// happy-dom drops a media query list, so the drawer query keeps only its width half (the 390 tests)
+style.textContent = [...sheets.map((sheet) => sheet.replaceAll("@media (max-width: 760px), (max-height: 500px)", "@media (max-width: 760px)")), `:root { ${lightSide} --g1-selected: rgba(10, 10, 10, 0.12); --g1-control-border: rgb(125, 125, 125); }`].join("\n");
 document.head.append(style);
 // happy-dom reports an unset value as "" and a cleared fill as either spelling of transparent
 const px = (value: string) => value || "0px";
@@ -24,8 +26,8 @@ const fill = (value: string) => !value || value === "rgba(0, 0, 0, 0)" ? "transp
 
 afterEach(() => { cleanup(); (window as unknown as { happyDOM: { settings: { fetch: { interceptor: unknown } } } }).happyDOM.settings.fetch.interceptor = null; });
 
-// pin the clock to midday, so fixtures hours old stay on "today" whatever time the suite runs (bun tests run in UTC)
-setSystemTime(new Date("2026-11-25T12:00:00Z"));
+// pin the clock to local midday (Wednesday), so fixtures hours old stay on "today" in every time zone
+setSystemTime(new Date(2026, 10, 25, 12));
 // the sheets and the pinned clock are this file's alone: later files in the same run get neither
 afterAll(() => { style.remove(); setSystemTime(); });
 
@@ -62,6 +64,16 @@ async function mountSidebar(rows: Chat[], sessionId: string | null) {
   return view.container;
 }
 
+// the expected times are spelled here with the locale's own formatters, not with the component's helpers
+const clock = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
+const weekday = new Intl.DateTimeFormat([], { weekday: "short" });
+const weekdayAt = new Intl.DateTimeFormat([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+// a day in a month group reads "Tue 13", then "Tue 13, 9:30 AM"
+const dayInMonth = { format: (date: Date) => `${weekday.format(date)} ${date.getDate()}` } as Intl.DateTimeFormat;
+const dayInMonthAt = { format: (date: Date) => `${dayInMonth.format(date)}, ${clock.format(date)}` } as Intl.DateTimeFormat;
+const local = (...parts: [number, number, number, number]) => new Date(2026, ...parts);
+const at = (id: string, title: string, made: Date, updated = made): Chat => ({ ...chat(id, title, "Home", 0), created_at: made.toISOString(), updated_at: updated.toISOString() });
+
 const rowText = (row: Element) => [...row.querySelectorAll("strong, .chat-row-twin")].map((part) => part.textContent).join(" | ");
 
 test("date groups read as one list: a label and a 1px rule between groups, no card around each group", async () => {
@@ -77,6 +89,8 @@ test("date groups read as one list: a label and a 1px rule between groups, no ca
     { index: 1, left: "0px", right: "0px", bottom: "0px", top: "1px solid", fill: "transparent" },
     { index: 2, left: "0px", right: "0px", bottom: "0px", top: "1px solid", fill: "transparent" },
   ]);
+  // the rule is the control border (3:1 or more), not the faint surface border
+  expect(groups.slice(1).map((group) => getComputedStyle(group).borderTopColor)).toEqual(["rgb(125, 125, 125)", "rgb(125, 125, 125)"]);
 });
 
 test("chats with the same title show a second line that differs: the page, else the time and the page", async () => {
@@ -87,14 +101,13 @@ test("chats with the same title show a second line that differs: the page, else 
   expect(new Set(twins).size).toBe(3);
   // the only twin on its page shows the page; the two on "Home" lead with their time, so an ellipsis cuts the page
   expect(twins).toEqual([
-    `${twin} | ${timeLabel(chats[0]!.updated_at)} · Home`,
+    `${twin} | ${clock.format(new Date(chats[0]!.updated_at))} · Home`,
     `${twin} | Reading`,
-    `${twin} | ${timeLabel(chats[2]!.updated_at)} · Home`,
+    `${twin} | ${clock.format(new Date(chats[2]!.updated_at))} · Home`,
   ]);
-  // titles that differ only in case are twins too: both are on "Habits" on the same weekday, so each leads with its full date and time
+  // titles that differ only in case are twins too: both are on "Habits" in "yesterday", so each leads with its time only
   const habits = rows.filter((row) => row.querySelector("strong")?.textContent?.toLowerCase() === "habit log").map(rowText);
-  const fullTime = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  expect(habits).toEqual([`Habit log | ${fullTime.format(new Date(chats[3]!.updated_at))} · Habits`, `habit log | ${fullTime.format(new Date(chats[4]!.updated_at))} · Habits`]);
+  expect(habits).toEqual([`Habit log | ${clock.format(new Date(chats[3]!.updated_at))} · Habits`, `habit log | ${clock.format(new Date(chats[4]!.updated_at))} · Habits`]);
   expect(new Set(habits.map((text) => text.split(" | ")[1])).size).toBe(2);
   // a title with no twin keeps one line
   expect(rows.filter((row) => row.querySelector("strong")?.textContent === "Draft the release notes").map(rowText)).toEqual(["Draft the release notes"]);
@@ -106,6 +119,41 @@ test("many twins on one page in the same minute still each show a second line", 
   const lines = [...sidebar.querySelectorAll(".chat-row")].map((row) => row.querySelector(".chat-row-twin")?.textContent);
   expect(lines).toHaveLength(4);
   expect(lines.every((line) => line?.endsWith(" · Home"))).toBe(true);
+});
+
+test("inside a dated group a twin's second line says only what the group label does not", async () => {
+  const rows = [
+    at("d1", "Plan today", local(10, 25, 10, 45)), at("d2", "Plan today", local(10, 25, 9, 30)),
+    at("y1", "Plan yesterday", local(10, 24, 17, 15)), at("y2", "Plan yesterday", local(10, 24, 8, 0)),
+    // two on one weekday: the weekday ties, so those two add their time
+    at("w1", "Plan week", local(10, 23, 9, 0)), at("w2", "Plan week", local(10, 22, 15, 0)), at("w3", "Plan week", local(10, 22, 9, 0)),
+    at("m1", "Plan month", local(9, 14, 9, 0)), at("m2", "Plan month", local(9, 13, 9, 0)),
+  ];
+  const sidebar = await mountSidebar(rows, null);
+  const lines = Object.fromEntries([...sidebar.querySelectorAll(".chat-row")].map((row) => [row.getAttribute("data-chat-id"), row.querySelector(".chat-row-twin")?.textContent]));
+  const when = (format: Intl.DateTimeFormat, id: string) => `${format.format(new Date(rows.find((row) => row.session_id === id)!.updated_at))} · Home`;
+  expect(lines).toEqual({
+    d1: when(clock, "d1"), d2: when(clock, "d2"),
+    y1: when(clock, "y1"), y2: when(clock, "y2"),
+    w1: when(weekday, "w1"), w2: when(weekdayAt, "w2"), w3: when(weekdayAt, "w3"),
+    m1: when(dayInMonth, "m1"), m2: when(dayInMonth, "m2"),
+  });
+});
+
+test("twins that still read the same inside one group say which of them they are, by when they were made", async () => {
+  // three of one title on one page updated in one minute, in each kind of group; made in the order b, c, a
+  const kinds = { today: local(10, 25, 9, 30), yesterday: local(10, 24, 9, 30), week: local(10, 22, 9, 30), month: local(9, 13, 9, 30) };
+  const rows = Object.entries(kinds).flatMap(([kind, updated]) => ["a", "b", "c"].map((id, index) => at(`${kind}-${id}`, `Same ${kind}`, new Date(updated.getTime() - [1, 3, 2][index]! * hour), updated)));
+  // a twin in another group with the same time is told apart by its group, so it gets no number
+  rows.push(at("other-today", "Same clock", local(10, 25, 9, 30)), at("other-yesterday", "Same clock", local(10, 24, 9, 30)));
+  const sidebar = await mountSidebar(rows, null);
+  const lines = Object.fromEntries([...sidebar.querySelectorAll(".chat-row")].map((row) => [row.getAttribute("data-chat-id"), row.querySelector(".chat-row-twin")?.textContent]));
+  const of = (format: Intl.DateTimeFormat, kind: keyof typeof kinds, order: string[]) => Object.fromEntries(order.map((id, index) => [`${kind}-${id}`, `${format.format(kinds[kind])} · ${index + 1} of 3 · Home`]));
+  expect(lines).toEqual({
+    ...of(clock, "today", ["b", "c", "a"]), ...of(clock, "yesterday", ["b", "c", "a"]),
+    ...of(weekdayAt, "week", ["b", "c", "a"]), ...of(dayInMonthAt, "month", ["b", "c", "a"]),
+    "other-today": `${clock.format(kinds.today)} · Home`, "other-yesterday": `${clock.format(kinds.yesterday)} · Home`,
+  });
 });
 
 test("the twin line spans the whole row under the title", async () => {
@@ -122,10 +170,50 @@ test("telling twins apart reads each chat a bounded number of times, not once pe
     const row = { ...chat(`u-${index}`, "", "Home", hour), title: null, message_sent: true };
     return Object.defineProperty(row, "updated_at", { get: () => { reads++; return stamp; } }) as Chat;
   });
-  const details = twinDetails(many);
-  expect(details.size).toBe(120);
-  // two dated steps, one read each per chat; a pairwise scan reads about 120 * 120 times per step
-  expect(reads).toBeLessThanOrEqual(2 * many.length);
+  // two dated steps, one read each per chat; a pairwise scan reads about 120 * 120 times per step. same in a flat list
+  for (const flat of [false, true]) {
+    reads = 0;
+    expect(twinDetails(many, flat).size).toBe(120);
+    expect(reads).toBeLessThanOrEqual(2 * many.length);
+  }
+});
+
+test("in search results, where no date group sits above a row, a twin's second line carries a date that stands alone", async () => {
+  // the review's probe: one title on one page at 9:30 AM today, yesterday, Oct 19 and Jan 19. more ties under a second title
+  const rows = [
+    at("today", "hi", local(10, 25, 9, 30)), at("yesterday", "hi", local(10, 24, 9, 30)), at("oct", "hi", local(9, 19, 9, 30)), at("jan", "hi", local(0, 19, 9, 30)),
+    at("last-year", "hi again", new Date(2025, 0, 19, 9, 30)), at("morning", "hi again", local(10, 24, 9, 30)), at("evening", "hi again", local(10, 24, 17, 15)),
+    // made in the order b, a
+    at("same-a", "hi again", new Date(2026, 9, 19, 8), local(9, 19, 9, 30)), at("same-b", "hi again", new Date(2026, 9, 19, 7), local(9, 19, 9, 30)),
+  ];
+  const sidebar = await mountSidebar(rows, null);
+  fireEvent.change(sidebar.querySelector<HTMLInputElement>(".chat-search input")!, { target: { value: "hi" } });
+  const head = () => sidebar.querySelector(".chat-group h2")?.textContent;
+  for (let i = 0; i < 100 && head() !== `${rows.length} results`; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+  expect(head()).toBe(`${rows.length} results`);
+  const lines = Object.fromEntries([...sidebar.querySelectorAll(".chat-row")].map((row) => [row.getAttribute("data-chat-id"), row.querySelector(".chat-row-twin")?.textContent]));
+  const day = new Intl.DateTimeFormat([], { month: "short", day: "numeric" });
+  const dayAt = { format: (date: Date) => `${day.format(date)}, ${clock.format(date)}` } as Intl.DateTimeFormat;
+  const year = new Intl.DateTimeFormat([], { month: "short", day: "numeric", year: "numeric" });
+  const when = (format: Intl.DateTimeFormat, id: string, tail = "") => `${format.format(new Date(rows.find((row) => row.session_id === id)!.updated_at))}${tail} · Home`;
+  expect(lines).toEqual({
+    today: when(day, "today"), yesterday: when(day, "yesterday"), oct: when(day, "oct"), jan: when(day, "jan"),
+    "last-year": when(year, "last-year"), morning: when(dayAt, "morning"), evening: when(dayAt, "evening"),
+    "same-b": when(dayAt, "same-b", " · 1 of 2"), "same-a": when(dayAt, "same-a", " · 2 of 2"),
+  });
+});
+
+test("the day after clocks spring forward, yesterday's chats sit under yesterday, not today", async () => {
+  // the first day of 2026 that follows a 23-hour local day; a zone with no such day checks an ordinary day
+  const days = Array.from({ length: 365 }, (_, index) => new Date(2026, 0, 2 + index, 12));
+  const after = days.find((noon) => new Date(noon.getFullYear(), noon.getMonth(), noon.getDate()).getTime() - new Date(noon.getFullYear(), noon.getMonth(), noon.getDate() - 1).getTime() === 23 * hour) ?? new Date(2026, 2, 9, 12);
+  setSystemTime(after);
+  try {
+    const sidebar = await mountSidebar([at("before", "Before the change", new Date(after.getFullYear(), after.getMonth(), after.getDate() - 1, 12))], null);
+    expect([...sidebar.querySelectorAll(".chat-group")].map((group) => `${group.querySelector("h2")?.textContent}: ${group.querySelectorAll(".chat-row").length}`)).toEqual(["yesterday: 1"]);
+  } finally {
+    setSystemTime(new Date(2026, 10, 25, 12));
+  }
 });
 
 test("an open chat is the one selection: its row is filled and the Chats place is not", async () => {
@@ -146,4 +234,69 @@ test("with no chat open the Chats place keeps its fill", async () => {
 test("an empty list shows no group and no row", async () => {
   const sidebar = await mountSidebar([], null);
   expect({ groups: sidebar.querySelectorAll(".chat-group").length, rows: sidebar.querySelectorAll(".chat-row").length }).toEqual({ groups: 0, rows: 0 });
+});
+
+test("the open chat's row carries the selected bar on its start edge, so a hovered row next to it stays apart", async () => {
+  const sidebar = await mountSidebar(chats, "open");
+  const edge = (row: Element) => { const css = getComputedStyle(row); return `${px(css.borderLeftWidth)} ${css.borderLeftStyle || "none"} ${css.borderLeftColor || ""}`.trim(); };
+  const [current, next] = [sidebar.querySelector(".chat-row.current")!, sidebar.querySelector('.chat-row[data-chat-id="t2"]')!];
+  // the bar takes its width out of the start padding, so the title does not move when a row is selected
+  expect({ current: edge(current), next: edge(next), padding: getComputedStyle(current).paddingLeft }).toEqual({ current: "2px solid #0A0A0A", next: "0px none", padding: "calc(8px - 2px)" });
+});
+
+test("the Recent chats head reads as the section and the date labels as its groups", async () => {
+  const sidebar = await mountSidebar(chats, null);
+  const look = (node: Element) => { const css = getComputedStyle(node); return { weight: css.fontWeight, color: css.color }; };
+  expect({ head: look(sidebar.querySelector(".chat-list > .list-head")!), label: look(sidebar.querySelector(".chat-group h2")!) }).toEqual({ head: { weight: "600", color: "#0A0A0A" }, label: { weight: "400", color: "#696969" } });
+});
+
+test("ArrowDown or ArrowUp on the list itself lands on the open chat's row", async () => {
+  const sidebar = await mountSidebar(chats, "y1");
+  const list = sidebar.querySelector<HTMLElement>(".chat-list")!;
+  for (const key of ["ArrowDown", "ArrowUp"]) {
+    list.focus();
+    await act(async () => { list.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+    expect({ key, focused: document.activeElement?.getAttribute("data-chat-id") }).toEqual({ key, focused: "y1" });
+  }
+  // with no chat open they still start at the first and last row
+  cleanup();
+  const plain = (await mountSidebar(chats, null)).querySelector<HTMLElement>(".chat-list")!;
+  plain.focus();
+  await act(async () => { plain.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+  expect(document.activeElement?.getAttribute("data-chat-id")).toBe("open");
+});
+
+const happyDOM = (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM;
+const wide = { width: innerWidth, height: innerHeight };
+
+test("at 390 the drawer opens with the open chat's row scrolled into view, in one step", async () => {
+  happyDOM.setViewport({ width: 390, height: 844 });
+  try {
+    const sidebar = await mountSidebar(chats, "old");
+    const box = sidebar.querySelector<HTMLElement>(".sidebar-destinations")!;
+    const row = sidebar.querySelector<HTMLElement>('.chat-row[data-chat-id="old"]')!;
+    // the drawer box shows 0-700; the row sits at 900-944 until the box scrolls. set on the two elements, not a prototype:
+    // a spy restored on HTMLElement.prototype by an earlier file leaves an own method there that hides Element.prototype
+    box.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 320, height: 700 });
+    row.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 900 - box.scrollTop, width: 320, height: 44 });
+    box.scrollTop = 0;
+    // happy-dom does not expand surface.css's `overflow` shorthand: spell out what the 390 sheet gives these two boxes
+    Object.assign(box.style, { overflowY: "auto" });
+    Object.assign(sidebar.querySelector<HTMLElement>(".chat-list")!.style, { overflowY: "visible" });
+    await act(async () => { sidebar.querySelector<HTMLButtonElement>(".menu-button")!.click(); });
+    expect({ open: sidebar.querySelector(".app-shell")?.classList.contains("drawer-open"), scrollTop: box.scrollTop }).toEqual({ open: true, scrollTop: 244 });
+  } finally {
+    happyDOM.setViewport(wide);
+  }
+});
+
+test("at 390 one-line and two-line rows share one vertical padding, so the drawer list keeps one rhythm", async () => {
+  happyDOM.setViewport({ width: 390, height: 844 });
+  try {
+    const sidebar = await mountSidebar(chats, null);
+    const pad = (id: string) => { const css = getComputedStyle(sidebar.querySelector(`.chat-row[data-chat-id="${id}"]`)!); return `${css.paddingTop} ${css.paddingBottom}`; };
+    expect({ single: pad("old"), twin: pad("t2") }).toEqual({ single: "12px 12px", twin: "12px 12px" });
+  } finally {
+    happyDOM.setViewport(wide);
+  }
 });
