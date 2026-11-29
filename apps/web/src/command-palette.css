@@ -16,7 +16,7 @@
 
 .palette-results { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .palette-results > div + div { border-top: 1px solid var(--fulcrum-border); }
-.palette-results h2 { margin: 0; padding: 14px 20px 6px; color: var(--fulcrum-muted); font-size: inherit; font-weight: 600; }
+.palette-results h2 { margin: 0; padding: 14px var(--dialog-inset) 6px; color: var(--fulcrum-muted); font-size: inherit; font-weight: 600; }
 .palette-option { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; min-height: var(--g1-control-height); box-sizing: border-box; margin-inline: 6px; padding: 6px 14px; border-radius: var(--g1-radius-control); cursor: pointer; }
 /* the label takes the free space, so a detail and a shortcut both sit in the right column */
 .palette-option > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -26,11 +26,11 @@
 .palette-results h2::first-letter, .sheet-groups h3::first-letter { text-transform: uppercase; }
 /* one font for every hint in the right column; the mono font has no ⌘ glyph, so mono hints mixed two fonts */
 .palette-option :is(small, kbd) { font-family: inherit; font-size: inherit; font-weight: 400; }
-.palette-empty { margin: 0; padding: 20px; color: var(--fulcrum-muted); }
+.palette-empty { margin: 0; padding: var(--g1-space-5) var(--dialog-inset); color: var(--fulcrum-muted); }
 .command-palette footer { display: flex; justify-content: space-between; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--fulcrum-border); }
 
 .shortcuts-sheet { --dialog-width: 720px; }
-.sheet-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 32px; min-height: 0; padding: 16px 20px 20px; overflow-y: auto; overscroll-behavior: contain; }
+.sheet-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 32px; min-height: 0; padding: 16px var(--dialog-inset) 20px; overflow-y: auto; overscroll-behavior: contain; }
 .sheet-groups h3 { margin: 8px 0; color: var(--fulcrum-muted); font-size: inherit; font-weight: 600; }
 .sheet-groups dl { margin: 0; }
 .sheet-groups dl > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; padding: 5px 0; }
@@ -43,6 +43,11 @@
   .shortcuts-sheet { max-height: 100vh; }
   .sheet-groups { grid-template-columns: minmax(0, 1fr); }
   .command-palette footer { display: none; }
+  /* the full-width sheets: row text starts on the title's inset while the highlight keeps a small gap to the screen edge,
+     and the Close ring draws inside the control, not past the screen edge */
+  .command-palette, .shortcuts-sheet { --dialog-inset: var(--g1-space-3); }
+  .palette-option { margin-inline: var(--g1-space-1); padding-inline: calc(var(--dialog-inset) - var(--g1-space-1)); }
+  :is(.command-palette, .shortcuts-sheet) .dialog-close:focus-visible { outline-offset: calc(-1 * var(--g1-space-1)); }
 }
 
 /* a short landscape phone: the palette starts near the top and uses the height it has */
@@ -50,7 +55,7 @@
   .command-palette { margin-top: 16px; }
   .command-palette[open] { max-height: calc(100vh - 32px); }
   .palette-input { min-height: 44px; }
-  .palette-results h2 { padding: 8px 20px 4px; }
+  .palette-results h2 { padding: 8px var(--dialog-inset) 4px; }
   .palette-option { padding-block: 6px; }
   .command-palette footer { display: none; }
   .command-palette .dialog-bar, .shortcuts-sheet .dialog-bar { min-height: var(--g1-touch-height); }
