@@ -19,7 +19,8 @@ html[data-density="compact"] .transcript { line-height: 1.35; }
 /* starters are secondary buttons: the same control border at rest as .ui-button (3:1 on every surface), the shared gated hover fill */
 .chat-starters { display: grid; gap: var(--g1-space-2); margin-top: 24px; }
 .chat-starters button { border-color: var(--g1-control-border); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--g1-space-2); width: 100%; padding: var(--g1-space-2); text-align: start; }
-.chat-starters span { text-wrap: pretty; }
+/* a page title with no spaces breaks inside the button instead of pushing it wider */
+.chat-starters span { text-wrap: pretty; overflow-wrap: anywhere; }
 .chat-starters i { color: var(--fulcrum-muted); font-style: normal; font-size: inherit; }
 
 @media (max-width: 760px), (max-height: 500px) {

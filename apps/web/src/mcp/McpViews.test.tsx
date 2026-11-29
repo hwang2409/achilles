@@ -14,7 +14,7 @@ const listed = (toolCount: number) => projectMcpList({ revision: "a".repeat(64),
   trusted: true, status: "configured", auth: "none", tool_count: toolCount, config: { transport: "stdio", command: "<redacted>" } }] } }, "user")![0] as McpRow;
 
 function tools(row: McpRow, tested?: { status: "ok" | "failed"; toolCount: number }) {
-  const ui = render(<ConnectionDetail row={row} back="/connections" detailOpen offline={false} heading={{ current: null }} shadows={() => null}
+  const ui = render(<ConnectionDetail row={row} back="/settings/connections" detailOpen offline={false} heading={{ current: null }} shadows={() => null}
     detailList={undefined} project={false} go={() => {}} failure={() => null} tested={tested ?? null}>{null}</ConnectionDetail>);
   return { heading: ui.getByRole("heading", { level: 3, name: /^Tools/ }).textContent, text: ui.container.textContent ?? "" };
 }
