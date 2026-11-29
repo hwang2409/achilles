@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Browser, Page } from "../apps/web/node_modules/playwright";
 import { sessionOwned } from "../apps/web/src/chat/continuation";
+import { connectEvalProtocol } from "./eval-protocol";
 
 export const graceArtifacts = ["grace-continue-1440.png", "grace-continue-390.png"];
 type Frame = { id?: unknown; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: unknown };
@@ -25,7 +26,7 @@ async function until(check: () => boolean | Promise<boolean>, timeout: number) {
 
 // a controller tab opens a chat and closes; within zeta's 90 s idle reconnect grace the sessions view marks the row
 // resident, keeps "continue in chat" enabled with no "another zeta process" notice, and continue reclaims the session.
-export async function gateGraceContinue(browser: Browser, origin: string, screenshots?: string) {
+export async function gateGraceContinue(browser: Browser, origin: string, serve: { url: string; controller_token: string }, screenshots?: string) {
   const wait = { timeout: 20_000 };
   const a = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const field = a.getByRole("textbox", { name: "message", exact: true });
@@ -39,10 +40,19 @@ export async function gateGraceContinue(browser: Browser, origin: string, screen
     id = await a.locator(".chat-header [data-session-id]").getAttribute("data-session-id", wait);
     // the reply text reaches the page before zeta's turn task ends. a close in that window takes zeta's turn grace,
     // which retires the session when the turn ends instead of keeping the 90 s idle grace (zeta race,
-    // ~/.zeta/scratch/lanes/rca-grace-gate.md). wait for serve's agent_end, its last event of the turn, so this step
-    // closes an idle session; once zeta fixes the race, add a deliberate mid-turn close here.
+    // ~/.zeta/scratch/lanes/rca-grace-gate.md). wait until serve's status says idle (the turn task is done), read by an
+    // observer that takes no controller slot, so this step closes an idle session; once zeta fixes the race, add a
+    // deliberate mid-turn close here. agent_end comes first and only names the failure earlier.
     const ended = () => sent.some(({ frame }) => frame.method === "event" && frame.params?.event === "agent_end" && frame.params.session_id === id);
     if (!id || !await until(ended, 20_000)) throw new Error(`grace: serve sent no agent_end for ${id} on the tab's socket in 20 s; events seen: ${JSON.stringify(sent.filter(({ frame }) => frame.method === "event").map(({ frame }) => [frame.params?.event, frame.params?.session_id]))}`);
+    const observer = await connectEvalProtocol(serve, undefined, { role: "observer" });
+    try {
+      await observer.subscribe(id);
+      let last: { state?: unknown } | undefined;
+      if (!await until(async () => (last = await observer.status()).state === "idle", 20_000)) throw new Error(`grace: serve still reports the turn running 20 s after agent_end: ${JSON.stringify(last)}`);
+    } finally {
+      await observer.close();
+    }
   } finally {
     await a.close();
   }
@@ -60,7 +70,7 @@ export async function gateGraceContinue(browser: Browser, origin: string, screen
     let asked = 0;
     const resident = await until(async () => {
       if (rows().some(({ row }) => row.in_use === true && row.resident === true)) return true;
-      if (performance.now() - asked > 1000 && await refresh.isEnabled().catch(() => false)) { asked = performance.now(); await refresh.click().catch(() => {}); }
+      if (performance.now() - asked > 1000 && await refresh.isEnabled({ timeout: 1000 }).catch(() => false)) { asked = performance.now(); await refresh.click({ timeout: 1000 }).catch(() => {}); }
       return false;
     }, 10_000);
     if (!resident) {
