@@ -22,22 +22,23 @@
 .transcript [data-part="tool-raw"] summary { cursor: pointer; min-height: 24px; }
 .transcript [data-part="tool-raw"] summary:focus-visible { outline: 2px solid var(--fulcrum-accent); outline-offset: 2px; }
 .transcript [data-part="tool-raw"] pre { max-height: 40vh; margin: 8px 0 0; color: var(--fulcrum-fg); white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; }
-@media (max-width: 640px) {
-  .transcript [data-part="tool-header"] { grid-template-columns: 12px minmax(0, 1fr) auto; grid-template-rows: 24px 24px; row-gap: 0; }
-  .transcript [data-part="tool-name"] { grid-column: 2; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .transcript [data-part="tool-summary"] { grid-column: 2; grid-row: 2; }
-  .transcript [data-part="tool-status"] { grid-column: 3; grid-row: 1; }
-}
 .transcript [data-part="tool-foot"] { display: none; }
 
-/* fulcrum hides a shell card's name; here every tool card and approval shows its name, then the summary */
-.compact-tool[data-tool-view="shell"] > [data-part="tool-header"] { grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr) auto; }
-:is(.compact-tool, [data-part="approval"])[data-tool-view="shell"] [data-part="tool-name"] { position: static; width: auto; height: auto; clip-path: none; }
+/* a tool call is one quiet line: the disclosure mark, the phrase (cut at one line), then a mark only while it runs or after
+   it failed; a denied or canceled call says so in a word. a failed call keeps its one-line error under it, closed or not. */
+.compact-tool > [data-part="tool-header"] { grid-template-columns: auto minmax(0, 1fr) auto; }
+/* no motion on the mark: rows toggle by keyboard and appear tens of times a day */
+.compact-tool > [data-part="tool-header"]::before { transition: none; }
+.compact-tool [data-part="tool-phrase"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--g1-muted); font-family: var(--achilles-ui-font, var(--g1-font-ui)); }
+.compact-tool [data-part="tool-object"] { color: var(--g1-fg); }
+.compact-tool [data-part="tool-object"][data-code] { font-family: var(--achilles-code-font, var(--g1-font-mono)); font-size: .875em; }
+.compact-tool [data-part="tool-status"] { align-self: center; }
+.compact-tool [data-part="tool-status"][data-status="failed"] { color: var(--g1-danger); }
+.compact-tool [data-part="tool-status"]:is([data-status="failed"], [data-status="denied"], [data-status="canceled"])::before { display: none; }
+.compact-tool [data-part="tool-status"][data-status="failed"] > svg { display: block; }
+.compact-tool[data-state="canceled"] > [data-part="tool-header"] > [data-part="tool-phrase"] { text-decoration: line-through; }
 .compact-tool-error { grid-column: 2 / -1; grid-row: 2; min-width: 0; color: var(--g1-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* narrow: name and status on the first line, the command (or arguments) on one ellipsized line under them, then any error */
-@media (max-width: 640px) {
-  .transcript .compact-tool > [data-part="tool-header"] { grid-template-columns: 12px minmax(0, 1fr) auto; grid-template-rows: auto; }
-  .transcript .compact-tool [data-part="tool-summary"] { grid-column: 2 / -1; grid-row: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .transcript .compact-tool [data-part="tool-status"] { grid-column: 3; grid-row: 1; }
-  .transcript .compact-tool-error { grid-row: 3; }
-}
+/* the open body starts with what the call ran on and how long it took */
+.compact-tool [data-part="tool-detail"] { display: flex; flex-wrap: wrap; gap: var(--g1-space-1) var(--g1-space-3); margin: 0; padding: var(--g1-space-2) var(--g1-space-3); color: var(--g1-muted); }
+.compact-tool [data-part="tool-argument"] { min-width: 0; color: var(--g1-fg); font-family: var(--achilles-code-font, var(--g1-font-mono)); white-space: pre-wrap; overflow-wrap: anywhere; }
+.compact-tool [data-part="tool-duration"] { font-variant-numeric: tabular-nums; }

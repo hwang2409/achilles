@@ -13,10 +13,11 @@ const preferred = ["title", "name", "label", "status", "state"];
 type Summary = { lines: string[]; raw: string; fallback: boolean };
 type OutputRead = { text: string; overflow: boolean };
 
-const text = (value: unknown, limit = MAX_TEXT): string => {
+/** One line of display text: control characters and runs of space become one space, cut at limit with an ellipsis. */
+export const oneLine = (value: unknown, limit = MAX_TEXT): string => {
   const result = (typeof value === "string" ? value : String(value)).slice(0, limit * 4);
-  const oneLine = result.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
-  return oneLine.length > limit ? `${oneLine.slice(0, limit - 1)}…` : oneLine;
+  const line = result.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  return line.length > limit ? `${line.slice(0, limit - 1)}…` : line;
 };
 
 function outputText(output: ToolBodyProps["output"]): OutputRead {
@@ -54,7 +55,7 @@ function scalarEntries(record: Record<string, unknown>): [string, unknown][] {
 
 function recordLine(record: Record<string, unknown>): string {
   const entries = scalarEntries(record).slice(0, 3);
-  return entries.length ? entries.map(([, value]) => text(value, 72)).join(" · ") : "record";
+  return entries.length ? entries.map(([, value]) => oneLine(value, 72)).join(" · ") : "record";
 }
 
 function parseJson(raw: string): unknown | undefined {
@@ -66,9 +67,9 @@ function errorLines(value: unknown, raw: string): string[] {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
     const message = record.message ?? record.error ?? record.code;
-    if (isScalar(message)) return [`failed: ${text(message)}`];
+    if (isScalar(message)) return [`failed: ${oneLine(message)}`];
   }
-  return [`failed: ${text(raw)}`];
+  return [`failed: ${oneLine(raw)}`];
 }
 
 function arrayLines(value: unknown[]): string[] {
@@ -77,7 +78,7 @@ function arrayLines(value: unknown[]): string[] {
   const statusKey = records.length && records.every((row) => typeof row.status === "string") ? "status" : records.length && records.every((row) => typeof row.state === "string") ? "state" : undefined;
   const counts = new Map<string, number>();
   if (statusKey) for (const record of records) counts.set(String(record[statusKey]), (counts.get(String(record[statusKey])) ?? 0) + 1);
-  const head = `${records.length} rows${counts.size ? ` · ${[...counts].map(([key, count]) => `${count} ${text(key, 40)}`).join(", ")}` : ""}`;
+  const head = `${records.length} rows${counts.size ? ` · ${[...counts].map(([key, count]) => `${count} ${oneLine(key, 40)}`).join(", ")}` : ""}`;
   const lines = records.slice(0, MAX_ROWS).map(recordLine);
   if (records.length > MAX_ROWS) lines.push(`+ ${records.length - MAX_ROWS} more`);
   return [head, ...lines];
@@ -85,15 +86,15 @@ function arrayLines(value: unknown[]): string[] {
 
 function parseSummary(raw: string, error: boolean): string[] {
   const value = parseJson(raw);
-  if (value === undefined) return [text(raw || "no result")];
+  if (value === undefined) return [oneLine(raw || "no result")];
   if (error) return errorLines(value, raw);
   if (value === null) return ["no record"];
   if (Array.isArray(value)) {
     const lines = arrayLines(value);
-    return lines.length ? lines : [text(raw)];
+    return lines.length ? lines : [oneLine(raw)];
   }
   if (typeof value === "object") return [recordLine(value as Record<string, unknown>)];
-  return [text(raw)];
+  return [oneLine(raw)];
 }
 
 function argValue(value: unknown): string {
@@ -101,7 +102,7 @@ function argValue(value: unknown): string {
     const values: string[] = [];
     for (const entry of value) {
       if (values.length >= MAX_ARRAY_ITEMS || !isScalar(entry)) break;
-      values.push(text(entry, 32));
+      values.push(oneLine(entry, 32));
     }
     if (values.length && values.length === Math.min(value.length, MAX_ARRAY_ITEMS)) {
       const omission = value.length > MAX_ARRAY_ITEMS ? `, … ${value.length - MAX_ARRAY_ITEMS} more` : "";
@@ -109,7 +110,7 @@ function argValue(value: unknown): string {
     }
   }
   // long enough to fill a wide card; the header ellipsis cuts it to the room it has, and argsText still caps the line at 260
-  return isScalar(value) ? text(value, 200) : "…";
+  return isScalar(value) ? oneLine(value, 200) : "…";
 }
 
 function argsText(item: ToolItem): string {
@@ -140,7 +141,7 @@ const PRIMARY: [RegExp, string[]][] = [
 /** Shorten a path for one row: relative to cwd when inside it, then cut in the middle so the file name stays. */
 export function displayPath(path: string, cwd?: string | null): string {
   const base = cwd?.replace(/\/+$/, "");
-  let result = text(path, 4096);
+  let result = oneLine(path, 4096);
   if (base && result === base) result = ".";
   else if (base && result.startsWith(`${base}/`)) result = result.slice(base.length + 1);
   if (result.length <= PATH_BUDGET) return result;
@@ -149,17 +150,24 @@ export function displayPath(path: string, cwd?: string | null): string {
   return `${result.slice(0, PATH_BUDGET - 1 - tail)}…${result.slice(-tail)}`;
 }
 
-function primaryText(item: ToolItem, cwd?: string | null): string | undefined {
+function primaryArgument(item: ToolItem): { key: string; value: string } | undefined {
   const args = item.tool_call.arguments;
   if (!args || typeof args !== "object" || Array.isArray(args)) return undefined;
   const name = item.tool_call.name.trim().toLowerCase().replace(/-/g, "_");
   const keys = PRIMARY.find(([pattern]) => pattern.test(name))?.[1];
   const key = keys?.find((candidate) => typeof (args as Record<string, unknown>)[candidate] === "string" && ((args as Record<string, string>)[candidate]).trim());
-  if (!key) return undefined;
-  const value = (args as Record<string, string>)[key];
-  if (key.includes("path")) return displayPath(value, cwd);
+  return key ? { key, value: (args as Record<string, string>)[key] } : undefined;
+}
+
+/** The command, path, query, or url a tool call ran on, uncut, for its open body; undefined when it has none. */
+export function toolPrimaryArgument(item: ToolItem): string | undefined { return primaryArgument(item)?.value.slice(0, MAX_INPUT); }
+
+function primaryText(item: ToolItem, cwd?: string | null): string | undefined {
+  const primary = primaryArgument(item);
+  if (!primary) return undefined;
+  if (primary.key.includes("path")) return displayPath(primary.value, cwd);
   // commands show exactly what ran: no path rewriting
-  return text(value, 200);
+  return oneLine(primary.value, 200);
 }
 
 /** One-line argument summary for a collapsed tool row; cwd is the session cwd, or null when unknown. */
@@ -256,7 +264,7 @@ export function ToolSummaryBody({ item, output, state }: ToolBodyProps): ReactNo
   const summary = summarizeToolOutput(output, item.is_error || state === "error", state);
   const useFulcrumBody = summary.fallback;
   const rawResult = rawOpen && !useFulcrumBody ? parseJson(summary.raw) : undefined;
-  const showPreview = !useFulcrumBody && (summary.lines.length > 1 || text(summary.raw) !== summary.lines[0]);
+  const showPreview = !useFulcrumBody && (summary.lines.length > 1 || oneLine(summary.raw) !== summary.lines[0]);
   return <>
     {useFulcrumBody ? <ToolBody item={item} output={output} state={state} /> : showPreview ? <div data-part="tool-output"><div data-part="tool-summary-preview">{summary.lines.map((line, index) => <div key={`${line}-${index}`}>{line}</div>)}</div></div> : <ToolBody item={item} output={output} state={state} />}
     <details ref={rawRef} data-part="tool-raw" onToggle={(event) => setRawOpen(event.currentTarget.open)}>
