@@ -135,14 +135,14 @@ function TelemetryRow({ client, withControl, live }: { client: ZetaClient; withC
       };
     };
     if (settings.editable && settings.telemetry === "on") {
-      control = <Confirmation key={attempts} level={1} surface={WRITE_SURFACE.settingsTelemetry} label={reviewText("telemetry")} value={reviewText("on")}
+      control = <Confirmation key={attempts} level={1} kind="telemetryOff" surface={WRITE_SURFACE.settingsTelemetry} label={reviewText("telemetry")} value={reviewText("on")}
         action={reviewText("turn off")} keep={reviewText("keep it on")}
         effect={reviewText("turn telemetry off? it stops new traces after zeta serve and running sessions restart. recorded traces stay.")}
         onCommitted={() => {}} {...op(false)} />;
     } else if (settings.editable) {
       control = <div className="sp-switch">
         <span className="sp-value">off</span>
-        {activity && <Confirmation key={attempts} level={2} surface={WRITE_SURFACE.settingsTelemetry} activity={activity} title={reviewText("turn on telemetry")}
+        {activity && <Confirmation key={attempts} level={2} kind="telemetryOn" surface={WRITE_SURFACE.settingsTelemetry} activity={activity} title={reviewText("turn on telemetry")}
           scope={reviewText("every zeta on this computer (settings.toml in your zeta home)")}
           current={reviewText("off")} after={reviewText("on. zeta sends traces to the built-in receiver on 127.0.0.1:4323")}
           effect={reviewText("records timings, model, tokens, tool names and error types on this computer. never prompts, replies, or tool arguments. it starts after zeta serve and running sessions restart. zeta needs zeta[otel] installed. this zeta checks itself before it writes and refuses with the reason here; other zeta installs on this computer need zeta[otel] too, or they do not start until you turn telemetry off here.")}

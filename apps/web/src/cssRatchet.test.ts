@@ -146,7 +146,7 @@ const baseline: Record<Category, Record<string, number>> = {
     "page/EnumListbox.css": 11,
     "page/page-archive.css": 3,
     "page/pages-landing.css": 8,
-    "projects/projects.css": 28,
+    "projects/projects.css": 26,
     "sessions/sessions.css": 24,
     "settings-dialog.css": 26,
     "settings/settings-place.css": 15,

@@ -1,5 +1,5 @@
-import { ReadingMarkdown, ReadingPanel } from "../surface/ReadingPanel";
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { ReadingMarkdown } from "../surface/ReadingPanel";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { ZetaError, type ZetaClient } from "@fulcrum/zeta";
 import { ModuleFrame, ModuleState } from "../surface/ModuleState";
 import { surfaceHref } from "../surface/routes";
@@ -7,8 +7,9 @@ import type { MemoryActions } from "./MemoryActions";
 import { MAX_RESOLVE, memoryWriteAccess, type MemoryAction, type MemoryReceipt } from "./memoryWrites";
 import { canAcceptMemory, hasKindText, isMemoryId, memoryKinds, projectReads, readInbox, readKindText, readMemory, readMemoryEntry, readMessage, readProjects, Unreadable,
   type Body, type InboxRow, type MemoryKind, type MemoryRow, type MemoryPage, type Page, type ProjectRow } from "./reads";
+import { memoryTitle } from "./memoryTitle";
 import "./projects.css";
-import { Button } from "../surface/Button";
+import { Button, type ButtonVariant } from "../surface/Button";
 import { Tabs } from "../surface/Tabs";
 
 type Tab = "memory" | "inbox";
@@ -89,6 +90,8 @@ export function ProjectsModule({ client, control, actions }: { client: ZetaClien
     </div>
   </ModuleFrame>;
   const project = lookup.names.get(route.id);
+  const overview = project && <p className="projects-overview">{plural(project.sessions, "chat")} · {plural(project.memory, "note")} · {project.inbox.new > 0
+    ? link(hrefOf(route.id, "inbox"), plural(project.inbox.new, "new message")) : "no new messages"}</p>;
   const name = project?.name ?? (lookup.state === "reading" ? "…" : "unknown project");
   if (lookup.state === "missing") return <ModuleFrame title="Projects">
     <div className="projects">
@@ -104,8 +107,8 @@ export function ProjectsModule({ client, control, actions }: { client: ZetaClien
       </div>
       <ControlNote control={takeover} />
       {route.tab === "memory"
-        ? <MemoryTab key={route.id} client={client} projectId={route.id} control={takeover} projectName={name} actions={actions} refresh={actions?.refresh ?? 0} />
-        : <InboxTab key={route.id} client={client} projectId={route.id} control={takeover} names={lookup.names} />}
+        ? <MemoryTab key={route.id} overview={overview} client={client} projectId={route.id} control={takeover} projectName={name} actions={actions} refresh={actions?.refresh ?? 0} />
+        : <InboxTab key={route.id} overview={overview} client={client} projectId={route.id} control={takeover} names={lookup.names} />}
     </div>
   </ModuleFrame>;
 }
@@ -216,35 +219,122 @@ function Paged<T extends { id: string }>({ view, noun, empty, children }: { view
   </div>;
 }
 
-const kindLabel = { brief: "Brief", decision: "Decisions", state: "State", backlog: "Backlog", changelog: "Changelog", legacy: "Documents" } satisfies Record<MemoryKind, string>;
+const kindLabel = { brief: "About", decision: "Decisions", state: "Current state", backlog: "To do", changelog: "History", legacy: "Documents" } satisfies Record<MemoryKind, string>;
+// the change log grows every day and is read least: it starts closed
+const closedAtFirst: ReadonlySet<MemoryKind> = new Set(["changelog"]);
+const VISIBLE = 5;
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const thisYear = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const otherYear = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+const dayOf = (ms: number) => (new Date(ms).getFullYear() === new Date().getFullYear() ? thisYear : otherYear).format(ms);
+// newest first; entries with no known time keep the reply order, after the dated ones
+const newestFirst = (rows: MemoryRow[]) => [...rows].sort((a, b) => a.created === b.created ? 0 : a.created === null ? 1 : b.created === null ? -1 : b.created - a.created);
 
 /** One line under the tabs for a tab that is not in control, so Memory and Inbox start at the same height. */
 const ControlNote = ({ control }: { control: Takeover }) => control.observer
   ? <p id={CONTROL_NOTE} className="projects-note">Zeta lets only a controlling tab read full text. This read takes control first.</p> : null;
 
-function MemoryTab({ client, projectId, projectName, control, actions, refresh }: {
-  client: ZetaClient; projectId: string; projectName: string; control: Takeover; actions?: MemoryActions; refresh: number;
+function MemoryTab({ overview, client, projectId, projectName, control, actions, refresh }: {
+  overview: ReactNode; client: ZetaClient; projectId: string; projectName: string; control: Takeover; actions?: MemoryActions; refresh: number;
 }) {
   const view = usePages(client, (reader, cursor, signal) => readMemory(reader, projectId, cursor, { signal }), [projectId, refresh]);
   const oldFormat = view.state === "data" && view.oldFormat;
+  // zeta pages memory by kind, oldest first: read every page (zeta keeps at most 1,000 entries, 20 pages) so each
+  // section's count and its newest entries are true. A failed page stops here and offers "load more".
+  const nextPage = view.state === "data" && !view.loadingMore && !view.moreProblem ? view.more : null;
+  useEffect(() => { nextPage?.(); }, [nextPage]);
   const [selection, setSelection] = useState<{ refresh: number; ids: Set<string> }>(() => ({ refresh, ids: new Set() }));
   const [selecting, setSelecting] = useState(false);
   const [openedId, setOpenedId] = useState<string | null>(null);
+  const [toggled, setToggled] = useState<ReadonlySet<MemoryKind>>(new Set());
+  const [showAll, setShowAll] = useState<ReadonlySet<MemoryKind>>(new Set());
   const opened = view.state === "data" ? view.rows.find(({ id }) => id === openedId) : undefined;
   // A refresh can temporarily have no rows. Forget the id only once the new rows confirm it is gone.
   if (view.state === "data" && openedId !== null && !opened) setOpenedId(null);
-  const lastOpened = useRef<HTMLButtonElement>(null);
   const selected = selecting && selection.refresh === refresh ? selection.ids : new Set<string>();
   const canWrite = !!actions && !oldFormat && memoryWriteAccess(client, !control.observer);
+  const managing = selecting && canWrite;
   const waiting = control.taking || !!actions?.working;
   const feedback = actions?.feedback?.projectId === projectId ? actions.feedback : null;
   const active = view.state === "data" ? view.rows.filter((row) => selected.has(row.id)) : [];
   const start = (event: MouseEvent<HTMLButtonElement>, action: MemoryAction, rows: MemoryRow[], receipt?: MemoryReceipt) => {
     if (!waiting && canWrite) void actions.start(event.currentTarget, projectId, projectName, action, rows, receipt);
   };
+  const flip = (set: ReadonlySet<MemoryKind>, kind: MemoryKind) => { const next = new Set(set); if (!next.delete(kind)) next.add(kind); return next; };
   // format 1 summaries are the files' first lines, usually a markdown heading: show the heading text.
   const summary = (text: string) => (oldFormat ? text.replace(/^#+\s*/, "") : text) || "(empty)";
-  return <section className="projects-tab ui-reading-host" aria-label="memory" tabIndex={-1} data-memory-tab>
+  const accept = (row: MemoryRow) => canWrite && canAcceptMemory(row) && <Button data-write-surface="project.memory.accept" aria-disabled={waiting}
+    aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={(event) => start(event, "accept", [row])}>Review and accept</Button>;
+  const kindText = (kind: MemoryKind) => !oldFormat && hasKindText(kind) && <Reveal variant="ghost" id={`${projectId}/${kind}`} noun={`${kind} text`} client={client} control={control}
+    load={(reader, signal) => readKindText(reader, projectId, kind, { signal })} />;
+
+  const entry = (row: MemoryRow) => {
+    const title = memoryTitle(summary(row.summary));
+    const open = opened?.id === row.id;
+    const detail = `projects-entry-${row.id}`;
+    return <li key={row.id} data-row={row.id} tabIndex={-1} data-open={open || undefined}>
+      <div className="projects-entry-line">
+        {managing && isMemoryId(row.id) && <label className="projects-select-entry">
+          <input type="checkbox" aria-label={title} checked={selected.has(row.id)} disabled={waiting || (!selected.has(row.id) && selected.size >= MAX_RESOLVE)}
+            onChange={(event) => {
+              const ids = new Set(selected);
+              if (event.currentTarget.checked) ids.add(row.id); else ids.delete(row.id);
+              setSelection({ refresh, ids });
+            }} />
+        </label>}
+        <Button variant="ghost" className="projects-entry" aria-expanded={open} aria-controls={open ? detail : undefined}
+          onClick={() => setOpenedId(open ? null : row.id)}>
+          <span className="projects-entry-title">{title}</span>
+          {row.created !== null && <time dateTime={new Date(row.created).toISOString()} title={new Date(row.created).toLocaleString()}>{dayOf(row.created)}</time>}
+        </Button>
+      </div>
+      {open && <div id={detail} className="projects-entry-detail" role="region" aria-label={title} data-entry-detail onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        setOpenedId(null);
+        event.currentTarget.parentElement?.querySelector<HTMLElement>(".projects-entry")?.focus();
+      }}>
+        <ReadingMarkdown source={summary(row.summary)} />
+        {(row.automatic || row.sourceSession) && <p className="projects-entry-meta">
+          {row.automatic && <span className="projects-tag">{row.accepted ? "Accepted" : "Automatic"}</span>}
+          {row.sourceSession && <a href={surfaceHref(`/sessions/${encodeURIComponent(row.sourceSession)}`)}>Open the chat it came from</a>}
+        </p>}
+        <div className="projects-entry-actions">
+          {accept(row)}
+          {!oldFormat && <Reveal key={row.id} id={`${projectId}/${row.id}`} noun="full entry" client={client} control={control}
+            load={(reader, signal) => readMemoryEntry(reader, projectId, row.id, { signal })} markdown />}
+        </div>
+      </div>}
+    </li>;
+  };
+
+  const section = (kind: MemoryKind, rows: MemoryRow[]) => {
+    const head = `projects-head-${kind}`, body = `projects-body-${kind}`;
+    if (kind === "brief" && !managing) return <section key={kind} className="projects-section" aria-labelledby={head}>
+      <h2 id={head} className="projects-section-title">{kindLabel[kind]}</h2>
+      <About rows={rows.map((row) => summary(row.summary))}>{kindText(kind)}</About>
+      {rows.some((row) => canWrite && canAcceptMemory(row)) && <div className="projects-entry-actions">{rows.map(accept)}</div>}
+    </section>;
+    const open = closedAtFirst.has(kind) === toggled.has(kind);
+    const all = showAll.has(kind) || rows.length <= VISIBLE;
+    const sorted = newestFirst(rows);
+    const shown = all ? sorted : sorted.slice(0, VISIBLE);
+    return <section key={kind} className="projects-section" aria-labelledby={head}>
+      <h2 className="projects-section-title">
+        <Button id={head} variant="ghost" className="projects-section-head" aria-expanded={open} aria-controls={open ? body : undefined}
+          onClick={() => setToggled(flip(toggled, kind))}>{kindLabel[kind]} <small>{rows.length}</small></Button>
+      </h2>
+      {open && <div id={body} className="projects-section-body">
+        <ul className="projects-entries">{shown.map(entry)}</ul>
+        <div className="projects-section-foot">
+          {rows.length > VISIBLE && <Button variant="ghost" onClick={() => setShowAll(flip(showAll, kind))}>{all ? "Show fewer" : `Show all ${rows.length}`}</Button>}
+          {kindText(kind)}
+        </div>
+      </div>}
+    </section>;
+  };
+
+  return <section className="projects-tab" aria-label="memory" tabIndex={-1} data-memory-tab>
     {feedback && <aside className="projects-notice" tabIndex={-1} data-memory-feedback>
       <div role={feedback.error ? "alert" : "status"}>{feedback.message}</div>
       <div className="projects-actions">
@@ -255,13 +345,14 @@ function MemoryTab({ client, projectId, projectName, control, actions, refresh }
       </div>
     </aside>}
     {actions?.working && <p className="projects-note" role="status">preparing or finishing memory review…</p>}
-    {canWrite && view.state === "data" && view.rows.some((row) => isMemoryId(row.id)) && <div className="projects-selection">
-      <Button aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelection({ refresh, ids: new Set() }); }}>{selecting ? "Cancel selection" : "Select"}</Button>
+    <div className="projects-overview-row">{overview}
+    {canWrite && view.state === "data" && view.rows.some((row) => isMemoryId(row.id)) && <div className="projects-selection" data-managing={selecting || undefined}>
       {selecting && <><span role="status">{active.length} selected{active.length === MAX_RESOLVE ? " (limit reached)" : " (up to 64)"}</span>
         <Button data-write-surface="project.memory.resolve" aria-disabled={!active.length || waiting}
           aria-describedby={control.observer ? CONTROL_NOTE : undefined}
-          onClick={(event) => { if (active.length) start(event, "resolve", active); }}>review resolve</Button></>}
-    </div>}
+          onClick={(event) => { if (active.length) start(event, "resolve", active); }}>Review and resolve</Button></>}
+      <Button variant="ghost" aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelection({ refresh, ids: new Set() }); }}>{selecting ? "Done" : "Manage"}</Button>
+    </div>}</div>
     {oldFormat && <aside className="projects-notice" role="status">
       <strong>this project uses the old memory format</strong>
       <p>achilles shows its summaries only. read or edit it with <code>zeta project memory</code>.</p>
@@ -269,46 +360,35 @@ function MemoryTab({ client, projectId, projectName, control, actions, refresh }
     <Paged view={view} noun="memory" empty="zeta has no memory entries for this project yet.">
       {(rows) => memoryKinds.map((kind) => {
         const group = rows.filter((row) => row.kind === kind);
-        return group.length > 0 && <details open key={kind} className="projects-group">
-          <summary>{kindLabel[kind]} <small>{group.length}</small></summary>
-          <ul>
-            {group.map((row) => <li key={row.id} data-row={row.id} tabIndex={-1}>
-              {selecting && canWrite && isMemoryId(row.id) && <label className="projects-select-entry">
-                <input type="checkbox" aria-label={summary(row.summary)} checked={selected.has(row.id)} disabled={waiting || (!selected.has(row.id) && selected.size >= MAX_RESOLVE)}
-                  onChange={(event) => {
-                    const ids = new Set(selected);
-                    if (event.currentTarget.checked) ids.add(row.id); else ids.delete(row.id);
-                    setSelection({ refresh, ids });
-                  }} />
-              </label>}
-              <button type="button" className="projects-entry" aria-expanded={opened?.id === row.id} onClick={(event) => {
-                lastOpened.current = event.currentTarget;
-                setOpenedId(row.id);
-              }}><span>{summary(row.summary)}</span></button>
-            </li>)}
-          </ul>
-          {!oldFormat && hasKindText(kind) && <Reveal id={`${projectId}/${kind}`} noun={`${kind} text`} client={client} control={control}
-            load={(reader, signal) => readKindText(reader, projectId, kind, { signal })} />}
-        </details>;
+        return group.length > 0 && section(kind, group);
       })}
     </Paged>
-    {opened && <ReadingPanel title={kindLabel[opened.kind]} onClose={() => {
-      setOpenedId(null);
-      requestAnimationFrame(() => lastOpened.current?.focus());
-    }}>
-      <ReadingMarkdown source={summary(opened.summary)} />
-      {opened.automatic && <p className="projects-note">{opened.accepted ? "Accepted" : "Automatic"}</p>}
-      {canWrite && canAcceptMemory(opened) && <Button data-write-surface="project.memory.accept" aria-disabled={waiting}
-        aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={(event) => start(event, "accept", [opened])}>review accept</Button>}
-      {!oldFormat && <Reveal key={opened.id} id={`${projectId}/${opened.id}`} noun="full entry" client={client} control={control}
-        load={(reader, signal) => readMemoryEntry(reader, projectId, opened.id, { signal })} markdown />}
-    </ReadingPanel>}
   </section>;
 }
 
-function InboxTab({ client, projectId, control, names }: { client: ZetaClient; projectId: string; control: Takeover; names: ReadonlyMap<string, ProjectRow> }) {
+/** The project brief as text: three lines, and the rest behind "Show more" when it does not fit. */
+function About({ rows, children }: { rows: string[]; children: ReactNode }) {
+  const text = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState<"fits" | "clamped" | "open">("fits");
+  const source = rows.join("\n\n");
+  useLayoutEffect(() => {
+    const node = text.current;
+    setMore(node && node.scrollHeight > node.clientHeight + 1 ? "clamped" : "fits");
+  }, [source]);
+  return <>
+    <div ref={text} className="projects-about" data-clamped={more !== "open" || undefined}><ReadingMarkdown source={source} /></div>
+    <div className="projects-section-foot">
+      {more !== "fits" && <Button variant="ghost" aria-expanded={more === "open"} onClick={() => setMore(more === "open" ? "clamped" : "open")}>
+        {more === "open" ? "Show less" : "Show more"}</Button>}
+      {children}
+    </div>
+  </>;
+}
+
+function InboxTab({ overview, client, projectId, control, names }: { overview: ReactNode; client: ZetaClient; projectId: string; control: Takeover; names: ReadonlyMap<string, ProjectRow> }) {
   const view = usePages(client, (reader, cursor, signal) => readInbox(reader, projectId, cursor, { signal }), [projectId]);
   return <section className="projects-tab" aria-label="inbox">
+    {overview}
     {view.state === "data" && view.rows.length > 0 && <p className="projects-note">newest first · titles and senders only · a message loads when you open it, is not cached, and never goes in the address</p>}
     <Paged view={view} noun="inbox messages" empty="no messages were sent to this project.">
       {(rows: InboxRow[]) => <ul className="projects-inbox">
@@ -336,7 +416,7 @@ const longBody = (text: string) => text.length > 2000 || text.split("\n").length
  * One explicit read per click. As an observer, the click takes control first and keeps it. The
  * text lives only in this instance's state: hiding it or leaving drops it.
  */
-function Reveal({ id, noun, context, client, control, load, markdown }: { markdown?: boolean; id: string; noun: string; context?: string; client: ZetaClient; control: Takeover; load: (client: ZetaClient, signal: AbortSignal) => Promise<Body> }) {
+function Reveal({ id, noun, context, client, control, load, markdown, variant }: { markdown?: boolean; variant?: ButtonVariant; id: string; noun: string; context?: string; client: ZetaClient; control: Takeover; load: (client: ZetaClient, signal: AbortSignal) => Promise<Body> }) {
   // a drop remounts this view: say why the text closed instead of resetting silently.
   const [shown, setShown] = useState<Shown>(() => control.dropped.delete(id) ? { state: "failed", problem: dropped } : null);
   const pending = useRef<AbortController | null>(null);
@@ -376,7 +456,7 @@ function Reveal({ id, noun, context, client, control, load, markdown }: { markdo
   return <div className="projects-reveal">
     {shown?.state === "data" ? hide
       : (shown?.state !== "failed" || shown.problem.retry) &&
-        <Button ref={button} aria-disabled={shown?.state === "loading" || waiting} aria-label={context && !waiting ? `${label}: ${context}` : undefined}
+        <Button ref={button} variant={variant} aria-disabled={shown?.state === "loading" || waiting} aria-label={context && !waiting ? `${label}: ${context}` : undefined}
           aria-describedby={control.observer ? CONTROL_NOTE : undefined} onClick={() => void show()}>{label}</Button>}
     {shown?.state === "failed" && <div ref={region} tabIndex={-1} className="projects-region">
       <p role="alert" className="projects-error">could not load the {noun}: {shown.problem.message}</p>
