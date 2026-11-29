@@ -60,7 +60,7 @@ export function useBackgroundTasks(client: ZetaClient | null, sessionId: string 
 export function BackgroundTasks({ client, sessionId, list, opener, onClose }: {
   client: ZetaClient | null; sessionId: string; list: ReturnType<typeof useBackgroundTasks>; opener: HTMLElement | null; onClose(): void;
 }) {
-  const body = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLElement>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState("");
   const tasks = list.tasks ?? [];
@@ -78,15 +78,14 @@ export function BackgroundTasks({ client, sessionId, list, opener, onClose }: {
     } finally { setPending(null); }
     // a canceled row loses its cancel button; keep focus in the list instead of on the page body
     requestAnimationFrame(() => {
-      const dialog = body.current?.closest("dialog");
-      const title = dialog?.querySelector<HTMLElement>(".dialog-title");
+      const node = title.current;
       // the title takes focus from code only, never from Tab
-      if (title && !dialog!.contains(document.activeElement)) { title.tabIndex = -1; title.focus(); }
+      if (node && !node.closest("dialog")?.contains(document.activeElement)) { node.tabIndex = -1; node.focus(); }
     });
   };
   // the chip that opened the list goes away when nothing runs; the dialog then hands focus to the control beside it
-  return <Dialog className="chat-tasks" title="Background tasks in this chat" opener={opener} onClose={onClose}>
-      <div ref={body} className="dialog-content">
+  return <Dialog className="chat-tasks" title="Background tasks in this chat" titleRef={title} opener={opener} onClose={onClose}>
+      <div className="dialog-content">
         {error && <p role="alert">{error}</p>}
         {tasks.length ? <ul className="chat-tasks-rows">{tasks.map((task) => {
           const command = displayControl(task.command, 200);

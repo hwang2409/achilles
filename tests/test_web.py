@@ -1,3 +1,5 @@
+import contextlib
+import hashlib
 import json
 import os
 import re
@@ -10,6 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 import homes
 import pytest
@@ -758,6 +761,182 @@ def test_page_patch_needs_same_origin_and_a_known_page() -> None:
     assert client.get("/api/pages/home").json()["title"] == "home"
 
 
+def _page_with_workspace(store: PageStore, page_id: str) -> Path:
+    with store.transaction() as db:
+        db.execute(
+            "INSERT INTO page(id,route,title,created_at,updated_at) VALUES(?,?,?,?,?)",
+            (page_id, f"/{page_id}", page_id, "2025-01-01", "2025-01-01"),
+        )
+    workspace = store.root / "pages" / page_id / "workspace"
+    workspace.mkdir(mode=0o700, parents=True)
+    return workspace
+
+
+def test_page_instructions_read_disk_write_atomically_and_blank_deletes(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    reading, other = _page_with_workspace(store, "reading"), _page_with_workspace(store, "other")
+    client = chat_client()
+    empty = {"text": "", "exists": False, "updated_at": None, "etag": None}
+    first = client.get("/api/pages/reading/instructions")
+    assert first.status_code == 200
+    assert first.json() == empty
+    assert first.headers["cache-control"] == "no-store"
+
+    saved = client.put(
+        "/api/pages/reading/instructions", json={"text": "answer in french\n", "base": None}
+    )
+    assert saved.status_code == 200
+    assert saved.json()["text"] == "answer in french\n"
+    assert saved.json()["exists"] is True
+    assert saved.json()["updated_at"]
+    assert saved.json()["etag"] == hashlib.sha256(b"answer in french\n").hexdigest()
+    assert (reading / "AGENTS.md").read_text() == "answer in french\n"
+    assert (reading / "AGENTS.md").stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in reading.iterdir()] == ["AGENTS.md"], "no temp file stays behind"
+    assert client.get("/api/pages/other/instructions").json() == empty
+    assert not (other / "AGENTS.md").exists()
+
+    # the page's agent edits the file in its cwd: the next read shows the disk, not a copy
+    (reading / "AGENTS.md").write_text("edited by the agent\n")
+    (reading / "AGENTS.md").chmod(0o644)
+    edited = client.get("/api/pages/reading/instructions").json()
+    assert edited["text"] == "edited by the agent\n"
+    kept = client.put(
+        "/api/pages/reading/instructions", json={"text": "kept mode", "base": edited["etag"]}
+    )
+    assert kept.status_code == 200
+    assert (reading / "AGENTS.md").stat().st_mode & 0o777 == 0o644
+
+    for blank in ("  \n\t", ""):
+        base = client.get("/api/pages/reading/instructions").json()["etag"]
+        cleared = client.put("/api/pages/reading/instructions", json={"text": blank, "base": base})
+        assert cleared.status_code == 200
+        assert cleared.json() == empty
+        assert not (reading / "AGENTS.md").exists()
+
+    # home has its own workspace (pages/home/workspace), so it has instructions too
+    home = client.put("/api/pages/home/instructions", json={"text": "home", "base": None})
+    assert home.status_code == 200
+    assert (store.root / "pages/home/workspace/AGENTS.md").read_text() == "home"
+
+
+def test_page_instructions_refuse_bad_requests_and_unsafe_paths(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    reading = _page_with_workspace(store, "reading")
+    client = chat_client()
+    url = "/api/pages/reading/instructions"
+    evil = {"origin": "http://evil.test"}
+    assert client.get(url, headers=evil).status_code == 403
+    assert client.put(url, json={"text": "x", "base": None}, headers=evil).status_code == 403
+    assert not (reading / "AGENTS.md").exists()
+    for method in ("get", "put"):
+        missing = client.request(
+            method, "/api/pages/missing/instructions", json={"text": "x", "base": None}
+        )
+        assert (missing.status_code, missing.text) == (404, "page not found")
+    for body in (
+        {},
+        {"text": "x"},
+        {"text": 1, "base": None},
+        {"text": "x", "base": 1},
+        {"text": "x", "base": None, "mode": 511},
+    ):
+        bad = client.put(url, json=body)
+        assert (bad.status_code, bad.text) == (
+            400,
+            "provide text, a string, and base, the etag you loaded",
+        )
+    big = client.put(url, json={"text": "x" * (64 * 1024 + 1), "base": None})
+    assert (big.status_code, big.text) == (413, "text must be at most 65536 bytes")
+    assert client.put(url, json={"text": "x" * 64 * 1024, "base": None}).status_code == 200
+
+    outside = tmp_path / "outside.md"
+    outside.write_text("not achilles")
+    (reading / "AGENTS.md").unlink()
+    (reading / "AGENTS.md").symlink_to(outside)
+    for method in ("get", "put"):
+        refused = client.request(method, url, json={"text": "overwrite", "base": None})
+        assert (refused.status_code, refused.text) == (409, "AGENTS.md is not a plain file")
+    assert outside.read_text() == "not achilles"
+
+    (reading / "AGENTS.md").unlink()
+    (reading / "AGENTS.md").write_bytes(b"\xff\xfe")
+    refused = client.get(url)
+    assert (refused.status_code, refused.text) == (409, "AGENTS.md is not UTF-8 text")
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    shutil.rmtree(reading)
+    reading.symlink_to(elsewhere)
+    refused = client.put(url, json={"text": "escape", "base": None})
+    assert refused.status_code == 409
+    assert refused.text == "the page workspace is not inside the achilles home"
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_page_instructions_save_only_over_the_version_the_editor_loaded(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    agents = _page_with_workspace(store, "reading") / "AGENTS.md"
+    client = chat_client()
+    url = "/api/pages/reading/instructions"
+    changed = (409, "AGENTS.md changed on disk")
+
+    # the file appeared after the editor loaded "no file": the save must not replace it
+    agents.write_text("written by the agent\n")
+    late = client.put(url, json={"text": "mine", "base": None})
+    assert (late.status_code, late.text) == changed
+    assert agents.read_text() == "written by the agent\n"
+
+    loaded = client.get(url).json()
+    assert loaded["etag"] == hashlib.sha256(b"written by the agent\n").hexdigest()
+    agents.write_text("the agent again\n")
+    stale = client.put(url, json={"text": "mine", "base": loaded["etag"]})
+    assert (stale.status_code, stale.text) == changed
+    assert agents.read_text() == "the agent again\n"
+    blank = client.put(url, json={"text": " ", "base": loaded["etag"]})
+    assert (blank.status_code, blank.text) == changed
+    assert agents.read_text() == "the agent again\n"
+
+    fresh = client.get(url).json()["etag"]
+    saved = client.put(url, json={"text": "mine", "base": fresh})
+    assert saved.status_code == 200
+    assert agents.read_text() == "mine"
+    assert saved.json()["etag"] == hashlib.sha256(b"mine").hexdigest()
+
+
+def test_page_instructions_refuse_a_lone_surrogate(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    agents = _page_with_workspace(store, "reading") / "AGENTS.md"
+    client = chat_client()
+    url = "/api/pages/reading/instructions"
+    surrogate = client.put(
+        url,
+        content='{"text": "\\ud800", "base": null}',
+        headers={"content-type": "application/json"},
+    )
+    assert (surrogate.status_code, surrogate.text) == (400, "text must be UTF-8")
+    assert not agents.exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no mkfifo on this platform")
+def test_page_instructions_refuse_a_fifo_without_blocking(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    agents = _page_with_workspace(store, "reading") / "AGENTS.md"
+    client = chat_client()
+    url = "/api/pages/reading/instructions"
+    os.mkfifo(agents)
+    # the fifo appears after the path checks, so only the open itself can refuse it
+    with patch.object(Path, "is_file", return_value=True), ThreadPoolExecutor(1) as pool:
+        reading = pool.submit(client.get, url)
+        try:
+            refused = reading.result(timeout=5)
+        finally:
+            # a reader blocked on the fifo wakes once a writer opens it
+            with contextlib.suppress(OSError):
+                os.close(os.open(agents, os.O_WRONLY | os.O_NONBLOCK))
+    assert (refused.status_code, refused.text) == (409, "AGENTS.md is not a plain file")
+
+
 def test_chat_list_orders_pages_and_uses_stable_cursor(tmp_path: Path) -> None:
     store = PageStore(tmp_path / "achilles")
     with store.transaction() as db:
@@ -1411,6 +1590,12 @@ def test_discovery_allows_browser_same_origin(monkeypatch, tmp_path: Path) -> No
     assert response.status_code == 200
     assert response.json()["url"] == "ws://127.0.0.1:8765"
     assert response.json()["controller_token"] == "controller-secret"
+    # absolute, so the zeta host resolves the same folder whatever its own cwd
+    pages_root = response.json().get("pages_root")
+    assert isinstance(pages_root, str), "discovery names no pages root for project_init"
+    pages_root = Path(pages_root)
+    assert pages_root.is_absolute() and pages_root.is_dir()
+    assert pages_root == (Path(os.environ["ACHILLES_HOME"]) / "pages").resolve()
 
 
 def test_forged_browser_headers_cannot_read_shell_secrets(monkeypatch, tmp_path: Path) -> None:

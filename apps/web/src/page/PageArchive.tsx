@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { NavIcon } from "../surface/SurfaceNav";
 import { useInlineRename } from "../useInlineRename";
+import { InstructionsDialog } from "./InstructionsDialog";
 import "./page-archive.css";
 
 export type PageChange = { title?: string; archived?: boolean };
@@ -42,10 +43,11 @@ export function usePageEdit(page: { id: string; title: string }, onChanged: (pag
   return { editing: rename.editing, input, startRename, archive: () => run({ archived: true }), restore: () => run({ archived: false }), error, pending };
 }
 
-/** The page header crumb: the page title opens "rename page" and "archive page". home has no menu: it cannot be archived. */
-export function PageCrumbMenu({ page, onChanged }: { page: { id: string; title: string }; onChanged: (page: ChangedPage) => void }) {
+/** The page header crumb: the page title opens "Rename page", "Archive page" and "Edit instructions". home has no menu: it cannot be archived. */
+export function PageCrumbMenu({ page, onChanged, canWrite = false, readOnlyReason }: { page: { id: string; title: string }; onChanged: (page: ChangedPage) => void; canWrite?: boolean; readOnlyReason?: string }) {
   const edit = usePageEdit(page, onChanged);
   const [open, setOpen] = useState(false);
+  const [instructions, setInstructions] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -73,14 +75,18 @@ export function PageCrumbMenu({ page, onChanged }: { page: { id: string; title: 
     wasEditing.current = false;
   }, [edit.editing]);
   if (edit.editing) return edit.input("page title");
-  return <span className="page-crumb-menu" onKeyDown={keys}>
+  // the dialog sits outside the menu's span: the menu's Esc handler would otherwise swallow the dialog's Esc
+  return <><span className="page-crumb-menu" onKeyDown={keys}>
     <button ref={trigger} type="button" className="page-crumb-button" title={page.title} aria-haspopup="true" aria-expanded={open} aria-controls={open ? "page-actions" : undefined} aria-busy={edit.pending || undefined} onClick={() => setOpen((value) => !value)}>{page.title}<NavIcon d="M4 6l4 4 4-4" /></button>
     {open && <div className="page-actions" id="page-actions" ref={menu} role="group" aria-label={`${page.title} actions`}>
-      <button type="button" onClick={() => choose(edit.startRename)}>rename page</button>
-      <button type="button" onClick={() => choose(() => void edit.archive())}>archive page</button>
+      <button type="button" onClick={() => choose(edit.startRename)}>Rename page</button>
+      <button type="button" onClick={() => choose(() => void edit.archive())}>Archive page</button>
+      <button type="button" onClick={() => choose(() => setInstructions(true))}>Edit instructions</button>
     </div>}
     {edit.error && <span className="page-edit-error" role="alert">{edit.error}</span>}
-  </span>;
+  </span>
+  {instructions && <InstructionsDialog pageId={page.id} opener={trigger} canWrite={canWrite} readOnlyReason={readOnlyReason} onClose={() => setInstructions(false)} />}
+  </>;
 }
 
 /** Shown on an archived page's route: the page still works, and one click restores it to Pages and the palette. */

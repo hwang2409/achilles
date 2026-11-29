@@ -271,11 +271,11 @@ def effective_dependencies(dependencies: dict[str, str]) -> dict[str, str]:
     return {"react": "19.0.0", "react-dom": "19.0.0", **dependencies}
 
 
-def atomic_private_write(path: Path, content: bytes) -> None:
+def atomic_private_write(path: Path, content: bytes, mode: int = 0o600) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
-        os.fchmod(fd, 0o600)
+        os.fchmod(fd, mode)
         with os.fdopen(fd, "wb") as stream:
             stream.write(content)
             stream.flush()

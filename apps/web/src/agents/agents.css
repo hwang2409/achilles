@@ -93,6 +93,8 @@
 
 .agents-spawn, .agents-cancel, .agents-cancel-activity { padding-inline: var(--g1-page-gutter); }
 .agents-spawn { padding-block: var(--g1-space-2); border-bottom: 1px solid var(--fulcrum-border); }
+/* inside a dialog the content already has the dialog inset: the spawn control lines up with the title and the rows */
+.dialog-content > .agents-spawn { padding-inline: 0; }
 .agents-cancel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--g1-space-2); padding-block: var(--g1-space-2); }
 .agents-spawn small, .agents-cancel small { color: var(--fulcrum-muted); overflow-wrap: anywhere; }
 .agents-spawn > small { margin-inline-start: var(--g1-space-2); }

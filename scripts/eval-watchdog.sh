@@ -9,12 +9,14 @@ silent=$1; shift
 log=$(mktemp); chunk=$(mktemp)
 trap 'rm -f "$log" "$chunk"' EXIT
 set -m; "$@" >"$log" 2>&1 & pid=$!; set +m
-offset=0; idle=0
+offset=0; last=$SECONDS
 flush() { tail -c +$((offset + 1)) "$log" >"$chunk"; n=$(wc -c <"$chunk"); cat "$chunk"; offset=$((offset + n)); }
 while kill -0 "$pid" 2>/dev/null; do
   sleep 1; flush
-  if [ "$n" -gt 0 ]; then idle=0; else idle=$((idle + 1)); fi
-  if [ "$idle" -ge "$silent" ]; then
+  if [ "$n" -gt 0 ]; then last=$SECONDS; fi
+  # silence is wall time since the last poll that saw output, not a poll count, so a slow poll loop cannot stretch it.
+  # SECONDS has whole-second steps, so it waits for one more second than the limit and never fires early.
+  if [ $((SECONDS - last)) -gt "$silent" ]; then
     echo "eval watchdog: no output for ${silent}s from: $*"
     for bun in $(ps -eo pid=,pgid=,comm= | awk -v group="$pid" '$2 == group && $3 ~ /(^|\/)bun$/ { print $1 }'); do
       echo "eval watchdog: bun $bun threads (comm, wchan, stat)"
