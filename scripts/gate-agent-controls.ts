@@ -64,7 +64,7 @@ export async function gateAgentControls(browser: Browser, origin: string, discov
     await capture(main, "spawn-busy-refusal-1440");
     await main.keyboard.press("Escape");
     await review.waitFor({ state: "hidden" });
-    await agents.getByRole("button", { name: "close", exact: true }).click();
+    await agents.getByRole("button", { name: "Close", exact: true }).click();
     await stop.click();
     await stop.waitFor({ state: "hidden" });
     const again = await openAgents(main);
@@ -77,7 +77,7 @@ export async function gateAgentControls(browser: Browser, origin: string, discov
     await review.getByRole("button", { name: "spawn agent" }).click();
     await main.getByText(/spawned run:/).waitFor();
     // child_started puts a live sub-agent row in the transcript; the row reopens the agents dialog on that run
-    await again.getByRole("button", { name: "close", exact: true }).click();
+    await again.getByRole("button", { name: "Close", exact: true }).click();
     await again.waitFor({ state: "hidden" });
     await main.locator(`.transcript button[data-part="sub-agent"][aria-label*="${task}"]`).click();
     const detail = main.locator("dialog.chat-agents");
@@ -95,6 +95,8 @@ export async function gateAgentControls(browser: Browser, origin: string, discov
     await main.setViewportSize({ width: 390, height: 844 });
     await Bun.sleep(350);
     await cancel.click();
+    // the review grows from .98 as it enters: measure once its own transition ends
+    await review.evaluate((dialog) => Promise.all(dialog.getAnimations().map((animation) => animation.finished)));
     if ((await review.boundingBox())?.height !== 844) throw new Error("390 cancel review is not full height");
     await capture(main, "cancel-review-390");
     // 200% zoom of a 390 px screen lays out at 195 css px; a second tab cannot open the same chat, so resize this one
@@ -108,7 +110,7 @@ export async function gateAgentControls(browser: Browser, origin: string, discov
     await main.getByText("cancellation requested.", { exact: false }).waitFor();
     await waitFor(async () => {
       if (await detail.locator(".agents-run-head .agents-state[data-status=canceled]").count() === 1) return true;
-      const refresh = detail.getByRole("button", { name: "refresh", exact: true });
+      const refresh = detail.getByRole("button", { name: "Refresh", exact: true });
       if (await refresh.isEnabled()) await refresh.click();
       return false;
     }, "terminal canceled run after refresh");

@@ -1,17 +1,20 @@
-.command-palette, .shortcuts-sheet { padding: 0; color: var(--fulcrum-fg); font: var(--achilles-ui-size) / 1.5 var(--achilles-ui-font); background: var(--g1-bg); border: 1px solid color-mix(in srgb, var(--g1-fg) 14%, transparent); border-radius: var(--g1-radius-container); box-shadow: var(--g1-shadow-floating); }
-.command-palette { width: min(680px, calc(100vw - 32px)); margin-top: 15vh; }
-.command-palette[open] { display: flex; flex-direction: column; max-height: 70vh; }
+/* the frame, title bar and close control come from surface/dialog.css */
+.command-palette { --dialog-width: 680px; margin-top: 15vh; }
+.command-palette[open] { max-height: 70vh; }
 
-.palette-input { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 20px; border-bottom: 1px solid var(--fulcrum-border); }
+/* the search field takes the title's place in the bar, at body size */
+.command-palette .dialog-bar { min-height: calc(var(--g1-control-height) + var(--g1-space-6)); }
+.command-palette .dialog-title { font: inherit; }
+.palette-input { display: flex; align-items: center; gap: var(--g1-space-3); }
 .palette-input > span { color: var(--fulcrum-accent); }
 .palette-input input { flex: 1; min-width: 0; padding: 0; color: inherit; font: inherit; font-size: inherit; background: transparent; border: 0; outline: 0; }
 /* the open palette is the focus context: no ring around the field, only an accent rule under it */
 .palette-input input:focus-visible { box-shadow: none; }
-.palette-input:has(input:focus-visible) { border-bottom-color: var(--g1-accent); }
+.command-palette .dialog-bar:has(input:focus-visible) { border-bottom-color: var(--g1-accent); }
 .palette-input input::placeholder { color: var(--g1-muted); }
-.palette-input kbd, .command-palette footer { color: var(--fulcrum-muted); font-size: inherit; }
+.command-palette footer { color: var(--fulcrum-muted); font-size: inherit; }
 
-.palette-results { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+.palette-results { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .palette-results > div + div { border-top: 1px solid var(--fulcrum-border); }
 .palette-results h2 { margin: 0; padding: 14px 20px 6px; color: var(--fulcrum-muted); font-size: inherit; font-weight: 600; }
 .palette-option { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; min-height: var(--g1-control-height); box-sizing: border-box; margin-inline: 6px; padding: 6px 14px; border-radius: var(--g1-radius-control); cursor: pointer; }
@@ -20,17 +23,13 @@
 .palette-option small, .palette-option kbd { flex: none; color: var(--fulcrum-muted); }
 .palette-option:hover { background: var(--g1-hover); }
 .palette-option[aria-selected="true"] { background: var(--g1-selected); font-weight: 600; }
-.palette-results h2::first-letter, .sheet-groups h3::first-letter, .sheet-title h2::first-letter { text-transform: uppercase; }
+.palette-results h2::first-letter, .sheet-groups h3::first-letter { text-transform: uppercase; }
 /* one font for every hint in the right column; the mono font has no ⌘ glyph, so mono hints mixed two fonts */
 .palette-option :is(small, kbd) { font-family: inherit; font-size: inherit; font-weight: 400; }
 .palette-empty { margin: 0; padding: 20px; color: var(--fulcrum-muted); }
 .command-palette footer { display: flex; justify-content: space-between; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--fulcrum-border); }
 
-.shortcuts-sheet { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
-.shortcuts-sheet[open] { display: flex; flex-direction: column; }
-.sheet-title { display: flex; align-items: center; justify-content: space-between; min-height: 52px; padding: 0 20px; border-bottom: 1px solid var(--fulcrum-border); }
-.sheet-title h2 { margin: 0; font-size: var(--g1-type-title); }
-.sheet-title button { min-height: var(--g1-control-height); padding: 0 9px; color: var(--fulcrum-fg); font: inherit; background: transparent; border: 0; }
+.shortcuts-sheet { --dialog-width: 720px; }
 .sheet-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 32px; min-height: 0; padding: 16px 20px 20px; overflow-y: auto; overscroll-behavior: contain; }
 .sheet-groups h3 { margin: 8px 0; color: var(--fulcrum-muted); font-size: inherit; font-weight: 600; }
 .sheet-groups dl { margin: 0; }
@@ -54,14 +53,14 @@
   .palette-results h2 { padding: 8px 20px 4px; }
   .palette-option { padding-block: 6px; }
   .command-palette footer { display: none; }
-  .sheet-title { min-height: 44px; }
+  .command-palette .dialog-bar, .shortcuts-sheet .dialog-bar { min-height: var(--g1-touch-height); }
 }
 
 /* touch without a keyboard: key hints are noise */
 @media (hover: none) and (pointer: coarse) {
-  .palette-shortcut, .palette-input kbd { display: none; }
+  .palette-shortcut { display: none; }
 }
 
 @media (max-width: 760px), (max-height: 500px), (pointer: coarse) {
-  .palette-option, .palette-input input, .sheet-title button { min-width: 44px; min-height: 44px; }
+  .palette-option, .palette-input input { min-width: 44px; min-height: 44px; }
 }

@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { modKey, wrapTab } from "./keyboard";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { modKey } from "./keyboard";
+import { Dialog } from "./surface/Dialog";
 import { createListOwner, initialListState, type ListOwner, type ListPage } from "./pageList";
 import { surfaceHref, surfaceRoutes } from "./surface/routes";
 import "./command-palette.css";
@@ -12,20 +13,6 @@ export function Highlight({ value, query }: { value: string; query: string }) {
   const index = value.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
   if (index < 0) return value;
   return <>{value.slice(0, index)}<mark>{value.slice(index, index + query.length)}</mark>{value.slice(index + query.length)}</>;
-}
-
-// a modal <dialog> that is open while mounted; Escape is closed by the shell's layer stack, and Tab stays inside
-function Modal({ className, label, onClose, children }: { className: string; label: string; onClose(): void; children: ReactNode }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => { dialog.current?.showModal(); }, []);
-  return <dialog
-    ref={dialog}
-    className={className}
-    aria-label={label}
-    onCancel={(event) => { event.preventDefault(); onClose(); }}
-    onClick={(event) => { if (event.target === dialog.current) onClose(); }}
-    onKeyDown={(event) => wrapTab(event, event.currentTarget)}
-  >{children}</dialog>;
 }
 
 const initialChats = initialListState<PaletteEntry, unknown>(null);
@@ -59,12 +46,12 @@ export function CommandPalette({ commands, pages, searchChats, onClose }: { comm
     if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); run(entries[current]); }
   };
   let index = 0;
-  return <Modal className="command-palette" label="command palette" onClose={onClose}>
-    <div className="palette-input">
+  // opened from the keyboard many times a day: no motion. Escape is closed by the shell's layer stack, which also returns focus.
+  // the search field sits where the other dialogs have their title
+  return <Dialog className="command-palette" label="command palette" motion={false} onClose={onClose} title={<div className="palette-input">
       <span aria-hidden="true">&gt;</span>
       <input autoFocus aria-label="search commands, pages, and chats" placeholder="Search commands, pages, and chats" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={onKeyDown} role="combobox" aria-expanded="true" aria-controls="palette-results" aria-activedescendant={entries.length ? `palette-option-${current}` : undefined} autoComplete="off" spellCheck={false} />
-      <kbd>esc</kbd>
-    </div>
+    </div>}>
     <div ref={list} className="palette-results" id="palette-results" role="listbox" aria-label="results">
       {groups.map(([label, rows]) => <div key={label} role="group" aria-labelledby={`palette-group-${label}`}>
         <h2 id={`palette-group-${label}`}>{label}</h2>
@@ -78,7 +65,7 @@ export function CommandPalette({ commands, pages, searchChats, onClose }: { comm
       {!entries.length && <p className="palette-empty">{chats.error ? "could not load chats" : chats.loading || search !== needle ? "searching…" : "no matches"}</p>}
     </div>
     <footer><span>↑↓ move · enter open · esc close</span>{chats.error && <span>chats could not load</span>}</footer>
-  </Modal>;
+  </Dialog>;
 }
 
 const shortcuts: Array<[string, Array<[string, string]>]> = [
@@ -89,10 +76,9 @@ const shortcuts: Array<[string, Array<[string, string]>]> = [
 ];
 
 export function ShortcutsSheet({ onClose }: { onClose(): void }) {
-  return <Modal className="shortcuts-sheet" label="keyboard shortcuts" onClose={onClose}>
-    <div className="sheet-title"><h2>keyboard shortcuts</h2><button type="button" autoFocus onClick={onClose}>esc</button></div>
+  return <Dialog className="shortcuts-sheet" title="Keyboard shortcuts" motion={false} onClose={onClose}>
     <div className="sheet-groups">
       {shortcuts.map(([group, keys]) => <section key={group}><h3>{group}</h3><dl>{keys.map(([key, action]) => <div key={key + action}><dt><kbd>{key}</kbd></dt><dd>{action}</dd></div>)}</dl></section>)}
     </div>
-  </Modal>;
+  </Dialog>;
 }
