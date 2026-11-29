@@ -1,7 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { wrapTab } from "../keyboard";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { Dialog } from "../surface/Dialog";
 import { READ_ONLY_REASON, WRITE_SURFACE } from "../writeSurfaces";
-import "../settings-dialog.css";
 
 type CodeRevision = { version: number; created_at: string; active: boolean; failed: boolean; stale: boolean; restored_from: number | null };
 type ToolVersion = { name: string; version: number; created_at: string; active: boolean; restored_from: number | null };
@@ -13,7 +12,7 @@ const when = (stamp: string) => new Date(stamp).toLocaleString(undefined, { mont
 // the page's code revisions and tool versions; a tool restore goes through the same guarded store path as the agent's restore_version
 // onChanged refreshes the page behind the dialog: after a restore, and after a 409 or 403 that means the page changed elsewhere
 export function HistoryDialog({ pageId, credential, opener, onClose, onChanged, canWrite = false, disabledReason = READ_ONLY_REASON, createMode = false }: { pageId: string; credential: string; opener: RefObject<HTMLElement | null>; onClose(): void; onChanged(): void; canWrite?: boolean; disabledReason?: string; createMode?: boolean }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const noteRef = useRef<HTMLParagraphElement>(null);
   const [versions, setVersions] = useState<Versions | null>(null);
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
@@ -23,21 +22,11 @@ export function HistoryDialog({ pageId, credential, opener, onClose, onChanged, 
   const [pending, setPending] = useState<string | null>(null);
   const refocus = useRef<string | null>(null);
   const auth = { Authorization: `Bearer ${credential}` };
-  // a touch device has no Esc key, so the close control reads "close" there and keeps the "esc" hint on a keyboard
-  const touchOnly = window.matchMedia("(any-pointer: coarse)").matches;
-  useLayoutEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    return () => {
-      node?.close(); // a still-open modal makes the rest of the page inert, so focus() below would do nothing
-      opener.current?.focus();
-    };
-  }, []);
   useEffect(() => {
     // focus the row's confirm button when it opens, and its restore button again when it closes
     const key = pending ?? refocus.current;
     refocus.current = null;
-    if (key) dialog.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(key)}"] button`)?.focus();
+    if (key) body.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(key)}"] button`)?.focus();
   }, [pending]);
   const cancelPending = () => { refocus.current = pending; setPending(null); };
   useEffect(() => {
@@ -83,17 +72,9 @@ export function HistoryDialog({ pageId, credential, opener, onClose, onChanged, 
     <button type="button" data-write-surface={WRITE_SURFACE.historyRestore} disabled={!canWrite} title={!canWrite ? disabledReason : undefined} aria-describedby={`${key}-ask`} onClick={run}>confirm</button>
     <button type="button" onClick={cancelPending}>cancel</button>
   </li>;
-  return <dialog
-    ref={dialog}
-    className="settings-dialog history-dialog"
-    aria-labelledby="history-title"
-    onCancel={(event) => { event.preventDefault(); if (pending) cancelPending(); else onClose(); }}
-    onClick={(event) => { if (event.target === dialog.current) onClose(); }}
-    onKeyDown={(event) => wrapTab(event, event.currentTarget)}
-  >
-    <div className="settings-panel">
-      <div className="settings-titlebar"><div><span className="settings-mark" /><h2 id="history-title">history</h2></div><div><span>restore adds a new version</span><button type="button" onClick={onClose}>{touchOnly ? "close" : "esc"}</button></div></div>
-      <div className="settings-content">
+  return <Dialog className="history-dialog" title="History" actions={<span className="history-saved">Restore adds a new version</span>} opener={opener}
+    onClose={onClose} onEscape={() => { if (pending) cancelPending(); else onClose(); }}>
+      <div ref={body} className="dialog-content">
         <p ref={noteRef} tabIndex={-1} className={note?.error ? "history-note history-error" : "history-note"} role={note?.error ? "alert" : "status"}>{note?.text ?? (versions ? "" : "loading history…")}</p>
         {!canWrite && <p className="history-hint" role="note">{disabledReason ?? "this tab is read-only; take control to make changes"}</p>}
         {versions && <>
@@ -132,6 +113,5 @@ export function HistoryDialog({ pageId, credential, opener, onClose, onChanged, 
           })}
         </>}
       </div>
-    </div>
-  </dialog>;
+  </Dialog>;
 }

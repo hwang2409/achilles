@@ -66,7 +66,7 @@ export async function gateChildRecovery(browser: Browser, origin: string, discov
     const row = agents.locator(".chat-agents-runs .agents-row", { hasText: task });
     await waitFor(async () => {
       if (await row.locator('.agents-state[data-status="suspended"]').count() === 1 && /retries in \d/.test(await row.innerText())) return true;
-      const refresh = agents.getByRole("button", { name: "refresh", exact: true });
+      const refresh = agents.getByRole("button", { name: "Refresh", exact: true });
       if (await refresh.isEnabled()) await refresh.click();
       return false;
     }, "suspended child row with its retry time");
@@ -83,7 +83,7 @@ export async function gateChildRecovery(browser: Browser, origin: string, discov
     await Bun.sleep(350);
     await capture(main, "child-suspended-390");
     await main.setViewportSize({ width: 1440, height: 900 });
-    await agents.getByRole("button", { name: "close", exact: true }).click();
+    await agents.getByRole("button", { name: "Close", exact: true }).click();
     await main.locator(paused).waitFor();
     if (!/ paused · provider unavailable · retries at /.test(await main.locator(paused).innerText())) throw new Error("the paused notice does not say when zeta retries");
     await noLeaks("suspended");
@@ -116,7 +116,7 @@ export async function gateChildRecovery(browser: Browser, origin: string, discov
     await waitFor(async () => {
       probeAt = Date.parse(await pausedRow.locator("time").getAttribute("dateTime") ?? "");
       if (probeAt - Date.now() >= 4000) return true;
-      const refresh = dialog.getByRole("button", { name: "refresh", exact: true });
+      const refresh = dialog.getByRole("button", { name: "Refresh", exact: true });
       if (await refresh.isEnabled()) await refresh.click();
       return false;
     }, "next probe at least 4 s away");
@@ -132,7 +132,7 @@ export async function gateChildRecovery(browser: Browser, origin: string, discov
     // the dialog read the list when it opened; it also rereads on the resumed notice
     await waitFor(async () => await done.locator(".agents-state").getAttribute("data-status") !== "suspended", "recovered child leaves suspended");
     await capture(main, "child-recovered-1440");
-    await again.getByRole("button", { name: "close", exact: true }).click();
+    await again.getByRole("button", { name: "Close", exact: true }).click();
     const root = await main.locator(".chat-header [data-session-id]").getAttribute("data-session-id");
     if (!root) throw new Error("the chat header has no session id");
     await main.goto(`${origin}/?chat=${encodeURIComponent(root)}`);

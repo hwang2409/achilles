@@ -1,13 +1,5 @@
-.settings-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; color: var(--g1-fg); font: var(--achilles-ui-size) / 1.5 var(--achilles-ui-font); background: var(--g1-bg); border: 1px solid color-mix(in srgb, var(--g1-fg) 14%, transparent); border-radius: var(--g1-radius-container); box-shadow: var(--g1-shadow-floating); overflow: hidden; }
-.settings-panel { overflow: auto; max-height: calc(100dvh - 34px); }
-.settings-titlebar, .settings-session > footer { display: flex; align-items: center; justify-content: space-between; min-height: 52px; padding: 0 20px; border-bottom: 1px solid var(--g1-rule); }
-.settings-titlebar > div { display: flex; align-items: center; gap: 12px; }
-.settings-titlebar h2 { margin: 0; font-size: var(--g1-type-title); text-wrap: balance; }
-.settings-titlebar > div:last-child > span, .settings-session > footer span { color: var(--g1-muted); }
-.settings-titlebar button { min-width: var(--g1-control-height); min-height: var(--g1-control-height); padding: 0 9px; }
-/* the close word hangs its padding outside, so "esc" ends on the content edge like the rows and the footer */
-.settings-titlebar > div:last-child > button:last-child { margin-inline-end: -9px; }
-.settings-mark { width: var(--g1-status-mark); height: var(--g1-status-mark); background: var(--g1-accent); }
+.settings-session > footer { display: flex; align-items: center; justify-content: space-between; min-height: calc(var(--g1-control-height) + var(--g1-space-5)); padding: 0 var(--g1-space-5); }
+.settings-session > footer span { color: var(--g1-muted); }
 .settings-content { padding: 0 20px; }
 /* every row rule is inset to the content edge, also in the defaults section */
 .settings-session .settings-row { border-top: 1px solid var(--g1-rule); border-bottom: 1px solid var(--g1-rule); }
@@ -45,13 +37,11 @@
 .settings-link { position: relative; }
 .settings-link::before { position: absolute; inset: calc(50% - 22px) 0; content: ""; }
 @media (max-width: 680px) {
-  .settings-dialog { margin-block: 8px auto; width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
-  .settings-panel { max-height: calc(100dvh - 18px); }
   .settings-row { grid-template-columns: 1fr; gap: 10px; }
   .theme-options { grid-template-columns: 1fr; }
   #settings-lock-note { margin-inline: 14px; }
-  .settings-titlebar, .settings-session > footer, .settings-content { padding-left: 14px; padding-right: 14px; }
-  .settings-titlebar > div:last-child > span { display: none; }
+  .settings-session > footer, .settings-content { padding-left: var(--g1-space-3); padding-right: var(--g1-space-3); }
+  .settings-saved { display: none; }
   .font-options { grid-template-columns: 1fr; row-gap: 6px; }
   .font-options .settings-segments { flex-direction: column; width: 100%; }
   .font-options .settings-segments button { width: 100%; }
@@ -60,7 +50,7 @@
 .theme-options button:not([data-selected]):hover, .settings-segments button[aria-pressed="false"]:hover { background: var(--g1-hover); }
 
 @media (max-width: 760px), (max-height: 500px), (pointer: coarse) {
-  .theme-options button, .settings-segments button, .settings-titlebar button, .settings-link { min-width: 44px; min-height: 44px; }
+  .theme-options button, .settings-segments button, .settings-link { min-width: 44px; min-height: 44px; }
   .settings-toggle { flex-basis: 44px; width: 44px; min-width: 44px; max-width: 44px; height: 44px; padding: 0; border: 0; background: transparent; }
   .settings-toggle::before { content: none; }
   .settings-toggle span { width: 38px; height: 24px; padding: 4px; border: 1px solid var(--g1-control-border); border-radius: var(--g1-radius-container); background: var(--g1-surface); transform: none; }
