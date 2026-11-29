@@ -122,7 +122,7 @@ describe("toolGroupLabel", () => {
     [["read", "bash", "todo"], "Read 1 file, ran 1 command, used 1 tool"],
     [["read", "edit", "read", "bash", "bash", "bash", "fetch", "todo"], "Read 2 files, ran 3 commands, used 3 other tools"],
     [["todo", "read", "read", "edit", "edit", "edit", "bash"], "Read 2 files, edited 3, used 2 other tools"],
-  ] as [string[], string][])("%j -> %s", async (names, label) => {
+  ] as [string[], string][])("%j -> %s", async (names: string[], label: string) => {
     const { toolGroupLabel } = await import("./toolGroups");
     expect(toolGroupLabel(names)).toBe(label);
   });
