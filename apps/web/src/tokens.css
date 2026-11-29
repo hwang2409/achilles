@@ -17,6 +17,8 @@
   --g1-hover: light-dark(color-mix(in srgb, var(--g1-fg) 7%, transparent), color-mix(in srgb, var(--g1-fg) 8%, transparent));
   --g1-selected: color-mix(in srgb, var(--g1-fg) 12%, transparent);
   --g1-selected-bar: var(--g1-selection-width) solid var(--g1-selection);
+  /* the current tab and the chosen option: the selected fill plus a full-ink edge along the bottom, drawn inside the box */
+  --g1-selected-mark: inset 0 calc(-1 * var(--g1-selection-width)) 0 var(--g1-selection);
   --g1-rule: var(--g1-border);
   --g1-border: light-dark(#E0E0E0, rgb(255 255 255 / .1));
   --g1-control-border: color-mix(in srgb, var(--g1-fg) 53%, var(--g1-bg)); /* 3:1 on the surface as well as the canvas */
@@ -77,6 +79,8 @@
   --g1-accent: var(--g1-fg-3);
   --g1-accent-tint: var(--g1-hover);
   --g1-focus-ring: 2px solid var(--g1-accent);
+  /* the ring sits outside the control's edge, never over it */
+  --g1-focus-offset: 2px;
   --g1-space-1: 4px;
   --g1-space-2: 8px;
   --g1-space-3: 12px;

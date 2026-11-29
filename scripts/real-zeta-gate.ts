@@ -34,6 +34,7 @@ import { focusable } from "../apps/web/src/focusable";
 import { expectBrowserErrors } from "./browser-errors";
 import { freeGatePort } from "./gate-port";
 import { assertPageCrumbOneLine } from "./gate-geometry";
+import { gateButtonStyles } from "./gate-buttons";
 
 const root = new URL("..", import.meta.url).pathname;
 
@@ -235,6 +236,7 @@ try {
     ACHILLES_APPROVAL: "ask",
   };
   browser = await chromium.launch({ headless: true });
+  await gateButtonStyles(browser, join(root, "apps/web/dist"));
   const authHome = join(temp, "auth-zeta");
   const authDiscovery = join(authHome, "run/serve.ws.json");
   const authAccounts = join(temp, "auth-accounts");
