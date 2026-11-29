@@ -179,3 +179,16 @@ export function storageDiff(before: string, after: string, limit = 200): string 
   ];
   return lines.join("\n");
 }
+
+/** Runs `body`, then `close`. An error in cleanup never hides the real failure: when `body` threw, a `close` error is
+ * logged with `label` and the body's error is thrown. With no earlier error, a `close` error is thrown. */
+export async function closeAfter<T>(label: string, body: () => Promise<T>, close: () => unknown): Promise<T> {
+  let value: T;
+  try { value = await body(); }
+  catch (error) {
+    try { await close(); } catch (closeError) { console.error(`${label} close failed:`, closeError); }
+    throw error;
+  }
+  await close();
+  return value;
+}

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { controlSnapshot, createFrameRing, createGateWait, desktopPageChatProof, diagnostic, redactArtifact, storageDiff } from "./gate-diagnostics";
+import { closeAfter, controlSnapshot, createFrameRing, createGateWait, desktopPageChatProof, diagnostic, redactArtifact, storageDiff } from "./gate-diagnostics";
 
 const fake = "fake-secret-token";
 
@@ -119,4 +119,20 @@ test("only storageSnapshot in gate-diagnostics.ts dumps localStorage; chromium l
     for (const match of text.matchAll(dump)) found.push(`${name}:${text.slice(0, match.index).split("\n").length}`);
   }
   expect(found, `dump localStorage with storageSnapshot(page) and compare dumps with storageDiff (scripts/gate-diagnostics.ts): ${found.join(", ")}`).toEqual([]);
+});
+
+test("closeAfter keeps the first error and logs the close error", async () => {
+  const logged: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => { logged.push(args); };
+  try {
+    const failed = closeAfter("grace: observer", async () => { throw new Error("idle wait failed"); }, () => { throw new Error("close threw"); });
+    await expect(failed).rejects.toThrow("idle wait failed");
+    expect(logged.map((args) => [args[0], (args[1] as Error).message])).toEqual([["grace: observer close failed:", "close threw"]]);
+  } finally { console.error = original; }
+  // no earlier error: the close error is the failure
+  await expect(closeAfter("x", async () => 1, () => { throw new Error("close threw"); })).rejects.toThrow("close threw");
+  let closed = 0;
+  expect(await closeAfter("x", async () => 2, () => { closed++; })).toBe(2);
+  expect(closed).toBe(1);
 });
