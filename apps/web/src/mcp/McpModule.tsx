@@ -184,7 +184,7 @@ function McpTest({ owner, row, revision, online, heading, last, setLast }: {
     {needsTrust ? <p>{testTrust}</p> : <button ref={opener} type="button" className="ui-button" disabled={!online} data-write-surface={WRITE_SURFACE.mcpTest}
       onClick={() => setReview((prior) => ({ id: (prior?.id ?? 0) + 1, target }))}>{testAction}</button>}
     <div role="status">{last && <p data-test-result={last.status}>{testReceipt(last)}</p>}</div>
-    {review && reviewed && <Confirmation key={review.id} level={2} external={{ opener: () => opener.current?.disabled === false ? opener.current : heading.current }}
+    {review && reviewed && <Confirmation key={review.id} level={2} kind="mcpTest" external={{ opener: () => opener.current?.disabled === false ? opener.current : heading.current }}
       title={reviewText("review connection test")} action={testAction} keep={reviewText("keep without testing")}
       scope={reviewText(reviewed.scope)} proof={{ kind: "scope" }}
       fields={[{ label: reviewText("connection"), value: reviewed.name as ReviewText }]}

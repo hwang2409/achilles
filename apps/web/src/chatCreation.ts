@@ -5,6 +5,8 @@ import { applyApprovalMode, pageBinding, swapRefusal } from "./zeta/session";
 
 const STORAGE_KEY = "achilles-pending-chats";
 const MODE_STORAGE_KEY = "achilles-pending-create-modes";
+// sessions zeta created whose create stopped (stale or discarded) before its chat row was saved: each is registered until the server has it
+const OWED_STORAGE_KEY = "achilles-unregistered-chats";
 const stages = ["created", "registered", "approvalApplied", "mapped", "attached", "modeApplied"] as const;
 type Stage = typeof stages[number];
 
@@ -70,6 +72,20 @@ function writeModes(storage: Storage, modes: Record<string, boolean>) {
   else storage.removeItem?.(MODE_STORAGE_KEY);
 }
 
+type OwedChat = { sessionId: string; pageId: string; purpose?: Chat["purpose"] };
+
+function readOwed(storage: Storage): OwedChat[] {
+  try {
+    const parsed = JSON.parse(storage.getItem(OWED_STORAGE_KEY) ?? "[]") as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is OwedChat => typeof item?.sessionId === "string" && typeof item?.pageId === "string") : [];
+  } catch { return []; }
+}
+
+function writeOwed(storage: Storage, owed: OwedChat[]) {
+  if (owed.length) storage.setItem(OWED_STORAGE_KEY, JSON.stringify(owed));
+  else storage.removeItem?.(OWED_STORAGE_KEY);
+}
+
 export function createChatCreationOwner(storage: Storage = localStorage, request: Fetch = fetch) {
   const running = new Map<string, Promise<AttachedChat>>();
   const listeners = new Set<() => void>();
@@ -105,6 +121,26 @@ export function createChatCreationOwner(storage: Storage = localStorage, request
   };
 
   const forget = (pageId: string, purpose?: Chat["purpose"]) => { clearDurable(keyOf(pageId, purpose)); complete(pageId, purpose); };
+  const register = (pageId: string, sessionId: string, purpose?: Chat["purpose"]) => request(`/api/pages/${pageId}/chats`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session_id: sessionId, purpose }),
+  });
+  // registers every owed session; one stays owed until the server has its row (ok), or cannot take it (page gone, or another page's)
+  const settle = async () => {
+    for (const owed of readOwed(storage)) {
+      try {
+        const response = await register(owed.pageId, owed.sessionId, owed.purpose);
+        if (!response.ok && response.status !== 404 && response.status !== 409) throw new Error(`could not save chat (${response.status})`);
+        writeOwed(storage, readOwed(storage).filter((item) => item.sessionId !== owed.sessionId));
+      } catch (caught) { console.error("could not save the chat of a stopped create; it is retried on the next create", caught); }
+    }
+  };
+  // never throws: it runs while a create stops, and that create's own error is the one to show
+  const owe = (record: PendingChat) => {
+    try {
+      writeOwed(storage, [...readOwed(storage).filter((item) => item.sessionId !== record.sessionId), { sessionId: record.sessionId, pageId: record.pageId, purpose: record.purpose }]);
+    } catch (caught) { console.error("could not keep the chat of a stopped create", caught); }
+    void settle();
+  };
 
   const ensure = <T extends AttachedChat>({ input, current, attach, applyCreateMode, publishReady = () => {}, create = true }: CreateRequest<T>): Promise<T> | null => {
     const key = keyOf(input.pageId, input.purpose);
@@ -122,10 +158,13 @@ export function createChatCreationOwner(storage: Storage = localStorage, request
       // another tab mapped (409) was not written for: they stay in the new-chat box
       const stale = pending(key);
       if (stale?.mappedSessionId && stale.mappedSessionId === stale.sessionId) chatQueues.created(`new:${input.pageId}`, stale.sessionId);
+      // zeta has this session but the server has no chat row for it yet: register it, or it is lost
+      if (stale?.stage === "created") owe(stale);
       forget(input.pageId, input.purpose);
       throw new StaleCreation();
     };
     const step = <R>(run: () => Promise<R>) => { live(); return run(); };
+    if (readOwed(storage).length) void settle();
     const operation = (async () => {
       let record = existing;
       if (!record) {
@@ -133,14 +172,13 @@ export function createChatCreationOwner(storage: Storage = localStorage, request
         const result = await step(() => input.client.request("new_session", pageBinding(input.credential, input.cwd)).catch((caught) => { throw swapRefusal(caught); })) as { session?: { session_id?: string } };
         const sessionId = result.session?.session_id;
         if (!sessionId) throw new Error("zeta did not return a session id");
-        live();
+        // saved before the staleness check, so a stale create still registers the session it made
         record = { sessionId, pageId: input.pageId, mode: input.mode, purpose: input.purpose, stage: "created", ...(Object.hasOwn(input, "mapExpectedSessionId") ? { expectedSessionId: input.mapExpectedSessionId } : {}) }; save(record);
+        live();
       }
       if (record.stage === "created") {
         const { sessionId, purpose } = record;
-        const response = await step(() => request(`/api/pages/${input.pageId}/chats`, {
-          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session_id: sessionId, purpose }),
-        }));
+        const response = await step(() => register(input.pageId, sessionId, purpose));
         if (!response.ok) throw new Error(`could not save chat (${response.status})`);
         record = advance(record, { stage: "registered" }); save(record);
       }
@@ -203,7 +241,12 @@ export function createChatCreationOwner(storage: Storage = localStorage, request
     },
     ensure,
     /** Drop the page's failed create, so the page opens on its empty state with the new-chat draft. */
-    discard(pageId: string) { if (!running.has(keyOf(pageId))) forget(pageId); },
+    discard(pageId: string) {
+      if (running.has(keyOf(pageId))) return;
+      const record = pending(keyOf(pageId));
+      if (record?.stage === "created") owe(record);
+      forget(pageId);
+    },
   };
 }
 

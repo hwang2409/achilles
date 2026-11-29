@@ -56,7 +56,7 @@ export function AgentSpawn({ client, owner, refresh, sessionId, title, readOnly 
       <button ref={opener} type="submit" aria-disabled={!!unavailable || !profile || !task.trim() || undefined} data-write-surface={WRITE_SURFACE.agentsSpawn}>review spawn</button>
     </form>}
     <div ref={setActivity} />
-    {review && <Confirmation key={review.id} level={2} title={t("spawn an agent")} action={t("spawn agent")} keep={t("keep draft")}
+    {review && <Confirmation key={review.id} level={2} kind="agentsSpawn" title={t("spawn an agent")} action={t("spawn agent")} keep={t("keep draft")}
       effect={display(`spawn ${review.profile.name}`)} scope={display(title || "this chat")} current={t("no child created by this request")}
       after={t("runs in the background; the parent receives its completion.")} undo={t("no. you can request cancellation after it starts.")}
       fields={[
@@ -105,7 +105,7 @@ function CancelReview({ row, title, parent, elapsed, owner, refresh, activity, o
   row: AgentRun; title?: string; parent?: AgentRun; elapsed?: string; owner: ChildControls; refresh: () => void;
   activity?: HTMLElement; opener: () => HTMLElement | null;
 }) {
-  return <Confirmation level={2} title={t("cancel this run?")} action={t("cancel run")} keep={t("keep run")}
+  return <Confirmation level={2} kind="agentsCancel" title={t("cancel this run?")} action={t("cancel run")} keep={t("keep run")}
     effect={display(`${row.agentType || "agent"} · ${row.description || "no task summary"}`)}
     scope={display(`${title || "this chat"}${row.parentRunId ? ` · parent ${runDisplayId(parent?.agentType, row.parentRunId)}` : ""}`, 750)}
     // "0 turns" during the first turn reads as "did nothing", so it says nothing

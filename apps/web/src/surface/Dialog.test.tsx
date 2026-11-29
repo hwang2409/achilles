@@ -78,7 +78,7 @@ for (const [name, dialog] of owned) {
 
 test("confirmation: Esc and a scrim click keep the state, write nothing, and focus returns to its trigger", async () => {
   const writes: string[] = [];
-  const ui = render(<Confirmation level={2} surface="test" title={text("cancel paper?")} action={text("cancel run")} keep={text("keep running")}
+  const ui = render(<Confirmation level={2} kind="agentsCancel" surface="test" title={text("cancel paper?")} action={text("cancel run")} keep={text("keep running")}
     effect={text("stops the run")} scope={text("child of lead")} current={text("running")} after={text("cancelled")} undo={text("work in progress can be lost")}
     proof={{ kind: "scope" }} execute={async () => { writes.push("execute"); return { status: "committed", receipt: text("done") }; }}
     checkResult={async () => ({ status: "unknown" })} />);
@@ -223,7 +223,7 @@ test("an unmounting shell-owned dialog is removed without close(); one with an o
 // every close route x lock state, through the real Dialog and Confirmation. chromium's close watcher: once a cancel was
 // prevented, a later Esc with no user activation is not cancelable and closes the <dialog> natively (no cancel event); a
 // modal shown with no user activation joins the group of the one below, and that Esc closes the whole group. a locked
-// review (result unknown) and every dialog under it stay open, the review on top, and nothing is sent again.
+// review (its request in flight) and every dialog under it stay open, the review on top, and nothing is sent again.
 // happy-dom has no top layer: `layer` follows showModal() and close() the way the browser stacks modals
 type Level = "outer" | "middle";
 type Owner = { setOuter(state: "open" | "closed" | "gone"): void; showMiddle(): void };
@@ -232,9 +232,9 @@ function Nested({ depth, lock, closes, writes, owner }: { depth: 2 | 3; lock: "t
   const [middle, setMiddle] = useState(false);
   owner.current = { setOuter, showMiddle: () => setMiddle(true) };
   if (outer === "gone") return null;
-  const review = <Confirmation level={2} surface="test" title={text("review")} action={text("cancel run")} keep={text("keep running")}
+  const review = <Confirmation level={2} kind="agentsCancel" surface="test" title={text("review")} action={text("cancel run")} keep={text("keep running")}
     effect={text("stops the run")} scope={text("child of lead")} current={text("running")} after={text("cancelled")} undo={text("work in progress can be lost")}
-    proof={{ kind: "scope" }} execute={async () => { writes.push("execute"); return { status: "unknown" }; }}
+    proof={{ kind: "scope" }} execute={() => { writes.push("execute"); return new Promise(() => {}); }}
     checkResult={async () => { writes.push("check"); return { status: "unknown" }; }} />;
   return <Dialog title="outer" open={outer === "open"} onClose={() => { closes.outer++; setOuter("gone"); }}>
     {depth === 2 ? review : middle && createPortal(<Dialog title="middle" closeDisabled={lock === "middle"} onClose={() => { closes.middle++; setMiddle(false); }}>{review}</Dialog>, document.body)}
@@ -406,7 +406,7 @@ test("background tasks: the last row draws no rule of its own on the dialog's bo
 test("confirmation: the review body, proof and footer share the dialog's inset with the title bar, at 1440 and at 390", async () => {
   const insets = [];
   for (const width of [1440, 390]) insets.push(await cascade(width, async () => {
-    const ui = render(<Confirmation level={2} surface="test" title={text("cancel paper?")} action={text("cancel run")} keep={text("keep running")}
+    const ui = render(<Confirmation level={2} kind="agentsCancel" surface="test" title={text("cancel paper?")} action={text("cancel run")} keep={text("keep running")}
       effect={text("stops the run")} scope={text("child of lead")} current={text("running")} after={text("cancelled")} undo={text("work in progress can be lost")}
       proof={{ kind: "scope" }} execute={async () => ({ status: "unknown" })} checkResult={async () => ({ status: "unknown" })} />);
     await act(async () => { fireEvent.click(ui.getByRole("button", { name: "cancel run" })); });
@@ -436,4 +436,42 @@ test("at 390 the palette rows and the shortcuts groups start on the title bar's 
   });
   // option: margin-inline then padding-inline as declared; the ring offset as declared (happy-dom does not evaluate calc())
   expect(rows).toEqual([["12px", "12px", "4px calc(12px - 4px)"], ["12px", "12px", "calc(-1 * 4px)"]]);
+});
+
+// D4: the page is dimmed once, at the token, however many modals are stacked. each <dialog> paints its own ::backdrop, so the
+// held stack marks every modal under the top one as covered, and the real sheet takes the scrim off a covered one.
+// happy-dom computes no ::backdrop; the real chromium check of the computed scrim is in scripts/gate-dialog.ts
+test("stacked modals: only the top one draws the scrim, and the one below takes it back when the top closes", async () => {
+  const seen = await cascade(1440, async () => {
+    function Stack() {
+      const [depth, setDepth] = useState(1);
+      return <>
+        <button type="button" onClick={() => setDepth((value) => value + 1)}>push</button>
+        <button type="button" onClick={() => setDepth((value) => value - 1)}>pop</button>
+        <Dialog title="outer" onClose={() => {}}>{depth > 1 && createPortal(<Dialog title="middle" onClose={() => {}}>
+          {depth > 2 && createPortal(<Dialog title="top" onClose={() => {}}><p>x</p></Dialog>, document.body)}
+        </Dialog>, document.body)}</Dialog>
+      </>;
+    }
+    const ui = render(<Stack />);
+    const covered = () => [...document.querySelectorAll("dialog")].filter((node) => node.open)
+      .map((node) => [node.querySelector("h2")?.textContent, node.hasAttribute("data-covered")] as const)
+      .sort(([a], [b]) => ["outer", "middle", "top"].indexOf(a!) - ["outer", "middle", "top"].indexOf(b!));
+    // each level opens after the one below, as a user opens them
+    for (let push = 0; push < 2; push++) await act(async () => { fireEvent.click(ui.getByRole("button", { name: "push", hidden: true })); });
+    const states = [covered()];
+    for (let pop = 0; pop < 2; pop++) {
+      await act(async () => { fireEvent.click(ui.getByRole("button", { name: "pop", hidden: true })); });
+      states.push(covered());
+    }
+    // the rule the sheet gives a covered modal's scrim, and the one every other scrim gets
+    const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]) as CSSStyleRule[];
+    const scrim = (selector: string) => rules.filter((rule) => rule.selectorText === selector).map((rule) => rule.style.getPropertyValue("background"));
+    return [states, scrim(".dialog[data-covered]::backdrop"), scrim("::backdrop")];
+  });
+  expect(seen).toEqual([
+    [[["outer", true], ["middle", true], ["top", false]], [["outer", true], ["middle", false]], [["outer", false]]],
+    ["transparent"],
+    ["var(--g1-scrim)"],
+  ]);
 });
