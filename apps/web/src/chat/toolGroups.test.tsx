@@ -1,4 +1,5 @@
 import "../test-dom";
+// @ts-expect-error Bun supplies this module at test time; the web project does not install Bun types.
 import { afterEach, describe, expect, test } from "bun:test";
 import React, { act, Profiler } from "react";
 import { cleanup, fireEvent, render } from "@testing-library/react";
