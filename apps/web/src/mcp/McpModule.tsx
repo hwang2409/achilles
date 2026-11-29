@@ -5,7 +5,7 @@ import { WRITE_SURFACE } from "../writeSurfaces";
 import { ModuleFrame, ModuleState } from "../surface/ModuleState";
 import { connectionsRoute, surfaceHref } from "../surface/routes";
 import { canReadMcp, mcpScopes, type McpRow, type McpScope } from "./mcpReads";
-import { ConnectionDetail, ConnectionList, FailedRead, type Failure } from "./McpViews";
+import { ConnectionDetail, ConnectionList, FailedRead, scopeOf, scopePath, type Failure } from "./McpViews";
 import { McpAdd } from "./McpAdd";
 import { McpAuth, McpPendingElsewhere } from "./McpAuthActions";
 import { McpActions } from "./McpActions";
@@ -29,14 +29,15 @@ export function McpModule({ client, owner, pathname, connecting, retryConnection
   const [path, setPath] = useState(pathname);
   const [adding, setAdding] = useState(false);
   const [taking, setTaking] = useState(false);
-  const [scope, setScope] = useState<McpScope>(() => detailOf(pathname)?.scope ?? "effective");
+  // a detail keeps the scope tab it was opened from; a list address names its own
+  const [lastScope, setScope] = useState<McpScope>(() => scopeOf(pathname) ?? detailOf(pathname)?.scope ?? "effective");
   const [retry, setRetry] = useState(0);
   const [reading, setReading] = useState(false);
   // the last test result per connection lives here, so the Tools section and the test receipt read the same result.
   const [tested, setTested] = useState<{ key: string; last: TestReceipt } | null>(null);
   const focus = useRef(false);
   const detailHeading = useRef<HTMLHeadingElement>(null);
-  const activeScope = useRef<HTMLButtonElement>(null);
+  const activeScope = useRef<HTMLAnchorElement>(null);
   const connected = client !== null;
   const supported = client !== null && canReadMcp(client);
   useLayoutEffect(() => {
@@ -73,7 +74,10 @@ export function McpModule({ client, owner, pathname, connecting, retryConnection
     navigate(next);
   };
   const detail = detailOf(path);
-  const detailOpen = path !== LIST && path !== `${LIST}/`;
+  const listScope = scopeOf(path);
+  const scope = listScope ?? lastScope;
+  useEffect(() => { if (listScope) setScope(listScope); }, [listScope]);
+  const detailOpen = listScope === null;
   const list = snapshot?.[scope];
   const rows = list && "rows" in list ? list.rows : [];
   const detailList = detail && snapshot?.[detail.scope];
@@ -127,9 +131,9 @@ export function McpModule({ client, owner, pathname, connecting, retryConnection
             reviewTrust={(name) => { setScope("project"); navigate(`${LIST}/project/${encodeURIComponent(name)}`); }} /></section>}
           <McpPendingElsewhere owner={owner} row={detailOpen ? row : undefined} online={supported} />
           <div className="mcp-grid" data-detail={detailOpen} data-has-selection={!!row || detailOpen} data-retained={Boolean(retained)}>
-            <ConnectionList snapshot={snapshot} scope={scope} selectScope={(view) => { setScope(view); if (detailOpen) navigate(LIST); }}
+            <ConnectionList snapshot={snapshot} scope={scope}
               addConnection={supported && !adding ? openAdd : undefined} activeScope={activeScope} row={row} detailOpen={detailOpen} offline={offline} shadows={shadows} go={go} failure={failure} />
-            {(row || detailOpen) && <ConnectionDetail row={row} detailOpen={detailOpen} offline={offline} heading={detailHeading} shadows={shadows}
+            {(row || detailOpen) && <ConnectionDetail row={row} back={scopePath(scope)} detailOpen={detailOpen} offline={offline} heading={detailHeading} shadows={shadows}
               detailList={detailList} project={detail?.scope === "project"} go={go} failure={failure} tested={last?.status === "unknown" ? null : last}>
               {reviewRow?.config.transport && reviewRevision && <McpTest key={testKey(reviewRow)} owner={owner} row={reviewRow} revision={reviewRevision} online={supported} heading={detailHeading}
                 last={last} setLast={(result) => setTested({ key: testKey(reviewRow), last: result })} />}

@@ -3,6 +3,7 @@ import "../test-dom";
 import { afterEach, expect, test } from "bun:test";
 import { projectMcpList, type McpRow } from "./mcpReads";
 import { ConnectionDetail } from "./McpViews";
+import { McpActions } from "./McpActions";
 // bun links CommonJS react-dom before this file's imports run, so it loads only after the DOM above exists.
 const { cleanup, render } = await import("@testing-library/react");
 
@@ -13,7 +14,7 @@ const listed = (toolCount: number) => projectMcpList({ revision: "a".repeat(64),
   trusted: true, status: "configured", auth: "none", tool_count: toolCount, config: { transport: "stdio", command: "<redacted>" } }] } }, "user")![0] as McpRow;
 
 function tools(row: McpRow, tested?: { status: "ok" | "failed"; toolCount: number }) {
-  const ui = render(<ConnectionDetail row={row} detailOpen offline={false} heading={{ current: null }} shadows={() => null}
+  const ui = render(<ConnectionDetail row={row} back="/connections" detailOpen offline={false} heading={{ current: null }} shadows={() => null}
     detailList={undefined} project={false} go={() => {}} failure={() => null} tested={tested ?? null}>{null}</ConnectionDetail>);
   return { heading: ui.getByRole("heading", { level: 3, name: /^Tools/ }).textContent, text: ui.container.textContent ?? "" };
 }
@@ -44,4 +45,11 @@ test("a test with 0 tools says no tools reported, whatever the list count says",
   expect(view.heading).toBe("Tools (0)");
   expect(view.text).toContain("No tools reported");
   expect(view.text).not.toContain("tools not loaded");
+});
+
+// Remove deletes the configuration, so it is the one danger action in the detail; Trust stays a plain action
+test("a connection's Remove is the danger button and Trust is not", () => {
+  const row = { ...listed(0), scope: "project", trusted: false } as McpRow;
+  const ui = render(<McpActions owner={{} as never} row={row} revision={"a".repeat(64)} online heading={{ current: null }} />);
+  expect(["Trust", "Remove"].map((name) => ui.getByRole("button", { name }).className)).toEqual(["ui-button", "ui-button ui-button-danger"]);
 });

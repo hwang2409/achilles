@@ -19,7 +19,8 @@
 .telemetry-module .tm-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .telemetry-module .tm-dim { color: var(--fulcrum-muted); }
 .telemetry-module .tm-ok { color: var(--fulcrum-ok); }
-.telemetry-module .tm-danger { color: var(--fulcrum-danger); }
+/* error counts and marks */
+.telemetry-module .tm-error { color: var(--fulcrum-danger); }
 .telemetry-module .tm-accent { color: var(--fulcrum-accent); }
 .telemetry-module .tm-tool { color: var(--tm-tool); }
 .telemetry-module .tm-dim b { color: var(--fulcrum-fg); font-weight: 500; }
@@ -34,9 +35,6 @@
 @keyframes tm-appear { from { visibility: hidden; } }
 .tm-tabs-row { flex: none; display: flex; flex-wrap: wrap; align-items: stretch; gap: 0 24px; padding: 0 var(--tm-pad) 0 24px; border-bottom: 1px solid var(--fulcrum-border); }
 
-.tm-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--g1-control-height); padding: 0 14px; border: 1px solid var(--g1-border); border-radius: var(--g1-radius-control); background: none; color: var(--fulcrum-fg); cursor: pointer; font: inherit; white-space: nowrap; }
-.tm-button:disabled { color: var(--fulcrum-muted); cursor: default; }
-.tm-primary:not(:disabled) { border-color: var(--g1-primary); background: var(--g1-primary); color: var(--g1-primary-text); }
 .tm-link { min-height: 36px; padding: 0 4px; border: 0; background: none; color: var(--fulcrum-accent); cursor: pointer; font: inherit; }
 /* achilles' EnumListbox, fitted to the boards: range is a bare bordered button; a filter shows its label inside the frame */
 .telemetry-module .enum-listbox-button { width: auto; min-height: var(--g1-control-height); gap: 10px; padding: 0 32px 0 12px; background-color: transparent; }
@@ -52,7 +50,7 @@
 .tm-banner h2 { margin: 0 0 2px; font-size: 1em; color: var(--fulcrum-danger); }
 .tm-banner h2::before { content: ""; display: inline-block; width: var(--g1-status-mark); height: var(--g1-status-mark); margin-inline-end: var(--g1-space-2); vertical-align: .1em; background: var(--g1-danger-mark); }
 .tm-banner p { margin: 0; }
-.tm-danger-button { margin-left: auto; border-color: var(--fulcrum-danger); color: var(--fulcrum-danger); }
+.tm-retry { margin-left: auto; }
 .tm-skeleton i, .tm-skeleton b { display: block; background: var(--fulcrum-surface); }
 .tm-skeleton-metrics { display: flex; flex-wrap: wrap; gap: 24px 40px; margin-bottom: 40px; }
 .tm-skeleton-metrics i { width: 100px; height: 12px; margin-bottom: 12px; }
@@ -64,7 +62,7 @@
 .tm-empty h1 { margin: 0 0 16px; font-size: var(--g1-type-title); }
 .tm-empty p { margin: 0 0 20px; color: var(--fulcrum-muted); }
 .tm-actions { display: flex; flex-wrap: wrap; gap: 12px; }
-.tm-actions .tm-button { min-height: 44px; }
+.tm-actions .ui-button { min-height: var(--g1-touch-height); }
 
 /* Align the intro and empty copy with the telemetry data. */
 /* the first heading sits one page padding under the header, as on every other route */
@@ -87,11 +85,7 @@
 .tm-main .tm-id { font-family: var(--tm-mono); }
 .tm-metric-value { font-variant-numeric: tabular-nums; font-size: var(--g1-type-title); font-weight: 700; line-height: 1.1; }
 .tm-metric-detail { color: var(--fulcrum-muted); white-space: nowrap; }
-.tm-toggle { display: flex; margin-left: auto; border: 1px solid var(--g1-control-border); border-radius: var(--g1-radius-control); overflow: hidden; }
-.tm-toggle button { min-height: var(--g1-control-height); border-radius: 0; padding: 0 14px; border: 0; background: none; color: var(--fulcrum-muted); cursor: pointer; font: inherit; }
-.tm-toggle button + button { border-inline-start: 1px solid var(--g1-control-border); }
-.tm-toggle button:hover { background: var(--g1-hover); }
-.tm-toggle button[aria-pressed="true"] { background: var(--g1-selected); color: var(--g1-fg); box-shadow: inset 0 calc(-1 * var(--g1-selection-width)) var(--g1-selection); }
+.tm-toggle { margin-left: auto; }
 
 .tm-chart { margin: 0; }
 .tm-chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 24px; margin-bottom: 16px; color: var(--fulcrum-muted); }
@@ -156,7 +150,7 @@
 .tm-pager p { margin: 0; }
 .tm-pager b { color: var(--fulcrum-fg); font-weight: 500; }
 .tm-pager-buttons { display: flex; align-items: center; gap: 12px; }
-.tm-pager-buttons .tm-button { min-height: 44px; }
+.tm-pager-buttons .ui-button { min-height: var(--g1-touch-height); }
 
 /* medium widths: the table scrolls inside its own box rather than the page */
 @media (max-width: 1360px) and (min-width: 761px) {
@@ -174,14 +168,14 @@
   .tm-m-sessions { order: 1; } .tm-m-errors { order: 2; } .tm-m-calls { order: 3; } .tm-m-tokens { order: 4; }
   .tm-receiver-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .tm-tools { gap: 10px; }
-  .telemetry-module .enum-listbox-button, .tm-link, .tm-button { min-height: 44px; }
+  .telemetry-module .enum-listbox-button, .tm-link { min-height: 44px; }
   .tm-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 16px; }
   .tm-metric-value { font-size: 30px; }
   .tm-m-errors .tm-metric-detail { flex: 1; white-space: normal; }
   .tm-plot { height: 180px; gap: 3px; }
   .tm-tooltip { min-width: 170px; }
   .tm-banner { flex-wrap: wrap; }
-  .tm-danger-button { margin-left: 0; }
+  .tm-retry { margin-left: 0; }
   .tm-records { grid-template-columns: 1fr; }
   .tm-empty { margin: 48px 0; }
   .tm-table, .tm-table tbody { display: block; }
@@ -221,7 +215,7 @@
   .tm-check { grid-column: 1 / -1; }
   .tm-filters .tm-link { grid-column: 1 / -1; justify-self: start; padding: 0; }
   .tm-pager-buttons { flex: 1; }
-  .tm-pager-buttons .tm-button { flex: 1; }
+  .tm-pager-buttons .ui-button { flex: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -229,5 +223,5 @@
 }
 
 @media (max-width: 760px), (max-height: 500px), (pointer: coarse) {
-  .tm-button, .tm-toggle button { min-width: 44px; min-height: 44px; }
+  .telemetry-module :is(.ui-button, .ui-segmented [role="radio"]) { min-width: var(--g1-touch-height); }
 }
