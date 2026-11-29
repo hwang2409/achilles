@@ -189,7 +189,9 @@ async def _project_migration(request):
     zeta_home = os.environ.get("ACHILLES_ZETA_HOME")
     home = Path(zeta_home).resolve() if zeta_home else None
     try:
-        result = await anyio.to_thread.run_sync(prepare, _home(), home, project_id)
+        store = request.app.state.store  # this handler lives outside create_app
+        ids = store.chat_session_ids
+        result = await anyio.to_thread.run_sync(prepare, store.root, home, project_id, ids)
     except (MigrationRefused, OSError) as exc:  # nothing moves without a full backup
         result = {"refused": str(exc)}
     return JSONResponse(result, headers={"cache-control": "no-store"})
@@ -837,6 +839,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         ],
     )
     app.state.shell_token = shell_token
+    app.state.store = store
     return PageAuthMiddleware(app, store)
 
 

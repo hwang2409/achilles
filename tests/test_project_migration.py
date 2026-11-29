@@ -177,3 +177,12 @@ def test_route_needs_the_shell_token(tmp_path, monkeypatch) -> None:
     response = h.client.post("/api/zeta/project-migration", json={"project_id": PROJECT})
     assert response.status_code == 403
     assert h.backups() == {}
+
+
+def test_chat_session_ids_lists_every_chat_oldest_first(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    for n in (3, 1, 2):
+        h.store.register_chat("home", sid(n))
+    with h.store.transaction() as db:
+        db.execute("UPDATE chat SET message_sent=0 WHERE session_id=?", (sid(1),))  # unsent too
+    assert h.store.chat_session_ids() == [sid(3), sid(1), sid(2)]

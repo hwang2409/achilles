@@ -10,9 +10,9 @@ from __future__ import annotations
 import json
 import os
 import re
-import sqlite3
 import stat
 import tempfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -118,7 +118,12 @@ def _backup_folder(backups: Path) -> Path:
     return folder
 
 
-def prepare(achilles_home: Path, zeta_home: Path | None, project_id: object) -> dict[str, Any]:
+def prepare(
+    achilles_home: Path,
+    zeta_home: Path | None,
+    project_id: object,
+    chat_session_ids: Callable[[], list[str]],
+) -> dict[str, Any]:
     """Back up every old page chat's session metadata once, then name up to RUN_CAP of them.
 
     `{"done": true}` when no chat is left (and from then on, without reading anything);
@@ -134,12 +139,7 @@ def prepare(achilles_home: Path, zeta_home: Path | None, project_id: object) -> 
         return {"done": True}
     pages_root = (achilles_home / "pages").resolve()
     _prove_home(zeta_home, project_id, pages_root)
-    database = sqlite3.connect(f"{(achilles_home / 'achilles.sqlite3').as_uri()}?mode=ro", uri=True)
-    try:
-        rows = database.execute("SELECT session_id FROM chat ORDER BY created_at")
-        ids = [row[0] for row in rows]
-    finally:
-        database.close()
+    ids = chat_session_ids()
     candidates: dict[str, bytes] = {}
     sessions_fd = _open_directory(zeta_home / "sessions")
     try:
