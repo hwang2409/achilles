@@ -24,7 +24,7 @@ export function AccountSwitchProvider({ connection, children }: { connection: Co
   const { chat, from, to } = review?.target ?? {};
   return <SwitchReview.Provider value={open}>
     <Activity.Provider value={setActivity}>{children}</Activity.Provider>
-    {review && chat && to && <Confirmation key={review.key} level={2} surface={review.surface} activity={activity ?? undefined}
+    {review && chat && to && <Confirmation key={review.key} level={2} kind="accountSwitch" surface={review.surface} activity={activity ?? undefined}
       external={{ opener: () => review.opener?.isConnected && !review.opener.matches(":disabled") ? review.opener : activity?.parentElement?.querySelector<HTMLElement>("textarea, h2[tabindex]") ?? null }}
       title={reviewText("review chat account switch")} action={reviewText("switch chat account")} keep={reviewText("keep current account")}
       scope={`chat: ${chat.title}` as ReviewText} current={(from ?? "no selected account for this provider") as ReviewText} after={to as ReviewText}

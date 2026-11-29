@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog } from "./Dialog";
 import "./confirmation.css";
@@ -27,10 +27,48 @@ type Operation<C> = {
   checkResult(): Promise<Result<C>>;
 };
 type Committed = { status: "committed"; receipt: ReviewText };
-// `surface`: the trigger's `data-write-surface` id.
+
+// every review that locks while its write is in flight: its level, where the user checks the outcome when the review cannot
+// confirm it, and how long the review waits for its operation before it unlocks with that message. each wait is the longest
+// path the caller's own request limits allow (a takeover of control is 20 s: a 15 s hello and a 5 s project_init), plus a
+// margin; a reply the caller would still accept is never cut off. a new review adds its kind here, so the table test covers it
+const SIGN_IN = { waitMs: 300_000, waiting: "Waiting for you to finish signing in" } as const;
+export const REVIEW_KINDS = {
+  // the user signs in in another browser tab: minutes, not seconds
+  accountLogin: { level: 2, where: "Accounts", ...SIGN_IN },
+  authLogin: { level: 2, where: "Accounts", ...SIGN_IN },
+  // login_cancel 20 s, then a 20 s catalog read
+  accountLoginCancel: { level: 1, where: "Accounts", waitMs: 45_000 },
+  // three 5 s reads, the 5 s switch, then a settle of up to 30 s
+  accountSwitch: { level: 2, where: "the account shown in this chat", waitMs: 55_000 },
+  // takeover 20 s, then one 16 s limit over the reads and the write
+  agentsCancel: { level: 2, where: "the Agents list", waitMs: 40_000 },
+  agentsSpawn: { level: 2, where: "the Agents list", waitMs: 40_000 },
+  // takeover 20 s, up to 4 writes of 5 s with 3.5 s of backoff, a 5 s refresh
+  mcpAdd: { level: 2, where: "Connections", waitMs: 55_000 },
+  mcpChange: { level: 2, where: "Connections", waitMs: 55_000 },
+  mcpEnabled: { level: 1, where: "Connections", waitMs: 55_000 },
+  // takeover 20 s, a 5 s check, the 20 s request, a status settle of up to 23 s, a 5 s refresh
+  mcpAuth: { level: 2, where: "Connections", waitMs: 75_000 },
+  // takeover 20 s, the 20 s cancel, a status settle of up to 23 s
+  mcpAuthCancel: { level: 1, where: "Connections", waitMs: 65_000 },
+  // takeover 20 s, a 5 s check, then zeta's own 300 s test deadline and a 5 s close
+  mcpTest: { level: 2, where: "Connections", waitMs: 330_000 },
+  // up to 4 writes of 10 s with 3.5 s of backoff, and a 10 s re-read
+  memory: { level: 2, where: "the project's memory", waitMs: 55_000 },
+  // takeover 20 s; the update itself has no limit of its own, so 10 s for it, like the other single writes
+  telemetryOff: { level: 1, where: "Settings", waitMs: 30_000 },
+  telemetryOn: { level: 2, where: "Settings", waitMs: 30_000 },
+} as const satisfies Record<string, { level: 1 | 2; where: string; waitMs: number; waiting?: string }>;
+type Kinds = typeof REVIEW_KINDS;
+export type ReviewKind<L extends 1 | 2 = 1 | 2> = { [K in keyof Kinds]: Kinds[K]["level"] extends L ? K : never }[keyof Kinds];
+const kindOf = (kind: keyof Kinds): { where: string; waitMs: number; waiting?: string } => REVIEW_KINDS[kind];
+
+// `surface`: the trigger's `data-write-surface` id. `kind` sets the bounded wait and the "check" place; a caller cannot omit it.
 type Common = { action: ReviewText; keep: ReviewText; effect: ReviewText; surface?: string };
 type Inline = Common & Operation<Committed & { value: ReviewText }> & {
   level: 1;
+  kind: ReviewKind<1>;
   disabled?: boolean;
   label: ReviewText;
   value: ReviewText;
@@ -39,6 +77,7 @@ type Inline = Common & Operation<Committed & { value: ReviewText }> & {
 };
 type Review = Common & Operation<Committed> & {
   level: 2;
+  kind: ReviewKind<2>;
   title: ReviewText;
   scope: ReviewText;
   current: ReviewText;
@@ -75,8 +114,11 @@ export function Confirmation(props: ConfirmationProps) {
   const initial = useRef<HTMLElement | null>(null);
   const status = useRef<HTMLParagraphElement>(null);
   const nextFocus = useRef<{ outcome: Outcome; cause: Cause } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
   const open = phase !== "idle";
-  const locked = open && phase !== "review";
+  // only a request in flight locks the review; an unknown result unlocks it, so the user can always leave
+  const locked = phase === "pending" || phase === "checking";
   const proved = attempt.level === 1 || (attempt.proof.kind === "name"
     ? attempt.proof.name.length > 0 && proof === attempt.proof.name
     : proof === "checked");
@@ -107,8 +149,8 @@ export function Confirmation(props: ConfirmationProps) {
     transition("review");
   };
   const keep = (cause: Exclude<Cause, "confirm">) => {
-    if (phaseRef.current !== "review") return;
-    nextFocus.current = { outcome: failure ? "refusal" : "none", cause };
+    if (phaseRef.current !== "review" && phaseRef.current !== "unknown") return;
+    nextFocus.current = { outcome: phaseRef.current === "unknown" ? "unknown" : failure ? "refusal" : "none", cause };
     transition("idle");
     if (attempt.level === 2) attempt.external?.onKeep?.();
   };
@@ -118,9 +160,12 @@ export function Confirmation(props: ConfirmationProps) {
     transition(check ? "checking" : "pending");
     setFailure(null);
     // A reviewed operation can require the confirm click’s browser activation.
+    // the wait is bounded: no reply in time is an unknown result, and a later reply is ignored. nothing is sent again
     const resolve = async <C extends Committed>(op: Operation<C>): Promise<Result<C>> => {
-      try { return await (check ? op.checkResult() : op.execute()); }
+      const timeout = new Promise<Result<C>>(done => { timer.current = setTimeout(() => done({ status: "unknown" }), kindOf(attempt.kind).waitMs); });
+      try { return await Promise.race([check ? op.checkResult() : op.execute(), timeout]); }
       catch { return { status: "unknown" }; }
+      finally { clearTimeout(timer.current); }
     };
     const result = attempt.level === 1 ? await resolve(attempt).then(result => {
       if (result.status === "committed") attempt.onCommitted(result.value);
@@ -139,15 +184,15 @@ export function Confirmation(props: ConfirmationProps) {
   };
 
   const feedback = <p ref={status} tabIndex={-1} className="confirmation-status" data-phase={phase} role={failure ? "alert" : "status"}>
-      {phase === "pending" ? (attempt.level === 1 ? "saving…" : "finishing…")
+      {phase === "pending" ? kindOf(attempt.kind).waiting ?? (attempt.level === 1 ? "saving…" : "finishing…")
         : phase === "checking" ? "checking result…"
-        : phase === "unknown" ? "result unknown. check what happened before trying again. the request will not be sent twice."
+        : phase === "unknown" ? `We could not confirm this. Check ${kindOf(attempt.kind).where} before trying again.`
         : failure ? failure.message ?? failureCopy[failure.reason] : null}
     </p>;
   const checkButton = phase === "unknown" && <button type="button" onClick={() => void run(true)}>check now</button>;
-  const proofHint = attempt.level === 2 && !locked && !proved ? `${id}-proof-hint` : undefined;
+  const proofHint = attempt.level === 2 && phase === "review" && !proved ? `${id}-proof-hint` : undefined;
   const confirmButton = <button ref={node => { if (attempt.level === 1) initial.current = node; }} type={attempt.level === 1 ? "button" : "submit"} onClick={attempt.level === 1 ? () => void run(false) : undefined}
-    className="ui-button ui-button-primary" aria-describedby={proofHint} disabled={locked || !proved || failure?.final}>{attempt.action}</button>;
+    className="ui-button ui-button-primary" aria-describedby={proofHint} disabled={phase !== "review" || !proved || failure?.final}>{attempt.action}</button>;
   const notice = <div className="confirmation-activity">
     <div role="status">{receipt && <p>{receipt.text} at <time dateTime={receipt.at.toISOString()}>
       {receipt.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></p>}</div>
@@ -163,12 +208,15 @@ export function Confirmation(props: ConfirmationProps) {
     {open && <div role="group" className="confirmation-bar" aria-labelledby={`${id}-effect`}
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); keep("Escape"); } }}>
       <p id={`${id}-effect`}>{attempt.effect}</p>
-      {!locked && <div className="confirmation-actions">
+      {phase === "review" && <div className="confirmation-actions">
         {confirmButton}
         <button type="button" onClick={() => keep("keep")}>{attempt.keep}</button>
       </div>}
       {feedback}
-      {checkButton}
+      {phase === "unknown" && <div className="confirmation-actions">
+        {checkButton}
+        <button type="button" onClick={() => keep("keep")}>Close</button>
+      </div>}
     </div>}
     {!open && feedback}
     {notice}
@@ -201,17 +249,17 @@ export function Confirmation(props: ConfirmationProps) {
           {attempt.proof.kind === "name" ? <label className="confirmation-name">
             <span>type <strong>{attempt.proof.name}</strong> to confirm</span>
             <input ref={node => { initial.current = node; }} type="text" value={proof} onChange={event => setProof(event.currentTarget.value)}
-              autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={locked} />
+              autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={phase !== "review"} />
           </label> : <label className="confirmation-scope">
             <input ref={node => { initial.current = node; }} type="checkbox" checked={proof === "checked"}
-              onChange={event => setProof(event.currentTarget.checked ? "checked" : "")} disabled={locked} />
+              onChange={event => setProof(event.currentTarget.checked ? "checked" : "")} disabled={phase !== "review"} />
             {attempt.proof.label ?? "i reviewed the scope"}
           </label>}
           {proofHint && <p id={proofHint}>{attempt.proof.kind === "scope" ? "check the box to continue." : "type the name exactly to continue."}</p>}
         </div>
         {feedback}
         <footer className="confirmation-actions">
-          {locked ? checkButton : <button type="button" onClick={() => keep("keep")}>{attempt.keep}</button>}
+          {phase === "unknown" ? checkButton : !locked && <button type="button" onClick={() => keep("keep")}>{attempt.keep}</button>}
           {confirmButton}
         </footer>
       </form>

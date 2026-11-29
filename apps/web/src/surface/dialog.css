@@ -42,6 +42,10 @@
 .dialog[data-motion], .dialog[data-motion]::backdrop {
   transition: opacity var(--g1-dur-popover) var(--g1-ease-out), scale var(--g1-dur-popover) var(--g1-ease-out), display var(--g1-dur-popover) allow-discrete, overlay var(--g1-dur-popover) allow-discrete;
 }
+/* a modal under another one hands its scrim to the top one, so the page is dimmed once, at the token (D4). a mouse-opened one
+   crossfades it with the top modal's scrim fade */
+.dialog[data-covered]::backdrop { background: transparent; }
+.dialog[data-motion]::backdrop { transition-property: opacity, scale, display, overlay, background-color; }
 .dialog[data-motion]:not([open]) { opacity: 0; scale: .98; transition-duration: var(--g1-dur-exit); }
 .dialog[data-motion]:not([open])::backdrop { opacity: 0; transition-duration: var(--g1-dur-exit); }
 @starting-style {

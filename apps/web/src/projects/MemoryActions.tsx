@@ -104,7 +104,7 @@ function MemoryReview({ sent, keep, execute, checkResult }: Operations & { sent:
   }
   const accept = action === "accept", undo = action === "undo";
   const label = accept ? reviewText("accept entry") : undo ? reviewText("undo memory change") : display(`resolve ${entryCount(sent.rows.length)}`);
-  return <Confirmation level={2} external={{ onKeep: keep }} title={reviewText(`review memory ${action}`)} action={label} effect={label}
+  return <Confirmation level={2} kind="memory" external={{ onKeep: keep }} title={reviewText(`review memory ${action}`)} action={label} effect={label}
     keep={reviewText("keep current memory")} scope={display(`${display(sent.projectName, 160)} · ${isMemoryId(sent.projectId) ? sent.projectId : "unknown id"}`)}
     current={accept ? reviewText("automatic, not accepted") : undo ? reviewText("the accepted/resolved result") : display(`${sent.rows.length} active ${sent.rows.length === 1 ? "entry" : "entries"}`)}
     after={accept ? reviewText("accepted by user; remains active") : undo ? reviewText("zeta restores that retained transaction while preserving later work when possible") : reviewText("resolved; removed from active project context")}
