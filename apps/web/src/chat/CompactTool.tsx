@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GenericBody, ToolResultBlocks, useItem, type ToolBodyProps } from "@fulcrum/react";
 import { ToolSummaryBody, toolArgumentSummary, toolErrorLine } from "./ToolSummary";
 
@@ -32,10 +32,27 @@ function readText(source: ToolBodyProps["output"]): string {
   return protocolTruncated ? withNotice(head, "host did not provide the complete output") : head;
 }
 
+// fulcrum makes every virtual row a tab stop (arrow keys move between rows); a tool row's summary is already one, so
+// its row keeps only the arrow-key focus. fulcrum sets tabindex again when a row it kept for focus comes back: watch it.
+function useOneTabStop(shown: boolean) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    const row = ref.current?.closest<HTMLElement>("[data-virtual-id]");
+    if (!row) return;
+    const demote = () => { if (row.tabIndex !== -1) row.tabIndex = -1; };
+    demote();
+    const watch = new MutationObserver(demote);
+    watch.observe(row, { attributes: true, attributeFilter: ["tabindex"] });
+    return () => watch.disconnect();
+  }, [shown]);
+  return ref;
+}
+
 export function CompactTool({ id }: { id: string }) {
   const choices = useContext(OpenTools);
   const cwd = useContext(SessionCwd);
   const item = useItem(id);
+  const ref = useOneTabStop(item?.type === "tool");
   const [open, setOpen] = useState(() => choices?.has(id) ?? false);
   const [opened, setOpened] = useState(open);
   if (item?.type !== "tool") return null;
@@ -45,7 +62,7 @@ export function CompactTool({ id }: { id: string }) {
   const name = item.tool_call.name.trim().slice(0, 260) || "unnamed tool";
   const summary = toolArgumentSummary(item, cwd);
   const duration = item.view?.durationMs;
-  return <details className="compact-tool" open={open} data-part="tool" data-kind="tool" data-id={id} data-tool={name} data-tool-view={item.view?.kind} data-state={state}>
+  return <details ref={ref} className="compact-tool" open={open} data-part="tool" data-kind="tool" data-id={id} data-tool={name} data-tool-view={item.view?.kind} data-state={state}>
       <summary data-part="tool-header" onClick={(event) => {
         event.preventDefault();
         if (open) choices?.delete(id); else choices?.add(id);
