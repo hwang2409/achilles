@@ -1,4 +1,5 @@
-import { listChildRuns, type ChildRunRow, type SessionStore, type ZetaClient } from "@fulcrum/zeta";
+import { fromZetaHistory, listChildRuns, type ChildRunRow, type SessionStore, type ZetaClient } from "@fulcrum/zeta";
+import { createSessionsReader, type SessionRow, type Transcript } from "../sessions/reads";
 import { supportsFeature, supportsRequest } from "../zeta/connection";
 import { rpcCode } from "../zeta/historyRead";
 import { anchorElapsed, isTerminal, withLiveRow } from "./childControls";
@@ -353,4 +354,27 @@ export async function readControlRoot(client: ZetaClient, root: string, signal: 
   } while (cursor !== undefined && seen.size < 20);
   if (cursor !== undefined) throw bad();
   return [...rows.values()];
+}
+
+// a chat's transcript is read newest first; a run's outcome sits near its end, so a few pages find it or give up
+const OUTCOME_PAGES = 8;
+/**
+ * A finished run's outcome as the chat's sub-agent card shows it: its reply, or the error it stopped with. The catalog
+ * row has no outcome, so it comes from the chat's own transcript, the card's source. Undefined when it is not found.
+ */
+export async function readRunOutcome(client: ZetaClient, run: Pick<AgentRun, "sessionId" | "runId">, signal: AbortSignal,
+  advertised?: (method: string) => boolean): Promise<string | undefined> {
+  const reader = createSessionsReader(client, advertised);
+  // transcript() reads only the row's id
+  const chat = { id: run.sessionId } as SessionRow;
+  let read: Transcript | undefined;
+  for (let page = 0; page < OUTCOME_PAGES; page++) {
+    read = await reader.transcript(chat, read, signal);
+    // the rows held stay in transcript order whichever way zeta pages them: the last ending is the run's outcome
+    const ended = fromZetaHistory(read.rows).flatMap((event) =>
+      event.type === "sub_agent" && event.childRunId === run.runId && event.summary ? [event.summary] : []);
+    if (ended.length) return ended.at(-1);
+    if (!read.next) return undefined;
+  }
+  return undefined;
 }
