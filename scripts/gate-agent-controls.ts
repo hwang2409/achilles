@@ -100,7 +100,7 @@ export async function gateAgentControls(browser: Browser, origin: string, discov
     if ((await review.boundingBox())?.height !== 844) throw new Error("390 cancel review is not full height");
     await capture(main, "cancel-review-390");
     // 200% zoom of a 390 px screen lays out at 195 css px; a second tab cannot open the same chat, so resize this one
-    await review.getByRole("textbox", { name: /^type/ }).fill(await name(main));
+    await review.getByRole("textbox", { name: /^Type/ }).fill(await name(main));
     await main.setViewportSize({ width: 195, height: 422 });
     await Bun.sleep(350);
     await capture(main, "cancel-review-390-200pct");
