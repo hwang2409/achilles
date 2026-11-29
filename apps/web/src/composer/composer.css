@@ -1,4 +1,5 @@
-/* orca's composer: one firm box whose border, fill, and height never change on focus, typing, or vim mode.
+/* orca's composer: one firm box whose fill and height never change on focus, typing, or vim mode; focus inside it
+   darkens its 1px border to the control border (3:1), the same weight, so nothing moves.
    --g1-panel is the canvas in light and the raised surface in dark, so 60% of it gives orca's fill in both themes
    (light: the canvas; dark: about fg 4% over the canvas). */
 .main-pane [data-part="composer"] {
@@ -11,6 +12,7 @@
   border-radius: var(--g1-radius-container); /* the 6px padding is wider than the corner, so the controls inside take the small control radius */
   background: color-mix(in srgb, var(--g1-panel) 60%, var(--g1-bg));
 }
+.main-pane [data-part="composer"]:focus-within { border-color: var(--g1-control-border); }
 /* the top inset lives on the field, not in the textarea, so a scrolled draft clips 4px below the border, not on it */
 .main-pane [data-part="composer-field"] { min-height: 48px; }
 .main-pane [data-part="composer-field"]:has(> textarea) { padding-top: 4px; }
