@@ -35,14 +35,18 @@ export function Dialog({ open = true, title, label, describedBy, actions, onClos
   const titleId = useId();
   // a touch screen has no Esc key: the close control reads "Close" everywhere and shows the esc hint only with a fine pointer
   const fine = window.matchMedia("(pointer: fine)").matches;
+  // declared before the open effect, so on unmount its cleanup runs first
+  const unmounting = useRef(false);
+  useLayoutEffect(() => () => { unmounting.current = true; }, []);
   useLayoutEffect(() => {
     const node = dialog.current;
     if (!node || !open) return;
     const back = returnPath(opener);
     if (!node.open) node.showModal();
     return () => {
-      // a still-open modal keeps the page inert, so close it before focus moves back
-      if (node.open) node.close();
+      // a still-open modal keeps the page inert, so close it before focus moves back. a shell-owned dialog (no opener) that
+      // unmounts is only removed: close() there makes chromium restore focus to the field in a state that drops typed text
+      if (node.open && (back || !unmounting.current)) node.close();
       back?.();
     };
   }, [open]);

@@ -189,3 +189,21 @@ test("Esc in a dialog opened over another (a review portalled out of the chat ag
   await act(async () => { escape(review); });
   expect(closes).toEqual(["review"]);
 });
+
+// chromium: close() on a modal that is being removed restores focus to the field in a state that drops typed text,
+// so a shell-owned dialog (the palette, the shortcuts sheet) is only removed, as before; a dialog with an opener still closes
+test("an unmounting shell-owned dialog is removed without close(); one with an opener closes first", () => {
+  const original = HTMLDialogElement.prototype.close;
+  const closed: string[] = [];
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement, value?: string) { closed.push(this.className); return original.call(this, value); };
+  try {
+    const opener = document.body.appendChild(document.createElement("button"));
+    const shell = render(<Dialog className="shell-owned" title="Palette" onClose={() => {}}><p>x</p></Dialog>);
+    shell.unmount();
+    const owned = render(<Dialog className="with-opener" title="History" opener={opener} onClose={() => {}}><p>x</p></Dialog>);
+    owned.unmount();
+    expect(closed).toEqual(["dialog with-opener"]);
+  } finally {
+    HTMLDialogElement.prototype.close = original;
+  }
+});
