@@ -8,7 +8,7 @@ import { ShellDockSlot } from "./ModuleState";
 import { chatsRoute } from "./routes";
 import { twinDetails, useAgentNavAdapter, type Chat } from "./AgentNavAdapter";
 // react-dom/client reads `window` once when it loads, so it loads after the DOM above exists
-const { act, cleanup, render } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render } = await import("@testing-library/react");
 
 // the real sheets, so the computed styles are the ones the sidebar ships with
 // happy-dom resolves neither light-dark() nor color-mix(), and drops a declaration that reads such a token: pin each
@@ -170,10 +170,50 @@ test("telling twins apart reads each chat a bounded number of times, not once pe
     const row = { ...chat(`u-${index}`, "", "Home", hour), title: null, message_sent: true };
     return Object.defineProperty(row, "updated_at", { get: () => { reads++; return stamp; } }) as Chat;
   });
-  const details = twinDetails(many);
-  expect(details.size).toBe(120);
-  // two dated steps, one read each per chat; a pairwise scan reads about 120 * 120 times per step
-  expect(reads).toBeLessThanOrEqual(2 * many.length);
+  // two dated steps, one read each per chat; a pairwise scan reads about 120 * 120 times per step. same in a flat list
+  for (const flat of [false, true]) {
+    reads = 0;
+    expect(twinDetails(many, flat).size).toBe(120);
+    expect(reads).toBeLessThanOrEqual(2 * many.length);
+  }
+});
+
+test("in search results, where no date group sits above a row, a twin's second line carries a date that stands alone", async () => {
+  // the review's probe: one title on one page at 9:30 AM today, yesterday, Oct 19 and Jan 19. more ties under a second title
+  const rows = [
+    at("today", "hi", local(10, 25, 9, 30)), at("yesterday", "hi", local(10, 24, 9, 30)), at("oct", "hi", local(9, 19, 9, 30)), at("jan", "hi", local(0, 19, 9, 30)),
+    at("last-year", "hi again", new Date(2025, 0, 19, 9, 30)), at("morning", "hi again", local(10, 24, 9, 30)), at("evening", "hi again", local(10, 24, 17, 15)),
+    // made in the order b, a
+    at("same-a", "hi again", new Date(2026, 9, 19, 8), local(9, 19, 9, 30)), at("same-b", "hi again", new Date(2026, 9, 19, 7), local(9, 19, 9, 30)),
+  ];
+  const sidebar = await mountSidebar(rows, null);
+  fireEvent.change(sidebar.querySelector<HTMLInputElement>(".chat-search input")!, { target: { value: "hi" } });
+  const head = () => sidebar.querySelector(".chat-group h2")?.textContent;
+  for (let i = 0; i < 100 && head() !== `${rows.length} results`; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+  expect(head()).toBe(`${rows.length} results`);
+  const lines = Object.fromEntries([...sidebar.querySelectorAll(".chat-row")].map((row) => [row.getAttribute("data-chat-id"), row.querySelector(".chat-row-twin")?.textContent]));
+  const day = new Intl.DateTimeFormat([], { month: "short", day: "numeric" });
+  const dayAt = { format: (date: Date) => `${day.format(date)}, ${clock.format(date)}` } as Intl.DateTimeFormat;
+  const year = new Intl.DateTimeFormat([], { month: "short", day: "numeric", year: "numeric" });
+  const when = (format: Intl.DateTimeFormat, id: string, tail = "") => `${format.format(new Date(rows.find((row) => row.session_id === id)!.updated_at))}${tail} · Home`;
+  expect(lines).toEqual({
+    today: when(day, "today"), yesterday: when(day, "yesterday"), oct: when(day, "oct"), jan: when(day, "jan"),
+    "last-year": when(year, "last-year"), morning: when(dayAt, "morning"), evening: when(dayAt, "evening"),
+    "same-b": when(dayAt, "same-b", " · 1 of 2"), "same-a": when(dayAt, "same-a", " · 2 of 2"),
+  });
+});
+
+test("the day after clocks spring forward, yesterday's chats sit under yesterday, not today", async () => {
+  // the first day of 2026 that follows a 23-hour local day; a zone with no such day checks an ordinary day
+  const days = Array.from({ length: 365 }, (_, index) => new Date(2026, 0, 2 + index, 12));
+  const after = days.find((noon) => new Date(noon.getFullYear(), noon.getMonth(), noon.getDate()).getTime() - new Date(noon.getFullYear(), noon.getMonth(), noon.getDate() - 1).getTime() === 23 * hour) ?? new Date(2026, 2, 9, 12);
+  setSystemTime(after);
+  try {
+    const sidebar = await mountSidebar([at("before", "Before the change", new Date(after.getFullYear(), after.getMonth(), after.getDate() - 1, 12))], null);
+    expect([...sidebar.querySelectorAll(".chat-group")].map((group) => `${group.querySelector("h2")?.textContent}: ${group.querySelectorAll(".chat-row").length}`)).toEqual(["yesterday: 1"]);
+  } finally {
+    setSystemTime(new Date(2026, 10, 25, 12));
+  }
 });
 
 test("an open chat is the one selection: its row is filled and the Chats place is not", async () => {

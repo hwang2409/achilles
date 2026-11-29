@@ -93,7 +93,8 @@ function groupLabel(value: string | Date) {
   const date = new Date(value);
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const day = Math.floor((start - new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()) / 86_400_000);
+  // round, not floor: a day across a daylight-saving change is 23 or 25 hours long
+  const day = Math.round((start - new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()) / 86_400_000);
   if (day <= 0) return "today";
   if (day === 1) return "yesterday";
   if (day < 7) return "this week";
@@ -120,14 +121,27 @@ function inGroup(group: string, date: Date, exact: boolean) {
   return exact ? `${day}, ${clock.format(date)}` : day;
 }
 
+// in a flat list (search results) no group label sits above a row, so its date stands alone: "Nov 24", with the year
+// when it is not this year; `exact` adds the time ("Nov 24, 9:30 AM", joined here: engines join a date and a time differently)
+const dayOfYear = new Intl.DateTimeFormat([], { month: "short", day: "numeric", year: "numeric" });
+function standalone(date: Date, exact: boolean) {
+  const day = (date.getFullYear() === new Date().getFullYear() ? dayOfMonth : dayOfYear).format(date);
+  return exact ? `${day}, ${clock.format(date)}` : day;
+}
+
 // chats that share a title (case aside) each get a second line that tells them apart: the page when only this twin is on
 // it, else the day or time the group does not say and the page, else that with the time, else "2 of 3" by created order.
-// two rows read the same only inside one group. what differs leads, so an ellipsis cuts the page. each step labels every
+// two rows read the same only inside one group; `flat` says the rows sit in one list with no date groups (search). what differs leads, so an ellipsis cuts the page. each step labels every
 // twin left once and counts the labels, so this stays linear
-export function twinDetails(chats: readonly Chat[]) {
+export function twinDetails(chats: readonly Chat[], flat = false) {
   const byTitle = new Map<string, Chat[]>();
   for (const chat of chats) { const key = titleOf(chat).toLowerCase(); const twins = byTitle.get(key); if (twins) twins.push(chat); else byTitle.set(key, [chat]); }
-  const dated = (exact: boolean) => (chat: Chat) => { const date = new Date(chat.updated_at); const group = groupLabel(date); return { key: group, when: inGroup(group, date, exact) }; };
+  const dated = (exact: boolean) => (chat: Chat) => {
+    const date = new Date(chat.updated_at);
+    if (flat) return { key: "", when: standalone(date, exact) };
+    const group = groupLabel(date);
+    return { key: group, when: inGroup(group, date, exact) };
+  };
   const ladder = [(_chat: Chat) => ({ key: "", when: "" }), dated(false), dated(true)];
   const line = (chat: Chat, when: string) => when ? `${when} · ${chat.page_title}` : chat.page_title;
   const details = new Map<string, string>();
@@ -140,7 +154,8 @@ export function twinDetails(chats: readonly Chat[]) {
       for (const chat of left) {
         const { key, when } = label(chat);
         const same = `${key}\n${line(chat, when)}`;
-        tied.set(same, [...tied.get(same) ?? [], { chat, when }]);
+        const rows = tied.get(same);
+        if (rows) rows.push({ chat, when }); else tied.set(same, [{ chat, when }]);
       }
       left = [];
       for (const rows of tied.values()) {
@@ -249,10 +264,10 @@ export function useAgentNavAdapter({ parked = [], sessionId, waiting, canWrite, 
   const waitingTotal = Math.max(currentIsBuild ? 0 : waiting, chatList.meta);
   const groups = useMemo(() => {
     const values = new Map<string, Chat[]>();
-    for (const chat of chats ?? []) { const group = groupLabel(chat.updated_at); values.set(group, [...(values.get(group) ?? []), chat]); }
+    for (const chat of chats ?? []) { const group = groupLabel(chat.updated_at); const rows = values.get(group); if (rows) rows.push(chat); else values.set(group, [chat]); }
     return [...values];
   }, [chats]);
-  const twins = useMemo(() => twinDetails(chats), [chats]);
+  const twins = useMemo(() => twinDetails(chats, Boolean(search)), [chats, search]);
   const select = (chat: Chat, close: () => void) => {
     close();
     if (onSelectChat) onSelectChat(chat);
