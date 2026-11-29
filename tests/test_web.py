@@ -1020,6 +1020,48 @@ def test_chat_order_and_time_follow_the_last_user_message_only(monkeypatch) -> N
         assert client.patch("/api/chats/old", json=body).status_code == 400
 
 
+def test_a_history_repair_of_an_old_unsent_chat_never_moves_it(monkeypatch) -> None:
+    clock = iter(f"2025-01-01T00:00:{second:02d}" for second in range(60))
+    monkeypatch.setattr("achilles.pages.now", lambda: next(clock))
+    client = chat_client()
+
+    def rows(include="old"):
+        listed = client.get(f"/api/chats?include={include}").json()["chats"]
+        return [(row["session_id"], row["updated_at"]) for row in listed]
+
+    client.post("/api/pages/home/chats", json={"session_id": "old"})
+    client.post("/api/pages/home/chats", json={"session_id": "new"})
+    client.patch("/api/chats/new", json={"message": True, "first_message": "new"})
+    before = rows()
+    assert [session_id for session_id, _ in before] == ["new", "old"]
+    # opening the old chat repairs its lost first-message record from history: it joins the
+    # list with its first title, at the time of its last real activity, not the open time
+    repaired = client.patch("/api/chats/old", json={"first_message": "  from history  "}).json()
+    assert (repaired["message_sent"], repaired["first_title"], repaired["title"]) == (
+        True,
+        "from history",
+        "from history",
+    )
+    assert rows() == before
+    assert [row["session_id"] for row in client.get("/api/chats").json()["chats"]] == [
+        "new",
+        "old",
+    ]
+    # a repeat repair changes nothing
+    assert client.patch("/api/chats/old", json={"first_message": "other"}).json() == repaired
+    # a rename still never moves a chat
+    renamed = client.patch("/api/chats/old", json={"title": "notes", "titled_by_user": True})
+    assert renamed.json()["title"] == "notes"
+    assert rows() == before
+    # a real first send in a new chat still moves it to the top with the send time
+    client.post("/api/pages/home/chats", json={"session_id": "fresh"})
+    registered = dict(rows("fresh"))["fresh"]
+    sent = client.patch("/api/chats/fresh", json={"message": True, "first_message": "hi"}).json()
+    assert (sent["message_sent"], sent["first_title"]) == (True, "hi")
+    assert sent["updated_at"] > registered
+    assert [session_id for session_id, _ in rows()] == ["fresh", "new", "old"]
+
+
 def test_a_compare_and_set_state_write_never_overwrites_the_holders_newer_state(
     monkeypatch,
 ) -> None:
