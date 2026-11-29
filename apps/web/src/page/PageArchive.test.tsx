@@ -83,3 +83,72 @@ test("the header crumb menu renames and archives the page, and esc closes it", a
     fetches.restore();
   }
 });
+
+// the crumb menu archives with a mouse click; the reply carries the archived page
+async function archiveFromCrumb(view: ReturnType<typeof render>) {
+  fireEvent.click(view.getByRole("button", { name: "reading list" }));
+  await act(async () => { fireEvent.click(view.getByRole("button", { name: "Archive page" }), { detail: 1 }); });
+}
+
+test("after archive a status line names the page, says where it went, and focus lands on Undo", async () => {
+  const fetches = mockFetch((body) => Response.json({ ...page, route: "/reading", archived_at: (body as { archived?: boolean }).archived ? "2026-01-01T00:00:00Z" : null }));
+  const view = render(createElement(PageCrumbMenu, { page, onChanged: () => {} }));
+  try {
+    await archiveFromCrumb(view);
+    const undo = await waitFor(() => view.getByRole("button", { name: "Undo" }), { timeout: 1000 });
+    const status = undo.closest("[role=status]");
+    expect(status?.textContent).toContain("Archived reading list");
+    expect(status?.textContent).toContain("Find it later in Pages, under archived pages.");
+    expect(document.activeElement).toBe(undo);
+  } finally {
+    view.unmount();
+    fetches.restore();
+  }
+});
+
+test("Undo restores with the same request as restore, once, and focus goes back to the page title", async () => {
+  const fetches = mockFetch((body) => Response.json({ ...page, route: "/reading", archived_at: (body as { archived?: boolean }).archived ? "2026-01-01T00:00:00Z" : null }));
+  const changed: ChangedPage[] = [];
+  const view = render(createElement(PageCrumbMenu, { page, onChanged: (value: ChangedPage) => changed.push(value) }));
+  try {
+    await archiveFromCrumb(view);
+    const undo = await waitFor(() => view.getByRole("button", { name: "Undo" }), { timeout: 1000 });
+    // a double click sends one request
+    await act(async () => { fireEvent.click(undo); fireEvent.click(undo); });
+    await waitFor(() => expect(changed.at(-1)?.archived_at).toBeNull(), { timeout: 1000 });
+    expect(fetches.calls).toEqual([
+      ["/api/pages/reading", "PATCH", { archived: true }],
+      ["/api/pages/reading", "PATCH", { archived: false }],
+    ]);
+    expect(view.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(view.getAllByRole("status").map((node) => node.textContent).join("")).toContain("Restored reading list");
+    expect(document.activeElement).toBe(view.getByRole("button", { name: "reading list" }));
+  } finally {
+    view.unmount();
+    fetches.restore();
+  }
+});
+
+test("a failed Undo says the page is still archived and offers a retry", async () => {
+  let refuse = true;
+  const fetches = mockFetch((body) => {
+    const archived = (body as { archived?: boolean }).archived;
+    if (!archived && refuse) return new Response("page not found", { status: 404 });
+    return Response.json({ ...page, route: "/reading", archived_at: archived ? "2026-01-01T00:00:00Z" : null });
+  });
+  const changed: ChangedPage[] = [];
+  const view = render(createElement(PageCrumbMenu, { page, onChanged: (value: ChangedPage) => changed.push(value) }));
+  try {
+    await archiveFromCrumb(view);
+    await act(async () => { fireEvent.click(await waitFor(() => view.getByRole("button", { name: "Undo" }), { timeout: 1000 })); });
+    const retry = await waitFor(() => view.getByRole("button", { name: "Try again" }), { timeout: 1000 });
+    expect(retry.closest("[role=status]")?.textContent).toContain("Could not undo: page not found. The page is still archived.");
+    expect(changed).toHaveLength(1);
+    refuse = false;
+    await act(async () => { fireEvent.click(retry); });
+    await waitFor(() => expect(changed.at(-1)?.archived_at).toBeNull(), { timeout: 1000 });
+  } finally {
+    view.unmount();
+    fetches.restore();
+  }
+});
