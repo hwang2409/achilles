@@ -103,6 +103,10 @@
 .projects-folder code { font-family: var(--achilles-code-font, var(--g1-font-mono)); }
 /* an About with no text yet: the project name, its folder and its newest chats */
 .projects-summary { display: grid; justify-items: start; gap: var(--g1-space-1); max-width: 72ch; padding: 0 var(--g1-space-2) var(--g1-space-3); }
+.projects-folder-line { padding-inline: var(--g1-space-2); }
+.projects-summary-next { margin-top: var(--g1-space-2); }
+/* the project name is the user's own text: it keeps its case */
+.module-frame:has(> .module-body > .projects) > header h1::first-letter { text-transform: none; }
 .projects-summary-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--g1-space-2); margin: 0; }
 .projects-summary-head { margin: var(--g1-space-2) 0 0; font-size: inherit; font-weight: var(--g1-weight-strong); }
 .projects-chats li { padding-block: var(--g1-space-1); }

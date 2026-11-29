@@ -369,7 +369,8 @@ function MemoryTab({ overview, client, projectId, projectName, projectPath, cont
             ? <Button data-review-suggestions aria-disabled={waiting} onClick={() => { moved.current = true; setReviewing(true); }}>Review {count}</Button>
             : <span className="projects-note">{count} from zeta {suggestions.length === 1 ? "is" : "are"} not reviewed yet</span>)}
         </About>
-        <div className="projects-summary">{folder}</div>
+        <div className="projects-folder-line">{folder}</div>
+        {rawText("brief")}
       </> : <div className="projects-summary">
         <p className="projects-summary-name"><strong>{projectName}</strong> <span className="projects-tag">Automatic summary</span></p>
         {folder}
@@ -381,9 +382,8 @@ function MemoryTab({ overview, client, projectId, projectName, projectPath, cont
             </li>)}</ul>
             <a href={surfaceHref("/sessions")}>See all chats</a>
           </> : <p className="projects-note">No chats yet.</p>)}
-        <p className="projects-note">No About yet.</p>
+        <p className="projects-note projects-summary-next">No About yet.</p>
       </div>}
-      {rawText("brief")}
     </section>;
   };
 
