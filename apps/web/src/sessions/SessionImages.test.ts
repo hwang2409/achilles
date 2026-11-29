@@ -1,6 +1,6 @@
 import "../test-dom";
 // @ts-expect-error Bun supplies this module at test time; the web project does not install Bun types.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createElement } from "react";
 import { createClient } from "@fulcrum/zeta";
 import { FEATURES } from "../zeta/connection";
@@ -12,7 +12,11 @@ const { SessionsModule } = await import("./SessionsModule");
 const realFetch = globalThis.fetch;
 const realCreate = URL.createObjectURL;
 const realObserver = globalThis.IntersectionObserver;
+// happy-dom has no layout: give the virtual timeline's scroll box a viewport
+const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+beforeEach(() => Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get() { return this.matches('[data-part="timeline-scroll"]') ? 600 : clientHeight?.get?.call(this) ?? 0; } }));
 afterEach(() => {
+  if (clientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeight); else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
   cleanup(); history.replaceState(null, "", "/");
   globalThis.fetch = realFetch; URL.createObjectURL = realCreate; globalThis.IntersectionObserver = realObserver;
 });
