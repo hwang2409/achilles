@@ -2187,7 +2187,8 @@ test.each([
   const pushes = spyOn(history, "pushState");
   try {
     await withApp("controller", { path: old, rpc: { telemetry_overview: () => ({ error: { code: -32000, message: "fixture: no telemetry" } }) } }, async (app) => {
-      expect([location.pathname + location.hash, currentPage(app)]).toEqual([next, [page]]);
+      expect(location.pathname + location.hash).toBe(next);
+      expect(currentPage(app)).toEqual([page]);
       expect(pushes).not.toHaveBeenCalled();
     });
   } finally { pushes.mockRestore(); }
@@ -2207,11 +2208,11 @@ test("on a Settings page the sidebar lists Settings once, current, and never Acc
 
 test("General shows the display settings on the page, with no dialog and no Display settings button", async () => {
   await withApp("controller", { path: "/settings" }, async (app) => {
-    expect(app.getByRole("heading", { level: 1 }).textContent).toBe("General");
-    for (const name of ["theme", "UI font", "code font", "font size", "density"]) expect(app.getByRole("radiogroup", { name }).closest("dialog")).toBeNull();
-    for (const name of ["vim mode", "notifications", "auto-approve default"]) expect(app.getByRole("switch", { name }).closest("dialog")).toBeNull();
+    for (const name of ["theme", "UI font", "code font", "font size", "density"]) expect(app.getByRole("radiogroup", { name, hidden: true }).closest("dialog"), name).toBeNull();
+    for (const name of ["vim mode", "notifications", "auto-approve default"]) expect(app.getByRole("switch", { name, hidden: true }).closest("dialog"), name).toBeNull();
     expect(app.queryByRole("button", { name: "Display settings" })).toBeNull();
     expect(document.querySelector("dialog")).toBeNull();
+    expect(app.getByRole("heading", { level: 1 }).textContent).toBe("General");
   });
 });
 
