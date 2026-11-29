@@ -8,7 +8,8 @@ const scripts = resolve(new URL(".", import.meta.url).pathname);
 const CALL = /(?<!function\s)\b(spawn|spawnSync|execFile|execFileSync|exec|execSync|start|run)\(/g;
 // argv that runs the zeta CLI: a "zeta" argument (`uv run ... zeta`, PATH zeta), or a zeta executable variable.
 // python helpers on zeta's code (`uv run --project zeta python scripts/*-server.py`) are tests/homes.py's (#362).
-const RUNS_ZETA = /"zeta"|\bexecutable\b|\bzetaExecutable\(|\[zeta,/;
+// a "zeta" path segment inside join(...) or resolve(...) is a folder name, not the command
+const RUNS_ZETA = /(?<!\b(?:join|resolve)\([^()]*)"zeta"|\bexecutable\b|\bzetaExecutable\(|\[zeta,/;
 
 function calls(source: string): { line: number; text: string }[] {
   const found: { line: number; text: string }[] = [];
@@ -43,7 +44,7 @@ test("every zeta spawn in scripts/ passes its env through zetaEnv", async () => 
 test("the scan flags a direct zeta spawn and accepts one through zetaEnv", () => {
   const direct = `Bun.spawnSync([executable, "project", "init", dir], { env: process.env });\nstart("uv", ["run", "--project", zeta, "zeta", "serve"], env);`;
   expect(zetaSpawnOffenders([{ path: "x.ts", source: direct }])).toEqual(["x.ts:1", "x.ts:2"]);
-  const guarded = `Bun.spawnSync([executable, "project"], { env: zetaEnv(env, { tempRoot }) });\nBun.spawnSync(["git", "init", join(root, "zeta-home")]);`;
+  const guarded = `Bun.spawnSync([executable, "project"], { env: zetaEnv(env, { tempRoot }) });\nBun.spawnSync(["git", "init", join(root, "zeta-home")]);\nowner.run("git", ["clone", url, join(temp, "zeta")]);`;
   expect(zetaSpawnOffenders([{ path: "x.ts", source: guarded }])).toEqual([]);
 });
 
