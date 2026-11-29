@@ -26,7 +26,9 @@ html[data-density="compact"] .transcript { line-height: 1.35; }
   /* less top padding than the desktop rule: at narrow widths there is less room to spare, so
      content starts close to the top instead of visually centering. */
   .empty-chat { padding: 16px 12px 24px; }
-  .chat-starters button { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; row-gap: 4px; min-height: 60px; }
+  /* a starter with a tag puts it on a second line; one without keeps one line at the touch height */
+  .chat-starters button { grid-template-columns: minmax(0, 1fr); min-height: var(--g1-touch-height); }
+  .chat-starters button:has(> i) { grid-template-rows: auto auto; row-gap: 4px; min-height: 60px; }
   .chat-starters i { display: block; }
   /* the 12px side inset lives on the pane, not the timeline: virtual rows are absolutely placed and ignore the timeline padding.
      12px matches the composer, so bubbles, tool rows and sub-agent cards share its edges */
@@ -36,5 +38,7 @@ html[data-density="compact"] .transcript { line-height: 1.35; }
 }
 
 /* a chat that is still attaching: the skeleton sits where the first message will, in the transcript's own column */
-.transcript.chat-loading > .module-state { width: min(var(--g1-content-max), calc(100% - 48px)); margin: var(--g1-space-4) auto 0; padding-top: var(--g1-space-8); }
+/* no inset of its own (the column has it) and body-size copy, as the first message it stands in for */
+.transcript.chat-loading > .module-state { width: min(var(--g1-content-max), calc(100% - 48px)); margin: var(--g1-space-4) auto 0; padding-top: var(--g1-space-8); padding-inline: 0; }
+.transcript.chat-loading > .module-state h2 { font-size: var(--g1-type-md); }
 @media (max-width: 760px), (max-height: 500px) { .transcript.chat-loading > .module-state { width: 100%; } }
