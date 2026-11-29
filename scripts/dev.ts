@@ -136,6 +136,10 @@ async function backupOnce(file: string) {
 export function zetaExecutable(): string {
   return process.env.ACHILLES_USE_PATH_ZETA === "1" ? Bun.which("zeta") ?? "zeta" : resolve(root, ".cache/zeta/.venv/bin/zeta");
 }
+export function toolSubprocessWarning(env: Record<string, string | undefined>): string | null {
+  if (!env.ZETA_TOOL_SUBPROCESS) return null;
+  return "warning: this shell was started by an agent (ZETA_TOOL_SUBPROCESS is set). zeta will refuse project memory changes from the browser. start `make dev` from your own terminal to allow them.";
+}
 export function zetaCacheError(status: string): string | null {
   return status ? ".cache/zeta has local changes; make dev will not change it" : null;
 }
@@ -208,6 +212,7 @@ async function chooseOwnedServe(discovery: string, requestedOrigin: string, exec
   const logPath = resolve(cache, "zeta-serve.log"); const log = Bun.file(logPath);
   const alternate = requestedOrigin.replace("127.0.0.1", "localhost");
   const args = [executable, "serve", "--port", String(control), "--ws", String(ws), "--ws-discovery", discovery, "--ws-origin", requestedOrigin, "--ws-origin", alternate];
+  const warning = toolSubprocessWarning(process.env); if (warning) console.error(warning);
   await mkdir(pagesRoot, { recursive: true, mode: 0o700 });
   registerPagesProject(executable, pagesRoot, { ...process.env, ZETA_HOME: home }, { realHome: true });
   const child = Bun.spawn(args, { cwd: pagesRoot, stdout: log, stderr: log, env: zetaEnv({ ...process.env, PWD: pagesRoot, ZETA_HOME: home }, { realHome: true }), detached: true });

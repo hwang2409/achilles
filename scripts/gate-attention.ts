@@ -24,8 +24,8 @@ export async function gateAttention(browser: Browser, origin: string, discovery:
       const count = Number((await badge.textContent())?.match(/^(\d+) open\b/)?.[1]);
       if (count !== seeded.decisions) throw new Error(`the attention badge shows ${await badge.textContent()}, expected ${seeded.decisions} open`);
       await badge.click();
-      const decisions = tab.getByRole("region", { name: `decisions · ${count}` });
-      const notes = tab.getByRole("region", { name: `notes · ${seeded.notes}` });
+      const decisions = tab.getByRole("region", { name: `Waiting on you · ${count}` });
+      const notes = tab.getByRole("region", { name: `For your information · ${seeded.notes}` });
       await decisions.waitFor();
       const listed = await decisions.getByRole("listitem").allTextContents();
       if (listed.length !== count) throw new Error(`badge ${count} but ${listed.length} decisions listed`);

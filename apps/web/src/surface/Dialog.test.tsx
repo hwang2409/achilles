@@ -6,7 +6,6 @@ import { ChatAgents } from "../agents/ChatAgents";
 import { BackgroundTasks } from "../chat/BackgroundTasks";
 import { CommandPalette, ShortcutsSheet } from "../CommandPalette";
 import { HistoryDialog } from "../page/HistoryDialog";
-import { SettingsDialog } from "../SettingsDialog";
 import { AggregateView } from "../telemetry/AggregateViews";
 import { Confirmation, reviewText } from "./Confirmation";
 import { Dialog } from "./Dialog";
@@ -94,9 +93,8 @@ test("full name: Esc and a scrim click close it and focus returns to the name th
   expect([await closeBy(ui, escape, name), await closeBy(ui, scrimClick, name)]).toEqual([{ closed: true, focus: true }, { closed: true, focus: true }]);
 });
 
-// the shell's layer stack returns focus for these three (AppAuthority.test.ts covers that); here they close on Esc and on the scrim
+// the shell's layer stack returns focus for these two (AppAuthority.test.ts covers that); here they close on Esc and on the scrim
 const shell: Array<[string, (close: Close) => ReactNode]> = [
-  ["settings", (close) => <SettingsDialog open onClose={close} canWrite />],
   ["command palette", (close) => <CommandPalette commands={[]} pages={[]} searchChats={noSearch} onClose={close} />],
   ["keyboard shortcuts", (close) => <ShortcutsSheet onClose={close} />],
 ];
@@ -111,6 +109,9 @@ for (const [name, dialog] of shell) {
     expect(closes).toEqual(["close", "close"]);
   });
 }
+
+// a plain dialog with a text body, the way a module opens one
+const Sample = ({ onClose }: { onClose(): void }) => <Dialog title="Sample" onClose={onClose}><p>Some text to select</p></Dialog>;
 
 const every: Array<[string, () => ReactNode]> = [
   ...owned.map(([name, dialog]): [string, () => ReactNode] => [name, () => dialog(null, { current: null }, () => {})]),
@@ -135,7 +136,7 @@ test("on a touch screen no control says esc; every dialog has one close control,
 
 test("with a fine pointer the close control shows an esc hint that screen readers skip", () => {
   pointer("fine");
-  const ui = render(<SettingsDialog open onClose={() => {}} canWrite />);
+  const ui = render(<Sample onClose={() => {}} />);
   const close = ui.getByRole("button", { name: "Close", hidden: true });
   expect([close.textContent, close.querySelector("kbd")?.getAttribute("aria-hidden")]).toEqual(["Closeesc", "true"]);
 });
@@ -153,7 +154,7 @@ test("mouse-opened dialogs carry the enter motion; the keyboard palette and shor
 
 test("a text drag that starts inside and ends on the scrim does not close the dialog", async () => {
   const closes: string[] = [];
-  const ui = render(<SettingsDialog open onClose={() => closes.push("close")} canWrite />);
+  const ui = render(<Sample onClose={() => closes.push("close")} />);
   const node = ui.baseElement.querySelector("dialog")!;
   fireEvent.pointerDown(node.querySelector("h2")!);
   fireEvent.click(node);
@@ -162,7 +163,7 @@ test("a text drag that starts inside and ends on the scrim does not close the di
 
 test("a press that starts on the scrim and ends on the dialog content does not close the dialog", async () => {
   const closes: string[] = [];
-  const ui = render(<SettingsDialog open onClose={() => closes.push("close")} canWrite />);
+  const ui = render(<Sample onClose={() => closes.push("close")} />);
   const node = ui.baseElement.querySelector("dialog")!;
   fireEvent.pointerDown(node);
   fireEvent.pointerUp(node.querySelector("h2")!);

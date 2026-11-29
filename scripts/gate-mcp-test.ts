@@ -112,7 +112,7 @@ export async function gateMcpTest(browser: Browser, origin: string, home: string
         page.send(message);
       });
     });
-    await tab.goto(`${origin}/connections/${scope}/${name}`, opts);
+    await tab.goto(`${origin}/settings/connections/${scope}/${name}`, opts);
     return tab;
   };
   const capture = async (tab: Page, name: string) => {
@@ -175,8 +175,8 @@ export async function gateMcpTest(browser: Browser, origin: string, home: string
     await reaped("broken");
     await broken.close();
     const untrusted = await open("untrusted", desktop, "project");
-    await untrusted.getByText("trust this project stdio connection before testing it.").waitFor(opts);
-    if (await trigger(untrusted).count()) throw new Error("untrusted project stdio offered a test action");
+    await untrusted.getByText("trust this project connection before testing it.").waitFor(opts);
+    if (await trigger(untrusted).count()) throw new Error("untrusted project connection offered a test action");
     await untrusted.close();
     const dropped = await open("slow");
     await (await review(dropped, "starts the configured local child process")).click(opts);

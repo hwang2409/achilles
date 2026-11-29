@@ -394,7 +394,7 @@ try {
     const pin = async () => JSON.parse(await Bun.file(join(authHome, "sessions", id, "meta.json")).text()).selected_accounts.anthropic;
     if (await pin() !== "anthropic:failed") throw new Error("switch-then-reply chat did not start pinned to anthropic:failed");
     await capture("auth-card-1440", card);
-    await card.getByRole("link", { name: "/accounts", exact: true }).click();
+    await card.getByRole("link", { name: "Open accounts", exact: true }).click();
     await authPage.getByRole("button", { name: "Sign in again to anthropic:failed", exact: true }).click();
     const login = authPage.getByRole("dialog", { name: "Review browser sign-in" });
     await login.getByRole("checkbox").check();
@@ -656,13 +656,13 @@ with _database() as db:
     });
   });
   try {
-    await telemetryPage.goto(`${origin}/telemetry/sessions/x`);
+    await telemetryPage.goto(`${origin}/settings/telemetry/sessions/x`);
     await waitFor(async () => telemetryHello, "telemetry hello");
     const newerZeta = telemetryPage.getByText("telemetry · needs a newer zeta", { exact: true });
     // Let attachment win the race on old builds so the assertion names the side effect, not missing copy.
     await waitFor(async () => Boolean(forbiddenHttp()) || await newerZeta.isVisible(), "telemetry route milestone");
     await telemetryPage.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    if (await telemetryPage.locator('.place-nav [aria-current="page"]').innerText() !== "Telemetry") throw new Error("telemetry child URL did not select telemetry");
+    if (await telemetryPage.locator('.place-nav [aria-current="page"]').innerText() !== "Settings") throw new Error("telemetry child URL did not select settings");
     if (telemetryConnections !== 1) throw new Error(`telemetry child opened ${telemetryConnections} connections`);
     const attachment = forbiddenHttp();
     if (attachment) throw new Error(`telemetry route started page attachment: ${attachment}`);
@@ -821,7 +821,7 @@ with _database() as db:
     const observerTelemetry = await browser.newPage({ viewport: { width: 390, height: 844 } });
     try {
       await legacyTelemetry(observerTelemetry);
-      await observerTelemetry.goto(`${origin}/telemetry`);
+      await observerTelemetry.goto(`${origin}/settings/telemetry`);
       await waitFor(async () => await observerTelemetry.getByText("telemetry · needs a newer zeta", { exact: true }).isVisible(), "observer telemetry connected");
       const banner = observerTelemetry.getByRole("complementary", { name: "observer mode" });
       // every tab is its own controller: a telemetry tab next to a chat tab is not read-only
@@ -1838,28 +1838,11 @@ with _database() as db:
     throw new Error("390px page chat real Tab focused the backdrop");
   const timelineHeight = await page.locator(".page-chat-surface .transcript").evaluate((element) => element.clientHeight);
   if (timelineHeight <= 0) throw new Error(`390px page chat timeline has no usable height: ${timelineHeight}`);
-  await page.keyboard.press("ControlOrMeta+Comma");
-  const nativeSettings = page.getByRole("dialog", { name: "settings" });
-  await gateWait.playwright(nativeSettings, "waitFor", { state: "visible" });
-  const nativeInitial = nativeSettings.locator("button:not(:disabled):not([tabindex='-1']), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])").first();
-  await nativeInitial.focus();
-  await nativeInitial.evaluate((node) => { if (document.activeElement !== node) throw new Error("settings initial focus was not stable"); });
-  const nativeBeforeTabHandle = await page.evaluateHandle(() => document.activeElement);
-  const nativeBeforeTab = await page.evaluate(() => ({ name: document.activeElement?.getAttribute("aria-label"), id: document.activeElement?.id, outerHTML: document.activeElement?.outerHTML }));
-  await page.keyboard.press("Tab");
-  const nativeAfterTab = await page.evaluate(() => ({ name: document.activeElement?.getAttribute("aria-label"), id: document.activeElement?.id, outerHTML: document.activeElement?.outerHTML }));
-  if (!(await nativeSettings.evaluate((dialog) => dialog.contains(document.activeElement)))) throw new Error(`native settings Tab did not advance inside the page chat sheet: before=${JSON.stringify(nativeBeforeTab)} active=${JSON.stringify(nativeAfterTab)}`);
-  if (await nativeBeforeTabHandle.evaluate((node) => node === document.activeElement)) throw new Error(`native settings focus did not advance in the page chat sheet: before=${JSON.stringify(nativeBeforeTab)} active=${JSON.stringify(nativeAfterTab)}`);
-  const nativeAfterTabHandle = await page.evaluateHandle(() => document.activeElement);
-  await page.keyboard.press("Shift+Tab");
-  const nativeAfterShiftTab = await page.evaluate(() => ({ name: document.activeElement?.getAttribute("aria-label"), id: document.activeElement?.id, outerHTML: document.activeElement?.outerHTML }));
-  if (!await nativeSettings.evaluate((dialog) => dialog.contains(document.activeElement)) || await nativeAfterTabHandle.evaluate((node) => node === document.activeElement)) throw new Error(`native settings reverse Tab did not advance inside the page chat sheet: before=${JSON.stringify(nativeBeforeTab)} afterTab=${JSON.stringify(nativeAfterTab)} active=${JSON.stringify(nativeAfterShiftTab)}`);
-  await page.keyboard.press("Escape");
-  await gateWait.playwright(nativeSettings, "waitFor", { state: "hidden" });
+  // the settings shortcut is a page change now (the Settings place), not a dialog over the sheet: gate-settings checks it
   const pageChatLast = page.locator(".page-chat-surface button:not(:disabled), .page-chat-surface a[href], .page-chat-surface input:not(:disabled), .page-chat-surface textarea:not(:disabled), .page-chat-surface [tabindex]:not([tabindex='-1'])").last();
   await pageChatLast.focus();
   await page.keyboard.press("Tab");
-  if (!(await pageChatDialog.evaluate((dialog) => dialog.contains(document.activeElement)))) throw new Error("page chat focus trap did not resume after native settings closed");
+  if (!(await pageChatDialog.evaluate((dialog) => dialog.contains(document.activeElement)))) throw new Error("page chat focus trap let Tab out of the sheet");
   for (let index = 0; index < 8; index += 1) {
     await page.keyboard.press("Tab");
     if (!(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))))
@@ -2959,18 +2942,24 @@ with _database() as db:
     await observerComposer.press("Enter");
   }
   await observerPage.setViewportSize({ width: 1440, height: 900 });
-  await observerPage.keyboard.press(appShortcut("Comma"));
-  const observerSettings = observerPage.getByRole("dialog", { name: "Settings", exact: true });
-  await gateWait.playwright(observerSettings.getByText("only a tab that controls zeta can change auto-approve or reset.", { exact: true }), "waitFor", { state: "visible" });
-  for (const control of [observerSettings.getByRole("switch", { name: "auto-approve default", exact: true }), observerSettings.getByRole("button", { name: "reset to defaults", exact: true })]) {
-    if (!await control.isDisabled()) throw new Error("observer could edit new-chat defaults or reset them");
-  }
-  for (const id of ["theme", "ui-font", "code-font", "size", "density", "vim"]) {
-    const buttons = observerSettings.locator(`[data-write-surface="settings.${id}"]`).locator("xpath=self::button | .//button");
-    if (!await buttons.count() || (await buttons.evaluateAll((elements) => elements.some((button) => button.matches(":disabled"))))) throw new Error(`observer display preference ${id} was absent or locked`);
-  }
-  if (screenshotDir) await observerPage.screenshot({ path: join(screenshotDir, "observer-settings-1440x900.png") });
-  await observerSettings.getByRole("button", { name: "Close", exact: true }).click();
+  // settings is a place, not a dialog over the chat: a second tab opens it, and zeta (still full) refuses its controller hello too,
+  // so it is an observer while this chat tab stays as it is for the checks below
+  const observerSettingsPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await observerSettingsPage.goto(`${origin}/settings`);
+    const observerSettings = observerSettingsPage.locator(".settings-place");
+    await gateWait.playwright(observerSettings.getByText("only a tab that controls zeta can change auto-approve or reset.", { exact: true }), "waitFor", { state: "visible" });
+    if (await observerSettingsPage.locator("dialog[open]").count()) throw new Error("the observer settings place opened a dialog");
+    for (const control of [observerSettings.getByRole("switch", { name: "auto-approve default", exact: true }), observerSettings.getByRole("button", { name: "reset to defaults", exact: true })]) {
+      if (!await control.isDisabled()) throw new Error("observer could edit new-chat defaults or reset them");
+    }
+    for (const id of ["theme", "ui-font", "code-font", "size", "density", "vim"]) {
+      const buttons = observerSettings.locator(`[data-write-surface="settings.${id}"]`).locator("xpath=self::button | .//button");
+      if (!await buttons.count() || (await buttons.evaluateAll((elements) => elements.some((button) => button.matches(":disabled"))))) throw new Error(`observer display preference ${id} was absent or locked`);
+    }
+    await recordRenderedWriteSurfaces(observerSettingsPage);
+    if (screenshotDir) await observerSettingsPage.screenshot({ path: join(screenshotDir, "observer-settings-1440x900.png") });
+  } finally { await observerSettingsPage.close(); }
   await observerPage.keyboard.press(appShortcut("k"));
   const palette = observerPage.getByRole("dialog", { name: "command palette" });
   await gateWait.playwright(palette, "waitFor", { state: "visible" });
@@ -3154,15 +3143,17 @@ with _database() as db:
   // the queue drops the sent row on zeta's echo: snapshot after that, or the restore puts a stale in-flight row back
   await waitFor(async () => !await observerPage.evaluate((key) => localStorage.getItem(key), `achilles:unsent:${controllerChat}`), "restored controller unsent row to clear after the echo");
   const settingsBeforeRestore = await storageSnapshot(observerPage);
+  // the shortcut opens the settings place; the chat comes back with Back
   await observerPage.keyboard.press(appShortcut("Comma"));
-  const restoredVim = observerPage.getByRole("switch", { name: "vim mode", exact: true });
-  if (await restoredVim.count()) {
-    const before = await restoredVim.getAttribute("aria-checked");
-    await restoredVim.click();
-    await gateWait.playwright(observerPage, "waitForFunction", (expected) => localStorage.getItem("achilles-settings")?.includes(`\"vim\":${expected}`), before !== "true");
-    await waitFor(async () => await restoredVim.getAttribute("aria-checked") !== before, "restored vim toggle");
-    await restoredVim.click();
-  }
+  const restoredVim = observerPage.locator(".settings-place").getByRole("switch", { name: "vim mode", exact: true });
+  await gateWait.playwright(restoredVim, "waitFor", { state: "visible" });
+  const before = await restoredVim.getAttribute("aria-checked");
+  await restoredVim.click();
+  await gateWait.playwright(observerPage, "waitForFunction", (expected) => localStorage.getItem("achilles-settings")?.includes(`\"vim\":${expected}`), before !== "true");
+  await waitFor(async () => await restoredVim.getAttribute("aria-checked") !== before, "restored vim toggle");
+  await restoredVim.click();
+  await observerPage.goBack();
+  await gateWait.playwright(observerPage.locator(`[data-session-id="${controllerChat}"]`), "waitFor", { state: "attached" });
   const settingsAfterRestore = await storageSnapshot(observerPage);
   if (!storageDiff(settingsBeforeRestore, settingsAfterRestore)) throw new Error("restored controller settings did not write");
   await observerPage.evaluate((snapshot) => { localStorage.clear(); for (const [key, value] of Object.entries(JSON.parse(snapshot) as Record<string, string>)) localStorage.setItem(key, value); }, settingsBeforeRestore);
@@ -3195,7 +3186,7 @@ with _database() as db:
       zeta: zetaRef,
       timestamps: { started: new Date().toISOString(), completed: new Date().toISOString() },
       viewports: ["390x760", "390x844", "1280x900", "1440x900", "1920x900"],
-      routes: [new URL(observerPage.url()).pathname, "/telemetry", "/connections"],
+      routes: [new URL(observerPage.url()).pathname, "/settings/telemetry", "/settings/connections"],
       states: ["observer-a", "observer-b-after-failed-takeover", "controller-c-restored", "telemetry-observer"],
       artifacts: ["page-chat-closed-390x844.png", "page-chat-open-390x760.png", "state-page-chat-closed-1280.png", "state-page-chat-closed-1440.png", "state-page-chat-closed-1920.png", "observer-active-chat-390x760.png", "observer-active-chat-1440x900.png", "observer-controller-restored-1440x900.png", "observer-takeover-no-reload-1440x900.png", ...telemetryArtifacts, ...mcpWriteArtifacts, ...mcpAddArtifacts, ...mcpTestArtifacts, ...mcpOAuthArtifacts, ...agentControlArtifacts, ...childRecoveryArtifacts, ...parkArtifacts, ...attentionArtifacts, ...graceArtifacts, "park-new-chat-1440x900.png"],
       writeSurfaceRegistry: registry,
