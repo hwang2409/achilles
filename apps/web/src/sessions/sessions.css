@@ -73,10 +73,11 @@
 .sessions-attention-group { margin-bottom: var(--g1-space-5); }
 .sessions-attention-group h3 { margin: 0; font-size: inherit; font-weight: 600; }
 .sessions-attention-group h3 span { margin-left: .5ch; color: var(--fulcrum-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
-.sessions-attention-group > .sessions-help { margin: 2px 0 8px; }
+.sessions-attention > .sessions-help { margin: 0 0 var(--g1-space-3); }
 .sessions-attention-group ul { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--fulcrum-border); }
-.sessions-attention-group li { display: grid; grid-template-columns: 9ch minmax(0, 1fr) auto; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--g1-rule); }
+.sessions-attention-group li { display: grid; grid-template-columns: 9ch minmax(0, 1fr) auto auto; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--g1-rule); }
 .sessions-attention-title { text-wrap: pretty; }
+.sessions-attention-group li > a { display: inline-flex; align-items: center; }
 .sessions-attention-group time { color: var(--fulcrum-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sessions-attention-kind { display: inline-flex; align-items: center; gap: .55ch; color: var(--fulcrum-muted); white-space: nowrap; }
 .sessions-attention-kind::before { content: ""; width: var(--g1-status-mark); height: var(--g1-status-mark); flex: none; border: 1px solid currentColor; }
@@ -93,10 +94,11 @@
   .sessions-fields > div { grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); }
   .sessions-attention-group li { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
   .sessions-attention-title { grid-column: 1 / -1; grid-row: 2; }
+  .sessions-attention-group li > a { grid-column: 1 / -1; grid-row: 3; justify-self: start; }
 }
 
 @media (max-width: 760px), (max-height: 500px), (pointer: coarse) {
-  .sessions-frame :is(button, .sessions-filters input, .sessions-back) { min-width: 44px; min-height: 44px; }
+  .sessions-frame :is(button, .sessions-filters input, .sessions-back, .sessions-attention-group a) { min-width: 44px; min-height: 44px; }
 }
 /* a time never wraps onto two lines */
 .sessions-row time { white-space: nowrap; }

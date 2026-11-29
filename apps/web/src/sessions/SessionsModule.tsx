@@ -13,6 +13,8 @@ import { surfaceHref } from "../surface/routes";
 import { createSessionsReader, readError, ReadLimit, TranscriptMissing, type AttentionItem, type Collection, type SessionRow, type SessionsReader, type Transcript } from "./reads";
 import { sessionOwned } from "../chat/continuation";
 import { WRITE_SURFACE } from "../writeSurfaces";
+import { pendingApprovals } from "../zeta/approvals";
+import { toolPhrase } from "../chat/toolPhrase";
 import "./sessions.css";
 
 type ContinueSession = (id: string, signal: AbortSignal) => Promise<string | null>;
@@ -84,8 +86,9 @@ function StateTag({ state, held }: { state: SessionRow["status"]; held: boolean 
   return <span className="sessions-state" data-status={state}>{stateWord(state, held)}</span>;
 }
 
-// a first message often starts with markdown ("# Orchestrate", "> quote", "**bold**"); a title shows the words only
-const plainTitle = (title: string) => title.replace(/^\s*(?:(?:#{1,6}|>|[-*+]|\d+[.)])\s+)+/, "").replace(/\*\*|__|`/g, "").trim() || title;
+// a first message often starts with markdown ("# Orchestrate", "> quote", "**bold**"); a title shows the words only.
+// "__" stays: it is more often a name (`__init__`) than bold
+const plainTitle = (title: string) => title.replace(/^\s*(?:(?:#{1,6}|>|[-*+]|\d+[.)])\s+)+/, "").replace(/\*\*|`/g, "").trim() || title;
 
 type ProjectNames = ReadonlyMap<string, string>;
 // shortcut: reads at most 20 pages of projects; a later project shows as "Unknown project" until zeta pages faster
@@ -219,7 +222,7 @@ function DetailPane({ id, row, view, invalid, complete, reader, names, chat, det
   const back = view === "detail" ? href() : href(id);
   return <section className="sessions-detail" ref={detail} tabIndex={-1} aria-label={view === "detail" ? "session detail" : `session ${view}`}>
     {(id || invalid) && <a className="sessions-back" href={back} onClick={(event) => follow(event, back)}>
-      {view === "detail" ? "← Sessions" : "← Session"}
+      {view === "detail" ? "← Sessions" : "← Chat"}
     </a>}
     {invalid ? <ModuleState kind="failed" title="invalid session link" /> : row ? <SessionDetail key={row.id} row={row} reader={reader} view={view} names={names}
       chat={chat} follow={follow} continueSession={continueSession} /> : id ? <ModuleState kind="empty" title="session not in this catalog" detail={complete ? "it may have been removed." : "the catalog is incomplete."} />
@@ -243,15 +246,30 @@ function SessionDetail({ row, reader, view, names, chat, follow, continueSession
     <div className="sessions-title"><h2 title={row.title}>{plainTitle(row.title)}</h2>
       <p>{meta.map((part) => `${part} · `)}<StateTag state={state} held={row.inUse} /></p>
       {/* what is waiting on the user is what is going on: never behind Details */}
-      {view !== "attention" && reader?.attention && !!snapshot?.attention && <p className="sessions-needs">Needs you: <a className="sessions-attention-link"
-        href={href(row.id, "attention")} onClick={(event) => follow(event, href(row.id, "attention"))}>{snapshot.attention} open · Review</a></p>}</div>
+      {view !== "attention" && <NeedsYou row={row} approval={state === "approval"} open={snapshot?.attention ?? 0} transcript={transcript} reader={reader} chat={chat} follow={follow} />}</div>
     <ContinueAction resume={resume}>
       <Button aria-expanded={open} aria-controls="sessions-details" onClick={() => setOpen(!open)}>Details</Button>
       {reader && view !== "attention" && <Button disabled={transcript.refreshing} onClick={transcript.latest}>Refresh</Button>}
     </ContinueAction>
     {open && <SessionFacts row={row} reader={reader} snapshot={snapshot} agents={agents} tasks={tasks} transcript={transcript} chat={chat} follow={follow} />}
-    {view === "attention" ? <SessionAttention row={row} reader={reader} /> : <SessionTranscript row={row} reader={reader} transcript={transcript} resume={resume} />}
+    {view === "attention" ? <SessionAttention row={row} reader={reader} chat={chat} /> : <SessionTranscript row={row} reader={reader} transcript={transcript} resume={resume} />}
   </>;
+}
+
+/** One line on what waits on the user: a pending approval, open attention items, or both; nothing when neither. */
+function NeedsYou({ row, approval, open, transcript, reader, chat, follow }: {
+  row: SessionRow; approval: boolean; open: number; transcript: TranscriptRead; reader?: SessionsReader; chat?: Chat; follow: Follow;
+}) {
+  if (!approval && !open) return null;
+  // zeta's state names no tool: the pending call is the read transcript's open approval, when it has one
+  const ask = approval ? pendingApprovals(transcript.store)[0]?.request.tool_call as { name?: string; arguments?: unknown } | undefined : undefined;
+  const link = href(row.id, "attention");
+  return <p className="sessions-needs">Needs you: {approval && (ask?.name ? `Approve “${toolPhrase(ask.name, ask.arguments)}”` : "Approve a tool call")}
+    {approval && !!open && " · "}
+    {/* offline or an older zeta: the cached count stays, without a link to a list that cannot load */}
+    {!!open && (reader?.attention ? <a className="sessions-attention-link" href={link} onClick={(event) => follow(event, link)}>{open} open · Review</a> : `${open} open`)}
+    {/* only the chat that holds the session can answer an approval */}
+    {approval && chat && <> · <a className="sessions-attention-link" href={chatHref(chat)}>Open in chat</a></>}</p>;
 }
 
 /** The technical facts behind the Details toggle: ids, paths, counts, and read problems. */
@@ -272,8 +290,8 @@ function SessionFacts({ row, reader, snapshot, agents, tasks, transcript, chat, 
     // zeta lists and cancels a task only for the tab that holds its chat (run_work), never from this page
     ["Background tasks", <CollectionList result={tasks} count={snapshot?.tasks}
       footer={chat && tasks.data?.items.some((item) => item.status === "running") && <a className="sessions-attention-link" href={chatHref(chat)}>Open the chat to cancel</a>} />],
-    ["Attention", snapshot && (reader?.attention && snapshot.attention > 0
-      ? <a className="sessions-attention-link" href={attentionHref} onClick={(event) => follow(event, attentionHref)}>{snapshot.attention} open</a> : snapshot.attention)],
+    ["Attention", snapshot?.attention ? reader?.attention
+      ? <a className="sessions-attention-link" href={attentionHref} onClick={(event) => follow(event, attentionHref)}>{snapshot.attention} open</a> : `${snapshot.attention} open` : undefined],
     ["Transcript read at", transcript.data && stamp(transcript.data.reportedAt)],
     ["Transcript error", transcript.error ? readError(transcript.error) : undefined],
     ["Malformed rows", malformed ? `${malformed} omitted` : undefined],
@@ -285,8 +303,8 @@ function SessionFacts({ row, reader, snapshot, agents, tasks, transcript, chat, 
 
 /** why "Continue in chat" cannot run now, or null when it can */
 const continueBlock = (row: SessionRow, online: boolean) => row.parent != null
-  ? "child sessions cannot continue as top-level chats. open the parent session instead."
-  : row.inUse && !row.resident ? sessionOwned : !online ? "connect to zeta to continue this session in chat." : null;
+  ? "This is a sub-agent's chat. Open its parent chat to continue."
+  : row.inUse && !row.resident ? sessionOwned : !online ? "Connect to zeta to continue this chat." : null;
 
 // one continue attempt per session page: the action row and an unreadable chat's next step share it
 function useContinue(row: SessionRow, online: boolean, run: ContinueSession) {
@@ -295,7 +313,7 @@ function useContinue(row: SessionRow, online: boolean, run: ContinueSession) {
   const attempt = useRef<AbortController | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => () => attempt.current?.abort(), []);
-  const reason = pending ? "opening this session in chat…" : continueBlock(row, online);
+  const reason = pending ? "Opening this chat…" : continueBlock(row, online);
   const start = async () => {
     if (reason || attempt.current) return;
     const current = new AbortController();
@@ -379,12 +397,7 @@ function SessionTranscript({ row, reader, transcript, resume }: { row: SessionRo
   const moreButton = data?.next && <Button className="sessions-more" disabled={!reader || refreshing} onClick={more}>
     {data.next.kind === "forward" ? "Load more messages" : "Load earlier messages"}</Button>;
   return <div className="sessions-history">
-    {!data && reader && !error && <ModuleState kind="loading" title="Loading the chat" />}
-    {!data && !reader && <ModuleState kind="offline" title="Connect to zeta to read this chat" />}
-    {!data && !!error && (error instanceof TranscriptMissing
-      ? <ModuleState kind="failed" title={CHAT_UNREADABLE_TITLE} detail={CHAT_UNREADABLE_DETAIL} action={next} />
-      : error instanceof ReadLimit ? <ModuleState kind="unsupported" title="Could not read this chat" detail={readError(error)} />
-      : <ModuleState kind="failed" title="Could not read this chat" detail="The error is under Details." action={{ label: "Try again", run: refresh }} />)}
+    {!data && <TranscriptFailure online={!!reader} error={error} next={next} refresh={refresh} />}
     {data && <>
       {(status || data.next?.kind === "backward" || data.next?.kind === "other") && <div className="sessions-history-bar">
         {data.next?.kind !== "forward" && moreButton}<span role="status">{status}</span>
@@ -396,37 +409,53 @@ function SessionTranscript({ row, reader, transcript, resume }: { row: SessionRo
   </div>;
 }
 
-/** Read-only: zeta serve has no method to reply to or dismiss an item, so the page points to `/decisions`. */
-export function SessionAttention({ row, reader }: { row: SessionRow; reader?: SessionsReader }) {
+/** The transcript has no page yet: loading, offline, or why it could not be read, with the next step. */
+function TranscriptFailure({ online, error, next, refresh }: { online: boolean; error: unknown; next: { label: string; run: () => void }; refresh: () => void }) {
+  if (!online) return <ModuleState kind="offline" title="Connect to zeta to read this chat" />;
+  if (!error) return <ModuleState kind="loading" title="Loading the chat" />;
+  if (error instanceof TranscriptMissing) return <ModuleState kind="failed" title={CHAT_UNREADABLE_TITLE} detail={CHAT_UNREADABLE_DETAIL} action={next} />;
+  if (error instanceof ReadLimit) return <ModuleState kind="unsupported" title="Could not read this chat" detail={readError(error)} />;
+  return <ModuleState kind="failed" title="Could not read this chat" detail="The error is under Details." action={{ label: "Try again", run: refresh }} />;
+}
+
+// zeta can prefix a title that already starts with its kind ("Decision: decision: …"); the kind tag says it once
+const itemTitle = ({ kind, title }: AttentionItem) => title.replace(new RegExp(`^${kind}:\\s*${kind}:\\s*`, "i"), "") || title;
+const kindWords: Record<string, string> = { decision: "Decision", deferred: "Deferred", answer: "Answer", decided: "Decided" };
+
+/**
+ * What waits on the user, and what is only for them to know. zeta serve has no method to answer or dismiss an item:
+ * the achilles chat that holds the session can, else the zeta terminal's `/decisions`.
+ */
+export function SessionAttention({ row, reader, chat }: { row: SessionRow; reader?: SessionsReader; chat?: Chat }) {
   const read = reader?.attention;
   const load = useMemo(() => read ? (signal: AbortSignal) => read(row, signal) : undefined, [read, row.id, row.project]);
   const { data, refreshing, error, refresh } = useRead(load, 30000);
+  const open = chat && chatHref(chat);
   return <div className="sessions-attention">
-    <div className="sessions-history-bar"><span>read-only attention{data && ` · snapshot at ${stamp(data.reportedAt)}`}</span>
-      {data && read && <button type="button" disabled={refreshing} onClick={refresh}>refresh now</button>}</div>
-    {!reader ? <ModuleState kind="offline" title="connect to zeta to read attention" />
-      : !read ? <ModuleState kind="unsupported" title="attention unavailable" detail="the attention list needs a newer zeta" />
-      : !data ? error ? <ModuleState kind={error instanceof ReadLimit ? "unsupported" : "failed"} title="attention unavailable" detail={readError(error)}
-          action={error instanceof ReadLimit ? undefined : { label: "retry now", run: refresh }} />
-        : <ModuleState kind="loading" title="loading attention" />
+    {!reader ? <ModuleState kind="offline" title="Connect to zeta to see what needs you" />
+      : !read ? <ModuleState kind="unsupported" title="Could not read what needs you" detail="the attention list needs a newer zeta" />
+      : !data ? error ? <ModuleState kind={error instanceof ReadLimit ? "unsupported" : "failed"} title="Could not read what needs you" detail={readError(error)}
+          action={error instanceof ReadLimit ? undefined : { label: "Try again", run: refresh }} />
+        : <ModuleState kind="loading" title="Loading what needs you" />
       : <>
-        {!refreshing && !!error && <p className="sessions-notice" role="status">showing data from {stamp(data.reportedAt)} · read failed · {readError(error)}</p>}
+        <div className="sessions-history-bar"><span>Updated {stamp(data.reportedAt)}</span><Button disabled={refreshing} onClick={refresh}>Refresh</Button></div>
+        {!refreshing && !!error && <p className="sessions-notice" role="status">Could not refresh · {readError(error)}</p>}
         {data.omitted > 0 && <p className="sessions-notice" role="status">{data.omitted} malformed {data.omitted === 1 ? "item" : "items"} omitted</p>}
-        <AttentionGroup title="decisions" hint="open decisions and deferred items" items={data.decisions} empty="no open decisions" />
-        <AttentionGroup title="notes" hint="answers and choices made for you" items={data.notes} empty="no notes" />
-        <p className="sessions-help">reply to or dismiss these in zeta with /decisions.</p>
+        {!open && <p className="sessions-help">Answer in the Zeta terminal with /decisions.</p>}
+        <AttentionGroup title="Waiting on you" items={data.decisions} empty="Nothing is waiting on you." open={open} />
+        <AttentionGroup title="For your information" items={data.notes} empty="Nothing new." open={open} />
       </>}
   </div>;
 }
 
-function AttentionGroup({ title, hint, items, empty }: { title: string; hint: string; items: readonly AttentionItem[]; empty: string }) {
+function AttentionGroup({ title, items, empty, open }: { title: string; items: readonly AttentionItem[]; empty: string; open?: string }) {
   return <section className="sessions-attention-group" aria-label={`${title} · ${items.length}`}>
     <h3>{title} <span>{items.length}</span></h3>
-    <p className="sessions-help">{hint}</p>
     {items.length ? <ul>{items.map((item) => <li key={item.id}>
-      <span className="sessions-attention-kind" data-kind={item.kind}>{item.kind}</span>
-      <span className="sessions-attention-title">{item.title}</span>
+      <span className="sessions-attention-kind" data-kind={item.kind}>{kindWords[item.kind] ?? item.kind}</span>
+      <span className="sessions-attention-title">{itemTitle(item)}</span>
       <time dateTime={item.created}>{timeLabel(item.created)}</time>
+      {open && <a className="sessions-attention-link" href={open}>Open in chat</a>}
     </li>)}</ul> : <p className="sessions-attention-empty">{empty}</p>}
   </section>;
 }
