@@ -20,6 +20,7 @@ Restore (undo the move by hand):
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -45,13 +46,17 @@ class MigrationRefused(Exception):
     """The zeta home or the registry is not the one this migration expects; nothing was written."""
 
 
+class _NotRegular(OSError):
+    """The file is a symlink target, a directory, a device, or bigger than META_MAX_BYTES."""
+
+
 def _read_regular(directory_fd: int, name: str) -> bytes:
     """Read one regular file in `directory_fd`, refusing a symlink or any other kind of file."""
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory_fd)
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > META_MAX_BYTES:
-            raise OSError(f"{name} is not a regular file")
+            raise _NotRegular(f"{name} is not a regular file of at most {META_MAX_BYTES} bytes")
         with os.fdopen(os.dup(fd), "rb") as handle:
             return handle.read(META_MAX_BYTES + 1)
     finally:
@@ -71,20 +76,24 @@ def _open_directory(path: Path, parent_fd: int | None = None) -> int:
 
 
 def _session_meta(sessions_fd: int, session_id: str) -> bytes | None:
-    """sessions/<id>/meta.json, or None only if it does not exist. Follows no symlink.
+    """sessions/<id>/meta.json, or None if it is missing or not a session. Follows no symlink.
 
-    Any other OSError (EACCES, EIO, EMFILE, a symlink) propagates, so the route refuses instead of
+    A missing or not-a-session entry is skipped; an unreadable one refuses. Not a session: a
+    symlink or non-directory `<id>`, or a meta.json that is a symlink, not regular, or too big.
+    Any other OSError (EACCES, EIO, EMFILE, ...) propagates, so the route refuses instead of
     taking a chat it could not read for gone and writing the done marker."""
     try:
         directory = _open_directory(Path(session_id), sessions_fd)
-    except FileNotFoundError:  # the zeta session was deleted
+        try:
+            return _read_regular(directory, "meta.json")
+        finally:
+            _close_quietly(directory)
+    except (FileNotFoundError, _NotRegular):
         return None
-    try:
-        return _read_regular(directory, "meta.json")
-    except FileNotFoundError:
-        return None
-    finally:
-        _close_quietly(directory)
+    except OSError as exc:
+        if exc.errno in (errno.ENOTDIR, errno.ELOOP):  # O_NOFOLLOW met a symlink, or a file
+            return None
+        raise
 
 
 def _prove_home(zeta_home: Path, project_id: str, pages_root: Path) -> None:
@@ -96,7 +105,7 @@ def _prove_home(zeta_home: Path, project_id: str, pages_root: Path) -> None:
         try:
             document = json.loads(_read_regular(directory, "project.json"))
         finally:
-            os.close(directory)
+            _close_quietly(directory)
     except (OSError, ValueError) as exc:
         raise MigrationRefused(f"zeta home {zeta_home} has no project {project_id}") from exc
     root = document.get("canonical_integration_root") if isinstance(document, dict) else None
@@ -205,7 +214,7 @@ def prepare(
             ):
                 candidates[session_id] = raw
     finally:
-        os.close(sessions_fd)
+        _close_quietly(sessions_fd)
     if not candidates:
         backups.mkdir(mode=0o700, parents=True, exist_ok=True)
         marker = {"project_id": project_id, "at": datetime.now(UTC).isoformat()}
