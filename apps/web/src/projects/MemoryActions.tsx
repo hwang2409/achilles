@@ -119,8 +119,9 @@ function MemoryReview({ sent, keep, execute, checkResult }: Operations & { sent:
       undo={undo ? reviewText("Achilles offers one undo. Zeta keeps the older history.") : reviewText("You can undo this right after.")}
       fields={fields} proof={{ kind: "scope", label: undo ? reviewText("I checked this change") : display(`I checked ${one ? "this" : "these"} ${noun}`) }}
       execute={execute} checkResult={checkResult} />
-    {body && createPortal(<details className="memory-review-details"><summary>Details</summary>
-      <dl>{ids.map(([name, value], index) => <div key={index}><dt>{name}</dt><dd><code>{display(value)}</code></dd></div>)}</dl>
+    {/* the margins match the dialog's own list above */}
+    {body && createPortal(<details style={{ marginBottom: 12 }}><summary>Details</summary>
+      <dl style={{ margin: "4px 0 0" }}>{ids.map(([name, value], index) => <div key={index}><dt>{name}</dt><dd><code>{display(value)}</code></dd></div>)}</dl>
     </details>, body)}
   </>;
 }
