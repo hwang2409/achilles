@@ -6,6 +6,8 @@ import type { MemoryRow } from "./reads";
 const BASE = "a".repeat(64), NEXT = "b".repeat(64), METHOD = "project_memory_update";
 const row = (id = "m_one", automatic = true): MemoryRow => ({ id, kind: "brief", summary: "fixture", automatic, accepted: false, sourceSession: null });
 const wireRow = (id: string, accepted?: boolean) => ({ memory_id: id, kind: "brief", summary: "fixture", automatic: true, accepted });
+// no internal term reaches the reader of a refusal or receipt
+const JARGON = /memory|entr(y|ies)|revision|transaction|session|\bcas\b/i;
 const page = (items: unknown[], next_cursor: string | null = null) => ({ items, next_cursor });
 const rpc = (code: number, reason?: string) => Object.assign(new Error("do not show server text"), { code, data: { reason } });
 const success = { revision: NEXT, data: { format: 2, version_id: "v_saved", body: "ignored" } };
@@ -67,32 +69,45 @@ test("memory retries busy with the same CAS and stops after the bounded backoff"
   await f.send("accept");
   expect(f.delays).toEqual([500, 1000, 2000]);
   expect(f.writes()).toEqual(Array.from({ length: 4 }, () => ({ project_id: "p_fixture", revision: BASE, mutation: { format: 2, op: "accept", target: "m_one" } })));
-  expect(f.seen[0]).toMatchObject({ status: "refused", message: expect.stringContaining("another zeta process") });
+  expect(f.seen[0]).toMatchObject({ status: "refused", message: expect.stringContaining("Another zeta is saving") });
 });
 
 test("memory stale rereads the revision, requests a row refresh, and never resends", async () => {
   const f = setup([rpc(-32009), success], [show(), show(NEXT)]); f.attach();
   await f.send("accept");
   expect(f.frames.map(({ method }) => method)).toEqual(["project_show", METHOD, "project_show"]);
-  expect(f.seen).toEqual([{ status: "changed", message: expect.stringContaining("nothing was changed"), refresh: true }]);
+  expect(f.seen).toEqual([{ status: "changed", message: expect.stringContaining("was not saved"), refresh: true }]);
+  expect((f.seen[0] as { message: string }).message).not.toMatch(JARGON);
 });
 
 test.each([
-  { code: -32602, reason: "secret_refused", copy: "secret-like", refresh: false },
-  { code: -32602, reason: "operation_rejected", copy: "current entry", refresh: true },
-  { code: -32602, reason: "project_not_found", copy: "refused this project", refresh: true },
-  { code: -32602, reason: "invalid_params", copy: "refused this project", refresh: false },
-  { code: -32008, reason: "observer_read_only", copy: "read-only", refresh: false },
-  { code: -32003, reason: "no_active_session", copy: "no open chat", refresh: false },
-  { code: -32005, reason: "state_unavailable", copy: "not available", refresh: false },
-  { code: -32000, reason: "internal_error", copy: "stored state invalid", refresh: false },
-  { code: -32601, reason: "method_not_found", copy: "cannot change", refresh: false },
-])("memory maps $reason to safe terminal copy", async ({ code, reason, copy, refresh }) => {
+  { code: -32602, reason: "secret_refused", copy: "Zeta did not save this: the selected notes look like they hold a secret, such as a key or password. Nothing changed.", refresh: false },
+  { code: -32602, reason: "operation_rejected", copy: "Zeta did not apply this change, so nothing changed. The list is refreshed: check it and try again. If it keeps failing, restart zeta from a terminal.", refresh: true },
+  { code: -32602, reason: "project_not_found", copy: "Zeta no longer has this project. Nothing changed. Go back to all projects.", refresh: true },
+  { code: -32602, reason: "invalid_params", copy: "Zeta did not accept this change. Nothing changed. Refresh the page and try again.", refresh: false },
+  { code: -32008, reason: "observer_read_only", copy: "This tab is read-only. Take control to change notes.", refresh: false },
+  { code: -32003, reason: "no_active_session", copy: "Zeta has no open chat. Nothing changed. Open a chat, then try again.", refresh: false },
+  { code: -32005, reason: "state_unavailable", copy: "Zeta cannot read this project's notes right now. Nothing changed. Refresh the project.", refresh: false },
+  { code: -32000, reason: "internal_error", copy: "Zeta could not read this project's saved notes. Nothing changed. Run `zeta project show` in a terminal to check them.", refresh: false },
+  { code: -32601, reason: "method_not_found", copy: "This zeta cannot change notes. Update zeta to use this.", refresh: false },
+])("memory maps $reason to plain terminal copy", async ({ code, reason, copy, refresh }) => {
   const f = setup([rpc(code, reason)]); f.attach();
   await f.send("accept");
-  expect(f.seen).toEqual([{ status: "refused", message: expect.stringContaining(copy), refresh }]);
+  expect(f.seen).toEqual([{ status: "refused", message: copy, refresh }]);
+  expect(copy.replace(/`[^`]*`/g, "")).not.toMatch(JARGON);
   expect(JSON.stringify(f.seen)).not.toContain("do not show server text");
   expect(f.writes()).toHaveLength(1);
+});
+
+test.each([
+  { op: "resolve" as const, rows: [{ ...row("m_a"), kind: "decision" as const }, { ...row("m_b"), kind: "decision" as const }], copy: "Resolved 2 decisions." },
+  { op: "resolve" as const, rows: [{ ...row("m_a"), kind: "decision" as const }, { ...row("m_b"), kind: "backlog" as const }], copy: "Resolved 2 notes." },
+  { op: "resolve" as const, rows: [{ ...row("m_a"), kind: "backlog" as const }], copy: "Resolved 1 to-do item." },
+  { op: "accept" as const, rows: [row()], copy: "Accepted 1 About note." },
+])("memory receipt says $copy in plain words", async ({ op, rows, copy }) => {
+  const f = setup(); f.attach();
+  await f.send(op, rows);
+  expect(f.seen[0]).toMatchObject({ status: "committed", message: `${copy} Running chats see it at their next message.` });
 });
 
 test.each([
@@ -119,7 +134,7 @@ test.each([
   await f.writer.execute(f.form, sent);
   await f.writer.checkResult(f.form, sent);
   expect(f.seen[2]).toMatchObject({ status });
-  if (status === "committed") expect(f.seen[2]).toEqual({ status, message: "current memory now matches this action." });
+  if (status === "committed") expect(f.seen[2]).toEqual({ status, message: "Saved. The notes now match this change." });
   expect(f.writes()).toHaveLength(1);
 });
 
@@ -137,6 +152,7 @@ test.each([{ label: "known undo", reply: success, status: "committed" }, { label
     expect(f.writes()).toHaveLength(2);
     expect(f.seen.at(-1)).toMatchObject({ status });
     expect(f.seen.at(-1)).not.toHaveProperty("receipt");
+    if (status === "committed") expect(f.seen.at(-1)).toMatchObject({ message: "Undid the change. Running chats see it at their next message." });
   });
 
 test.each([{ mode: "close" }, { mode: "remount" }])("memory ownership on $mode during a request", async ({ mode }) => {
