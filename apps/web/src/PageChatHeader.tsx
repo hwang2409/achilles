@@ -29,7 +29,7 @@ export function PageChatHeader({ pageId, sessionId, title, state, stateLabel, on
   const chats = list.chats;
   const earlier = chats.filter((chat) => chat.session_id !== sessionId).length;
   // the server pages 20 at a time, so an unfinished list reads "20+"
-  const earlierLabel = `Earlier chats (${earlier}${list.next ? "+" : ""})`;
+  const earlierLabel = earlier || list.next ? `Earlier chats (${earlier}${list.next ? "+" : ""})` : "Earlier chats";
   // the chat that built a page lives on the page it was typed on; the list says where when the page has none of its own
   const madeFrom = earlier === 0 && !list.next ? list.madeFrom : null;
   // a page with nothing earlier to show: "New chat" stands alone; a failed load keeps retry reachable
@@ -84,11 +84,13 @@ export function PageChatHeader({ pageId, sessionId, title, state, stateLabel, on
     <div className="page-chat-head" data-popup={open ? "chats" : undefined} onKeyDown={keys}>
       <div className="page-chat-title-row">
         <strong id="page-chat-title" title={title}>{title}</strong>
+        {close && <button className="ui-icon-button page-chat-icon page-chat-close" type="button" ref={closeRef} aria-label="close page chat" onClick={close}><span aria-hidden="true">×</span></button>}
+      </div>
+      <div className="page-chat-actions">
         {showEarlier && <button className="ui-button page-chat-action" type="button" ref={switcher} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? "page-chat-choices" : undefined} onClick={toggle}>
           <NavIcon d="M8 4.5V8l2.5 1.5M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.2h2.2" />{earlierLabel}
         </button>}
         <button className="ui-button page-chat-action" type="button" data-write-surface={WRITE_SURFACE.pageChatNew} title={newReason} aria-describedby={shownReason ? "page-chat-new-reason" : !newChat && !newReason ? "tab-authority-description" : undefined} disabled={!newChat} onClick={newChat}><NavIcon d="M8 3v10M3 8h10" />New chat</button>
-        {close && <button className="ui-icon-button page-chat-icon page-chat-close" type="button" ref={closeRef} aria-label="close page chat" onClick={close}><span aria-hidden="true">×</span></button>}
       </div>
       <div className={`page-chat-readouts ui-status state-${state}`} role="status" hidden={state === "idle"}>{stateLabel}</div>
       {open && <div className="page-chat-popup" data-kind="chats" ref={panel} tabIndex={-1}>

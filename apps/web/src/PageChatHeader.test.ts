@@ -150,7 +150,7 @@ test("a page built from a chat on another page says where that chat lives", asyn
   const { app } = setup();
   try {
     await settle();
-    fireEvent.click(app.getByRole("button", { name: "Earlier chats (0)" }));
+    fireEvent.click(app.getByRole("button", { name: "Earlier chats" }));
     await settle();
     const link = app.getByRole("link", { name: "home" });
     expect(link.getAttribute("href")).toBe("/");
