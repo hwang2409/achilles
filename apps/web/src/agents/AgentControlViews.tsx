@@ -22,6 +22,9 @@ export function AgentSpawn({ client, owner, refresh, sessionId, title, readOnly 
   const [note, setNote] = useState("");
   const [activity, setActivity] = useState<HTMLDivElement | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  // a review shown again after a route has no form: focus goes to the toggle, or the dialog's title while the toggle is disabled
+  const returnTo = () => opener.current ?? (toggle.current && !toggle.current.disabled ? toggle.current : focusableTitle(toggle.current));
   // a spawn sent from this chat that a route took off screen: its review comes back as the app holds it
   const held = useHeldReview("agentsSpawn", sessionId);
   const unavailable = readOnly ?? reason(client);
@@ -41,7 +44,7 @@ export function AgentSpawn({ client, owner, refresh, sessionId, title, readOnly 
   }, [open, client, unavailable, sessionId]);
   const profile = parent?.profiles.find((entry) => entry.name === name);
   return <section className="agents-spawn" aria-label="spawn an agent">
-    <button type="button" className="ui-button" disabled={!!unavailable} aria-expanded={open} onClick={() => {
+    <button ref={toggle} type="button" className="ui-button" disabled={!!unavailable} aria-expanded={open} onClick={() => {
       if (!open) { setParent(undefined); setNote(""); }
       setOpen(!open);
     }}>{open ? "close spawn form" : "+ spawn agent"}</button>
@@ -62,7 +65,7 @@ export function AgentSpawn({ client, owner, refresh, sessionId, title, readOnly 
       <button ref={opener} type="submit" aria-disabled={!!unavailable || !profile || !task.trim() || undefined} data-write-surface={WRITE_SURFACE.agentsSpawn}>review spawn</button>
     </form>}
     <div ref={setActivity} />
-    {!review && held?.level === 2 && <Confirmation {...held} external={{ opener: () => opener.current }} activity={activity ?? undefined} />}
+    {!review && held?.level === 2 && <Confirmation {...held} external={{ opener: returnTo }} activity={activity ?? undefined} />}
     {review && <Confirmation key={review.id} level={2} kind="agentsSpawn" at={sessionId} title={t("spawn an agent")} action={t("spawn agent")} keep={t("keep draft")}
       effect={display(`spawn ${review.profile.name}`)} scope={display(title || "this chat")} current={t("no child created by this request")}
       after={t("runs in the background; the parent receives its completion.")} undo={t("no. you can request cancellation after it starts.")}
@@ -72,9 +75,16 @@ export function AgentSpawn({ client, owner, refresh, sessionId, title, readOnly 
         { label: t("task"), value: display(review.task, 65_536) },
         { label: t("allowed tools"), value: review.profile.tools === null ? t("uses the profile's default tool policy")
           : display(review.profile.tools.join(", ") || "none", 4096) },
-      ]} proof={{ kind: "scope" }} external={{ opener: () => opener.current }} activity={activity ?? undefined}
+      ]} proof={{ kind: "scope" }} external={{ opener: returnTo }} activity={activity ?? undefined}
       {...clearOnCommit(owner.operation({ kind: "spawn", ...review }, refresh), () => setTask(""))} />}
   </section>;
+}
+
+// the title takes focus from code only, never from Tab
+function focusableTitle(inside: HTMLElement | null) {
+  const title = inside?.closest("dialog")?.querySelector<HTMLElement>(".dialog-title") ?? null;
+  if (title) title.tabIndex = -1;
+  return title;
 }
 
 // a committed spawn clears the task, so a second confirm cannot repeat it by accident

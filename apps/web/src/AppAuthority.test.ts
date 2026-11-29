@@ -779,7 +779,9 @@ const unmountRoutes: Record<string, Route> = {
 };
 // each write's review from the chat's Agents dialog, sent as far as zeta. `send` reviews and confirms it again
 const writeFlows = {
-  spawn: { method: "child_run_spawn", ok: { accepted: true, run_id: "new-fixture-run" }, send: async (app: RenderResult) => {
+  spawn: { method: "child_run_spawn", ok: { accepted: true, run_id: "new-fixture-run" },
+    after: [agentRun({ status: "running", accepts_follow_ups: false, current_step: "running" }), agentRun({ run_id: "new-fixture-run", description: "reviewed task", status: "running", accepts_follow_ups: false, current_step: "running" })],
+    list: ["fixture-profile fixture taskrunning", "fixture-profile reviewed taskrunning"], send: async (app: RenderResult) => {
     if (!app.queryByRole("textbox", { name: "task" })) await click(app.getByRole("button", { name: "+ spawn agent" }));
     await app.findByRole("option", { name: "fixture-profile" });
     await change(app.getByRole("combobox", { name: "profile" }), "fixture-profile");
@@ -788,7 +790,8 @@ const writeFlows = {
     await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
     await act(async () => { fireEvent.submit(reviewDialog()!.querySelector("form")!); });
   } },
-  cancel: { method: "child_run_cancel", ok: { accepted: true, run_id: "fixture-run", state: "cancelling" }, send: async (app: RenderResult) => {
+  cancel: { method: "child_run_cancel", ok: { accepted: true, run_id: "fixture-run", state: "cancelling" },
+    after: [agentRun({ status: "finishing", accepts_follow_ups: false, current_step: "finishing" })], list: ["fixture-profile fixture taskfinishing"], send: async (app: RenderResult) => {
     if (!app.queryByRole("button", { name: "cancel run" })) await click(await waitFor(() => select(app, ".chat-agents-runs .agents-row")));
     await click(await app.findByRole("button", { name: "cancel run" }));
     await change(app.getByRole("textbox", { name: /type fixture-profile · ture-run to confirm/ }), "fixture-profile · ture-run");
@@ -810,12 +813,15 @@ test.each(heldTable)("a %s review off screen by %s while its request ends %s: ze
     : realTimeout(run, ms, ...rest)) as typeof setTimeout;
   if (narrow) { happyViewport({ width: 390, height: 844 }); window.matchMedia = narrowMedia; }
   const replies: Array<(reply: object) => void> = [];
+  // zeta's catalog after the write applied
+  let committed = false;
   try {
     await withApp("controller", { ...agentOptions([flow.method], "running", {
       status: () => ({ result: { state: "idle", session: { session_id: "session", cwd: "/fixture",
         agent_catalog: [{ name: "fixture-profile", description: "fixture profile", tools: [] }] } } }),
       resume: (params) => ({ result: { session: { session_id: params.session_id } } }),
       [flow.method]: () => new Promise((reply) => { replies.push(reply); }),
+      agent_run_catalog: () => ({ result: { revision: "1", data: { items: committed ? flow.after : [agentRun({ status: "running", accepts_follow_ups: false, current_step: "running" })] } } }),
     }), extraChat: otherChat }, async (first, _writes, requests, _emit, reload) => {
       const sent = () => requests.filter((method) => method === flow.method).length;
       await openAgents(first);
@@ -845,9 +851,22 @@ test.each(heldTable)("a %s review off screen by %s while its request ends %s: ze
       if (shown) expect([...reviewDialog()!.querySelectorAll<HTMLInputElement>(".confirmation-proof input")].map((input) => input.type === "checkbox" ? input.checked : input.value),
         "the proof the user gave").toEqual([write === "spawn" ? true : "fixture-profile · ture-run"]);
       if (state === "pending" && shown) expect((reviewDialog()!.querySelector(".ui-button-primary") as HTMLButtonElement).disabled, "a pending review cannot be sent again").toBe(true);
+      // where focus goes when the review ends: its opener, or after a remount closed the spawn form, the form's toggle
+      const opener = write === "cancel" ? "cancel run" : route.unmounts ? "+ spawn agent" : "review spawn";
+      if (state === "pending" && shown) {
+        const reads = requests.filter((method) => method === "agent_run_catalog").length;
+        committed = true;
+        await act(async () => { replies[0]!({ result: { data: flow.ok } }); });
+        await waitFor(() => expect(reviewDialog(), "the commit closes the review").toBeNull());
+        expect(document.activeElement?.textContent, "focus after the commit").toBe(opener);
+        // the list on screen rereads once: a reader of a view the route unmounted reads nothing
+        await waitFor(() => expect([...document.querySelectorAll(".chat-agents-runs .agents-row")].map((row) => row.textContent), "the list after the commit").toEqual(flow.list));
+        expect(requests.filter((method) => method === "agent_run_catalog").length - reads, "catalog reads after the commit").toBe(1);
+      }
       // the user sends the same write again while the first may still apply: zeta still gets one
       if ((state === "unknown" || state === "timeout") && shown) {
         await click(reviewDialog()!.querySelector<HTMLButtonElement>(".dialog-close")!);
+        expect(document.activeElement?.textContent, "focus after Close").toBe(opener);
         await flow.send(app);
         await act(async () => {});
       }

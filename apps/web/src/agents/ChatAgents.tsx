@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { createRunStore } from "@fulcrum/core";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { childRecoveryNotice } from "../chat/ChildRecoveryNotice";
@@ -46,8 +46,14 @@ export function ChatAgents({ client, store, sessionId, title, controls, send, re
   const [chosenRun, choose] = useState(() => {
     return initialRun ?? heldAgentReview(reviews, sessionId)?.run;
   });
-  const refresh = () => void reader?.refresh({ root: sessionId });
-  useEffect(() => { refresh(); return () => reader?.stop(); }, [reader, sessionId]);
+  // a held write keeps the refresh of the view that sent it: once that view's reader stopped, the refresh does nothing
+  const live = useRef(reader);
+  const refresh = () => { if (live.current === reader) void reader?.refresh({ root: sessionId }); };
+  useEffect(() => { live.current = reader; refresh(); return () => { live.current = undefined; reader?.stop(); }; }, [reader, sessionId]);
+  // so a spawn or cancel held from an earlier view of this chat rereads this view's list when it ends
+  const inherited = useRef(heldAgentReview(reviews, sessionId) !== undefined);
+  const holding = useSyncExternalStore(reviews.subscribe, () => heldAgentReview(reviews, sessionId) !== undefined);
+  useEffect(() => { if (inherited.current && !holding) { inherited.current = false; refresh(); } }, [holding]);
   // zeta keeps the old retry time until its probe ends: a paused or resumed notice in this chat rereads the list once
   // (several notices in one burst share the read); the read adds no transcript rows, so it cannot loop
   useEffect(() => {
