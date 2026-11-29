@@ -1600,8 +1600,8 @@ with _database() as db:
     const oneChat = async (tab: Page, name: string) => {
       await setupMobileSheet(tab, 844, "button");
       // the page's only chat is the open one: nothing earlier, so "New chat" stands alone
-      await gateWait.playwright(dockHead(tab).getByRole("button", { name: "New chat", exact: true }), "waitFor");
-      if (await dockHead(tab).getByRole("button", { name: /^Earlier chats/ }).count()) throw new Error("a page with one chat offered earlier chats");
+      await gateWait.playwright(dockHead(tab).locator('[data-write-surface="page-chat.new"]'), "waitFor");
+      if (await dockHead(tab).locator('[aria-haspopup="listbox"]').count()) throw new Error("a page with one chat offered earlier chats");
       await tab.screenshot({ path: join(screenshotDir, `s2-header-one-chat-${name}-390.png`), animations: "disabled" });
     };
     await oneChat(page, "controller");
@@ -2390,7 +2390,7 @@ with _database() as db:
   await page.goto(`${origin}/reading`);
   await gateWait.playwright(allowField, "waitFor", { timeout: 20_000 });
   const readingChatBeforeReload = await homeSessionId();
-  await dockHead(page).getByRole("button", { name: "New chat", exact: true }).click();
+  await dockHead(page).locator('[data-write-surface="page-chat.new"]').click();
   await waitFor(async () => {
     const current = await homeSessionId();
     return Boolean(current && current !== readingChatBeforeReload);
@@ -2814,15 +2814,15 @@ with _database() as db:
   await gateWait.playwright(page.locator(".page-chat-bar[aria-expanded=false]"), "waitFor");
   await setupMobileSheet(page, 844, "button");
   if (keyboardTitle === longTitle || await dockHead(page).locator("strong").textContent() !== keyboardTitle) throw new Error("mobile arrow/Enter did not select the other chat");
-  await dockHead(page).getByRole("button", { name: "New chat", exact: true }).click();
+  await dockHead(page).locator('[data-write-surface="page-chat.new"]').click();
   await gateWait.playwright(page, "waitForURL", (url) => url.pathname === "/reading" && Boolean(url.searchParams.get("chat") && url.searchParams.get("chat") !== controllerChat && url.searchParams.get("chat") !== alternateId));
   await setupMobileSheet(page, 844, "button");
-  if (!(await dockHead(page).getByRole("button", { name: "New chat", exact: true }).isDisabled())) throw new Error("new unsent chat did not disable New chat");
+  if (!(await dockHead(page).locator('[data-write-surface="page-chat.new"]').isDisabled())) throw new Error("new unsent chat did not disable New chat");
   await gateWait.playwright(dockHead(page).locator('[data-write-surface="page-chat.new"][title="already in a new chat"]:disabled'), "waitFor");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${origin}/reading?chat=${controllerChat}&theme=${encodeURIComponent(theme)}`);
   await waitForIdleTurn(page, waitFor);
-  await dockHead(page).getByRole("button", { name: "New chat", exact: true }).click();
+  await dockHead(page).locator('[data-write-surface="page-chat.new"]').click();
   await gateWait.playwright(page, "waitForURL", (url) => url.pathname === "/reading" && Boolean(url.searchParams.get("chat") && url.searchParams.get("chat") !== controllerChat));
   await gateWait.playwright(dockHead(page).locator('[data-write-surface="page-chat.new"]:disabled'), "waitFor");
   await page.goto(`${origin}/reading?chat=${controllerChat}&theme=${encodeURIComponent(theme)}`);
