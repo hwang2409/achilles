@@ -34,7 +34,7 @@
 .create-landing li[data-state="failed"] { border-color: var(--fulcrum-danger); }
 .create-landing li span, .create-landing .create-made a { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .create-landing li span + span { text-align: right; }
-.create-landing li b { font-size: inherit; }
+.create-landing li b { font-size: inherit; white-space: nowrap; }
 /* a failed build: its reason, then "Try again", under the row link */
 .create-landing .build-why { display: flex; flex-wrap: wrap; align-items: center; gap: var(--g1-space-2); margin: 0; padding: 0 14px 12px; color: var(--fulcrum-fg); }
 .create-landing section ul > li { border-bottom: 1px solid var(--g1-rule); }
