@@ -213,3 +213,9 @@ test("history starts closed and opens from its heading", async () => {
   expect(heading.getAttribute("aria-expanded")).toBe("true");
   expect(view.getByText("synthetic m_c")).toBeTruthy();
 });
+
+test("every memory page is read without a click, so a section's count is the whole kind", async () => {
+  const zeta = fakeZeta();
+  mount(zeta, "/projects/p_target/memory");
+  await waitFor(() => expect(zeta.asked("state_memory")).toBe(2));
+});
