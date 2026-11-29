@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -88,6 +88,8 @@ type Review = Common & Operation<Committed> & {
   after: ReviewText;
   undo: ReviewText;
   fields?: readonly { label: ReviewText; value: ReviewText | { provided: boolean } }[];
+  // more the reader may open (ids, revisions), after the list in the scrolling body
+  details?: ReactNode;
   proof: { kind: "name"; name: ReviewText } | { kind: "scope"; name?: never; label?: ReviewText };
   // An external trigger mounts the review already open. A supplied opener is resolved after close.
   external?: { onKeep?(): void; opener?(): HTMLElement | null };
@@ -249,6 +251,7 @@ export function Confirmation(props: ConfirmationProps) {
               <dd>{typeof value === "string" ? value : value.provided ? "provided" : "not provided"}</dd></div>)}
             <div><dt>Undo</dt><dd id={`${id}-undo`}>{attempt.undo}</dd></div>
           </dl>
+          {attempt.details}
         </div>
         <div className="confirmation-proof">
           {attempt.proof.kind === "name" ? <label className="confirmation-name">

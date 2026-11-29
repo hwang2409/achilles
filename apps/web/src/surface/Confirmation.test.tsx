@@ -374,3 +374,21 @@ test("every locked review kind x reply ok, reply error, timeout, unknown: the re
   expect(Object.entries(owner.REVIEW_KINDS).map(([kind, entry]) => [kind, entry.level, entry.where, entry.waitMs, "waiting" in entry ? entry.waiting : undefined]).sort())
     .toEqual(kinds.map(([kind, level, where, wait, waiting]) => [kind, level, where, wait, waiting.endsWith("…") ? undefined : waiting]).sort());
 });
+
+// the frame labels are sentence case, in this order
+test("a review lists What, Where, Now → after and Undo, exactly", () => {
+  const { modal } = review(async () => ({ status: "unknown" }));
+  expect([...modal.querySelectorAll(".confirmation-body > dl > div > dt")].map((label) => label.textContent))
+    .toEqual(["What", "Where", "Now → after", "credential", "Undo"]);
+});
+
+// `details` is a slot of the review itself: with two reviews stacked, each shows its own, inside its own scrolling body
+test("the details of two stacked reviews each render inside their own review", () => {
+  const stacked = (name: string) => <Confirmation {...common} level={2} kind="memory" external={{}} title={text(`review ${name}`)}
+    scope={text("fixture project")} current={text("in use")} after={text("done")} undo={text("you can undo this right after.")}
+    proof={{ kind: "scope" }} details={<details><summary>Details</summary><code>{name}-id</code></details>}
+    execute={async () => ({ status: "unknown" })} checkResult={async () => ({ status: "unknown" })} />;
+  const ui = render(<>{stacked("first")}{stacked("second")}</>);
+  const shown = (name: string) => [...ui.getByRole("dialog", { name: `review ${name}`, hidden: true }).querySelectorAll(".confirmation-body details code")].map((code) => code.textContent);
+  expect({ first: shown("first"), second: shown("second") }).toEqual({ first: ["first-id"], second: ["second-id"] });
+});
