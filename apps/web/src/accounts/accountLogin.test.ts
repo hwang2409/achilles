@@ -2,6 +2,9 @@ import { expect, test } from "bun:test";
 import { ACCOUNT_LIST_IDLE_FEATURE, type Connection } from "../zeta";
 import { createAccountLogin } from "./accountLogin";
 
+// the review's bound; these tests never reach it
+const live = new AbortController().signal;
+
 const sentinel = "https://signin.invalid/browser-only-fixture";
 const pending = { state: "pending", authorization_url: sentinel };
 const empty = { revision: "a".repeat(64), data: { accounts: [] } };
@@ -68,7 +71,7 @@ test.each([
 ] as const)("%s rereads the catalog and keeps control", async (_name, start, status, expected, extra) => {
   const h = setup(start, status);
   try {
-    const task = h.login.start({ provider: "claude" });
+    const task = h.login.start({ provider: "claude" }, live);
     expect(h.calls.map(([method]) => method)).toEqual(["open", "take"]);
     await deadline(h, "login_start", task);
     if (extra.length) {
@@ -84,7 +87,7 @@ test.each([
 test.each(["login_timeout", "login_lock_timeout", "login_save_failed", "login_port_in_use", "login_callback_error", "login_failed", sentinel])("safe failure: %s", async code => {
   const h = setup({ state: "failed", error: { code, message: sentinel } });
   try {
-    await deadline(h, "failed login_start", h.login.start({ provider: "codex" }));
+    await deadline(h, "failed login_start", h.login.start({ provider: "codex" }, live));
     const result = h.login.snapshot();
     expect(result?.state).toBe("failed");
     expect(JSON.stringify(result)).not.toContain(sentinel);
@@ -96,7 +99,7 @@ test.each(["login_timeout", "login_lock_timeout", "login_save_failed", "login_po
 test.each(["cancelled", "succeeded"])("cancel before commit or after commit: %s", async state => {
   const h = setup(pending, undefined, { state });
   try {
-    await deadline(h, "named login_start", h.login.start({ provider: "codex", account: "codex:sample" }));
+    await deadline(h, "named login_start", h.login.start({ provider: "codex", account: "codex:sample" }, live));
     expect(h.calls[2]).toEqual(["login_start", { provider: "codex", account: "codex:sample" }]);
     await deadline(h, "login_cancel", h.login.cancel());
     expect(h.login.snapshot()?.state).toBe(state);
@@ -107,8 +110,8 @@ test.each(["cancelled", "succeeded"])("cancel before commit or after commit: %s"
 test("drop after start does not resend; duplicate cannot open or take", async () => {
   const h = setup(pending);
   try {
-    const task = h.login.start({ provider: "claude" });
-    await deadline(h, "duplicate start refusal", h.login.start({ provider: "codex" }));
+    const task = h.login.start({ provider: "claude" }, live);
+    await deadline(h, "duplicate start refusal", h.login.start({ provider: "codex" }, live));
     await deadline(h, "original login_start", task);
     h.drop();
     expect((await receipt(h)).state).toBe("unknown");
@@ -120,7 +123,7 @@ test("drop after start does not resend; duplicate cannot open or take", async ()
 test.each(["javascript:alert(1)", "http://signin.invalid/", "https://fixture@signin.invalid/"])("unsafe popup URL is not used: %s", async authorization_url => {
   const h = setup({ ...pending, authorization_url });
   try {
-    await deadline(h, "cancel after rejecting URL", h.login.start({ provider: "claude" }));
+    await deadline(h, "cancel after rejecting URL", h.login.start({ provider: "claude" }, live));
     expect(h.login.snapshot()?.state).toBe("blocked");
     expect(h.locations).toEqual([]);
     expect(h.calls.map(([method]) => method)).toEqual(["open", "take", "login_start", "login_cancel", "account_list"]);
@@ -130,7 +133,7 @@ test.each(["javascript:alert(1)", "http://signin.invalid/", "https://fixture@sig
 test("popup blocked before taking control sends nothing", async () => {
   const h = setup(pending, undefined, undefined, true);
   try {
-    await deadline(h, "blocked popup", h.login.start({ provider: "claude" }));
+    await deadline(h, "blocked popup", h.login.start({ provider: "claude" }, live));
     expect(h.login.snapshot()?.state).toBe("blocked");
     expect(h.calls).toEqual([["open", {}]]);
   } finally { h.login.stop(); }
@@ -146,7 +149,7 @@ test("a sign-in still pending at the 5 minute bound becomes unknown, rereads the
     : realTimeout(run, ms, ...rest)) as typeof setTimeout;
   const h = setup(pending, { state: "pending" });
   try {
-    await deadline(h, "login_start", h.login.start({ provider: "claude" }));
+    await deadline(h, "login_start", h.login.start({ provider: "claude" }, live));
     expect(h.login.snapshot()?.state).toBe("pending");
     expect(bounds.map(([, ms]) => ms)).toEqual([300_000]);
     bounds[0]![0]();

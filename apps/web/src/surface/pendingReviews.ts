@@ -55,17 +55,19 @@ export function createPendingReviews() {
         return refused;
       }
       publish(key, { attempt: operation, phase: check ? "checking" : "pending", ...(check && first ? { waitingFirst: true } : {}) });
+      // the bound: the only timer on this write. it ends the wait as unknown and aborts what the caller still runs for it
+      const bound = new AbortController();
       let request: Promise<Outcome>;
       // sent in the caller's tick: an operation can need the click's browser activation
-      try { request = check ? first ?? operation.checkResult() : operation.execute(); } catch { request = Promise.resolve(unknown); }
+      try { request = check ? first ?? operation.checkResult(bound.signal) : operation.execute(bound.signal); } catch { request = Promise.resolve(unknown); }
       if (!check) {
         sent.set(key, request);
         const done = () => { if (sent.get(key) === request) sent.delete(key); };
         request.then(done, done);
       }
-      // the wait is bounded: no reply in time is an unknown result, and a later reply is ignored. nothing is sent again
+      // no reply in time is an unknown result, and a later reply is ignored. nothing is sent again
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<Outcome>((done) => { timer = setTimeout(() => done(unknown), kindOf(operation.kind).waitMs); });
+      const timeout = new Promise<Outcome>((done) => { timer = setTimeout(() => { done(unknown); bound.abort(); }, kindOf(operation.kind).waitMs); });
       let result: Outcome;
       try { result = await Promise.race([request, timeout]); } catch { result = unknown; } finally { clearTimeout(timer); }
       if (result.status === "committed" && operation.level === 1) operation.onCommitted(result.value!);

@@ -22,11 +22,13 @@ const failureCopy: Record<Failure, string> = {
 // `message` replaces the fixed copy; build it with a display-safe projection in the adapter.
 // `final`: the same request cannot succeed again, so the review disables its action until it is opened again.
 export type Result<C> = C | { status: "unknown" } | { status: "failed"; reason: Failure; message?: ReviewText; final?: true };
+// `signal` aborts at the review's bound, the one timer on the write: a caller limits its requests with it, not with its own
+// timeouts, and a request still running then is the owner's unknown result
 type Operation<C> = {
   // Return failed only when the write is known not to have applied. Rejections are unknown.
-  execute(): Promise<Result<C>>;
+  execute(signal: AbortSignal): Promise<Result<C>>;
   // Read the outcome of the same attempt. Never repeat the write to find out if it applied.
-  checkResult(): Promise<Result<C>>;
+  checkResult(signal: AbortSignal): Promise<Result<C>>;
 };
 export type Committed = { status: "committed"; receipt: ReviewText };
 
@@ -194,6 +196,8 @@ export function Confirmation(props: ConfirmationProps) {
   return <>
     {!props.external && <button ref={opener} className="confirmation-trigger" type="button" data-write-surface={props.surface} onClick={start}>{props.action}</button>}
     {open && createPortal(<Dialog className="confirmation-dialog" data-proof={attempt.proof.kind} describedBy={`${id}-effect ${id}-undo`}
+      // an owner that unmounts this review on close (Go back) gets focus back on its opener after the modal is gone
+      opener={props.external?.opener && { get current() { return props.external?.opener?.() ?? null; } }}
       title={attempt.title} actions={<span className="confirmation-step">{step}</span>} closeDisabled={locked} onClose={() => keep("cancel")}
       onKeyDown={event => {
         // Escape stays with this dialog; while the write is in flight, Tab cannot leave the busy controls
@@ -225,8 +229,9 @@ export function Confirmation(props: ConfirmationProps) {
         </div>
         {feedback}
         <footer className="confirmation-actions">
-          {phase === "unknown" ? checkButton : !locked && <button type="button" onClick={() => keep("keep")}>{attempt.keep}</button>}
-          {confirmButton}
+          {/* unknown: the way on is a check or Close; the action cannot be sent again from here, so it is not shown */}
+          {phase === "unknown" ? <>{checkButton}<button type="button" onClick={() => keep("keep")}>Close</button></>
+            : <>{!locked && <button type="button" onClick={() => keep("keep")}>{attempt.keep}</button>}{confirmButton}</>}
         </footer>
       </form>
     </Dialog>, document.body)}

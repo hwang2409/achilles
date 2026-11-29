@@ -855,6 +855,50 @@ test("the chat header opens the page's code versions as Versions", async () => {
   });
 });
 
+// U2c strict M1, m1: the sign-in review closed itself at the caller's 20 s login_start limit with focus on <body>, and Go back
+// lost focus too. now "Opening sign-in…" covers login_start, the review's 45 s bound is its only limit, and the review ends
+// on the owner's unknown line with focus kept in it; closing it gives focus back to the button that opened it
+test.each(["hung login_start", "go back"] as const)("sign-in review, %s: it never closes on its own, and focus comes back to its opener", async (path) => {
+  const realTimeout = globalThis.setTimeout;
+  const bounds: Array<() => void> = [];
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => ms === 45_000 ? (bounds.push(run), 0)
+    : realTimeout(run, ms, ...rest)) as typeof setTimeout;
+  const originalOpen = window.open;
+  window.open = (() => ({ opener: window, closed: false, close() {}, location: { replace() {} } })) as unknown as typeof window.open;
+  try {
+    await withApp("controller", { path: "/accounts", rpc: {
+      account_list: () => ({ result: { revision: "a".repeat(64), data: { accounts: [] } } }),
+      // zeta never answers; only the review's bound ends the wait
+      login_start: () => new Promise(() => {}),
+    } }, async (app, writes) => {
+      const opener = await app.findByRole("button", { name: "Sign in to Claude" });
+      await click(opener);
+      const dialog = app.getByRole("dialog", { name: "Review browser sign-in" });
+      if (path === "go back") {
+        await click(within(dialog).getByRole("button", { name: "Go back" }));
+        await act(async () => {});
+        expect(document.activeElement === opener, `focus: ${document.activeElement?.outerHTML.slice(0, 80)}`).toBe(true);
+        return;
+      }
+      await click(dialog.querySelector('input[type="checkbox"]')!);
+      await click(dialog.querySelector('button[type="submit"]')!);
+      await waitFor(() => expect(writes).toEqual(["login_start"]));
+      expect([dialog.querySelector(".confirmation-step")?.textContent, dialog.querySelector(".confirmation-status")?.textContent]).toEqual(["confirming…", "Opening sign-in…"]);
+      // past the caller's old 20 s limit nothing changes: there is no other timer
+      expect(bounds).toHaveLength(1);
+      await act(async () => { bounds[0]!(); });
+      await waitFor(() => expect(dialog.querySelector(".confirmation-status")?.textContent).toBe("We could not confirm this. Check Accounts before trying again."));
+      expect(dialog.open && dialog.contains(document.activeElement), "the review stays, with focus in it").toBe(true);
+      await click(within(dialog.querySelector("footer")!).getByRole("button", { name: "Close" }));
+      await act(async () => {});
+      expect(app.queryByRole("dialog", { name: "Review browser sign-in" })).toBeNull();
+      const back = app.queryByRole("button", { name: "Sign in to Claude" });
+      expect(!!back && document.activeElement === back, `focus: ${document.activeElement?.outerHTML.slice(0, 80)}`).toBe(true);
+      expect(writes).toEqual(["login_start"]);
+    });
+  } finally { globalThis.setTimeout = realTimeout; window.open = originalOpen; }
+});
+
 test("/agents is read-only: no agent write surface, and a run says where to control it", async () => {
   await withApp("controller", { ...agentOptions(["child_run_spawn", "child_run_cancel", "child_run_send"], "idle"), attached: false, path: "/agents/session/fixture-run" }, async (app) => {
     await app.findByRole("heading", { name: /fixture task/ });
@@ -2080,10 +2124,10 @@ test("at 390 the rename field takes the whole header: the crumb and actions step
   try {
     await withApp("controller", { attached: true }, async (app) => {
       const header = select(app, ".shell-header > .chat-header");
-      expect(display(header), "the crumb and actions show at rest").toEqual(["idleAgentsHistory: flex", "Home: block", "/: block"]);
+      expect(display(header), "the crumb and actions show at rest").toEqual(["idleAgentsVersions: flex", "Home: block", "/: block"]);
       await click(app.getByRole("button", { name: "Rename chat: Fixture chat" }));
       expect(getComputedStyle(select(app, ".chat-title-edit")).flexGrow).toBe("1");
-      expect(display(header), "the crumb and actions keep their room").toEqual(["idleAgentsHistory: none", "Home: none", "/: none"]);
+      expect(display(header), "the crumb and actions keep their room").toEqual(["idleAgentsVersions: none", "Home: none", "/: none"]);
     });
   } finally {
     styles.forEach((style) => style.remove());

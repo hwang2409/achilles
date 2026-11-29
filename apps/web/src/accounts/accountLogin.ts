@@ -134,11 +134,16 @@ export function createAccountLogin(
   }
   const schedule = (attempt: Attempt) => { attempt.timer = setTimeout(() => void poll(attempt), pollMs); };
 
-  async function dispatchStart(attempt: Attempt) {
+  async function dispatchStart(attempt: Attempt, bound: AbortSignal) {
     const { target } = attempt;
     let result: Terminal | { state: "pending" };
     try {
-      const wire: unknown = await attempt.client!.request("login_start", target, options(attempt));
+      // the review's bound is this request's only limit; its end is an unknown start, like a dropped reply
+      const stop = () => attempt.abort.abort();
+      bound.addEventListener("abort", stop, { once: true });
+      let wire: unknown;
+      try { wire = await attempt.client!.request("login_start", target, { signal: attempt.abort.signal }); }
+      finally { bound.removeEventListener("abort", stop); }
       if (active !== attempt || attempt.settling) return;
       result = outcome(wire);
       if (result.state === "pending") {
@@ -161,31 +166,38 @@ export function createAccountLogin(
     snapshot: () => snapshot,
     catalog: () => refreshed,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    async start({ provider, account }: LoginTarget) {
-      if (active || (provider !== "claude" && provider !== "codex")) return;
+    /** Opens sign-in up to the user's own step. `bound` is the review's wait, the one limit on login_start. Returns this
+     * attempt's state then, or null when it did not start. */
+    async start({ provider, account }: LoginTarget, bound: AbortSignal): Promise<Login | null> {
+      if (active || (provider !== "claude" && provider !== "codex")) return null;
       const target = account === undefined ? { provider } : { provider, account };
       // The catalog supplies named targets; copy only the validated identity to this attempt.
       const identity = loginIdentity(target);
-      if (!safeAccountId(identity) || !identity.startsWith(provider === "claude" ? "anthropic:" : "codex:")) return;
+      if (!safeAccountId(identity) || !identity.startsWith(provider === "claude" ? "anthropic:" : "codex:")) return null;
       const attempt: Attempt = { target, popup: null, client: null, abort: new AbortController() };
       active = attempt;
-      try {
-        attempt.popup = open();
-        if (!attempt.popup || attempt.popup.closed) return await settle(attempt, { state: "blocked" });
-        attempt.popup.opener = null;
-      } catch { return await settle(attempt, { state: "blocked" }); }
-      publish({ state: "starting", target });
-      // an observer tab (zeta was full at load) takes control first and keeps it; a controller sends at once
-      const refusal = await connection.takeControl();
-      if (active !== attempt) return;
-      if (refusal) return await settle(attempt, { state: "failed", detail: refusal });
-      const client = connection.client;
-      if (!client || connection.state.phase !== "connected" || connection.state.authority !== "controller") return await settle(attempt, { state: "unknown" });
-      attempt.client = client;
-      attempt.unsubscribe = client.onClose(() => void settle(attempt, { state: "unknown" }, false));
-      await dispatchStart(attempt);
+      await begin(attempt, target, bound);
+      return snapshot;
     },
     async cancel() { if (active && snapshot?.state === "pending") await cancelAttempt(active); },
     stop() { if (active) clean(active); active = null; },
   };
+
+  async function begin(attempt: Attempt, target: LoginTarget, bound: AbortSignal) {
+    try {
+      attempt.popup = open();
+      if (!attempt.popup || attempt.popup.closed) return await settle(attempt, { state: "blocked" });
+      attempt.popup.opener = null;
+    } catch { return await settle(attempt, { state: "blocked" }); }
+    publish({ state: "starting", target });
+    // an observer tab (zeta was full at load) takes control first and keeps it; a controller sends at once
+    const refusal = await connection.takeControl();
+    if (active !== attempt) return;
+    if (refusal) return await settle(attempt, { state: "failed", detail: refusal });
+    const client = connection.client;
+    if (!client || connection.state.phase !== "connected" || connection.state.authority !== "controller") return await settle(attempt, { state: "unknown" });
+    attempt.client = client;
+    attempt.unsubscribe = client.onClose(() => void settle(attempt, { state: "unknown" }, false));
+    await dispatchStart(attempt, bound);
+  }
 }

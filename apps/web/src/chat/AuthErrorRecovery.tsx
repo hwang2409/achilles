@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
-import { AccountLoginStatus } from "../accounts/AccountLoginStatus";
+import { AccountLoginStatus, signInResult } from "../accounts/AccountLoginStatus";
 import { type createAccountLogin, type LoginTarget } from "../accounts/accountLogin";
 import { useAccountSwitch } from "../accounts/AccountSwitchReview";
 import type { ChatDestination } from "../accounts/accountSwitch";
@@ -10,7 +10,6 @@ import { READ_ONLY_REASON, WRITE_SURFACE } from "../writeSurfaces";
 import { ACCOUNT_LIST_IDLE_FEATURE, accountRecovery, listAccounts, supportsFeature, supportsRequest } from "../zeta";
 import "./auth-error-recovery.css";
 
-const started = { status: "committed", receipt: reviewText("sign-in attempt checked") } as const;
 
 export function AuthErrorRecovery({ client, chat, canWrite, onNewChat, code, login }: {
   client: ZetaClient; chat: ChatDestination; canWrite: boolean; onNewChat: () => void; code?: string; login: ReturnType<typeof createAccountLogin>;
@@ -68,6 +67,6 @@ export function AuthErrorRecovery({ client, chat, canWrite, onNewChat, code, log
       effect={`start browser sign-in for ${review.target.account}` as ReviewText} scope={reviewText("zeta account store on this computer")}
       current={reviewText("sign-in required")} after={reviewText("credentials may be saved; the failed request is not retried")}
       undo={reviewText("cancel while pending; after credentials save, sign-out is not available here")}
-      proof={{ kind: "scope" }} execute={async () => { await login.start(review.target); return started; }} checkResult={async () => started} />}
+      proof={{ kind: "scope" }} execute={async (bound) => signInResult(await login.start(review.target, bound))} checkResult={async () => signInResult(login.snapshot())} />}
   </div>;
 }

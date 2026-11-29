@@ -353,3 +353,47 @@ test("check now while the first request is still in flight waits for that reques
   expect(ui.activity.getByText(/run cancelled/)).toBeTruthy();
   expect(checkResult).not.toHaveBeenCalled();
 });
+
+// U7d: the owner's bound is the one timer on a review's write. [kind, who ends a hung request today]. "owner": the caller runs
+// on the review's signal and has no limit of its own, so the bound ends it. a number: todo, U7f moves that caller onto the
+// signal; today its own first limit (ms) ends the request first, as a rejection, which must still be the owner's unknown
+// result with focus in the review, never a silent close
+const enders: Record<keyof typeof REVIEW_KINDS, "owner" | number> = {
+  agentsSpawn: "owner", agentsCancel: "owner", accountLogin: "owner", authLogin: "owner",
+  accountLoginCancel: 20_000, // todo U7f: login_cancel 20 s
+  accountSwitch: 5_000, // todo U7f: account reads 5 s
+  mcpAdd: 5_000, mcpChange: 5_000, mcpEnabled: 5_000, // todo U7f: each mcp write 5 s
+  mcpAuth: 20_000, mcpAuthCancel: 20_000, // todo U7f: auth start / cancel 20 s
+  mcpTest: 300_000, // todo U7f: the test request's own signal; zeta's 300 s deadline
+  memory: 10_000, // todo U7f: each memory write 10 s
+  telemetryOff: 30_000, telemetryOn: 30_000, // todo U7f: no caller limit, so the bound ends it, but the signal is unused
+};
+test.each(kinds.map(([kind, level, where, wait]) => [kind, level, where, wait, enders[kind]] as const))("%s: a hung request ends unknown at exactly the owner's bound, which aborts its signal; a caller rejection is unknown with focus in the review", async (kind: keyof typeof REVIEW_KINDS, level: 1 | 2, where: string, wait: number, ender: "owner" | number) => {
+  const unknownLine = `We could not confirm this. Check ${where} before trying again.`;
+  for (const ending of ["hung", "rejects"] as const) {
+    const time = fakeClock();
+    try {
+      const run = await end(kind, level, "timeout");
+      const signal = (run.execute.mock.calls[0] as unknown as [AbortSignal | undefined])[0];
+      const aborted = () => signal?.aborted ?? "no signal";
+      if (ending === "hung") {
+        await act(async () => { time.advance(wait - 1); });
+        expect([aborted(), !!run.leave()], "1 ms before the bound").toEqual([false, false]);
+        await act(async () => { time.advance(1); });
+        expect([aborted(), message()], "at the bound").toEqual([true, unknownLine]);
+      } else {
+        // the caller gives up first: at its own limit today, at once for a caller on the owner's signal
+        await act(async () => { time.advance(ender === "owner" ? 0 : Math.min(ender, wait - 1)); });
+        await act(async () => { run.reply.reject(new Error("caller limit")); });
+        expect([!!run.surface(), message()], "after the caller's rejection").toEqual([true, unknownLine]);
+        expect(run.surface()!.contains(document.activeElement), "focus stays in the review").toBe(true);
+      }
+      expect([run.execute.mock.calls.length, run.checkResult.mock.calls.length]).toEqual([1, 0]);
+    } finally {
+      time.restore();
+      clock = null;
+      cleanup();
+      document.body.replaceChildren();
+    }
+  }
+});

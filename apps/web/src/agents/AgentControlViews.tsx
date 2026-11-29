@@ -28,13 +28,16 @@ export function AgentSpawn({ client, owner, refresh, sessionId, title, readOnly 
   useEffect(() => {
     if (!open || !client || unavailable) return;
     const stop = new AbortController();
+    let stopped = false;
+    // the form's own read: 5 s, then it says it could not read
+    const limit = setTimeout(() => stop.abort(), 5000);
     void readControlParent(client, stop.signal).then((result) => {
-      if (stop.signal.aborted) return;
+      if (stopped) return;
       const other = !!result && result.id !== sessionId;
       setParent(other ? null : result);
       setNote(other ? "this chat is not attached in this tab. reload the chat, then try again." : result ? !result.profiles.length ? "no agent profiles are mounted in the active session." : "" : "open a parent session in zeta first.");
-    }, () => { if (!stop.signal.aborted) setNote("could not read the active session. reopen the form to retry."); });
-    return () => stop.abort();
+    }, () => { if (!stopped) setNote("could not read the active session. reopen the form to retry."); });
+    return () => { stopped = true; clearTimeout(limit); stop.abort(); };
   }, [open, client, unavailable, sessionId]);
   const profile = parent?.profiles.find((entry) => entry.name === name);
   return <section className="agents-spawn" aria-label="spawn an agent">
@@ -78,7 +81,7 @@ export function AgentSpawn({ client, owner, refresh, sessionId, title, readOnly 
 type Operation = ReturnType<ChildControls["operation"]>;
 function clearOnCommit(operation: Operation, clear: () => void): Operation {
   const after = (result: Awaited<ReturnType<Operation["execute"]>>) => { if (result.status === "committed") clear(); return result; };
-  return { ...operation, execute: () => operation.execute().then(after), checkResult: () => operation.checkResult().then(after) };
+  return { ...operation, execute: (signal) => operation.execute(signal).then(after), checkResult: (signal) => operation.checkResult(signal).then(after) };
 }
 
 export function AgentCancel({ client, owner, refresh, row, title, parent, readOnly }: Props & {
