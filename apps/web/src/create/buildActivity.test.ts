@@ -49,7 +49,7 @@ const ran = (id = chat.session_id): Load => ({ status: runningOf(id), history: [
 
 /** One page load: zeta's status reply, and the history reply when the status names a build. */
 type Load = { status: object | Error; history?: unknown[] | Error; superseded?: unknown[]; older?: boolean };
-type Shown = { state: string | null; reason?: string | null; results?: string[]; tools?: string[]; why?: string };
+type Shown = { state: string | null; reason?: string | null; results?: string[]; tools?: string[]; why?: string; request?: string };
 type Row = { name: string; loads: Load[]; recover?: Load; chats?: Chat[]; pages?: PageLink[]; id?: string; shown: Shown; building?: number; needsYou?: number; receipt?: string | null; dismiss?: number; cold?: boolean; at?: string };
 
 // Each load is a fresh page load in the same tab (same sessionStorage); the last one is asserted.
@@ -84,6 +84,12 @@ const ROWS: Row[] = [
   { name: "N6: a plain-text tool error shows its first line", loads: [{ status: idle(), history: [call("error"), resultOf("error", "forbidden: create mode is off", true), end] }], shown: { state: "failed", why: "Forbidden: create mode is off" } },
   { name: "N6: a turn that failed with no create_page error still says why", loads: [{ status: idle(), history: [call(), { ...end, data: { turn_id: "reading-turn", reason: "error" } }] }], shown: { state: "failed", why: "The build chat stopped with an error" } },
   { name: "N6: a remembered failed build keeps its reason after a reload", loads: [{ status: idle(), history: [call("error"), resultOf("error", unavailable, true), end] }, { status: idle("newer") }], shown: { state: "failed", reason: null, why: "Page build isolation is unavailable" } },
+  // zeta stores a long tool result cut, with a note after it: this JSON does not parse
+  { name: "N6: a cut compile error still says the code did not compile, never its JSON", loads: [{ status: idle(), history: [call("error"), resultOf("error", `{"code": "compile_error", "expected": "a valid build", "hint": "${"src/page.tsx:3:5: ERROR ".repeat(500)}\n[output truncated: 16384 bytes total]`, true), end] }], shown: { state: "failed", why: "The page code did not compile" } },
+  { name: "N6: a cut error of another code says the page could not be built", loads: [{ status: idle(), history: [call("error"), resultOf("error", '{"code": "build_unavailable", "hint": "page bu', true), end] }], shown: { state: "failed", why: "The page could not be built" } },
+  { name: "N6: a refused page address is named for the user, not as the model's instruction", loads: [{ status: idle(), history: [call("error"), resultOf("error", '{"code": "invalid_input", "expected": "pattern ^/", "hint": "Use a valid page route whose first segment is not reserved.", "path": "/route"}', true), end] }], shown: { state: "failed", why: "That page address is not allowed" } },
+  { name: "N6: a read that holds the chat's start keeps the whole first message as the request", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: `  ${"a long synthetic request ".repeat(12)}  ` }] }, call("error"), resultOf("error", unavailable, true), end] }], shown: { state: "failed", request: "a long synthetic request ".repeat(12).trim() } },
+  { name: "N6: a read that starts after the chat's start has no request", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: "a later follow-up" }] }, call("error"), resultOf("error", unavailable, true), end], older: true }], shown: { state: "failed", request: undefined } },
   { name: "N6: a later successful create_page clears the reason", loads: [{ status: idle(), history: [call("error"), resultOf("error", unavailable, true), call(), result, end] }], shown: { state: "done", why: undefined } },
   { name: "a canceled create_page call is unfinished, not failed", loads: [{ status: idle(), history: [call("cancel"), resultOf("cancel", "tool execution canceled", true), end] }], shown: { state: "unfinished", reason: null, results: [] } },
   { name: "L7: a tail without the create_page call and nothing remembered is no claim", loads: [{ status: idle(), history: [end], older: true }], shown: { state: null } },

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { supportsFeature } from "../zeta";
 import { ACCOUNT_LIST_IDLE_FEATURE, readAccounts } from "../zeta/accounts";
@@ -45,11 +45,21 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
   const { catalog, pageCatalog } = nav;
   const made = pageCatalog.items?.filter((page) => page.created_by_route != null);
   const rows = groupTries(activity.rows);
+  // a failed start from the form or from "Try again" puts focus in the box, above the error
   useEffect(() => {
-    if (build.error && (document.activeElement === submit.current || document.activeElement === document.body)) prompt.current?.focus();
+    const focused = document.activeElement;
+    if (build.error && (focused === submit.current || focused === document.body || focused?.closest(".build-why"))) prompt.current?.focus();
   }, [build.error]);
-  // "Try again" builds the failed request itself and leaves the text in the box as typed
-  const tryAgain = build.pending || build.locked || build.unavailable ? undefined : (request: string) => { void build.start(request); };
+  const [notice, setNotice] = useState<string | null>(null);
+  // "Try again" builds the failed request itself and leaves the text in the box as typed. A request that may be cut
+  // (only its 200-character title is known) never runs unseen: it goes in the box for a check, unless the box holds other text.
+  const tryAgain = build.pending || build.locked || build.unavailable ? undefined : ({ text, cut }: { text: string; cut: boolean }) => {
+    if (!cut) { setNotice(null); void build.start(text); return; }
+    if (build.draft.trim() && build.draft !== text) { setNotice("The saved request was cut at 200 characters, so it needs a check before it runs. Empty the box, then press Try again to load it."); return; }
+    build.setDraft(text);
+    setNotice("The saved request was cut at 200 characters. Check the end of it in the box, then press build page.");
+    prompt.current?.focus();
+  };
   return <>
     <header className="create-heading"><strong>Create</strong></header>
     <ShellDockSlot />
@@ -57,7 +67,7 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
       <div className="create-landing">
         <h1>what should we build?</h1>
         {missingLogin && <p data-testid="login-hint">no model login found. if builds fail, run <code>{missingLogin}</code> in a terminal or sign in on <a href={surfaceHref("/accounts")}>accounts</a>.</p>}
-        <form onSubmit={(event) => { event.preventDefault(); void build.start(); }} aria-busy={build.pending}>
+        <form onSubmit={(event) => { event.preventDefault(); setNotice(null); void build.start(); }} aria-busy={build.pending}>
           <textarea ref={prompt} aria-label="describe your page" aria-describedby="create-build-status" value={build.draft}
             readOnly={build.pending || build.locked} placeholder="a page to track…" onChange={(event) => build.setDraft(event.target.value)} />
           <div className="create-form-actions">
@@ -65,7 +75,7 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
             <button ref={submit} type="submit" aria-disabled={build.unavailable || !build.draft.trim()} aria-busy={build.unavailable || undefined}>{build.unavailable ? "starting…" : build.error ? "retry build" : "build page"}</button>
           </div>
           <div id="create-build-status" className="create-build-status" role={build.error ? "alert" : "status"}>
-            {build.error ?? (build.pending ? "starting your build chat…" : null)}
+            {build.error ?? (build.pending ? "starting your build chat…" : notice)}
           </div>
         </form>
         <div className="create-starters" aria-label="starter prompts">
@@ -80,8 +90,8 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
               activity.refresh();
             }}>Refresh</Button></div>}</header>
           {!rows.length ? catalog.error ? <p>Could not load builds. <Button onClick={catalog.reload}>Retry</Button></p>
-            : catalog.loading ? <p role="status">Reading recent builds…</p> : <p>Builds you start here appear here. Describe a page above and press build page.</p>
-            : <ul>{rows.slice(0, 4).map((row) => <BuildCard key={row.chat.session_id} row={row} onScreen={activity.onScreen} tryAgain={tryAgain} />)}</ul>}
+            : catalog.loading ? <p role="status">Reading recent builds…</p> : <p>Your builds will show in this list. Describe a page above and press build page.</p>
+            : <ul>{rows.slice(0, 4).map((row) => <BuildCard key={row.chat.session_id} row={row} onScreen={activity.onScreen} tryAgain={tryAgain} locked={build.locked} />)}</ul>}
         </section>
         <section aria-labelledby="create-made">
           <header><h2 id="create-made">Made here</h2><a href={surfaceHref("/pages")}>All pages</a></header>
@@ -94,9 +104,10 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
   </>;
 }
 
-function BuildCard({ row, onScreen, tryAgain }: { row: BuildRow & { tries: number }; onScreen: (id: string, shown: boolean) => void; tryAgain?: (request: string) => void }) {
+function BuildCard({ row, onScreen, tryAgain, locked }: { row: BuildRow & { tries: number }; onScreen: (id: string, shown: boolean) => void; tryAgain?: (request: { text: string; cut: boolean }) => void; locked: boolean }) {
   const { chat, state, reason, tools, results, why, tries } = row;
-  const request = buildRequest(chat);
+  const request = buildRequest(row);
+  const lockedWhy = useId();
   const label = buildLabel(row);
   const seen = useOnScreen(chat.session_id, onScreen);
   return <li ref={seen} data-state={state ?? undefined} data-last-known={reason ? "" : undefined}>
@@ -104,7 +115,8 @@ function BuildCard({ row, onScreen, tryAgain }: { row: BuildRow & { tries: numbe
       <small className="build-meta">{label && <><em title={label}>{label.replaceAll(" · ", " ·\u00a0")}</em>{" · "}</>}{tries > 1 && `${tries} tries · `}<time dateTime={chat.updated_at}>{timeLabel(chat.updated_at)}</time></small></span>
       <b>{state === "needs you" && !reason ? "Answer" : "Open chat"}</b></a>
     {state === "failed" && <p className="build-why">{why ?? "The page could not be built"}.
-      {request && <Button disabled={!tryAgain} onClick={() => tryAgain?.(request)}>Try again</Button>}</p>}
+      {request && <Button disabled={!tryAgain} aria-describedby={locked ? lockedWhy : undefined} onClick={() => tryAgain?.(request)}>Try again</Button>}
+      {request && locked && <small id={lockedWhy}>Retry the build above first.</small>}</p>}
     {tools.length > 0 && <small className="build-tools">{tools.map((tool) => tool.replace(/^achilles__/, "")).join(" ·\u00a0")}</small>}
     {results.length > 0 && <ul className="build-results" aria-label="result pages">{results.map((route) => <li key={route}><a href={surfaceHref(route)}>{route}</a></li>)}</ul>}
   </li>;

@@ -32,20 +32,28 @@ test("a guessed missing login shows a hint but keeps the build button and submit
 
 // N6: a stand-in build owner with a real draft state; start records the request it was given, else the draft it rendered with,
 // and ignores a second start while one runs, as useActiveChat's start does.
-const failed = (id: string, updated_at: string) => ({
-  chat: { session_id: id, purpose: "page_build", page_id: "home", page_route: "/", page_title: "home", title: "a synthetic reading list", first_title: "a synthetic reading list", last_state: "idle", created_at: updated_at, updated_at },
-  state: "failed", reason: null, results: [], tools: [], why: "Page build isolation is unavailable",
+const failed = (id: string, updated_at: string, more: Record<string, unknown> = {}, first_title = "a synthetic reading list") => ({
+  chat: { session_id: id, purpose: "page_build", page_id: "home", page_route: "/", page_title: "home", title: first_title, first_title, last_state: "idle", created_at: updated_at, updated_at },
+  state: "failed", reason: null, results: [], tools: [], why: "Page build isolation is unavailable", ...more,
 });
+const longRequest = "a synthetic long request ".repeat(10).trim();
+// the stored title: the first 200 characters, stripped by the server (here it ends on a space, so 199 are kept)
+const cutTitle = Array.from(longRequest).slice(0, 200).join("").trim();
 const madePage = (n: number) => ({ id: `p${n}`, route: `/made-${n}`, title: `made ${n}`, created_at: "2030-01-01", updated_at: "2030-01-01", create_mode: false, chat_count: 0, created_by_route: "/" });
 
-function mountLanding({ rows = [] as unknown[], pages = [] as unknown[] } = {}) {
+function mountLanding({ rows = [] as unknown[], pages = [] as unknown[], locked = false, fail = false } = {}) {
   const starts: string[] = [];
   function Landing() {
     const [draft, setDraft] = useState("");
     const [pending, setPending] = useState(false);
+    const [error, setError] = useState<string | null>(null);
     const running = useRef(false);
-    const build = { draft, setDraft, pending, locked: false, unavailable: pending, error: null, approvalMode: "ask",
-      start: async (request?: string) => { if (running.current) return; running.current = true; starts.push(request ?? draft); setPending(true); } };
+    const build = { draft, setDraft, pending, locked, unavailable: pending, error, approvalMode: "ask",
+      start: async (request?: string) => {
+        if (running.current) return;
+        running.current = true; starts.push(request ?? draft); setPending(true);
+        if (fail) { await Promise.resolve(); running.current = false; setPending(false); setError("zeta is not connected; try again when it reconnects"); }
+      } };
     const nav = { catalog: { items: [], error: null, loading: false, reload() {} }, pageCatalog: { items: pages, error: null } };
     const activity = { rows, stale: false, refresh() {}, onScreen() {} };
     return createElement(CreateLanding, { client: null, build, nav, activity } as unknown as Parameters<typeof CreateLanding>[0]);
@@ -104,9 +112,83 @@ test("N6: Try again builds the failed request at once and leaves the text the us
 test("N6: empty lists say what to do without claiming nothing was ever built", () => {
   const { view } = mountLanding();
   try {
-    expect(view.getByText("Builds you start here appear here. Describe a page above and press build page.")).toBeTruthy();
+    expect(view.getByText("Your builds will show in this list. Describe a page above and press build page.")).toBeTruthy();
     expect(view.getByText("Pages you build appear here.")).toBeTruthy();
     expect(view.container.textContent).not.toMatch(/No builds yet|No pages made/);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: Try again builds the whole request the build history holds, not its 200-character title", async () => {
+  const { view, starts } = mountLanding({ rows: [failed("b1", "2030-01-02T10:00:00Z", { request: longRequest }, cutTitle)] });
+  try {
+    fireEvent.click(view.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(starts).toEqual([longRequest]), { timeout: 1000 });
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: a request known only by its cut title goes in the box for a check and does not start", async () => {
+  const { view, starts } = mountLanding({ rows: [failed("b1", "2030-01-02T10:00:00Z", {}, cutTitle)] });
+  try {
+    const box = view.getByRole("textbox", { name: "describe your page" }) as HTMLTextAreaElement;
+    fireEvent.click(view.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(box.value).toBe(cutTitle), { timeout: 1000 });
+    expect(document.activeElement).toBe(box);
+    expect(view.container.querySelector("#create-build-status")!.textContent).toContain("cut at 200 characters");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(starts).toEqual([]);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: a cut request never replaces text the user typed", async () => {
+  const { view, starts } = mountLanding({ rows: [failed("b1", "2030-01-02T10:00:00Z", {}, cutTitle)] });
+  try {
+    const box = view.getByRole("textbox", { name: "describe your page" }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "my own half-typed idea" } });
+    fireEvent.click(view.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(view.container.querySelector("#create-build-status")!.textContent).toContain("Empty the box"), { timeout: 1000 });
+    expect(box.value).toBe("my own half-typed idea");
+    expect(starts).toEqual([]);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: when the form's own build must be retried first, Try again says so", () => {
+  const { view } = mountLanding({ rows: [failed("b1", "2030-01-02T10:00:00Z")], locked: true });
+  try {
+    const button = view.getByRole("button", { name: "Try again" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Retry the build above first.");
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: a Try again that fails to start moves focus to the box above the error", async () => {
+  const { view } = mountLanding({ rows: [failed("b1", "2030-01-02T10:00:00Z")], fail: true });
+  try {
+    const button = view.getByRole("button", { name: "Try again" });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(view.getByRole("alert").textContent).toContain("not connected"), { timeout: 1000 });
+    expect(document.activeElement).toBe(view.getByRole("textbox", { name: "describe your page" }));
+  } finally {
+    view.unmount();
+  }
+});
+
+test("N6: only failed builds fold in as tries; two finished builds of the same text keep their own rows", () => {
+  const done = (id: string, at: string) => ({ ...failed(id, at), state: "done", why: undefined });
+  const { view } = mountLanding({ rows: [done("b4", "2030-01-02T10:03:00Z"), failed("b3", "2030-01-02T10:02:00Z"), done("b2", "2030-01-02T10:01:00Z"), failed("b1", "2030-01-02T10:00:00Z")] });
+  try {
+    const rows = [...view.container.querySelectorAll("section[aria-labelledby='create-open'] > ul > li")];
+    expect(rows.map((row) => [row.getAttribute("data-state"), /(\d) tries/.exec(row.textContent ?? "")?.[1] ?? "1"])).toEqual([["done", "3"], ["done", "1"]]);
   } finally {
     view.unmount();
   }
