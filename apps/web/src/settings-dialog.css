@@ -11,8 +11,6 @@
 .settings-row-label p { margin: 0; color: var(--g1-muted); font-size: 13px; }
 .theme-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .theme-options button { display: flex; align-items: center; justify-content: space-between; min-width: 0; min-height: var(--g1-control-height); gap: 8px; padding: 0 8px; color: var(--g1-fg); font: inherit; text-align: left; background: transparent; border: 1px solid var(--g1-control-border); }
-/* one selected look for every choice in this dialog: the shared selected fill and bold text */
-:is(.theme-options button[data-selected], .settings-segments button[aria-pressed="true"]) { font-weight: 700; color: var(--g1-fg); background: var(--g1-selected); }
 .theme-options button:focus-visible, .settings-segments button:focus-visible, .settings-link:focus-visible { outline: var(--g1-focus-ring); outline-offset: -2px; }
 .settings-swatch { display: grid; grid-template-columns: repeat(6, 8px); height: 16px; padding: 1px; background: var(--g1-rule); }
 .settings-swatch > span { display: block; }
@@ -47,7 +45,6 @@
   .font-options .settings-segments button { width: 100%; }
 }
 .settings-auto-approve { display: grid; gap: 8px; }
-.theme-options button:not([data-selected]):hover, .settings-segments button[aria-pressed="false"]:hover { background: var(--g1-hover); }
 
 @media (max-width: 760px), (max-height: 500px), (pointer: coarse) {
   .theme-options button, .settings-segments button, .settings-link { min-width: 44px; min-height: 44px; }

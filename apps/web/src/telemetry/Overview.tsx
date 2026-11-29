@@ -2,8 +2,10 @@ import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { formatBytes, formatCount, formatDay, formatHour, formatPercent, formatTokens } from "./format";
 import { errorShare } from "./errorShare";
 import type { ModelSeriesPoint, SeriesPoint, TelemetryOverview } from "./telemetry-types";
+import { Segmented, type SegmentedOption } from "../surface/Tabs";
 
 type Chart = "calls" | "tokens";
+export const CHARTS: SegmentedOption<Chart>[] = [{ value: "calls", label: "calls" }, { value: "tokens", label: "tokens" }];
 
 const RECEIVER = {
   ready: { text: "receiver ready", tone: "ok", mark: "■" },
@@ -40,11 +42,9 @@ export function Overview({ overview, bucket, chart, setChart, empty }: { overvie
           <Metric label="sessions" value={formatCount(totals.sessions)} className="tm-m-sessions" />
           <Metric label="model calls" mark="■" markClass="tm-accent" value={formatCount(totals.model_calls)} className="tm-m-calls" />
           <Metric label="tool calls" mark="■" markClass="tm-tool" value={formatCount(totals.tool_calls)} className="tm-m-tools" />
-          <Metric label="errors" mark="▲" markClass="tm-danger" tone="danger" value={formatCount(totals.errors)} detail={rate} detailSuffix=" errored spans / all spans" className="tm-m-errors" />
+          <Metric label="errors" mark="▲" markClass="tm-error" tone="danger" value={formatCount(totals.errors)} detail={rate} detailSuffix=" errored spans / all spans" className="tm-m-errors" />
           <Metric label="tokens" value={formatTokens(totals.total_tokens)} detail={`in ${formatTokens(totals.input_tokens)} · out ${formatTokens(totals.output_tokens)}`} className="tm-m-tokens" />
-          <div className="tm-toggle" role="group" aria-label="chart shows">
-            {(["calls", "tokens"] as Chart[]).map((value) => <button key={value} type="button" aria-pressed={chart === value} onClick={() => setChart(value)}>{value}</button>)}
-          </div>
+          <Segmented className="tm-toggle" label="chart shows" value={chart} options={CHARTS} onChange={setChart} />
         </div>
         <TrendChart series={series} chart={chart} bucket={bucket} />
         <ComingNext />
@@ -153,8 +153,8 @@ export function TrendChart({ series, chart, bucket }: { series: ChartPoint[]; ch
             <dl>
               <dt>model calls</dt><dd>{formatCount(shown.model_calls)}</dd>
               {"errored_model_calls" in shown
-                ? <><dt>errored model calls</dt><dd className="tm-danger">{formatCount(shown.errored_model_calls)}</dd></>
-                : <><dt>errored spans</dt><dd className="tm-danger">{formatCount(shown.errors)}</dd></>}
+                ? <><dt>errored model calls</dt><dd className="tm-error">{formatCount(shown.errored_model_calls)}</dd></>
+                : <><dt>errored spans</dt><dd className="tm-error">{formatCount(shown.errors)}</dd></>}
               <dt>tool calls</dt><dd>{formatCount(shown.tool_calls)}</dd>
               <dt>tokens</dt><dd>{formatTokens(shown.total_tokens)}</dd>
             </dl>
