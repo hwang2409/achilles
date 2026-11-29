@@ -1063,6 +1063,12 @@ class PageStore:
             raise KeyError(session_id)
         return chat_row(row)
 
+    def chat_session_ids(self) -> list[str]:
+        """Every chat's zeta session id, oldest first (the old-chat migration's candidates)."""
+        with self._connect() as db:
+            rows = db.execute("SELECT session_id FROM chat ORDER BY created_at").fetchall()
+        return [row["session_id"] for row in rows]
+
     def update_chat(
         self,
         session_id: str,
@@ -1086,9 +1092,9 @@ class PageStore:
             for key in changes
         ]
         # updated_at is the last user message time, so the list order and time follow user sends
-        # only: states (a stop, a re-park, an agent turn), renames and approvals never move a chat
-        moved = "1" if message else "NOT message_sent" if sent else "0"
-        assignments.append(f"updated_at=CASE WHEN {moved} THEN ? ELSE updated_at END")
+        # only: states (a stop, a re-park, an agent turn), renames, approvals and a first_message
+        # without `message` (the history repair on open, an old message) never move a chat
+        assignments.append(f"updated_at=CASE WHEN {int(message)} THEN ? ELSE updated_at END")
         if "last_state" in changes:
             # the compare-and-set key: it only grows, so a state seen before can never match again
             assignments.append("state_version=state_version+1")

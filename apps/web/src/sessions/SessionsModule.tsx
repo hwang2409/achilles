@@ -1,12 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { createRunStore } from "@fulcrum/core";
-import { RunProvider, Timeline } from "@fulcrum/react";
+import type { TimelineViewport } from "@fulcrum/react";
 import { fromZetaHistory, type ZetaClient } from "@fulcrum/zeta";
+import { ReadOnlyTranscript } from "../chat/ReadOnlyTranscript";
+import { Button } from "../surface/Button";
+import { projectReads, readProjects } from "../projects/reads";
+import { formatAgo } from "../telemetry/format";
 import { EnumListbox } from "../page/EnumListbox";
 import { chatHref, timeLabel, type Chat } from "../surface/AgentNavAdapter";
 import { ModuleState, ShellDockSlot } from "../surface/ModuleState";
 import { surfaceHref } from "../surface/routes";
-import { createSessionsReader, readError, ReadLimit, type AttentionItem, type Collection, type SessionRow, type SessionsReader, type Transcript } from "./reads";
+import { createSessionsReader, readError, ReadLimit, TranscriptMissing, type AttentionItem, type Collection, type SessionRow, type SessionsReader, type Transcript } from "./reads";
 import { sessionOwned } from "../chat/continuation";
 import { WRITE_SURFACE } from "../writeSurfaces";
 import "./sessions.css";
@@ -15,13 +19,15 @@ type ContinueSession = (id: string, signal: AbortSignal) => Promise<string | nul
 
 const stamp = (time: number) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
 const short = (id: string) => id.length > 10 ? id.slice(0, 8) + "…" : id;
-type View = "detail" | "transcript" | "attention";
-const views: readonly string[] = ["transcript", "attention"];
+type View = "detail" | "attention";
+const views: readonly string[] = ["attention"];
 const href = (id?: string, view: View = "detail") => surfaceHref(`/sessions${id ? `/${encodeURIComponent(id)}` : ""}${view === "detail" ? "" : `/${view}`}`);
 function selection() {
   const [, , id, sub, ...extra] = location.pathname.split("/");
+  // the transcript used to be its own view; old links land on the session page, which shows it
+  if (sub === "transcript" && !extra.length) history.replaceState(history.state, "", location.pathname.replace(/\/transcript$/, "") + location.search);
   const view: View = sub && views.includes(sub) ? sub as View : "detail";
-  try { return { id: id ? decodeURIComponent(id) : undefined, view, invalid: !!extra.length || (!!sub && !views.includes(sub)) }; }
+  try { return { id: id ? decodeURIComponent(id) : undefined, view, invalid: !!extra.length || (!!sub && sub !== "transcript" && !views.includes(sub)) }; }
   catch { return { id: undefined, view: "detail" as View, invalid: true }; }
 }
 
@@ -70,11 +76,33 @@ async function loadUnsent(signal: AbortSignal) {
   } catch { return new Set<string>(); }
 }
 
+const stateWords: Record<SessionRow["status"], string> = { running: "Working", approval: "Needs you", idle: "Idle", failed: "Stopped with an error", unknown: "Unknown" };
 // zeta reports "unknown" for a session an idle or busy tui or serve process holds; it cannot see that turn
+const stateWord = (state: SessionRow["status"], held: boolean) => state === "unknown" && held ? "Open in another window" : stateWords[state];
 function StateTag({ state, held }: { state: SessionRow["status"]; held: boolean }) {
-  if (state === "unknown" && held) return <span className="sessions-state" data-status="elsewhere" title="held by another zeta process (tui or serve)">open elsewhere</span>;
-  return <span className="sessions-state" data-status={state}>{state === "approval" ? "needs you" : state}</span>;
+  if (state === "unknown" && held) return <span className="sessions-state" data-status="elsewhere" title="held by another zeta process (tui or serve)">{stateWord(state, held)}</span>;
+  return <span className="sessions-state" data-status={state}>{stateWord(state, held)}</span>;
 }
+
+// a first message often starts with markdown ("# Orchestrate", "> quote", "**bold**"); a title shows the words only
+const plainTitle = (title: string) => title.replace(/^\s*(?:(?:#{1,6}|>|[-*+]|\d+[.)])\s+)+/, "").replace(/\*\*|__|`/g, "").trim() || title;
+
+type ProjectNames = ReadonlyMap<string, string>;
+// shortcut: reads at most 20 pages of projects; a later project shows as "Unknown project" until zeta pages faster
+async function readProjectNames(client: ZetaClient, signal: AbortSignal): Promise<ProjectNames> {
+  const names = new Map<string, string>();
+  let cursor: string | null = null;
+  for (let page = 0; page < 20; page++) {
+    const result = await readProjects(client, cursor, { signal });
+    for (const row of result.rows) names.set(row.id, row.name);
+    if (!(cursor = result.nextCursor)) break;
+  }
+  return names;
+}
+/** the plain project label: never the raw `p_…` id; undefined while names load */
+const projectLabel = (project: SessionRow["project"], names: ProjectNames | undefined) =>
+  project === null ? "No project" : project === undefined || !names ? undefined : names.get(project) ?? "Unknown project";
+const startedAt = new Intl.DateTimeFormat([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export function SessionsModule({ client, connecting, retry, newChat, chats, continueSession, advertised }: {
   client: ZetaClient | null; connecting: boolean; retry: () => void; newChat: () => void; chats: readonly Chat[]; continueSession: ContinueSession;
@@ -84,6 +112,7 @@ export function SessionsModule({ client, connecting, retry, newChat, chats, cont
   const reader = useMemo(() => client ? createSessionsReader(client, advertised) : undefined, [client, advertised]);
   const { data, error, refreshing, refresh } = useRead(reader?.catalog, 30000);
   const unsent = useRead(loadUnsent, 30000).data;
+  const names = useRead(useMemo(() => client && projectReads(client) ? (signal: AbortSignal) => readProjectNames(client, signal) : undefined, [client])).data;
   const [{ id, view, invalid }, setSelection] = useState(selection);
   const rowRefs = useRef(new Map<string, HTMLAnchorElement>());
   const search = useRef<HTMLInputElement>(null);
@@ -128,8 +157,8 @@ export function SessionsModule({ client, connecting, retry, newChat, chats, cont
     </div> : <>
       {!client && <p className="sessions-notice" role="status">zeta is offline · showing data from {stamp(data.reportedAt)} <button type="button" onClick={retry}>retry now</button></p>}
       <div className="sessions-split" data-detail={!!id || invalid}>
-        <SessionCatalog result={{ data, error, refreshing, refresh }} online={!!client} id={id} owned={owned} unsent={unsent} search={search} rowRefs={rowRefs} follow={follow} />
-        <DetailPane id={id} row={row} view={view} invalid={invalid} complete={data.complete} reader={reader}
+        <SessionCatalog result={{ data, error, refreshing, refresh }} online={!!client} id={id} owned={owned} unsent={unsent} names={names} search={search} rowRefs={rowRefs} follow={follow} />
+        <DetailPane id={id} row={row} view={view} invalid={invalid} complete={data.complete} reader={reader} names={names}
           chat={row && chats.find((chat) => chat.session_id === row.id)} detail={detail} follow={follow} continueSession={continueSession} />
       </div>
     </>}
@@ -138,8 +167,8 @@ export function SessionsModule({ client, connecting, retry, newChat, chats, cont
 
 type Follow = (event: MouseEvent<HTMLAnchorElement>, url: string) => void;
 type CatalogResult = ReturnType<typeof useRead<Awaited<ReturnType<SessionsReader["catalog"]>>>>;
-function SessionCatalog({ result, online, id, owned, unsent, search, rowRefs, follow }: {
-  result: CatalogResult & { data: NonNullable<CatalogResult["data"]> }; online: boolean; id?: string; owned: Set<string>; unsent?: Set<string>;
+function SessionCatalog({ result, online, id, owned, unsent, names, search, rowRefs, follow }: {
+  result: CatalogResult & { data: NonNullable<CatalogResult["data"]> }; online: boolean; id?: string; owned: Set<string>; unsent?: Set<string>; names?: ProjectNames;
   search: RefObject<HTMLInputElement | null>; rowRefs: RefObject<Map<string, HTMLAnchorElement>>; follow: Follow;
 }) {
   const { data, error, refreshing, refresh } = result;
@@ -147,13 +176,13 @@ function SessionCatalog({ result, online, id, owned, unsent, search, rowRefs, fo
   const [query, setQuery] = useState("");
   const [projectFilter, setProject] = useState("any");
   const [statusFilter, setStatus] = useState("any");
-  const projectName = (value: SessionRow["project"]) => value === null ? "no project" : value;
+  const projectName = (value: SessionRow["project"]) => projectLabel(value, names);
   const projects = [...new Set(rows.map((one) => projectName(one.project)).filter((p): p is string => p !== undefined))].sort();
-  const states = [...new Set(rows.filter((one) => one.state).map((one) => one.status === "approval" ? "needs you" : one.status))].sort();
+  const states = [...new Set(rows.filter((one) => one.state).map((one) => stateWord(one.status, one.inUse)))].sort();
   const filter = query.trim().toLowerCase();
   const shown = rows.filter((one) => (!filter || one.title.toLowerCase().includes(filter) || one.preview?.toLowerCase().includes(filter) || one.id.toLowerCase() === filter) &&
     (projectFilter === "any" || projectName(one.project) === projectFilter) &&
-    (statusFilter === "any" || (one.status === "approval" ? "needs you" : one.status) === statusFilter));
+    (statusFilter === "any" || stateWord(one.status, one.inUse) === statusFilter));
   return <section className="sessions-catalog" aria-label="session catalog">
     <div className="sessions-filters">
       <input ref={search} type="search" aria-label="search sessions by title, first message or id" placeholder="⌕ title, first message or id" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -173,8 +202,8 @@ function SessionCatalog({ result, online, id, owned, unsent, search, rowRefs, fo
       <ul className="sessions-rows">{shown.map((one) => <li key={one.id}>
         <a className="sessions-row" ref={(node) => { if (node) rowRefs.current.set(one.id, node); else rowRefs.current.delete(one.id); }}
           href={href(one.id)} aria-current={one.id === id ? "page" : undefined} onClick={(event) => follow(event, href(one.id))}>
-          <span><strong title={one.title}>{one.title}</strong><small>{!!one.state?.attention && <><span className="sessions-row-attention">{one.state.attention} open<span className="sessions-visually-hidden">
-            {one.state.attention === 1 ? " decision" : " decisions"}</span></span> · </>}{[one.project, short(one.id)].filter(Boolean).join(" · ")}</small></span>
+          <span><strong title={one.title}>{plainTitle(one.title)}</strong><small>{!!one.state?.attention && <><span className="sessions-row-attention">{one.state.attention} open<span className="sessions-visually-hidden">
+            {one.state.attention === 1 ? " decision" : " decisions"}</span></span> · </>}{projectName(one.project)}</small></span>
           <span>{owned.has(one.id) ? "achilles" : ""}</span><StateTag state={one.status} held={one.inUse} />
           <span>{one.updated && <time dateTime={one.updated}>{timeLabel(one.updated)}</time>}</span>
         </a>
@@ -183,69 +212,90 @@ function SessionCatalog({ result, online, id, owned, unsent, search, rowRefs, fo
   </section>;
 }
 
-function DetailPane({ id, row, view, invalid, complete, reader, chat, detail, follow, continueSession }: {
-  id?: string; row?: SessionRow; view: View; invalid: boolean; complete: boolean; reader?: SessionsReader;
+function DetailPane({ id, row, view, invalid, complete, reader, names, chat, detail, follow, continueSession }: {
+  id?: string; row?: SessionRow; view: View; invalid: boolean; complete: boolean; reader?: SessionsReader; names?: ProjectNames;
   chat?: Chat; detail: RefObject<HTMLElement | null>; follow: Follow; continueSession: ContinueSession;
 }) {
   const back = view === "detail" ? href() : href(id);
   return <section className="sessions-detail" ref={detail} tabIndex={-1} aria-label={view === "detail" ? "session detail" : `session ${view}`}>
     {(id || invalid) && <a className="sessions-back" href={back} onClick={(event) => follow(event, back)}>
-      {view === "detail" ? "← sessions" : "← session detail"}
+      {view === "detail" ? "← Sessions" : "← Session"}
     </a>}
-    {invalid ? <ModuleState kind="failed" title="invalid session link" /> : row ? <SessionDetail key={row.id} row={row} reader={reader} view={view}
+    {invalid ? <ModuleState kind="failed" title="invalid session link" /> : row ? <SessionDetail key={row.id} row={row} reader={reader} view={view} names={names}
       chat={chat} follow={follow} continueSession={continueSession} /> : id ? <ModuleState kind="empty" title="session not in this catalog" detail={complete ? "it may have been removed." : "the catalog is incomplete."} />
       : <ModuleState kind="empty" title="select a session" />}
   </section>;
 }
 
-function SessionDetail({ row, reader, view, chat, follow, continueSession }: {
-  row: SessionRow; reader?: SessionsReader; view: View; chat?: Chat; follow: Follow; continueSession: ContinueSession;
+function SessionDetail({ row, reader, view, names, chat, follow, continueSession }: {
+  row: SessionRow; reader?: SessionsReader; view: View; names?: ProjectNames; chat?: Chat; follow: Follow; continueSession: ContinueSession;
 }) {
-  const owned = !!chat;
-  const [copied, setCopied] = useState("");
-  const detailView = view === "detail";
-  const access = useMemo(() => reader && detailView ? (signal: AbortSignal) => reader.transcriptMode(row, signal) : undefined, [reader, row.id, row.project, detailView]);
-  const mode = useRead(access, 30000);
-  const agents = useCollection(reader, row, "agents", detailView);
-  const tasks = useCollection(reader, row, "background_tasks", detailView);
+  const [open, setOpen] = useState(false);
+  const agents = useCollection(reader, row, "agents");
+  const tasks = useCollection(reader, row, "background_tasks");
+  const transcript = useTranscript(reader, row);
+  const resume = useContinue(row, !!reader, continueSession);
   const snapshot = [agents.data, tasks.data].filter((data) => !!data).sort((a, b) => b.reportedAt - a.reportedAt)[0]?.state ?? row.state;
   const state = snapshot?.status ?? "unknown";
-  const transcriptHref = href(row.id, "transcript");
-  const attentionHref = href(row.id, "attention");
-  const fields = (values: (readonly [string, ReactNode])[]) => values.filter(([, value]) => value !== undefined);
+  const meta = [projectLabel(row.project, names), row.created && `started ${startedAt.format(new Date(row.created))}`,
+    row.updated && `last active ${formatAgo(Date.parse(row.updated) * 1e6)}`].filter(Boolean);
   return <>
-    <div className="sessions-title"><h2>{row.title}</h2><p><StateTag state={state} held={row.inUse} />{owned && " · achilles"}{row.project && <> · project {row.project}</>}</p></div>
-    <ContinueAction row={row} online={!!reader} run={continueSession} />
-    {view === "transcript" ? <SessionTranscript row={row} reader={reader} /> : view === "attention" ? <SessionAttention row={row} reader={reader} /> : <>
-      <dl className="sessions-fields">{fields([
-        ["session id", <><code title={row.id}>{short(row.id)}</code> <button className="sessions-copy" type="button" onClick={async () => {
-          try { await navigator.clipboard.writeText(row.id); setCopied("copied"); } catch { setCopied("could not copy"); }
-        }}>copy</button><span role="status">{copied}</span></>],
-        ["project", row.project === null ? "no project" : row.project], ["parent session", row.parent || undefined],
-        ["model", [row.model, row.provider].filter(Boolean).join(" · ") || undefined], ["profile", snapshot?.profile], ["working directory", row.cwd],
-        ["started · last", [row.created, row.updated].filter((v): v is string => !!v).map((v) => timeLabel(v)).join(" · ") || undefined],
-        ["child agents", snapshot?.children], ["background tasks", snapshot?.tasks], ["attention", snapshot && (reader?.attention && snapshot.attention > 0
-          ? <a className="sessions-attention-link" href={attentionHref} onClick={(event) => follow(event, attentionHref)}>{snapshot.attention} open</a> : snapshot.attention)], ["first message", row.preview],
-      ]).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-      {reader && mode.data && !mode.error ? <a className="sessions-transcript-action sessions-transcript-secondary" href={transcriptHref} onClick={(event) => follow(event, transcriptHref)}>read transcript</a>
-        : <><button type="button" className="sessions-transcript-action" disabled>read transcript</button>
-          <p className="sessions-help" role="status">{!reader ? "connect to zeta to read the transcript" : mode.error ? readError(mode.error) : "checking transcript access…"}</p></>}
-      <div className="sessions-collections"><CollectionView label="child agents" result={agents} /><CollectionView label="background tasks" result={tasks}
-        // zeta lists and cancels a task only for the tab that holds its chat (run_work), never from this page
-        footer={chat && tasks.data?.items.some((item) => item.status === "running") && <a className="sessions-attention-link" href={chatHref(chat)}>open the chat to cancel</a>} /></div>
-    </>}
+    <div className="sessions-title"><h2 title={row.title}>{plainTitle(row.title)}</h2>
+      <p>{meta.map((part) => `${part} · `)}<StateTag state={state} held={row.inUse} /></p>
+      {/* what is waiting on the user is what is going on: never behind Details */}
+      {view !== "attention" && reader?.attention && !!snapshot?.attention && <p className="sessions-needs">Needs you: <a className="sessions-attention-link"
+        href={href(row.id, "attention")} onClick={(event) => follow(event, href(row.id, "attention"))}>{snapshot.attention} open · Review</a></p>}</div>
+    <ContinueAction resume={resume}>
+      <Button aria-expanded={open} aria-controls="sessions-details" onClick={() => setOpen(!open)}>Details</Button>
+      {reader && view !== "attention" && <Button disabled={transcript.refreshing} onClick={transcript.latest}>Refresh</Button>}
+    </ContinueAction>
+    {open && <SessionFacts row={row} reader={reader} snapshot={snapshot} agents={agents} tasks={tasks} transcript={transcript} chat={chat} follow={follow} />}
+    {view === "attention" ? <SessionAttention row={row} reader={reader} /> : <SessionTranscript row={row} reader={reader} transcript={transcript} resume={resume} />}
   </>;
 }
 
-function ContinueAction({ row, online, run }: { row: SessionRow; online: boolean; run: ContinueSession }) {
+/** The technical facts behind the Details toggle: ids, paths, counts, and read problems. */
+function SessionFacts({ row, reader, snapshot, agents, tasks, transcript, chat, follow }: {
+  row: SessionRow; reader?: SessionsReader; snapshot: SessionRow["state"]; agents: CollectionResult; tasks: CollectionResult;
+  transcript: TranscriptRead; chat?: Chat; follow: Follow;
+}) {
+  const [copied, setCopied] = useState("");
+  const attentionHref = href(row.id, "attention");
+  const malformed = (transcript.data?.omitted ?? 0) + (agents.data?.omitted ?? 0) + (tasks.data?.omitted ?? 0);
+  const fields = ([
+    ["Session id", <><code title={row.id}>{short(row.id)}</code> <button className="sessions-copy" type="button" onClick={async () => {
+      try { await navigator.clipboard.writeText(row.id); setCopied("Copied"); } catch { setCopied("Could not copy"); }
+    }}>Copy</button><span role="status">{copied}</span></>],
+    ["Project id", row.project || undefined], ["Parent session", row.parent || undefined],
+    ["Model", [row.model, row.provider].filter(Boolean).join(" · ") || undefined], ["Profile", snapshot?.profile], ["Working directory", row.cwd],
+    ["Child agents", <CollectionList result={agents} count={snapshot?.children} link={(item) => surfaceHref(`/agents/${encodeURIComponent(row.id)}/${encodeURIComponent(item.id)}`)} />],
+    // zeta lists and cancels a task only for the tab that holds its chat (run_work), never from this page
+    ["Background tasks", <CollectionList result={tasks} count={snapshot?.tasks}
+      footer={chat && tasks.data?.items.some((item) => item.status === "running") && <a className="sessions-attention-link" href={chatHref(chat)}>Open the chat to cancel</a>} />],
+    ["Attention", snapshot && (reader?.attention && snapshot.attention > 0
+      ? <a className="sessions-attention-link" href={attentionHref} onClick={(event) => follow(event, attentionHref)}>{snapshot.attention} open</a> : snapshot.attention)],
+    ["Transcript read at", transcript.data && stamp(transcript.data.reportedAt)],
+    ["Transcript error", transcript.error ? readError(transcript.error) : undefined],
+    ["Malformed rows", malformed ? `${malformed} omitted` : undefined],
+  ] as const satisfies readonly (readonly [string, ReactNode])[]).filter(([, value]) => value !== undefined);
+  return <dl className="sessions-fields" id="sessions-details">
+    {fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+  </dl>;
+}
+
+/** why "Continue in chat" cannot run now, or null when it can */
+const continueBlock = (row: SessionRow, online: boolean) => row.parent != null
+  ? "child sessions cannot continue as top-level chats. open the parent session instead."
+  : row.inUse && !row.resident ? sessionOwned : !online ? "connect to zeta to continue this session in chat." : null;
+
+// one continue attempt per session page: the action row and an unreadable chat's next step share it
+function useContinue(row: SessionRow, online: boolean, run: ContinueSession) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef<AbortController | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => () => attempt.current?.abort(), []);
-  const reason = pending ? "opening this session in chat…" : row.parent != null
-    ? "child sessions cannot continue as top-level chats. open the parent session instead."
-    : row.inUse && !row.resident ? sessionOwned : !online ? "connect to zeta to continue this session in chat." : null;
+  const reason = pending ? "opening this session in chat…" : continueBlock(row, online);
   const start = async () => {
     if (reason || attempt.current) return;
     const current = new AbortController();
@@ -259,54 +309,89 @@ function ContinueAction({ row, online, run }: { row: SessionRow; online: boolean
     setError(failure);
     button.current?.focus();
   };
+  return { pending, error, reason, start, button };
+}
+type Continue = ReturnType<typeof useContinue>;
+
+function ContinueAction({ resume: { pending, error, reason, start, button }, children }: { resume: Continue; children?: ReactNode }) {
   return <div className="sessions-continue">
-    <button ref={button} type="button" className="sessions-transcript-action" data-write-surface={WRITE_SURFACE.sessionsContinue}
-      disabled={!!reason && !pending} aria-disabled={pending || undefined} aria-describedby={reason || error ? "sessions-continue-status" : undefined}
-      onClick={() => void start()}>{pending ? "continuing…" : "continue in chat"}</button>
+    <div className="sessions-actions">
+      <Button ref={button} variant="primary" data-write-surface={WRITE_SURFACE.sessionsContinue}
+        disabled={!!reason && !pending} aria-disabled={pending || undefined} aria-describedby={reason || error ? "sessions-continue-status" : undefined}
+        onClick={() => void start()}>{pending ? "Continuing…" : "Continue in chat"}</Button>
+      {children}
+    </div>
     <p className="sessions-help" id="sessions-continue-status" role="status">{reason ?? error}</p>
   </div>;
 }
 
-function useCollection(reader: SessionsReader | undefined, row: SessionRow, kind: Collection, visible: boolean) {
-  const load = useMemo(() => reader && visible ? (signal: AbortSignal) => reader.collection(row.id, kind, signal) : undefined, [reader, row.id, kind, visible]);
+function useCollection(reader: SessionsReader | undefined, row: SessionRow, kind: Collection) {
+  const load = useMemo(() => reader ? (signal: AbortSignal) => reader.collection(row.id, kind, signal) : undefined, [reader, row.id, kind]);
   return useRead(load, row.status === "running" || row.status === "approval" ? 5000 : 30000);
 }
+type CollectionResult = ReturnType<typeof useCollection>;
+type CollectionItem = NonNullable<CollectionResult["data"]>["items"][number];
 
-function CollectionView({ label, result, footer }: { label: string; result: ReturnType<typeof useCollection>; footer?: ReactNode }) {
+function CollectionList({ result, count, link, footer }: { result: CollectionResult; count?: number; link?: (item: CollectionItem) => string; footer?: ReactNode }) {
   const { data, refreshing, error, refresh } = result;
-  return <details className="sessions-collection">
-    <summary>{label}{data && ` · ${data.items.length}${data.complete ? "" : " loaded"}`}</summary>
-    {refreshing && <p role="status">{data ? "refreshing…" : "loading…"}</p>}
-    {!!error && <p role="status">{data && `showing data from ${stamp(data.reportedAt)} · refresh failed · `}{readError(error)} {!(error instanceof ReadLimit) && <button type="button" onClick={refresh}>retry now</button>}</p>}
-    {data?.omitted ? <p>{data.omitted} malformed {data.omitted === 1 ? "row" : "rows"} omitted</p> : null}
-    {data?.items.length ? <ul>{data.items.map((item) => <li key={item.id}><code title={item.id}>{short(item.id)}</code> {item.label} · {item.status}</li>)}</ul> : data?.complete && <p>none reported</p>}
+  return <>
+    {data ? `${data.items.length}${data.complete ? "" : " loaded"}` : count ?? (refreshing ? "Loading…" : "")}
+    {!!error && <p role="status">{data && `showing data from ${stamp(data.reportedAt)} · refresh failed · `}{readError(error)} {!(error instanceof ReadLimit) && <button type="button" onClick={refresh}>Retry</button>}</p>}
+    {!!data?.items.length && <ul className="sessions-collection">{data.items.map((item) => {
+      const text = `${item.label ?? "unnamed"} · ${item.status}`;
+      return <li key={item.id} title={item.id}>{link ? <a className="sessions-attention-link" href={link(item)}>{text}</a> : text}</li>;
+    })}</ul>}
     {footer && <p>{footer}</p>}
-  </details>;
+  </>;
 }
 
-function SessionTranscript({ row, reader }: { row: SessionRow; reader?: SessionsReader }) {
+function useTranscript(reader: SessionsReader | undefined, row: SessionRow) {
   const [previous, setPrevious] = useState<Transcript>();
   const load = useMemo(() => reader ? (signal: AbortSignal) => reader.transcript(row, previous, signal) : undefined, [reader, row.id, row.project, previous]);
-  const { data, refreshing, error, refresh } = useRead(load);
+  const read = useRead(load);
   const store = useMemo(() => {
     const projection = createRunStore();
-    if (data) for (const event of fromZetaHistory(data.rows)) projection.dispatch(event);
+    if (read.data) for (const event of fromZetaHistory(read.data.rows)) projection.dispatch(event);
     return projection;
-  }, [data]);
+  }, [read.data]);
   useEffect(() => () => store.dispose(), [store]);
+  // a page of earlier messages makes a new store: it opens where the reader was, at the oldest message shown before
+  const anchor = useRef<TimelineViewport>(undefined);
+  const more = () => {
+    anchor.current = read.data?.next?.kind === "forward" ? undefined : { anchorId: store.getOutline()[0]?.id, offset: 0, following: false };
+    if (previous === read.data) read.refresh(); else setPrevious(read.data);
+  };
+  const latest = () => { anchor.current = undefined; if (previous) setPrevious(undefined); else read.refresh(); };
+  return { ...read, store, anchor: anchor.current, more, latest };
+}
+type TranscriptRead = ReturnType<typeof useTranscript>;
+
+// replace with U7e's CHAT_UNREADABLE_* export when it merges
+const CHAT_UNREADABLE_TITLE = "This chat can't be opened here.";
+const CHAT_UNREADABLE_DETAIL = "Zeta lists this chat but could not read its messages here.";
+
+function SessionTranscript({ row, reader, transcript, resume }: { row: SessionRow; reader?: SessionsReader; transcript: TranscriptRead; resume: Continue }) {
+  const { data, refreshing, error, refresh, store, anchor, more } = transcript;
+  // an unreadable chat's next step is a button (the raw error is under Details): continue in chat when it can, else read again
+  const next = !resume.reason ? { label: "Continue in chat", run: () => void resume.start() } : { label: "Try again", run: refresh };
+  const status = refreshing ? "Reading…" : !reader ? `Offline · showing messages from ${stamp(data?.reportedAt ?? 0)}`
+    : error ? `Could not refresh · ${readError(error)}` : data?.restarted ? "The chat changed, so it was read again" : "";
+  const moreButton = data?.next && <Button className="sessions-more" disabled={!reader || refreshing} onClick={more}>
+    {data.next.kind === "forward" ? "Load more messages" : "Load earlier messages"}</Button>;
   return <div className="sessions-history">
-    <div className="sessions-history-bar"><span>read-only transcript{data && ` · snapshot at ${stamp(data.reportedAt)}`}</span>
-      {data && reader && <button type="button" disabled={refreshing} onClick={() => previous ? setPrevious(undefined) : refresh()}>refresh now</button>}</div>
-    {!data && reader && !error && <ModuleState kind="loading" title="loading transcript" />}
-    {!data && !reader && <ModuleState kind="offline" title="connect to zeta to read the transcript" />}
-    {!data && !!error && <ModuleState kind={error instanceof ReadLimit ? "unsupported" : "failed"} title="transcript unavailable" detail={readError(error)} action={error instanceof ReadLimit ? undefined : { label: "retry now", run: refresh }} />}
+    {!data && reader && !error && <ModuleState kind="loading" title="Loading the chat" />}
+    {!data && !reader && <ModuleState kind="offline" title="Connect to zeta to read this chat" />}
+    {!data && !!error && (error instanceof TranscriptMissing
+      ? <ModuleState kind="failed" title={CHAT_UNREADABLE_TITLE} detail={CHAT_UNREADABLE_DETAIL} action={next} />
+      : error instanceof ReadLimit ? <ModuleState kind="unsupported" title="Could not read this chat" detail={readError(error)} />
+      : <ModuleState kind="failed" title="Could not read this chat" detail="The error is under Details." action={{ label: "Try again", run: refresh }} />)}
     {data && <>
-      {!refreshing && (!reader || !!error) && <p className="sessions-notice" role="status">showing data from {stamp(data.reportedAt)} · {reader ? `read failed · ${readError(error)}` : "zeta is offline"}</p>}
-      {refreshing && <p className="sessions-notice" role="status">reading transcript…</p>}
-      {data.omitted > 0 && <p className="sessions-notice" role="status">{data.omitted} malformed {data.omitted === 1 ? "row" : "rows"} omitted</p>}
-      {data.restarted && <p className="sessions-notice" role="status">transcript changed · started from a new snapshot</p>}
-      {!!data.next && <button className="sessions-more" type="button" disabled={!reader || refreshing} onClick={() => previous === data ? refresh() : setPrevious(data)}>{data.next.kind === "forward" ? "load more messages" : "load older messages"}</button>}
-      {data.rows.length ? <div className="transcript sessions-timeline"><RunProvider store={store} loadMedia={reader?.loadMedia}><Timeline /></RunProvider></div> : <ModuleState kind="empty" title="no messages" />}
+      {(status || data.next?.kind === "backward" || data.next?.kind === "other") && <div className="sessions-history-bar">
+        {data.next?.kind !== "forward" && moreButton}<span role="status">{status}</span>
+      </div>}
+      {data.rows.length ? <div className="sessions-timeline"><ReadOnlyTranscript store={store} loadMedia={reader?.loadMedia} sessionId={row.id} cwd={row.cwd ?? null} initialViewport={anchor} /></div>
+        : <ModuleState kind="empty" title="No messages yet" />}
+      {data.next?.kind === "forward" && moreButton}
     </>}
   </div>;
 }
