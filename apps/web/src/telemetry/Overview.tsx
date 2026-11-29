@@ -7,8 +7,16 @@ import { Segmented, type SegmentedOption } from "../surface/Tabs";
 type Chart = "calls" | "tokens";
 export const CHARTS: SegmentedOption<Chart>[] = [{ value: "calls", label: "Calls" }, { value: "tokens", label: "Tokens" }];
 
+/** Whether new data is being saved, in one word set shared by the page header and the overview. "ready" alone says
+ * only that the receiver can take data: it is "saving" only after an export landed, so a switch that is off never sits
+ * next to a green "saving" (the on/off itself comes only from the switch). */
+export function receiverState(status: Pick<TelemetryOverview["status"], "receiver" | "last_export">) {
+  if (status.receiver !== "ready") return RECEIVER[status.receiver];
+  return status.last_export === "ok" ? { text: "Saving new data", tone: "ok", mark: "■" }
+    : status.last_export === "error" ? { text: "Not saving new data", tone: "danger", mark: "▲" }
+    : { text: "No new data yet", tone: "muted", mark: "■" };
+}
 const RECEIVER = {
-  ready: { text: "Collecting", tone: "ok", mark: "■" },
   starting: { text: "Starting", tone: "warn", mark: "□" },
   stopped: { text: "Stopped", tone: "muted", mark: "■" },
   error: { text: "Not working", tone: "danger", mark: "▲" },
@@ -17,7 +25,7 @@ const ENDPOINT = { builtin: "on this computer", external: "sent to your own coll
 
 export function Overview({ overview, bucket, chart, setChart, empty }: { overview: TelemetryOverview; bucket: "hour" | "day"; chart: Chart; setChart: (chart: Chart) => void; empty: ReactNode }) {
   const { status, totals, series } = overview;
-  const receiver = RECEIVER[status.receiver];
+  const receiver = receiverState(status);
   const rate = formatPercent(errorShare({ spans: totals }), 1);
   return (
     <div className="tm-overview">

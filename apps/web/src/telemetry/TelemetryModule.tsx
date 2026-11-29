@@ -3,7 +3,7 @@ import type { ZetaClient } from "@fulcrum/zeta";
 import { AggregateSkeleton, AggregateView } from "./AggregateViews";
 import { formatAgo, formatHour } from "./format";
 import { EnumListbox } from "../page/EnumListbox";
-import { Overview, OverviewSkeleton } from "./Overview";
+import { Overview, OverviewSkeleton, receiverState } from "./Overview";
 import { browserEnv, RANGES, useTelemetryReads, type Loaded, type Range, type Tab } from "./reads";
 import { DetailLoading, DetailNotice, SESSION_LIST, SessionBackLink, SessionDetail } from "./SessionDetail";
 import { Sessions } from "./Sessions";
@@ -178,19 +178,11 @@ function Frame({ top, tools, tabs, children, detail }: { top: ReactNode; tools?:
   );
 }
 
-const RECEIVER: Record<TelemetryStatus["receiver"], { text: string; tone: string }> = {
-  ready: { text: "Collecting", tone: "ok" },
-  starting: { text: "Starting", tone: "warn" },
-  stopped: { text: "Stopped", tone: "muted" },
-  error: { text: "Not working", tone: "danger" },
-};
-
 function ReceiverMark({ status }: { status: TelemetryStatus }) {
-  const failing = status.receiver === "ready" && status.last_export === "error";
-  const { text, tone } = failing ? { text: "Not saving new data", tone: "danger" } : RECEIVER[status.receiver];
+  const { text, tone, mark } = receiverState(status);
   return (
     <span className="tm-receiver">
-      <span aria-hidden="true" className={`tm-mark tm-${tone}`}>{tone === "danger" ? "▲" : "■"}</span>
+      <span aria-hidden="true" className={`tm-mark tm-${tone}`}>{mark}</span>
       <span className="tm-receiver-text">{text}</span>
       {status.last_export_ns !== null && <span className="tm-dim" title="Last saved"><span className="tm-receiver-text"> · </span>{formatAgo(status.last_export_ns)}</span>}
     </span>

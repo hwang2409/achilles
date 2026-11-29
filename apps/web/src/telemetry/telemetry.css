@@ -19,6 +19,7 @@
 .telemetry-module .tm-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .telemetry-module .tm-dim { color: var(--fulcrum-muted); }
 .telemetry-module .tm-ok { color: var(--fulcrum-ok); }
+.telemetry-module .tm-muted { color: var(--fulcrum-muted); }
 /* error counts and marks */
 .telemetry-module .tm-error { color: var(--fulcrum-danger); }
 .telemetry-module .tm-accent { color: var(--fulcrum-accent); }

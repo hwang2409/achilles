@@ -149,3 +149,24 @@ test("the telemetry tabs and session links point under /settings/telemetry", asy
     ["Tools", "/settings/telemetry/tools", null], ["Errors", "/settings/telemetry/errors", null]]);
   await waitFor(() => expect(view.container.querySelector('a[href^="/settings/telemetry/sessions/"]')?.getAttribute("href")).toBe("/settings/telemetry/sessions/0123456789abcdef0123456789abcdef"));
 });
+
+// clarity audit: a switch that read "Off" sat next to a green "Collecting", because a ready receiver was called
+// collecting; it says "saving" only after data landed
+test.each([
+  ["ready", "ok", "Saving new data"],
+  ["ready", null, "No new data yet"],
+  ["ready", "error", "Not saving new data"],
+  ["starting", null, "Starting"],
+  ["stopped", "ok", "Stopped"],
+  ["error", null, "Not working"],
+] as const)("receiver %s, last export %s reads %s in the header and the overview", async (receiver, last_export, text) => {
+  const client = {
+    features: ["telemetry_read_v1"],
+    request: async () => ({ status: { ...status, receiver, last_export }, totals: point, series: [], active_models: 0, active_tools: 0, next_cursor: null }),
+  } as unknown as ZetaClient;
+  const view = render(createElement(TelemetryModule, { client, pathname: "/settings/telemetry" }));
+  await waitFor(() => expect(view.container.querySelector(".tm-strip li b")).not.toBeNull());
+  const shown = [view.container.querySelector(".tm-receiver .tm-receiver-text"), view.container.querySelector(".tm-strip li b")].map((node) => node?.textContent);
+  expect(shown).toEqual([text, text]);
+  expect(view.queryByText(/collecting/i)).toBeNull();
+});
