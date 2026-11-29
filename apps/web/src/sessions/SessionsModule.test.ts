@@ -2,6 +2,8 @@ import "../test-dom";
 import { afterEach, expect, test } from "bun:test";
 import { createElement } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 // after test-dom: React must see the registered DOM.
 const { cleanup, render, screen, within } = await import("@testing-library/react");
@@ -38,15 +40,20 @@ function mount(open: Record<string, number>, path = "/", extra: Record<string, o
   return render(createElement(SessionsModule, { client, connecting: false, retry: () => {}, newChat: () => {}, chats: [], continueSession, advertised: () => true }));
 }
 
-const field = async (label: string) => (await screen.findByText(label, { selector: "dt" })).nextElementSibling as HTMLElement;
+/** opens Details (closed by default), then the value beside `label` */
+const field = async (label: string) => {
+  const toggle = await screen.findByRole("button", { name: "Details" });
+  if (toggle.getAttribute("aria-expanded") !== "true") toggle.click();
+  return (await screen.findByText(label, { selector: "dt" })).nextElementSibling as HTMLElement;
+};
 
 test("detail: zero open attention is plain text, more than zero links to the attention place", async () => {
   mount({ none: 0, some: 3 }, "/sessions/none");
-  const zero = await field("attention");
+  const zero = await field("Attention");
   expect([zero.textContent, !!within(zero).queryByRole("link")]).toEqual(["0", false]);
   cleanup();
   mount({ none: 0, some: 3 }, "/sessions/some");
-  const link = within(await field("attention")).getByRole("link", { name: "3 open" });
+  const link = within(await field("Attention")).getByRole("link", { name: "3 open" });
   expect(link.getAttribute("href")).toBe("/sessions/some/attention");
 });
 
@@ -62,7 +69,7 @@ test("catalog rows show an open attention count only when it is above zero", asy
 test("continue in chat stays enabled for a session in this zeta's reconnect grace", async () => {
   const continued: string[] = [];
   mount({ grace: 0 }, "/sessions/grace", { grace: { in_use: true, resident: true } }, async (id) => { continued.push(id); return null; });
-  const button = await screen.findByRole("button", { name: "continue in chat" });
+  const button = await screen.findByRole("button", { name: "Continue in chat" });
   expect([button.hasAttribute("disabled"), screen.queryByText(sessionOwned)]).toEqual([false, null]);
   button.click();
   expect(continued).toEqual(["grace"]);
@@ -70,7 +77,7 @@ test("continue in chat stays enabled for a session in this zeta's reconnect grac
 
 test("a session held by another process keeps the owned notice", async () => {
   mount({ other: 0 }, "/sessions/other", { other: { in_use: true, resident: false } });
-  const button = await screen.findByRole("button", { name: "continue in chat" });
+  const button = await screen.findByRole("button", { name: "Continue in chat" });
   expect([button.hasAttribute("disabled"), !!(await screen.findByText(sessionOwned))]).toEqual([true, true]);
 });
 
@@ -80,14 +87,14 @@ test("a session another zeta process holds reads open elsewhere, never running",
   const row = async (id: string) => (await screen.findByText(`synthetic ${id}`)).closest("a")!.querySelector(".sessions-state")!;
   const held = await row("held");
   expect([held.textContent, held.getAttribute("title"), held.getAttribute("data-status")])
-    .toEqual(["open elsewhere", "held by another zeta process (tui or serve)", "elsewhere"]);
-  expect((await row("free")).textContent).toBe("unknown");
+    .toEqual(["Open in another window", "held by another zeta process (tui or serve)", "elsewhere"]);
+  expect((await row("free")).textContent).toBe("Unknown");
   expect(screen.getByRole("region", { name: "session catalog" }).textContent).not.toContain("running");
   cleanup();
   mount({ held: 0 }, "/sessions/held", { held: { in_use: true, resident: false } }, undefined, { held: "unknown" });
-  const tag = (await screen.findByText("open elsewhere", { selector: ".sessions-title .sessions-state" }));
+  const tag = (await screen.findByText("Open in another window", { selector: ".sessions-title .sessions-state" }));
   expect(tag.getAttribute("title")).toBe("held by another zeta process (tui or serve)");
-  expect(screen.queryByText("running")).toBeNull();
+  expect(screen.queryByText(/running|working/i)).toBeNull();
 });
 
 test("a never-sent achilles chat is hidden from the catalog", async () => {
@@ -148,13 +155,126 @@ test("a running background task of an achilles chat links to that chat, the only
     return render(createElement(SessionsModule, { client, connecting: false, retry: () => {}, newChat: () => {}, chats: [chat], continueSession: async () => null, advertised: () => true }));
   };
   shown("/sessions/mine");
-  const tasks = (await screen.findByText(/^background tasks · 1/)).closest("details")!;
+  const tasks = await field("Background tasks");
   await within(tasks).findByText(/run_background · running/);
-  expect(within(tasks).getByRole("link", { name: "open the chat to cancel" }).getAttribute("href")).toBe("/fixture?chat=mine");
+  expect(within(tasks).getByRole("link", { name: "Open the chat to cancel" }).getAttribute("href")).toBe("/fixture?chat=mine");
   cleanup();
   // a session no achilles chat holds has no chat to open
   shown("/sessions/other");
-  const other = (await screen.findByText(/^background tasks · 1/)).closest("details")!;
+  const other = await field("Background tasks");
   await within(other).findByText(/run_background · running/);
   expect(within(other).queryByRole("link")).toBeNull();
 });
+
+// ux-clarity s1: the session page reads like a chat. synthetic session in a synthetic project.
+const PROJECT = "p_0123abcd";
+const call = { id: "c-1", name: "read_file", arguments: { path: "notes.md" } };
+const historyRows = [
+  { id: "u-1", role: "user", content: [{ type: "text", text: "hello" }], tool_result: null },
+  { id: "a-1", role: "assistant", content: [{ type: "text", text: "**bold**" }, { type: "tool_use", tool_call: call }], tool_result: null },
+  { id: "t-1", role: "tool", content: [], tool_result: { tool_call_id: "c-1", content: "synthetic file body", is_error: false } },
+];
+function mountChat(path: string, session: Record<string, unknown> = {}, readHistory: () => unknown = () => ({ messages: historyRows, next_cursor: null })) {
+  const client = {
+    features: ["list_sessions_paging", "state_read_v1", "session_history_read_v1"],
+    request: async (method: string, params: { session_id?: string; collection?: string }) => {
+      if (method === "list_sessions") return { sessions: [{ session_id: "s-1", name: "synthetic chat", project_id: PROJECT, cwd: "/synthetic/work", created_at: "2026-01-01T10:00:00Z", updated_at: "2026-01-01T11:00:00Z", ...session }], next_offset: null };
+      if (method === "state_sessions") return { items: [state("s-1", 0)], next_cursor: null };
+      if (method === "state_session") return { collection: params.collection, session: state("s-1", 0), items: [], next_cursor: null };
+      if (method === "state_projects") return { items: [{ project_id: PROJECT, name: "zeta", path: "/synthetic/zeta", session_count: 1, memory_count: 0, inbox: { new: 0, claimed: 0, done: 0 } }], next_cursor: null, as_of_ns: 1 };
+      if (method === "status") return { session: null };
+      if (method === "session_history_read") return readHistory();
+      throw new Error(`unexpected ${method}`);
+    },
+  } as unknown as ZetaClient;
+  history.replaceState(null, "", path);
+  return render(createElement(SessionsModule, { client, connecting: false, retry: () => {}, newChat: () => {}, chats: [], continueSession: async () => null, advertised: () => true }));
+}
+const detailPane = () => screen.getByRole("region", { name: "session detail" });
+// happy-dom has no layout: give the virtual timeline's scroll box a viewport
+const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+const withViewport = async (run: () => Promise<void>) => {
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get() { return this.matches('[data-part="timeline-scroll"]') ? 600 : clientHeight?.get?.call(this) ?? 0; } });
+  try { await run(); } finally {
+    if (clientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeight); else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+  }
+};
+
+test("the session page shows the transcript without a click: markdown rendered, a tool call as one collapsed row", () => withViewport(async () => {
+  mountChat("/sessions/s-1");
+  const bold = await screen.findByText("bold", { selector: "strong" });
+  expect(detailPane().contains(bold)).toBe(true);
+  const tools = detailPane().querySelectorAll(".compact-tool");
+  expect(tools.length).toBe(1);
+  expect((tools[0] as HTMLDetailsElement).open).toBe(false);
+  expect(detailPane().textContent).not.toContain("synthetic file body");
+}));
+
+test("the summary names the project, never its id, and the plain state; ids and paths wait behind Details", () => withViewport(async () => {
+  mountChat("/sessions/s-1");
+  const meta = await screen.findByText(/zeta · started/);
+  expect(meta.textContent).toMatch(/zeta · started .+ · last active .+ ago · Idle/);
+  await screen.findByText("hello");
+  expect(detailPane().textContent).not.toMatch(/p_[0-9a-f]{8}/);
+  expect(screen.queryByText("session id")).toBeNull();
+  expect(screen.queryByText("/synthetic/work")).toBeNull();
+  const toggle = screen.getByRole("button", { name: "Details" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  toggle.click();
+  expect(await screen.findByText("Session id", { selector: "dt" })).toBeTruthy();
+  expect(screen.getByText("/synthetic/work")).toBeTruthy();
+  expect(screen.getByText(PROJECT)).toBeTruthy();
+}));
+
+test("a session in no project says No project", async () => {
+  mountChat("/sessions/s-1", { project_id: null });
+  expect((await screen.findByText(/^No project · started/)).textContent).not.toMatch(/p_[0-9a-f]{8}/);
+});
+
+test("the old transcript link lands on the session page with the transcript shown", () => withViewport(async () => {
+  mountChat("/sessions/s-1/transcript");
+  expect(location.pathname).toBe("/sessions/s-1");
+  await screen.findByText("hello");
+  expect(screen.getByRole("region", { name: "session detail" }).contains(screen.getByText("hello"))).toBe(true);
+}));
+
+test("a title that starts with markdown shows as plain words", async () => {
+  mountChat("/sessions/s-1", { name: "# Orchestrate You are **the** lead" });
+  const heading = await screen.findByText(/Orchestrate/, { selector: ".sessions-title h2" });
+  expect(heading.textContent).toBe("Orchestrate You are the lead");
+});
+
+test("a listed session zeta cannot read says so in plain words; the raw error waits behind Details", async () => {
+  mountChat("/sessions/s-1", {}, () => Promise.reject({ code: -32602, message: "invalid params", data: { code: "session_not_found" } }));
+  expect(await screen.findByText("This conversation can't be opened here.")).toBeTruthy();
+  expect(detailPane().textContent).not.toContain("the transcript is not available");
+  expect((await field("Transcript error")).textContent).toBe("the transcript is not available");
+});
+
+// the real sheets, so the test reads the cascade the browser applies (happy-dom resolves media queries)
+const happyDOM = (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM;
+test.each([[1440, 900], [390, 844]])("at %ipx the transcript fills the detail pane: a flex column down to a flex:1, min-height:0 scroll host", (width, height) => withViewport(async () => {
+  const sheets = ["tokens.css", "sessions/sessions.css", "chat/transcript.css"].map((file) => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync(join(import.meta.dir, "..", file), "utf8");
+    return document.head.appendChild(style);
+  });
+  const size = { width: innerWidth, height: innerHeight };
+  happyDOM.setViewport({ width, height });
+  try {
+    mountChat("/sessions/s-1");
+    await screen.findByText("hello");
+    const chain = [".sessions-split", ".sessions-detail", ".sessions-history", ".sessions-timeline"].map((selector) => getComputedStyle(document.querySelector(selector)!));
+    // the split is the frame's flex child; each step below passes a definite height to the next
+    expect(chain.slice(1).map((style) => [style.display, style.flexDirection])).toEqual(Array(3).fill(["flex", "column"]));
+    // the history keeps a floor so a tall Details never squeezes it to nothing; the timeline below it may shrink
+    expect([chain[1]!.minHeight, chain[3]!.minHeight]).toEqual(["0", "0"]);
+    expect(chain.slice(2).map((style) => style.flexGrow)).toEqual(["1", "1"]);
+    expect(["grid", "flex"]).toContain(chain[0]!.display);
+    const host = getComputedStyle(document.querySelector(".sessions-timeline > .transcript")!);
+    expect([host.flexGrow, host.minHeight]).toEqual(["1", "0"]);
+  } finally {
+    sheets.forEach((style) => style.remove());
+    happyDOM.setViewport(size);
+  }
+}));
