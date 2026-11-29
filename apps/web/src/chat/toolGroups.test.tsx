@@ -1,0 +1,137 @@
+import "../test-dom";
+import { afterEach, describe, expect, test } from "bun:test";
+import React, { act, Profiler } from "react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { createRunStore, resolveToolView } from "@fulcrum/core";
+import { RunProvider, Timeline } from "@fulcrum/react";
+import { zetaTools } from "@fulcrum/zeta";
+import { CompactTool, ToolDisclosure } from "./CompactTool";
+
+afterEach(cleanup);
+
+type Store = ReturnType<typeof createRunStore>;
+const call = (id: string, name: string, args: Record<string, unknown>) => ({ id, name, arguments: args });
+const start = (store: Store, id: string, name: string, args: Record<string, unknown>) => {
+  const tool = call(id, name, args);
+  store.dispatch({ type: "tool_start", tool_call: tool, view: resolveToolView(zetaTools, tool) });
+  return tool;
+};
+const finish = (store: Store, tool: ReturnType<typeof call>, content: string, is_error = false) =>
+  store.dispatch({ type: "tool_end", tool_call: tool, tool_result: { tool_call_id: tool.id, content, is_error }, view: resolveToolView(zetaTools, tool) });
+const read = (store: Store, id: string, content = `contents of ${id}`, is_error = false) => finish(store, start(store, id, "read", { path: `/repo/src/${id}.ts` }), content, is_error);
+
+const renders = new Map<string, number>();
+const renderers = {
+  tool: ({ id }: { id: string }) => <Profiler id={id} onRender={() => renders.set(id, (renders.get(id) ?? 0) + 1)}><CompactTool id={id} /></Profiler>,
+};
+async function mount(store: Store) {
+  const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get() { return this.matches('[data-part="timeline-scroll"]') ? 2000 : height?.get?.call(this) ?? 0; } });
+  renders.clear();
+  const mounted = render(<RunProvider store={store}><ToolDisclosure sessionId="s"><Timeline className="transcript" virtual renderers={renderers} /></ToolDisclosure></RunProvider>);
+  await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+  const restore = () => { if (height) Object.defineProperty(HTMLElement.prototype, "clientHeight", height); else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight"); };
+  return { ...mounted, restore };
+}
+// what a reader sees: phrases outside hidden rows
+const shown = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('[data-part="tool-phrase"]')]
+  .filter((element) => !element.closest("[hidden]")).map((element) => element.textContent);
+const groupHead = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-group="head"] > summary')!;
+
+describe("adjacent tool calls read as one line", () => {
+  test("four adjacent reads show one line, 'Read 4 files'; their own lines show only once it opens", async () => {
+    const store = createRunStore((job) => job());
+    for (const id of ["a", "b", "c", "d"]) read(store, id);
+    const { container, restore } = await mount(store);
+    try {
+      expect(shown(container), "a closed group is one line").toEqual(["Read 4 files"]);
+      await act(async () => { fireEvent.click(groupHead(container)); });
+      expect(shown(container)).toEqual(["Read 4 files", "Read a.ts", "Read b.ts", "Read c.ts", "Read d.ts"]);
+      expect(container.querySelector<HTMLDetailsElement>('[data-group="head"]')!.open).toBe(true);
+      // each call still opens to its output in one click
+      const member = container.querySelector<HTMLElement>('[data-id="tool:c"] > summary')!;
+      await act(async () => { fireEvent.click(member); });
+      expect(container.querySelector('[data-id="tool:c"] [data-part="tool-body"]')?.textContent).toContain("contents of c");
+      await act(async () => { fireEvent.click(groupHead(container)); });
+      expect(shown(container), "closing the group hides its calls again").toEqual(["Read 4 files"]);
+    } finally { restore(); }
+  });
+
+  test("a failed call's error line shows while its group is closed", async () => {
+    const store = createRunStore((job) => job());
+    read(store, "a");
+    read(store, "missing", "could not open path: /repo/src/missing.ts", true);
+    read(store, "c");
+    const { container, restore } = await mount(store);
+    try {
+      expect(shown(container)).toEqual(["Read 3 files", "Read missing.ts"]);
+      const error = [...container.querySelectorAll(".compact-tool-error")].filter((element) => !element.closest("[hidden]"));
+      expect(error.map((element) => element.textContent)).toEqual(["failed: could not open path: /repo/src/missing.ts"]);
+    } finally { restore(); }
+  });
+
+  test("a tool, then a message, then a tool: no group", async () => {
+    const store = createRunStore((job) => job());
+    read(store, "a");
+    store.dispatch({ type: "message_commit", message_id: "m", message: { role: "assistant", content: [{ type: "text", text: "Now the tests." }] } });
+    finish(store, start(store, "b", "bash", { command: "npm test" }), "ok");
+    const { container, restore } = await mount(store);
+    try {
+      expect(shown(container)).toEqual(["Read a.ts", "Ran npm test"]);
+      expect(container.querySelector('[data-group]')).toBeNull();
+    } finally { restore(); }
+  });
+
+  test("a running call shows its mark on the group line; a 5th read re-renders only the group's head", async () => {
+    const store = createRunStore((job) => job());
+    for (const id of ["a", "b", "c", "d"]) read(store, id);
+    const { container, restore } = await mount(store);
+    try {
+      expect(shown(container)).toEqual(["Read 4 files"]);
+      const before = new Map(renders);
+      let fifth!: ReturnType<typeof call>;
+      await act(async () => { fifth = start(store, "e", "read", { path: "/repo/src/e.ts" }); });
+      expect(shown(container)).toEqual(["Read 5 files"]);
+      expect(container.querySelector('[data-group="head"] > summary [data-status="running"]'), "the running mark is on the group line").not.toBeNull();
+      const again = ["a", "b", "c", "d"].map((id) => `tool:${id}`).filter((id) => renders.get(id) !== before.get(id));
+      expect(again, "only the head re-renders for a new call").toEqual(["tool:a"]);
+      await act(async () => { finish(store, fifth, "contents of e"); });
+      expect(container.querySelector('[data-status="running"]')).toBeNull();
+    } finally { restore(); }
+  });
+
+  test("a closed group is at most one tab stop", async () => {
+    const store = createRunStore((job) => job());
+    for (const id of ["a", "b", "c", "d"]) read(store, id);
+    const { container, restore } = await mount(store);
+    try {
+      const focusable = 'a[href], button:not([disabled]), input:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+      const stops = [...container.querySelectorAll<HTMLElement>(focusable)].filter((element) => !element.closest("[hidden]"));
+      expect(stops.map((element) => element.closest("[data-virtual-id]")?.getAttribute("data-virtual-id"))).toEqual(["tool:a"]);
+    } finally { restore(); }
+  });
+});
+
+describe("toolGroupLabel", () => {
+  test.each([
+    [["read", "read", "read", "read"], "Read 4 files"],
+    [["bash", "bash", "bash"], "Ran 3 commands"],
+    [["read", "edit", "read", "bash"], "Read 2 files, edited 1, ran 1 command"],
+    [["bash", "read"], "Ran 1 command, read 1 file"],
+    [["github__create_issue", "agent_status"], "Used 2 tools"],
+    [["read", "edit", "bash", "fetch", "todo"], "Used 5 tools"],
+  ])("%j -> %s", async (names, label) => {
+    const { toolGroupLabel } = await import("./toolGroups");
+    expect(toolGroupLabel(names)).toBe(label);
+  });
+});
+
+test("an assistant turn that shows nothing does not split calls; one with text or reasoning does", async () => {
+  const { findToolGroups } = await import("./toolGroups");
+  const items = new Map<string, unknown>([
+    ["empty", { type: "message", active: false, message: { role: "assistant", content: [] } }],
+    ["thinking", { type: "message", active: false, message: { role: "assistant", content: [{ type: "thinking", text: "hm" }] } }],
+  ]);
+  const outline = ["t1", "empty", "t2", "thinking", "t3", "t4"].map((id) => ({ id, kind: /^t\d$/.test(id) ? "tool" as const : "message" as const }));
+  expect(findToolGroups(outline, (id) => items.get(id) as never)).toEqual([["t1", "t2"], ["t3", "t4"]]);
+});

@@ -1,0 +1,113 @@
+import type { OutlineItem, RunItem } from "@fulcrum/core";
+import { toolBaseName } from "./toolPhrase";
+
+/** A tool row's place in a run of adjacent tool calls. Only the first row (the head) carries the member ids. */
+export type ToolGroupRow = { head: string; members?: readonly string[]; open: boolean };
+
+type Source = {
+  getOutlineSnapshot(): { items: readonly OutlineItem[] };
+  subscribeOutline(listener: () => void): () => void;
+  getItem(id: string): RunItem | undefined;
+};
+
+// zeta commits an assistant turn that only called tools as a message with no content; it shows nothing, so it does not
+// split the calls around it. any text, reasoning, or attachment does.
+const showsNothing = (item: RunItem | undefined) => item?.type === "message" && !item.active && !item.text?.trim()
+  && item.message.content.every((block) => block.type === "text" && !String(block.text ?? "").trim());
+
+/** Runs of two or more tool calls with nothing shown between them, in outline order. */
+export function findToolGroups(outline: readonly OutlineItem[], getItem: Source["getItem"]): string[][] {
+  const groups: string[][] = [];
+  let run: string[] = [];
+  const close = () => { if (run.length > 1) groups.push(run); run = []; };
+  for (const { id, kind } of outline) {
+    if (kind === "tool") run.push(id);
+    else if (kind !== "message" || !showsNothing(getItem(id))) close();
+  }
+  close();
+  return groups;
+}
+
+type Kind = { verb: string; noun: string; plural: string };
+const FILE = { noun: "file", plural: "files" };
+const KINDS: Record<string, Kind> = {
+  read: { verb: "read", ...FILE },
+  read_page_file: { verb: "read", ...FILE },
+  edit: { verb: "edited", ...FILE },
+  write: { verb: "wrote", ...FILE },
+  bash: { verb: "ran", noun: "command", plural: "commands" },
+  websearch: { verb: "searched the web", noun: "time", plural: "times" },
+  fetch: { verb: "fetched", noun: "URL", plural: "URLs" },
+};
+const OTHER: Kind = { verb: "used", noun: "tool", plural: "tools" };
+const MOST_PARTS = 3;
+
+/** "Read 4 files", "Ran 3 commands", "Read 2 files, edited 1, ran 1 command"; past three kinds, "Used 7 tools". */
+export function toolGroupLabel(names: readonly string[]): string {
+  const counts = new Map<Kind, number>();
+  for (const name of names) {
+    const { server, tool } = toolBaseName(name);
+    const kind = (server && server !== "achilles" ? undefined : KINDS[tool]) ?? OTHER;
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
+  const parts = counts.size > MOST_PARTS ? [[OTHER, names.length] as const] : [...counts];
+  // the noun is said once while it stays the same: "read 2 files, edited 1"
+  const text = parts.map(([kind, count], index) => {
+    const same = index > 0 && parts[index - 1]![0].noun === kind.noun;
+    return `${kind.verb} ${count}${same ? "" : ` ${count === 1 ? kind.noun : kind.plural}`}`;
+  }).join(", ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * Which tool rows group together, read by each row. The groups are found again only when the outline changes, and a row's
+ * value keeps its identity while its place is the same, so a new call re-renders only its group's head. Open groups are
+ * kept by member id in `open`, so a group stays open when older history adds calls at its top.
+ */
+export function createToolGroups(source: Source, open: Set<string>) {
+  const listeners = new Set<() => void>();
+  let outline: readonly OutlineItem[] | null = null;
+  let rows = new Map<string, ToolGroupRow>();
+  const isOpen = (members: readonly string[]) => members.some((id) => open.has(id));
+  const build = () => {
+    const prior = rows;
+    rows = new Map();
+    for (const members of findToolGroups(outline!, source.getItem)) {
+      const head = members[0]!;
+      const shown = isOpen(members);
+      const old = prior.get(head);
+      const same = old?.open === shown && old.members?.length === members.length && old.members.every((id, index) => id === members[index]);
+      rows.set(head, same ? old : { head, members, open: shown });
+      for (const id of members.slice(1)) {
+        const was = prior.get(id);
+        rows.set(id, was && !was.members && was.head === head && was.open === shown ? was : { head, open: shown });
+      }
+    }
+  };
+  const current = () => {
+    const items = source.getOutlineSnapshot().items;
+    if (items !== outline) { outline = items; build(); }
+    return rows;
+  };
+  let stop: (() => void) | null = null;
+  return {
+    row: (id: string): ToolGroupRow | undefined => current().get(id),
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      stop ??= source.subscribeOutline(() => { for (const notify of [...listeners]) notify(); });
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) { stop?.(); stop = null; }
+      };
+    },
+    toggle(head: string) {
+      const members = current().get(head)?.members;
+      if (!members) return;
+      if (isOpen(members)) for (const id of members) open.delete(id);
+      else open.add(head);
+      build();
+      for (const notify of [...listeners]) notify();
+    },
+  };
+}
+export type ToolGroups = ReturnType<typeof createToolGroups>;
