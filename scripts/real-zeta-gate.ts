@@ -3127,15 +3127,17 @@ with _database() as db:
   // the queue drops the sent row on zeta's echo: snapshot after that, or the restore puts a stale in-flight row back
   await waitFor(async () => !await observerPage.evaluate((key) => localStorage.getItem(key), `achilles:unsent:${controllerChat}`), "restored controller unsent row to clear after the echo");
   const settingsBeforeRestore = await storageSnapshot(observerPage);
+  // the shortcut opens the settings place; the chat comes back with Back
   await observerPage.keyboard.press(appShortcut("Comma"));
-  const restoredVim = observerPage.getByRole("switch", { name: "vim mode", exact: true });
-  if (await restoredVim.count()) {
-    const before = await restoredVim.getAttribute("aria-checked");
-    await restoredVim.click();
-    await gateWait.playwright(observerPage, "waitForFunction", (expected) => localStorage.getItem("achilles-settings")?.includes(`\"vim\":${expected}`), before !== "true");
-    await waitFor(async () => await restoredVim.getAttribute("aria-checked") !== before, "restored vim toggle");
-    await restoredVim.click();
-  }
+  const restoredVim = observerPage.locator(".settings-place").getByRole("switch", { name: "vim mode", exact: true });
+  await gateWait.playwright(restoredVim, "waitFor", { state: "visible" });
+  const before = await restoredVim.getAttribute("aria-checked");
+  await restoredVim.click();
+  await gateWait.playwright(observerPage, "waitForFunction", (expected) => localStorage.getItem("achilles-settings")?.includes(`\"vim\":${expected}`), before !== "true");
+  await waitFor(async () => await restoredVim.getAttribute("aria-checked") !== before, "restored vim toggle");
+  await restoredVim.click();
+  await observerPage.goBack();
+  await gateWait.playwright(observerPage.locator(`[data-session-id="${controllerChat}"]`), "waitFor", { state: "attached" });
   const settingsAfterRestore = await storageSnapshot(observerPage);
   if (!storageDiff(settingsBeforeRestore, settingsAfterRestore)) throw new Error("restored controller settings did not write");
   await observerPage.evaluate((snapshot) => { localStorage.clear(); for (const [key, value] of Object.entries(JSON.parse(snapshot) as Record<string, string>)) localStorage.setItem(key, value); }, settingsBeforeRestore);
