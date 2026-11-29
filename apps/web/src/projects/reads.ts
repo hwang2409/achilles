@@ -10,7 +10,9 @@ const PAGE = 50;
 export type ProjectRow = { id: string; name: string; path: string | null; sessions: number; memory: number; inbox: { new: number; claimed: number; done: number } };
 export const memoryKinds = ["brief", "decision", "state", "backlog", "changelog", "legacy"] as const;
 export type MemoryKind = typeof memoryKinds[number];
-export type MemoryRow = { id: string; kind: MemoryKind; automatic: boolean; accepted: boolean | null; summary: string; sourceSession: string | null };
+export type MemoryRow = { id: string; kind: MemoryKind; automatic: boolean; accepted: boolean | null; summary: string; sourceSession: string | null;
+  /** ms since the epoch, or null when zeta sent no time and the id carries none. */
+  created: number | null };
 const inboxStatuses = ["new", "claimed", "done"] as const;
 const inboxKinds = ["bug_report", "change_request", "question", "info", "reply"] as const;
 export type InboxRow = { id: string; kind: typeof inboxKinds[number]; status: typeof inboxStatuses[number]; sender: string; summary: string; createdNs: number; trusted: boolean; hasBody: boolean };
@@ -31,6 +33,8 @@ const count = (value: unknown): value is number => typeof value === "number" && 
 const time = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const text = (value: unknown): value is string => typeof value === "string";
 const oneOf = <T extends string>(values: readonly T[], value: unknown) => values.find((item) => item === value);
+// zeta memory ids start with their creation time: `m_<12 hex ms><20 hex>`. Older zeta sends no created_ns.
+const idTime = (id: string) => /^m_[0-9a-f]{32}$/.test(id) ? parseInt(id.slice(2, 14), 16) : null;
 const formatOneFiles = new Set(["brief.md", "state.md", "backlog.md", "changelog.md", "decisions.md"]);
 // state_memory names format 2 decisions `decision`; project_show keys them by the schema kind `decisions`.
 const showKey = (kind: MemoryKind) => kind === "decision" ? "decisions" : kind;
@@ -59,11 +63,13 @@ export function projectProjects(result: unknown): Page<ProjectRow> | null {
 }
 
 export function projectMemory(result: unknown): MemoryPage | null {
-  const parsed = page(result, ({ memory_id, kind, automatic, accepted, summary, source_session_id }) => {
+  const parsed = page(result, ({ memory_id, kind, automatic, accepted, summary, source_session_id, created_ns }) => {
     const known = oneOf(memoryKinds, kind);
     if (!text(memory_id) || !known || typeof automatic !== "boolean" || !text(summary) ||
-        !(source_session_id == null || text(source_session_id)) || (accepted !== undefined && typeof accepted !== "boolean")) return undefined;
-    return { id: memory_id, kind: known, automatic, accepted: accepted ?? null, summary, sourceSession: source_session_id ?? null };
+        !(source_session_id == null || text(source_session_id)) || (accepted !== undefined && typeof accepted !== "boolean") ||
+        !(created_ns === undefined || time(created_ns))) return undefined;
+    return { id: memory_id, kind: known, automatic, accepted: accepted ?? null, summary, sourceSession: source_session_id ?? null,
+      created: created_ns !== undefined ? created_ns / 1e6 : idTime(memory_id) };
   });
   return parsed && { ...parsed, oldFormat: parsed.rows.some(({ id }) => formatOneFiles.has(id)) };
 }
