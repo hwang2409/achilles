@@ -11,7 +11,7 @@ export async function gatePagesProject(discovery: { port: number; controller_tok
   const root = await realpath(join(achillesHome, "pages"));
   const client = createClient(await webSocketTransport(`ws://127.0.0.1:${discovery.port}`, ["zeta.v1", `zeta.bearer.${discovery.controller_token}`]));
   try {
-    await client.hello(["state_read_v1", "project_init_v1"], "controller");
+    await client.hello(["multi_controller", "state_read_v1", "project_init_v1"], "controller");
     const projects = (await client.request("state_projects", { limit: 200 }) as { items?: Row[] }).items ?? [];
     if (projects.length !== 1 || projects[0]!.name !== PAGES_PROJECT_NAME)
       throw new Error(`expected exactly one zeta project "${PAGES_PROJECT_NAME}" after restarts, got ${JSON.stringify(projects.map((row) => row.name))}`);
