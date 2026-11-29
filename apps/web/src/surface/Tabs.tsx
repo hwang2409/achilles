@@ -10,19 +10,22 @@ export type TabItem = { path: string; label: ReactNode; current: boolean };
 
 // a tab click moves the address in place: the page stays loaded, Back returns, and the popstate it sends lets the router and the
 // module follow the address. a modified or middle click still opens the link as a link does
-let refocus: string | null = null;
+let refocus: { path: string } | null = null;
 function switchTab(event: MouseEvent<HTMLAnchorElement>, path: string) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
   event.preventDefault();
   if (path === location.pathname) return;
   history.pushState(null, "", surfaceHref(path));
-  refocus = path;
+  const mine = { path };
+  refocus = mine;
   dispatchEvent(new PopStateEvent("popstate"));
+  // a switch no tab claimed ends at the next Back, Forward or switch, so a later visit never takes focus
+  addEventListener("popstate", () => { if (refocus === mine) refocus = null; }, { once: true });
 }
 
 // a module whose whole view remounts on the switch gets focus back on the new current tab, never on <body>
 const keepFocus = (node: HTMLAnchorElement | null, path: string) => {
-  if (!node || refocus !== path || location.pathname !== path) return;
+  if (!node || refocus?.path !== path || location.pathname !== path) return;
   refocus = null;
   if (!document.activeElement || document.activeElement === document.body) node.focus();
 };

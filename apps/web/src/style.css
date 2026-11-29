@@ -69,8 +69,7 @@ code { font-family: var(--achilles-code-font, var(--g1-font-mono)); }
 [data-part="composer"] .cm-content:focus-visible { outline: none; box-shadow: none; }
 :where(button, input, textarea, select):is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; opacity: .65; }
 :focus-visible { outline: var(--g1-focus-ring); outline-offset: var(--g1-focus-offset); }
-/* one focus ring on every button, tab and option, outside the edge so a danger edge stays visible; it out-ranks the module rules
-   (.library :is(a, button):focus-visible and the like) that drew it inset */
+/* one focus ring on every button, tab and option, outside the edge so a danger edge stays visible; it out-ranks module focus rules */
 :is(.ui-button, .ui-icon-button, .ui-tabs a[href], .ui-segmented [role="radio"]):focus-visible { outline: var(--g1-focus-ring); outline-offset: var(--g1-focus-offset); }
 :is(input:not([type="checkbox"], [type="radio"]), textarea, select):focus-visible {
   border-color: var(--g1-accent);
