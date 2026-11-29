@@ -144,3 +144,69 @@ test("an open memory entry follows refresh and closes when removed", async () =>
   await view.findByRole("button", { name: accepted.summary });
   expect(!!view.queryByRole("complementary", { name: "Decisions" })).toBe(false);
 });
+
+// a project page with only the given memory rows, read as a controller tab.
+function memoryPage(rows: unknown[], counts = {}) {
+  const zeta = fakeZeta({ ...answers,
+    state_projects: () => page([{ ...project("p_target", "target"), ...counts }]),
+    state_memory: () => page(rows) });
+  history.replaceState(null, "", "/projects/p_target");
+  const control = { observer: false, dropped: new Set<string>(), withControl: async () => ({ refused: "not used" }) };
+  return render(createElement(ProjectsModule, { client: zeta.connect() as unknown as ZetaClient, control }));
+}
+const NOV_8 = Date.UTC(2025, 10, 8, 12) * 1e6;
+const DAY = 86_400_000 * 1e6;
+const dated = (id: string, kind: string, day: number, summary = `synthetic ${id}`) => ({ ...memory(id, kind), summary, created_ns: NOV_8 + day * DAY });
+// text order in the page, so the base layout reaches the same assertions.
+const shown = (view: ReturnType<typeof render>, ids: string[]) => ids.filter((id) => view.container.textContent?.includes(`synthetic ${id}`))
+  .sort((a, b) => view.container.textContent!.indexOf(`synthetic ${a}`) - view.container.textContent!.indexOf(`synthetic ${b}`));
+
+test("the overview says how many chats, notes and new messages the project has", async () => {
+  const view = memoryPage([dated("m_a", "decision", 0)], { session_count: 3, memory_count: 1, inbox: { new: 2, claimed: 0, done: 0 } });
+  await view.findByText("synthetic m_a");
+  await waitFor(() => expect(view.getByRole("heading", { level: 1 }).textContent).toBe("Projects / target"));
+  expect(view.container.textContent).toContain("3 chats · 1 note · 2 new messages");
+});
+
+test("a section lists its entries newest first, whatever the reply order", async () => {
+  const view = memoryPage([dated("m_old", "decision", -2), dated("m_new", "decision", 1), dated("m_mid", "decision", 0)]);
+  await view.findByText("synthetic m_old");
+  expect(shown(view, ["m_old", "m_new", "m_mid"])).toEqual(["m_new", "m_mid", "m_old"]);
+});
+
+test("an entry shows a short title and its date; the full text appears only once it is opened", async () => {
+  const long = `Keep every project note as one short entry so the page stays readable ${"and the rest of the entry explains the reason in detail ".repeat(6)}`.trim();
+  expect(long.length).toBeGreaterThan(400);
+  const view = memoryPage([dated("m_long", "decision", 0, long)]);
+  const row = await view.findByRole("button", { name: /^Keep every project note/ });
+  expect(view.container.textContent).not.toContain(long);
+  const date = new Date(NOV_8 / 1e6).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  expect(row.querySelector("time")?.textContent).toBe(date);
+  expect((row.textContent ?? "").replace(date, "").length).toBeLessThanOrEqual(90);
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(row);
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  expect(view.container.textContent).toContain(long);
+  fireEvent.click(row);
+  expect(view.container.textContent).not.toContain(long);
+});
+
+test("a long section shows five entries and a show all button", async () => {
+  const ids = Array.from({ length: 20 }, (_, n) => `m_${n}`);
+  const view = memoryPage(ids.map((id, n) => dated(id, "decision", n)));
+  await view.findByText("synthetic m_19");
+  expect(shown(view, ids)).toEqual(["m_19", "m_18", "m_17", "m_16", "m_15"]);
+  fireEvent.click(view.getByRole("button", { name: "Show all 20" }));
+  expect(shown(view, ids)).toHaveLength(20);
+});
+
+test("history starts closed and opens from its heading", async () => {
+  const view = memoryPage([dated("m_d", "decision", 0), dated("m_c", "changelog", 0)]);
+  await view.findByText("synthetic m_d");
+  expect(view.queryByText("synthetic m_c")).toBeNull();
+  const heading = view.getByRole("button", { name: /^History/ });
+  expect(heading.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(heading);
+  expect(heading.getAttribute("aria-expanded")).toBe("true");
+  expect(view.getByText("synthetic m_c")).toBeTruthy();
+});
