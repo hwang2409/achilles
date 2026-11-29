@@ -244,11 +244,13 @@ test("a title that starts with markdown shows as plain words", async () => {
   expect(heading.textContent).toBe("Orchestrate You are the lead");
 });
 
-test("a listed session zeta cannot read says so in plain words; the raw error waits behind Details", async () => {
+test("a listed chat zeta cannot read says so in plain words with a next-step button; the raw error waits behind Details", async () => {
   mountChat("/sessions/s-1", {}, () => Promise.reject({ code: -32602, message: "invalid params", data: { code: "session_not_found" } }));
-  expect(await screen.findByText("This conversation can't be opened here.")).toBeTruthy();
-  // the next step: this session can continue, so the message names that action
-  expect(detailPane().textContent).toContain("Use Continue in chat to pick it up");
+  expect(await screen.findByText("This chat can't be opened here.")).toBeTruthy();
+  expect(screen.getByText("Zeta lists this chat but could not read its messages here.")).toBeTruthy();
+  // the next step is a button: this chat can continue, so the unreadable state offers that action too
+  const unreadable = detailPane().querySelector(".sessions-history")!;
+  expect(within(unreadable as HTMLElement).getByRole("button", { name: "Continue in chat" })).toBeTruthy();
   expect(detailPane().textContent).not.toContain("the transcript is not available");
   expect((await field("Transcript error")).textContent).toBe("the transcript is not available");
 });

@@ -3,6 +3,7 @@ import { createRunStore } from "@fulcrum/core";
 import type { TimelineViewport } from "@fulcrum/react";
 import { fromZetaHistory, type ZetaClient } from "@fulcrum/zeta";
 import { ReadOnlyTranscript } from "../chat/ReadOnlyTranscript";
+import { Button } from "../surface/Button";
 import { projectReads, readProjects } from "../projects/reads";
 import { formatAgo } from "../telemetry/format";
 import { EnumListbox } from "../page/EnumListbox";
@@ -233,6 +234,7 @@ function SessionDetail({ row, reader, view, names, chat, follow, continueSession
   const agents = useCollection(reader, row, "agents");
   const tasks = useCollection(reader, row, "background_tasks");
   const transcript = useTranscript(reader, row);
+  const resume = useContinue(row, !!reader, continueSession);
   const snapshot = [agents.data, tasks.data].filter((data) => !!data).sort((a, b) => b.reportedAt - a.reportedAt)[0]?.state ?? row.state;
   const state = snapshot?.status ?? "unknown";
   const meta = [projectLabel(row.project, names), row.created && `started ${startedAt.format(new Date(row.created))}`,
@@ -243,12 +245,12 @@ function SessionDetail({ row, reader, view, names, chat, follow, continueSession
       {/* what is waiting on the user is what is going on: never behind Details */}
       {view !== "attention" && reader?.attention && !!snapshot?.attention && <p className="sessions-needs">Needs you: <a className="sessions-attention-link"
         href={href(row.id, "attention")} onClick={(event) => follow(event, href(row.id, "attention"))}>{snapshot.attention} open · Review</a></p>}</div>
-    <ContinueAction row={row} online={!!reader} run={continueSession}>
-      <button type="button" className="sessions-transcript-action sessions-transcript-secondary" aria-expanded={open} aria-controls="sessions-details" onClick={() => setOpen(!open)}>Details</button>
-      {reader && view !== "attention" && <button type="button" className="sessions-transcript-action sessions-transcript-secondary" disabled={transcript.refreshing} onClick={transcript.latest}>Refresh</button>}
+    <ContinueAction resume={resume}>
+      <Button aria-expanded={open} aria-controls="sessions-details" onClick={() => setOpen(!open)}>Details</Button>
+      {reader && view !== "attention" && <Button disabled={transcript.refreshing} onClick={transcript.latest}>Refresh</Button>}
     </ContinueAction>
     {open && <SessionFacts row={row} reader={reader} snapshot={snapshot} agents={agents} tasks={tasks} transcript={transcript} chat={chat} follow={follow} />}
-    {view === "attention" ? <SessionAttention row={row} reader={reader} /> : <SessionTranscript row={row} reader={reader} transcript={transcript} />}
+    {view === "attention" ? <SessionAttention row={row} reader={reader} /> : <SessionTranscript row={row} reader={reader} transcript={transcript} resume={resume} />}
   </>;
 }
 
@@ -286,7 +288,8 @@ const continueBlock = (row: SessionRow, online: boolean) => row.parent != null
   ? "child sessions cannot continue as top-level chats. open the parent session instead."
   : row.inUse && !row.resident ? sessionOwned : !online ? "connect to zeta to continue this session in chat." : null;
 
-function ContinueAction({ row, online, run, children }: { row: SessionRow; online: boolean; run: ContinueSession; children?: ReactNode }) {
+// one continue attempt per session page: the action row and an unreadable chat's next step share it
+function useContinue(row: SessionRow, online: boolean, run: ContinueSession) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef<AbortController | null>(null);
@@ -306,11 +309,16 @@ function ContinueAction({ row, online, run, children }: { row: SessionRow; onlin
     setError(failure);
     button.current?.focus();
   };
+  return { pending, error, reason, start, button };
+}
+type Continue = ReturnType<typeof useContinue>;
+
+function ContinueAction({ resume: { pending, error, reason, start, button }, children }: { resume: Continue; children?: ReactNode }) {
   return <div className="sessions-continue">
     <div className="sessions-actions">
-      <button ref={button} type="button" className="sessions-transcript-action" data-write-surface={WRITE_SURFACE.sessionsContinue}
+      <Button ref={button} variant="primary" data-write-surface={WRITE_SURFACE.sessionsContinue}
         disabled={!!reason && !pending} aria-disabled={pending || undefined} aria-describedby={reason || error ? "sessions-continue-status" : undefined}
-        onClick={() => void start()}>{pending ? "Continuing…" : "Continue in chat"}</button>
+        onClick={() => void start()}>{pending ? "Continuing…" : "Continue in chat"}</Button>
       {children}
     </div>
     <p className="sessions-help" id="sessions-continue-status" role="status">{reason ?? error}</p>
@@ -358,20 +366,25 @@ function useTranscript(reader: SessionsReader | undefined, row: SessionRow) {
 }
 type TranscriptRead = ReturnType<typeof useTranscript>;
 
-function SessionTranscript({ row, reader, transcript }: { row: SessionRow; reader?: SessionsReader; transcript: TranscriptRead }) {
+// replace with U7e's CHAT_UNREADABLE_* export when it merges
+const CHAT_UNREADABLE_TITLE = "This chat can't be opened here.";
+const CHAT_UNREADABLE_DETAIL = "Zeta lists this chat but could not read its messages here.";
+
+function SessionTranscript({ row, reader, transcript, resume }: { row: SessionRow; reader?: SessionsReader; transcript: TranscriptRead; resume: Continue }) {
   const { data, refreshing, error, refresh, store, anchor, more } = transcript;
-  // the raw error is under Details; this names the next step
-  const next = `${continueBlock(row, !!reader) ? "Refresh the session list, or open it in zeta." : "Use Continue in chat to pick it up, or refresh the session list."} The error is under Details.`;
+  // an unreadable chat's next step is a button (the raw error is under Details): continue in chat when it can, else read again
+  const next = !resume.reason ? { label: "Continue in chat", run: () => void resume.start() } : { label: "Try again", run: refresh };
   const status = refreshing ? "Reading…" : !reader ? `Offline · showing messages from ${stamp(data?.reportedAt ?? 0)}`
-    : error ? `Could not refresh · ${readError(error)}` : data?.restarted ? "The conversation changed, so it was read again" : "";
-  const moreButton = data?.next && <button className="sessions-more" type="button" disabled={!reader || refreshing} onClick={more}>
-    {data.next.kind === "forward" ? "Load more messages" : "Load earlier messages"}</button>;
+    : error ? `Could not refresh · ${readError(error)}` : data?.restarted ? "The chat changed, so it was read again" : "";
+  const moreButton = data?.next && <Button className="sessions-more" disabled={!reader || refreshing} onClick={more}>
+    {data.next.kind === "forward" ? "Load more messages" : "Load earlier messages"}</Button>;
   return <div className="sessions-history">
-    {!data && reader && !error && <ModuleState kind="loading" title="Loading the conversation" />}
-    {!data && !reader && <ModuleState kind="offline" title="Connect to zeta to read this conversation" />}
+    {!data && reader && !error && <ModuleState kind="loading" title="Loading the chat" />}
+    {!data && !reader && <ModuleState kind="offline" title="Connect to zeta to read this chat" />}
     {!data && !!error && (error instanceof TranscriptMissing
-      ? <ModuleState kind="failed" title="This conversation can't be opened here." detail={`Zeta lists this session but could not read its messages here. ${next}`} />
-      : <ModuleState kind={error instanceof ReadLimit ? "unsupported" : "failed"} title="Could not read this conversation" detail={error instanceof ReadLimit ? `${readError(error)}. ${next}` : next} action={error instanceof ReadLimit ? undefined : { label: "Try again", run: refresh }} />)}
+      ? <ModuleState kind="failed" title={CHAT_UNREADABLE_TITLE} detail={CHAT_UNREADABLE_DETAIL} action={next} />
+      : error instanceof ReadLimit ? <ModuleState kind="unsupported" title="Could not read this chat" detail={readError(error)} />
+      : <ModuleState kind="failed" title="Could not read this chat" detail="The error is under Details." action={{ label: "Try again", run: refresh }} />)}
     {data && <>
       {(status || data.next?.kind === "backward" || data.next?.kind === "other") && <div className="sessions-history-bar">
         {data.next?.kind !== "forward" && moreButton}<span role="status">{status}</span>
