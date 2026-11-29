@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { wrapTab } from "../keyboard";
+import { Dialog } from "./Dialog";
 import "./confirmation.css";
 
 declare const safeText: unique symbol;
@@ -72,7 +72,6 @@ export function Confirmation(props: ConfirmationProps) {
   const [failure, setFailure] = useState<{ reason: Failure; message?: ReviewText; final?: true } | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
   const initial = useRef<HTMLElement | null>(null);
   const status = useRef<HTMLParagraphElement>(null);
   const nextFocus = useRef<{ outcome: Outcome; cause: Cause } | null>(null);
@@ -82,14 +81,9 @@ export function Confirmation(props: ConfirmationProps) {
     ? attempt.proof.name.length > 0 && proof === attempt.proof.name
     : proof === "checked");
 
-  useLayoutEffect(() => {
-    if (!open) return;
-    const node = dialog.current;
-    node?.showModal();
-    // a review keeps its body at the top, so the warning shows before the proof field
-    initial.current?.focus({ preventScroll: attempt.level === 2 });
-    return () => { node?.close(); };
-  }, [open]);
+  // the Dialog below opened its modal in its own (earlier, child) layout effect; a review keeps its body at the top,
+  // so the warning shows before the proof field
+  useLayoutEffect(() => { if (open) initial.current?.focus({ preventScroll: attempt.level === 2 }); }, [open]);
 
   useLayoutEffect(() => {
     const request = nextFocus.current;
@@ -185,23 +179,14 @@ export function Confirmation(props: ConfirmationProps) {
     : phase === "unknown" ? "result unknown" : failure ? "not changed" : "review";
   return <>
     {!props.external && <button ref={opener} className="confirmation-trigger" type="button" data-write-surface={props.surface} onClick={start}>{props.action}</button>}
-    {open && createPortal(<dialog ref={dialog} className="confirmation-dialog" data-proof={attempt.proof.kind}
-      aria-labelledby={`${id}-title`} aria-describedby={`${id}-effect ${id}-undo`}
-      onCancel={event => { event.preventDefault(); event.stopPropagation(); keep("cancel"); }}
+    {open && createPortal(<Dialog className="confirmation-dialog" data-proof={attempt.proof.kind} describedBy={`${id}-effect ${id}-undo`}
+      title={attempt.title} actions={<span className="confirmation-step">{step}</span>} closeDisabled={locked} onClose={() => keep("cancel")}
       onKeyDown={event => {
+        // Escape stays with this dialog; while the write is in flight, Tab cannot leave the busy controls
         if (event.key === "Escape") event.stopPropagation();
-        if (event.key !== "Tab") return;
-        if (phase === "pending" || phase === "checking") event.preventDefault();
-        else wrapTab(event, event.currentTarget);
+        if (event.key === "Tab" && (phase === "pending" || phase === "checking")) event.preventDefault();
       }}>
       <form onSubmit={event => { event.preventDefault(); event.stopPropagation(); void run(false); }}>
-        <header>
-          <h2 id={`${id}-title`}>{attempt.title}</h2>
-          <div className="confirmation-heading-actions">
-            <span>{step}</span>
-            <button type="button" className="confirmation-close" aria-label="close confirmation" disabled={locked} onClick={() => keep("cancel")}>×</button>
-          </div>
-        </header>
         <div className="confirmation-body">
           <dl>
             <div><dt>what</dt><dd id={`${id}-effect`}>{attempt.effect}</dd></div>
@@ -230,7 +215,7 @@ export function Confirmation(props: ConfirmationProps) {
           {confirmButton}
         </footer>
       </form>
-    </dialog>, document.body)}
+    </Dialog>, document.body)}
     {props.activity && createPortal(notice, props.activity)}
   </>;
 }
