@@ -21,6 +21,7 @@ Restore (undo the move by hand):
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import stat
@@ -30,6 +31,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+log = logging.getLogger(__name__)
 PROJECT_ID = re.compile(r"p_[0-9a-f]{32}")
 SESSION_ID = re.compile(r"[0-9a-f]{32}")
 BACKUP_PREFIX = "pre-project-migration-"
@@ -53,7 +55,15 @@ def _read_regular(directory_fd: int, name: str) -> bytes:
         with os.fdopen(os.dup(fd), "rb") as handle:
             return handle.read(META_MAX_BYTES + 1)
     finally:
+        _close_quietly(fd)
+
+
+def _close_quietly(fd: int) -> None:
+    """Close a read-only fd; a close error is logged so it never hides the real failure."""
+    try:
         os.close(fd)
+    except OSError:
+        log.warning("closing fd %d failed", fd, exc_info=True)
 
 
 def _open_directory(path: Path, parent_fd: int | None = None) -> int:
@@ -61,17 +71,20 @@ def _open_directory(path: Path, parent_fd: int | None = None) -> int:
 
 
 def _session_meta(sessions_fd: int, session_id: str) -> bytes | None:
-    """sessions/<id>/meta.json, or None if it is gone or not a plain file. Follows no symlink."""
+    """sessions/<id>/meta.json, or None only if it does not exist. Follows no symlink.
+
+    Any other OSError (EACCES, EIO, EMFILE, a symlink) propagates, so the route refuses instead of
+    taking a chat it could not read for gone and writing the done marker."""
     try:
         directory = _open_directory(Path(session_id), sessions_fd)
-    except OSError:  # gone, or a symlink: not a session this step moves
+    except FileNotFoundError:  # the zeta session was deleted
         return None
     try:
         return _read_regular(directory, "meta.json")
-    except OSError:
+    except FileNotFoundError:
         return None
     finally:
-        os.close(directory)
+        _close_quietly(directory)
 
 
 def _prove_home(zeta_home: Path, project_id: str, pages_root: Path) -> None:

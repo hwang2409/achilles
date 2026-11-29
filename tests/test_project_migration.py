@@ -153,24 +153,24 @@ def test_a_home_that_is_not_serves_refuses_before_any_backup(tmp_path, monkeypat
     assert h.backups() == {}
 
 
-def test_symlinked_sessions_are_never_read_or_backed_up(tmp_path, monkeypatch) -> None:
+def test_symlinked_sessions_refuse_and_are_never_read_or_backed_up(tmp_path, monkeypatch) -> None:
     h = Homes(tmp_path, monkeypatch)
     outside = tmp_path / "outside"
     outside.mkdir()
     meta = {"session_id": sid(1), "cwd": str(h.pages / "home/workspace"), "project_id": None}
     (outside / "meta.json").write_text(json.dumps(meta))
-    (h.zeta / "sessions").mkdir(parents=True)
-    (h.zeta / "sessions" / sid(1)).symlink_to(outside)
-    h.store.register_chat("home", sid(1))
-    (h.zeta / "sessions" / sid(2)).mkdir()
-    meta2 = {**meta, "session_id": sid(2)}
-    (outside / "meta2.json").write_text(json.dumps(meta2))
-    (h.zeta / "sessions" / sid(2) / "meta.json").symlink_to(outside / "meta2.json")
-    h.store.register_chat("home", sid(2))
     h.session(sid(3))
-    assert h.post()["sessions"] == [sid(3)]
-    [files] = h.backups().values()
-    assert sorted(files) == [f"{sid(3)}.meta.json"]
+    (h.zeta / "sessions" / sid(1)).symlink_to(outside)  # a symlinked session dir
+    h.store.register_chat("home", sid(1))
+    assert "refused" in h.post()
+    (h.zeta / "sessions" / sid(1)).unlink()
+    (h.zeta / "sessions" / sid(2)).mkdir()
+    (outside / "meta2.json").write_text(json.dumps({**meta, "session_id": sid(2)}))
+    (h.zeta / "sessions" / sid(2) / "meta.json").symlink_to(outside / "meta2.json")
+    h.store.register_chat("home", sid(2))  # a symlinked meta.json
+    assert "refused" in h.post()
+    assert h.backups() == {}
+    assert not (h.achilles / "backups").exists()  # no marker either
 
 
 def test_route_needs_the_shell_token(tmp_path, monkeypatch) -> None:
@@ -224,3 +224,52 @@ def test_chats_the_browser_could_not_move_go_last(tmp_path, monkeypatch) -> None
     assert first == [sid(n) for n in range(26, 31)] + [sid(n) for n in range(1, 21)]
     # the server remembers them for this process: a later call without the report keeps the order
     assert h.post()["sessions"] == first
+
+
+def test_a_meta_read_error_refuses_and_never_writes_the_done_marker(tmp_path, monkeypatch) -> None:
+    from achilles import project_migration
+
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    h.session(sid(2))
+    real = project_migration._read_regular
+
+    def denied(directory_fd, name):
+        if name == "meta.json":
+            raise PermissionError(13, "Permission denied", name)
+        return real(directory_fd, name)
+
+    monkeypatch.setattr(project_migration, "_read_regular", denied)
+    answer = h.post()
+    assert "refused" in answer, answer  # not done: these chats were not read, not gone
+    assert not (h.achilles / "backups" / project_migration.DONE_MARKER).exists()
+    assert h.backups() == {}
+
+
+def test_a_missing_session_dir_is_still_gone(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.store.register_chat("home", sid(1))  # no zeta session dir: deleted
+    h.session(sid(2))
+    assert h.post()["sessions"] == [sid(2)]
+    (h.zeta / "sessions" / sid(2) / "meta.json").unlink()  # meta.json gone too
+    assert h.post() == {"done": True}
+
+
+def test_failed_ids_that_are_not_candidates_are_never_named_or_backed_up(
+    tmp_path, monkeypatch
+) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    h.session(sid(2), chat=False)  # a zeta session that is not an achilles chat
+    assert h.post(failed=[sid(2), sid(99)])["sessions"] == [sid(1)]
+    [files] = h.backups().values()
+    assert sorted(files) == [f"{sid(1)}.meta.json"]
+
+
+def test_the_failed_set_keeps_only_the_newest_200_ids(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    h.session(sid(1))
+    for batch in range(9):  # 225 reported ids, 25 per request
+        h.post(failed=[sid(1000 + batch * 25 + n) for n in range(25)])
+    remembered = list(h.client.app.app.state.migration_failed)
+    assert remembered == [sid(1000 + n) for n in range(25, 225)]
