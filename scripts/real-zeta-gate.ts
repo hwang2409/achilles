@@ -24,6 +24,7 @@ import { gateGraceContinue, graceArtifacts } from "./gate-grace";
 import { gateMcpAdd, mcpAddArtifacts } from "./gate-mcp-add";
 import { gateMcpWrites, mcpWriteArtifacts } from "./gate-mcp-writes";
 import { gateMcpTest, mcpTestArtifacts } from "./gate-mcp-test";
+import { ensureDockerImage, dockerEnv } from "./dockerEnv";
 import { gateMcpOAuth, mcpOAuthArtifacts, oauthFixture, mcpOAuthBesideRunningChat } from "./gate-mcp-oauth";
 
 import { writeSurfaceIds as registryWriteSurfaceIds } from "../apps/web/src/writeSurfaces";
@@ -87,9 +88,7 @@ if (!protocolMutationMethods.size) throw new Error(`pinned zeta ${zetaRef} has n
 // pull the page build image up front: the first create_page build then measures the build, not a cold pull, and missing docker fails here by name
 const buildImage = (await readFile(join(root, "src/achilles/page_build.py"), "utf8")).match(/^_BUILD_IMAGE = "([^"]+)"$/m)?.[1];
 if (!buildImage) throw new Error("src/achilles/page_build.py has no _BUILD_IMAGE");
-if ((await Bun.spawn(["docker", "image", "inspect", buildImage], { stdout: "ignore", stderr: "ignore" }).exited) !== 0 &&
-  (await Bun.spawn(["docker", "pull", "--quiet", buildImage], { stdout: "ignore", stderr: "inherit" }).exited) !== 0)
-  throw new Error(`docker pull ${buildImage} failed: page builds need docker`);
+await ensureDockerImage(buildImage, process.env);
 const temp = await mkdtemp(join(tmpdir(), "achilles-v3-"));
 const zetaHome = join(temp, "zeta-home");
 const achillesHome = join(temp, "achilles-home");
@@ -221,7 +220,8 @@ try {
   await mkdir(join(achillesHome, "run"), { recursive: true, mode: 0o700 });
   await Bun.write(join(cwd, "fixture.txt"), "synthetic fixture\n");
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    // achilles serve runs page builds in docker on the same daemon as the pull above
+    ...dockerEnv(process.env),
     ZETA_TOOL_SUBPROCESS: undefined,
     PYTHONPATH: zeta,
     ZETA_HOME: zetaHome,
