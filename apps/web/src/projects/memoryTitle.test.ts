@@ -12,8 +12,26 @@ test.each([
   { label: "list marker", summary: "- [ ] write the parser", title: "write the parser" },
   { label: "long text is clipped with an ellipsis", summary: "word ".repeat(40), title: `${"word ".repeat(17)}word…` },
   { label: "empty", summary: "  ", title: "(empty)" },
+  { label: "a bare heading marker is skipped", summary: "##\nUse plain cards.", title: "Use plain cards." },
+  { label: "a rule is skipped", summary: "---\nUse plain cards.", title: "Use plain cards." },
+  { label: "a spaced rule is skipped", summary: "- - -\nUse plain cards.", title: "Use plain cards." },
+  { label: "only markers", summary: "##\n---", title: "(empty)" },
+  { label: "emoji are never split", summary: "\u{1F600}".repeat(100), title: `${"\u{1F600}".repeat(89)}…` },
+  { label: "joined emoji are never split", summary: `${"a".repeat(88)}\u{1F469}\u200D\u{1F4BB} end`, title: `${"a".repeat(88)}\u{1F469}\u200D\u{1F4BB}…` },
 ])("memory title: $label", ({ summary, title }) => {
   const result = memoryTitle(summary);
   expect(result).toBe(title);
-  expect(result.length).toBeLessThanOrEqual(90);
+  expect(Array.from(new Intl.Segmenter().segment(result)).length).toBeLessThanOrEqual(90);
+});
+
+test("memory title works without Intl.Segmenter and counts code points", async () => {
+  const segmenter = Intl.Segmenter;
+  // @ts-expect-error: an older browser has no Intl.Segmenter
+  delete Intl.Segmenter;
+  try {
+    const { memoryTitle: title } = await import(`./memoryTitle?no-segmenter`);
+    expect(title("\u{1F600}".repeat(100))).toBe(`${"\u{1F600}".repeat(89)}…`);
+  } finally {
+    Intl.Segmenter = segmenter;
+  }
 });
