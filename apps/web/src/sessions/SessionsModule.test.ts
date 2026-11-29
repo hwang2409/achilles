@@ -247,6 +247,8 @@ test("a title that starts with markdown shows as plain words", async () => {
 test("a listed session zeta cannot read says so in plain words; the raw error waits behind Details", async () => {
   mountChat("/sessions/s-1", {}, () => Promise.reject({ code: -32602, message: "invalid params", data: { code: "session_not_found" } }));
   expect(await screen.findByText("This conversation can't be opened here.")).toBeTruthy();
+  // the next step: this session can continue, so the message names that action
+  expect(detailPane().textContent).toContain("Use Continue in chat to pick it up");
   expect(detailPane().textContent).not.toContain("the transcript is not available");
   expect((await field("Transcript error")).textContent).toBe("the transcript is not available");
 });

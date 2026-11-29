@@ -281,15 +281,18 @@ function SessionFacts({ row, reader, snapshot, agents, tasks, transcript, chat, 
   </dl>;
 }
 
+/** why "Continue in chat" cannot run now, or null when it can */
+const continueBlock = (row: SessionRow, online: boolean) => row.parent != null
+  ? "child sessions cannot continue as top-level chats. open the parent session instead."
+  : row.inUse && !row.resident ? sessionOwned : !online ? "connect to zeta to continue this session in chat." : null;
+
 function ContinueAction({ row, online, run, children }: { row: SessionRow; online: boolean; run: ContinueSession; children?: ReactNode }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef<AbortController | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => () => attempt.current?.abort(), []);
-  const reason = pending ? "opening this session in chat…" : row.parent != null
-    ? "child sessions cannot continue as top-level chats. open the parent session instead."
-    : row.inUse && !row.resident ? sessionOwned : !online ? "connect to zeta to continue this session in chat." : null;
+  const reason = pending ? "opening this session in chat…" : continueBlock(row, online);
   const start = async () => {
     if (reason || attempt.current) return;
     const current = new AbortController();
@@ -357,6 +360,8 @@ type TranscriptRead = ReturnType<typeof useTranscript>;
 
 function SessionTranscript({ row, reader, transcript }: { row: SessionRow; reader?: SessionsReader; transcript: TranscriptRead }) {
   const { data, refreshing, error, refresh, store, anchor, more } = transcript;
+  // the raw error is under Details; this names the next step
+  const next = `${continueBlock(row, !!reader) ? "Refresh the session list, or open it in zeta." : "Use Continue in chat to pick it up, or refresh the session list."} The error is under Details.`;
   const status = refreshing ? "Reading…" : !reader ? `Offline · showing messages from ${stamp(data?.reportedAt ?? 0)}`
     : error ? `Could not refresh · ${readError(error)}` : data?.restarted ? "The conversation changed, so it was read again" : "";
   const moreButton = data?.next && <button className="sessions-more" type="button" disabled={!reader || refreshing} onClick={more}>
@@ -365,8 +370,8 @@ function SessionTranscript({ row, reader, transcript }: { row: SessionRow; reade
     {!data && reader && !error && <ModuleState kind="loading" title="Loading the conversation" />}
     {!data && !reader && <ModuleState kind="offline" title="Connect to zeta to read this conversation" />}
     {!data && !!error && (error instanceof TranscriptMissing
-      ? <ModuleState kind="failed" title="This conversation can't be opened here." detail="Zeta lists it but could not read its messages. Refresh the session list, or open it in zeta. Details has the error." />
-      : <ModuleState kind={error instanceof ReadLimit ? "unsupported" : "failed"} title="Could not read this conversation" detail={readError(error)} action={error instanceof ReadLimit ? undefined : { label: "Try again", run: refresh }} />)}
+      ? <ModuleState kind="failed" title="This conversation can't be opened here." detail={`Zeta lists this session but could not read its messages here. ${next}`} />
+      : <ModuleState kind={error instanceof ReadLimit ? "unsupported" : "failed"} title="Could not read this conversation" detail={error instanceof ReadLimit ? `${readError(error)}. ${next}` : next} action={error instanceof ReadLimit ? undefined : { label: "Try again", run: refresh }} />)}
     {data && <>
       {(status || data.next?.kind === "backward" || data.next?.kind === "other") && <div className="sessions-history-bar">
         {data.next?.kind !== "forward" && moreButton}<span role="status">{status}</span>
