@@ -99,7 +99,7 @@ function AutoApprove({ open, on, canWrite, serverForcesAsk }: { open: boolean; o
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(false); } }}>
       <p id={effectId}>{effect}</p>
       <div className="confirmation-actions">
-        <button ref={allow} type="button" className="confirmation-primary" onClick={() => close(true)}>allow without asking</button>
+        <button ref={allow} type="button" className="ui-button ui-button-primary" onClick={() => close(true)}>allow without asking</button>
         <button type="button" onClick={() => close(false)}>keep asking</button>
       </div>
     </div></div>}

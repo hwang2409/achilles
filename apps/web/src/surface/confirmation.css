@@ -94,13 +94,13 @@
   .confirmation-name input, .confirmation-scope { min-width: 44px; min-height: 44px; }
 }
 :is(.confirmation-inline, .confirmation-dialog) button:disabled { cursor: default; opacity: .48; }
-:is(.confirmation-inline, .confirmation-dialog) button.confirmation-primary:not(:disabled) {
+:is(.confirmation-inline, .confirmation-dialog) button.ui-button-primary:not(:disabled) {
   color: var(--confirmation-action-text);
   background: var(--confirmation-action);
   border-color: var(--confirmation-action);
 }
-:is(.confirmation-inline, .confirmation-dialog) button.confirmation-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--confirmation-action) 89%, var(--confirmation-action-text)); }
-.confirmation-dialog button.confirmation-primary:disabled { border-style: dashed; color: var(--g1-muted); }
+:is(.confirmation-inline, .confirmation-dialog) button.ui-button-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--confirmation-action) 89%, var(--confirmation-action-text)); }
+.confirmation-dialog button.ui-button-primary:disabled { border-style: dashed; color: var(--g1-muted); }
 :is(.confirmation-inline, .confirmation-dialog, .confirmation-activity) :focus-visible, .confirmation-trigger:focus-visible {
   outline: var(--g1-focus-ring);
   outline-offset: 2px;

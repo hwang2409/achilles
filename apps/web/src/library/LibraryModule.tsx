@@ -9,6 +9,8 @@ import { appendPage, libraryMethods, projectBody, projectCatalog, projectCatalog
 import { LibraryEdit, LibraryEditor, uneditable, whereText, type CreateDraft, type EditDraft } from "./LibraryEditor";
 import { type LibraryWriter, REDACTED_NOTICE, REFUSED_NOTICE, savedNotice } from "./libraryWrites";
 import "./library.css";
+import { Button } from "../surface/Button";
+import { Tabs } from "../surface/Tabs";
 
 const tabs = surfaceRoutes.filter(({ id }) => id === "skills" || id === "agent-profiles");
 const narrow = "(max-width: 760px), (max-height: 500px)";
@@ -286,15 +288,13 @@ export function LibraryModule({ client, kind, reads, write = null }: { client: Z
   return <ModuleFrame title={`library / ${title}`}>
     <div className="library">
       <div className="library-bar">
-        <nav className="ui-tabs" aria-label="library catalogs">
-          {tabs.map((tab) => <a key={tab.id} href={surfaceHref(tab.path)} aria-current={tab.id === kind ? "page" : undefined}>{tab.label}</a>)}
-        </nav>
+        <Tabs label="library catalogs" tabs={tabs.map((tab) => ({ path: tab.path, label: tab.label, current: tab.id === kind }))} />
         <div className="library-snapshot">
           <span data-live={reads.catalog || undefined}>{reads.catalog ? "Effective scope" : "Session snapshot may be stale"}</span>
-          <button type="button" aria-disabled={!catalog} onClick={refresh}>refresh</button>
-          {write && !creating && !editing && <button type="button" className="library-new ui-button" data-write-surface="library.create" aria-disabled={taking || !write.allowed || !write.controller}
+          <Button aria-disabled={!catalog} onClick={refresh}>refresh</Button>
+          {write && !creating && !editing && <Button className="library-new" data-write-surface="library.create" aria-disabled={taking || !write.allowed || !write.controller}
             ref={newButton}
-            aria-describedby={controlDescription(write.allowed, controlFeedback)} onClick={() => withControl(openCreate)}>{taking ? "taking control…" : `+ new ${noun}`}</button>}
+            aria-describedby={controlDescription(write.allowed, controlFeedback)} onClick={() => withControl(openCreate)}>{taking ? "taking control…" : `+ new ${noun}`}</Button>}
         </div>
         {!creating && !editing && write && !write.allowed && <p id="library-control-feedback" role="status" className="library-control">{REFUSED_NOTICE}</p>}
       </div>
@@ -385,7 +385,7 @@ function LibraryList({ view, kind, title, live, selected, query, onQuery, more, 
       </section>;
     })}
     {view.nextOffset !== null && <div className="library-more">
-      <button type="button" aria-disabled={more === "loading"} onClick={onLoadMore}>{more === "loading" ? "loading more…" : "load more"}</button>
+      <Button aria-disabled={more === "loading"} onClick={onLoadMore}>{more === "loading" ? "loading more…" : "load more"}</Button>
       {typeof more === "object" && <span role="alert">could not load more: {more.message}</span>}
     </div>}
     {view.skipped && <SkippedFiles skipped={view.skipped} />}
@@ -446,13 +446,13 @@ function LibraryText({ client, method, row, noun, edit, onGone }: { client: Zeta
   const host = opener.current?.closest(".library-layout");
   return <section className="library-text" aria-label={`${noun} text`}>
     <p role="status" className="library-visually-hidden">{announcement}</p>
-    <button ref={opener} className="ui-button" type="button" aria-expanded={!!reveal} onClick={() => void show()}>{`show ${noun} text`}</button>
+    <Button ref={opener} aria-expanded={!!reveal} onClick={() => void show()}>{`show ${noun} text`}</Button>
     {reveal && host && createPortal(<ReadingPanel title={`${row.name} ${noun} text`} onClose={close}>
       {reveal.state === "loading" && <p role="status">Reading {noun} text…</p>}
       {reveal.state === "failed" && <div ref={region} tabIndex={-1} className="library-text-region">
         <p role="alert" className="library-error">could not show the text: {reveal.problem.message}</p>
-        {reveal.problem.retry && <button type="button" className="ui-button" onClick={() => void show()}>retry</button>}
-        {gone && <button type="button" className="ui-button" onClick={onGone}>refresh list</button>}
+        {reveal.problem.retry && <Button onClick={() => void show()}>retry</Button>}
+        {gone && <Button onClick={onGone}>refresh list</Button>}
       </div>}
       {reveal.state === "data" && <div ref={region} tabIndex={-1} role="region" aria-label={`${row.name} ${noun} text`} className="library-text-region">
         {reveal.body.redacted && <p className="library-flag">this file has text that looks like a secret; it is shown masked here and is still in the file</p>}
@@ -473,8 +473,8 @@ function EditEntry({ edit, row, body }: { edit: EditControl; row: CatalogRow; bo
   if (why || !body.editable) return <p className="library-edit-why">{why}</p>;
   const opened = body.editable;
   return <div className="library-text-actions">
-    <button type="button" data-write-surface="library.edit" aria-disabled={edit.taking || !edit.allowed || !edit.controller}
-      aria-describedby={controlDescription(edit.allowed, edit.feedback)} onClick={() => edit.start(opened)}>{edit.taking ? "taking control…" : "edit"}</button>
+    <Button data-write-surface="library.edit" aria-disabled={edit.taking || !edit.allowed || !edit.controller}
+      aria-describedby={controlDescription(edit.allowed, edit.feedback)} onClick={() => edit.start(opened)}>{edit.taking ? "taking control…" : "edit"}</Button>
   </div>;
 }
 

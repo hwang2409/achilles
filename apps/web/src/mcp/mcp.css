@@ -32,7 +32,6 @@ a.mcp-row:hover { background: var(--g1-hover); }
 .mcp-grid[data-retained="true"] :is(.mcp-row strong, .mcp-detail h2, .mcp-detail dd) { color: var(--fulcrum-muted); }
 
 .mcp-failure-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0 var(--g1-page-gutter) 16px; }
-.mcp-failure-actions button { min-height: var(--g1-control-height); padding-inline: 12px; }
 @media (max-width: 960px) {
   .mcp-context { padding-inline: 16px; }
   .mcp-grid { display: block; }
@@ -59,7 +58,6 @@ a.mcp-row:hover { background: var(--g1-hover); }
 .mcp-add-form > label:has(> input[type="checkbox"]) { display: flex; align-items: center; gap: var(--g1-space-2); min-height: 44px; width: fit-content; cursor: pointer; }
 .mcp-add-form input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--g1-accent); }
 .mcp-add-buttons { display: flex; flex-wrap: wrap; gap: var(--g1-space-2); }
-.mcp-add button { min-height: var(--g1-control-height); padding-inline: var(--g1-space-3); }
 .mcp-add :is(button, input, select):focus-visible { outline-offset: 2px; }
 .mcp-add-limits { font-size: inherit; }
 
@@ -69,7 +67,6 @@ a.mcp-row:hover { background: var(--g1-hover); }
 .mcp-actions .confirmation-row { padding: 0; border: 0; }
 .mcp-actions .confirmation-row button { min-height: var(--g1-control-height); padding-inline: var(--g1-space-2); border: 1px solid var(--g1-border); border-radius: var(--g1-radius-control); }
 .mcp-review-actions { margin-block-start: 0; }
-.mcp-remove { color: var(--g1-danger); text-transform: capitalize; }
 .mcp-detail .module-state { padding-inline: 0; }
 
 .mcp-test { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--g1-space-2) var(--g1-space-4); margin-block: 0 var(--g1-space-5); }
@@ -85,5 +82,5 @@ a.mcp-row:hover { background: var(--g1-hover); }
 
 /* desktop controls share the one control height; touch keeps 44px targets */
 @media (max-width: 760px), (max-height: 500px), (pointer: coarse) {
-  .mcp-failure-actions button, .mcp-add-field :is(input, select), .mcp-add button, .mcp-actions .confirmation-row button, .mcp-test button, .mcp-auth button, .mcp-auth-global button { min-height: 44px; }
+  .mcp-add-field :is(input, select), .mcp-actions .confirmation-row button, .mcp-test button, .mcp-auth button, .mcp-auth-global button { min-height: 44px; }
 }

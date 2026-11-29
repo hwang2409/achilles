@@ -4,6 +4,7 @@ import { WRITE_SURFACE } from "../writeSurfaces";
 import { mcpFailure, mcpReceipt } from "./McpActions";
 import { projectAdd, type McpAddAttempt, type McpAddMutation, type McpOutcome, type McpOwner } from "./mcpOwner";
 import { isMcpName, type McpReads, type McpRow } from "./mcpReads";
+import { Button } from "../surface/Button";
 
 type Scope = McpRow["scope"];
 type Snapshot = NonNullable<ReturnType<McpReads["snapshot"]>>;
@@ -63,8 +64,8 @@ function Fields({ field, paired = false }: { field: "argument" | "environment" |
       <PrivateField name={field} label={`${field} ${index + 1}${paired ? " value" : ""}`} />
     </div>)}
     <div className="mcp-add-buttons">
-      <button type="button" disabled={count >= LIMIT} onClick={() => setCount(count + 1)}>add {field}</button>
-      {count > 0 && <button type="button" onClick={() => setCount(count - 1)}>remove last {field}</button>}
+      <Button disabled={count >= LIMIT} onClick={() => setCount(count + 1)}>add {field}</Button>
+      {count > 0 && <Button onClick={() => setCount(count - 1)}>remove last {field}</Button>}
     </div>
   </fieldset>;
 }
@@ -170,12 +171,12 @@ export function McpAdd({ owner, snapshot, defaultScope, online, reviewTrust, clo
       <p className="mcp-add-limits">name: 1–256 characters. other fields: up to 8192 characters, no NUL. up to 128 arguments, environment entries, and headers each. entry keys cannot be empty. check the command or URL before confirming.</p>
       {error && <p role="alert">{error}</p>}
       <div className="mcp-add-buttons">
-        <button ref={opener} type="submit" className="primary" disabled={!online}>review connection</button>
-        <button type="button" onClick={() => { clear(); close(); }}>cancel add</button>
+        <Button ref={opener} type="submit" variant="primary" disabled={!online}>review connection</Button>
+        <Button onClick={() => { clear(); close(); }}>cancel add</Button>
       </div>
     </form>
     <div ref={setActivity} />
-    {trustName && <button type="button" disabled={!online} onClick={() => { clear(); close(); reviewTrust(trustName); }}>open connection to review trust</button>}
+    {trustName && <Button disabled={!online} onClick={() => { clear(); close(); reviewTrust(trustName); }}>open connection to review trust</Button>}
     {attempt && review && <Confirmation key={review.id} level={2} external={{ opener: () => opener.current, onKeep: clear }} activity={activity ?? undefined}
       title={reviewText("review new connection")} action={reviewText("add connection")} keep={reviewText("back to fields")}
       scope={scopeLabel(attempt.scope)} current={attempt.existed ? reviewText("name already configured") : reviewText("no definition for this name")}
