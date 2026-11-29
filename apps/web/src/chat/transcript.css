@@ -49,4 +49,4 @@ html[data-density="compact"] .transcript { line-height: 1.35; }
 /* a way on that is a link (Back to chats, Go home) stands like its button neighbours */
 .transcript.chat-open-failed .module-state-actions > a { min-height: var(--g1-touch-height); margin-top: var(--g1-space-4); }
 /* the sentence takes focus only so a keyboard user is not left on the page body: no ring around plain text */
-.transcript.chat-open-failed .module-state h2:focus { outline: none; }
+.transcript.chat-open-failed :is(.module-state h2, .limit-state):focus { outline: none; }
