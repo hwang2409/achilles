@@ -5,6 +5,7 @@ import { shellHeaders } from "../shell";
 import { ACCOUNT_LIST_IDLE_FEATURE } from "./accounts";
 import { IMAGE_FEATURE } from "../composer/images";
 import { teeRunEnds } from "./turnEnd";
+import { joinPagesProject, PROJECT_INIT_FEATURE } from "./project";
 
 /**
  * Connection states. Every waiting state carries `attempt` (failures in a row) and `retryAt` (epoch ms of the next
@@ -118,7 +119,7 @@ export const observerRefused = (client: unknown, error: unknown) => (client as {
 // the banner says what to do; a page body says only why it shows nothing
 export const OBSERVER_READ_REASON = "this tab cannot read this while zeta is full.";
 
-export const FEATURES = ["approval_history", "approval_reconnect", "delivery_id", "delivery_session_guard", "mcp_refresh_tools", "session_history_fidelity", "session_replay_seq", "in_flight_replay", "served_turn_end", "user_message_event", "user_message_delivery_id", "session_cwd", "session_mcp_bindings", "resume_attach", "session_park", "turn_reconnect", "tool_approval_origin", "serve_observers", "multi_controller", TELEMETRY_FEATURE, "library_read_v1", "library_write_v1", "session_history_read_v1", "session_history_backward", "list_sessions_paging", "projects", "projects-memory-v2", "project_writes_v1", "state_read_v1", "agent_run_catalog_v1", "child_runs", "child_run_control_v1", "child_run_history", "child_run_events", "home_settings_v1", "mcp_management_v1", ACCOUNT_LIST_IDLE_FEATURE, IMAGE_FEATURE, "path_completion", "model_input_ids", "child_recovery", CONTENT_READ_FEATURE, "run_work"];
+export const FEATURES = ["approval_history", "approval_reconnect", "delivery_id", "delivery_session_guard", "mcp_refresh_tools", "session_history_fidelity", "session_replay_seq", "in_flight_replay", "served_turn_end", "user_message_event", "user_message_delivery_id", "session_cwd", "session_mcp_bindings", "resume_attach", "session_park", "turn_reconnect", "tool_approval_origin", "serve_observers", "multi_controller", TELEMETRY_FEATURE, "library_read_v1", "library_write_v1", "session_history_read_v1", "session_history_backward", "list_sessions_paging", "projects", "projects-memory-v2", "project_writes_v1", "state_read_v1", "agent_run_catalog_v1", "child_runs", "child_run_control_v1", "child_run_history", "child_run_events", "home_settings_v1", "mcp_management_v1", ACCOUNT_LIST_IDLE_FEATURE, IMAGE_FEATURE, "path_completion", "model_input_ids", "child_recovery", CONTENT_READ_FEATURE, "run_work", PROJECT_INIT_FEATURE];
 
 const negotiatedRequests = new WeakMap<ZetaClient, ReadonlySet<string>>();
 
@@ -212,6 +213,11 @@ export function createConnection({
     if (opened.kind !== "busy" || !current()) return { opened, authority: "controller" };
     return { opened: await openRole(discovery, "observer"), authority: "observer" };
   };
+  // before "connected", so the first new_session already joins the pages project
+  const joinProject = async (next: ZetaClient, discovery: ZetaDiscovery) => {
+    const root = (discovery as ZetaDiscovery & { pages_root?: unknown }).pages_root;
+    if (typeof root === "string") await joinPagesProject(next, root);
+  };
   const adopt = (next: ZetaClient, discovery: ZetaDiscovery, authority: ZetaRole) => {
     const previous = client;
     client = next;
@@ -253,6 +259,8 @@ export function createConnection({
     if (opened.kind === "version_mismatch") return send({ type: "incompatible", now: now() });
     // The process runs and the origin is allowed, so a refused upgrade means the token was refused.
     if (opened.kind === "rejected") return send({ type: "auth_failed", reason: "rejected", origins: discovery.origins, now: now() });
+    if (authority === "controller") await joinProject(opened.client, discovery);
+    if (!current()) return opened.client.close();
     adopt(opened.client, discovery, authority);
   };
   void attempt();
@@ -285,6 +293,7 @@ export function createConnection({
       takingControl = true;
       // Keep the live observer until a controller handshake actually succeeds.
       const opened = await openRole(discovery, "controller");
+      if (opened.kind === "connected") await joinProject(opened.client, discovery);
       takingControl = false;
       if (stopped || client !== observer) {
         if (opened.kind === "connected") opened.client.close();

@@ -17,6 +17,7 @@ import { gateHomeSettings } from "./gate-home-settings";
 import { gateAgentControls, agentControlArtifacts } from "./gate-agent-controls";
 import { childRecoveryArtifacts, gateChildRecovery } from "./gate-child-recovery";
 import { gateParkedChats, parkArtifacts } from "./gate-park";
+import { gatePagesProject } from "./gate-pages-project";
 import { attentionArtifacts, gateAttention } from "./gate-attention";
 import { gateNotifications } from "./gate-notify";
 import { gateGraceContinue, graceArtifacts } from "./gate-grace";
@@ -2530,6 +2531,8 @@ with _database() as db:
   console.log("reload in a woken turn's setup asserted: the page attached, the turn ran a page tool, and ask mode applied after the turn ended");
   await page.goto(`${origin}/allow?chat=${allowSession}`);
   await gateWait.playwright(allowField, "waitFor", { timeout: 20_000 });
+  if (!allowSession) throw new Error("allow chat id missing");
+  await gatePagesProject(await readDiscovery(ownDiscovery), achillesHome, allowSession);
   await gateSettings(page, origin, gateWait);
   await gateCreationApprovalDefaults(page, requests, awaitApprovalMode, gateWait);
 

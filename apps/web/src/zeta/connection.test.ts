@@ -254,3 +254,32 @@ describe("withControl runs on the controller, and an observer takes control once
     } finally { connection.stop(); }
   });
 });
+
+test("asks zeta for project_init, as the last feature", () => {
+  expect(FEATURES.at(-1)).toBe("project_init_v1");
+});
+
+test("a controller registers the pages root as a zeta project before the page sees it connected", async () => {
+  const calls: Array<{ method: string; params: unknown }> = [];
+  let release = () => {};
+  const client = {
+    features: ["project_init_v1"],
+    request(method: string, params: unknown) {
+      calls.push({ method, params });
+      return new Promise((resolve) => { release = () => resolve({ data: { project_id: "p_pages", name: "achilles pages", root: "/synthetic/pages", created: true } }); });
+    },
+    onClose() {},
+    close() {},
+  };
+  const withRoot = { ...discovery, pages_root: "/synthetic/pages" } as ZetaDiscovery;
+  const connection = createConnection({ origin: "http://localhost", discover: async () => withRoot, connect: async () => client as never });
+  try {
+    await flush();
+    expect(calls).toEqual([{ method: "project_init", params: { directory: "/synthetic/pages", name: "achilles pages" } }]);
+    // a chat created now would start before the project exists and stay outside it
+    expect(connection.state.phase).toBe("connecting");
+    release();
+    await flush();
+    expect(connection.state).toEqual({ phase: "connected", authority: "controller" });
+  } finally { connection.stop(); }
+});
