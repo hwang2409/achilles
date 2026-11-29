@@ -1,3 +1,4 @@
+import { Button } from "../surface/Button";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   themeChoices,
@@ -117,8 +118,9 @@ export function LookSettings({ canWrite }: { canWrite: boolean }) {
     <Row title="Text size"><Segments label="Text size" value={settings.size} choices={([13, 14, 15, 16] as Settings["size"][]).map((size) => [size, String(size)])} surface={WRITE_SURFACE.settingsSize} onChange={(size) => updateSettings({ size })} /></Row>
     <Row title="Spacing"><Segments label="Spacing" value={settings.density} choices={densities} surface={WRITE_SURFACE.settingsDensity} onChange={(density) => updateSettings({ density })} /></Row>
     <div className="settings-reset">
-      <button type="button" className="settings-link" data-write-surface={WRITE_SURFACE.settingsReset} onClick={() => { if (canWrite && !resetDone) resetSettings(); }} disabled={!canWrite} aria-disabled={resetDone || undefined}>Reset this browser's settings</button>
-      <span>{canWrite ? "“Ask before running tools” stays as it is." : LOCKED}</span>
+      {/* a real button in full ink: at the defaults it says so beside it, it does not grey out (U4a strict pass) */}
+      <Button data-write-surface={WRITE_SURFACE.settingsReset} onClick={() => { if (canWrite && !resetDone) resetSettings(); }} disabled={!canWrite} aria-disabled={resetDone || undefined}>Reset to defaults</Button>
+      <span>{!canWrite ? LOCKED : resetDone ? "These are the defaults. “Ask before running tools” stays as it is." : "“Ask before running tools” stays as it is."}</span>
     </div>
   </div>;
 }

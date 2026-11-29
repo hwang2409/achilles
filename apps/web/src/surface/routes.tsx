@@ -54,6 +54,9 @@ export function canonicalPath(address: string, hash: string): string | null {
   const trimmed = address.length > 1 && address.endsWith("/") ? address.slice(0, -1) : null;
   const pathname = trimmed !== null && surfaceRoutes.some((route) => route.children !== true && route.path === trimmed) ? trimmed : address;
   if (pathname === settingsRoute.path) return SETTINGS_SECTIONS[hash] ?? (pathname === address ? null : `${pathname}${hash}`);
+  // a Settings address with no page behind it (`/settings/foo`) opens General, not the chat page's "page not found"
+  if (pathname.startsWith(`${settingsRoute.path}/`) && !surfaceRoutes.some((route) => route.parent === settingsRoute.id && (pathname === route.path || (route.children === true && pathname.startsWith(`${route.path}/`)))))
+    return settingsRoute.path;
   const moved = MOVED.find((id) => pathname === `/${id}` || pathname.startsWith(`/${id}/`));
   if (!moved) return pathname === address ? null : `${pathname}${hash}`;
   const rest = pathname.slice(moved.length + 1);

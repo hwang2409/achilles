@@ -71,7 +71,7 @@ export function defaultsFailure(error: unknown) {
 
 type Read = { kind: "offline"; text: string } | { kind: "loading" } | { kind: "failed"; detail: string } | { kind: "ready"; defaults: Defaults };
 
-/** The zeta half of "New chats": the default model and the nesting depth, read-only. */
+/** The zeta half of "New chats": the default model, read-only. The rest of zeta's defaults sit behind Details. */
 function ZetaDefaults({ client, connecting }: { client: ZetaClient | null; connecting: boolean }) {
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const supported = client !== null && supportsFeature(client, "state_read_v1");
@@ -94,10 +94,6 @@ function ZetaDefaults({ client, connecting }: { client: ZetaClient | null; conne
       <p className="sp-value">{value(({ model, effectiveModel }) => model ?? (effectiveModel ? `Default (${effectiveModel})` : "Zeta's default"))}</p>
       {shown.kind === "ready" && !shown.defaults.model && !shown.defaults.effectiveModel && <p className="sp-dim">Zeta picks it when a chat starts.</p>}
     </Row>
-    <Row title="How deep agents can nest">
-      <p className="sp-value">{value(({ depth }) => `${depth} ${depth === 1 ? "level" : "levels"}`)}</p>
-      <p className="sp-dim">An agent can start helpers up to this many levels down.</p>
-    </Row>
     {(shown.kind === "ready" || shown.kind === "failed") && <details className="ui-details">
       <summary>Details</summary>
       {shown.kind === "ready" ? <SavedDefaults defaults={shown.defaults} /> : <p>Could not read zeta's defaults. {shown.detail}</p>}
@@ -108,6 +104,7 @@ function ZetaDefaults({ client, connecting }: { client: ZetaClient | null; conne
 function SavedDefaults({ defaults: { model, provider, approval, depth } }: { defaults: Defaults }) {
   const set = (name: string, value: string | null) => value === null ? <><code>{name}</code> not set</> : <><code>{name}</code> = <code>{value}</code></>;
   return <>
+    <p>Agents can start helpers up to {depth} {depth === 1 ? "level" : "levels"} down.</p>
     <p>Saved in <code>settings.toml</code> in your zeta home: {set("model", model)}, {set("provider", provider)}, {set("agents.max_depth", String(depth))}, {set("yolo", approval === null ? null : String(approval === "allow"))}.</p>
     <p>Zeta in a terminal: {approval === "allow" ? "runs tools without asking" : approval === "ask" ? "asks before tools run" : "not set, so it asks before tools run"}. Chats in achilles use “Ask before running tools” above.</p>
     <p>Change these in <code>settings.toml</code>. Achilles reads them; it does not change them.</p>

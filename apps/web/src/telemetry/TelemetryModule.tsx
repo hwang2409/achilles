@@ -153,11 +153,11 @@ function Tools({ status, refreshing, range, chooseRange, refresh }: { status?: T
   return (
     <div className="tm-tools">
       {status && <ReceiverMark status={status} />}
-      {refreshing && <span className="tm-refreshing" role="status">refreshing…</span>}
+      {refreshing && <span className="tm-refreshing" role="status">Refreshing…</span>}
       {range && chooseRange && <div className="tm-range">
         <EnumListbox label="Time range" value={sentence(RANGES[range].label)} options={RANGE_LABELS} onChange={(label) => chooseRange(RANGE_KEYS[RANGE_LABELS.indexOf(label)]!)} />
       </div>}
-      <Button className="tm-refresh" onClick={refresh}><span aria-hidden="true">↻</span>refresh</Button>
+      <Button className="tm-refresh" onClick={refresh}><span aria-hidden="true">↻ </span>Refresh</Button>
     </div>
   );
 }

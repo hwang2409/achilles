@@ -32,6 +32,9 @@
   .settings-nav-title { display: none; }
   .settings-nav .ui-tabs { flex-direction: row; padding: var(--g1-space-1) var(--g1-page-gutter); }
   .shell-header:has(+ .settings-place) { min-height: 0; }
+  /* the Settings list's own title is hidden here, so the page title says where you are. alt text "": a screen reader has the "Settings" tab list */
+  .settings-place > .module-frame > header h1::before { content: "Settings / " / ""; color: var(--g1-muted); font-weight: var(--g1-weight-regular); }
+  .settings-place > .module-frame > header .ui-meta { display: none; }
   /* the menu button sits at the start of the title row, as on every other place (surface.css) */
   .shell-header + .settings-place > .module-frame > header { min-height: var(--g1-header-height-narrow); padding-inline-start: calc(2 * var(--g1-space-8)); }
 }

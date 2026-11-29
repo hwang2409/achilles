@@ -2943,7 +2943,7 @@ with _database() as db:
     const observerSettings = observerSettingsPage.locator(".settings-place");
     await gateWait.playwright(observerSettings.getByText("Only a tab that controls zeta can change this.", { exact: true }).first(), "waitFor", { state: "visible" });
     if (await observerSettingsPage.locator("dialog[open]").count()) throw new Error("the observer settings place opened a dialog");
-    for (const control of [observerSettings.getByRole("switch", { name: "Ask before running tools", exact: true }), observerSettings.getByRole("button", { name: "Reset this browser's settings", exact: true })]) {
+    for (const control of [observerSettings.getByRole("switch", { name: "Ask before running tools", exact: true }), observerSettings.getByRole("button", { name: "Reset to defaults", exact: true })]) {
       if (!await control.isDisabled()) throw new Error("observer could edit new-chat defaults or reset them");
     }
     for (const id of ["theme", "ui-font", "code-font", "size", "density", "vim"]) {

@@ -2242,10 +2242,12 @@ test.each([
   await withApp("controller", stateSettings(summary), async (app) => {
     await waitFor(() => expect(visibleText(document.querySelector(".sp")!)).toContain(model));
     const general = document.querySelector(".sp")!;
-    expect(visibleText(general).match(/settings\.toml|yolo|max_depth|Not set|telemetry/gi)).toBeNull();
+    expect(visibleText(general).match(/settings\.toml|yolo|max_depth|Not set|telemetry|nesting depth/gi)).toBeNull();
     const row = app.getByRole("heading", { name: "Default model" }).closest("section")!;
     expect(row.querySelector(".sp-value")?.textContent).toBe(model);
-    expect(app.getByRole("heading", { name: "How deep agents can nest" }).closest("section")!.querySelector(".sp-value")?.textContent).toBe("3 levels");
+    // the nesting depth is not something a person sets here: only in Details, in words (U4a strict pass M6)
+    expect(app.queryByRole("heading", { name: /nest/i })).toBeNull();
+    expect(general.querySelector("details")?.textContent).toContain("Agents can start helpers up to 3 levels down.");
     expect(general.querySelector("details")?.textContent).toContain("agents.max_depth = 3");
     expect(app.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Look", "New chats", "While you work"]);
   });
@@ -2299,12 +2301,13 @@ const everySettingsPage: Options = { ...homeSettings, rpc: { ...homeSettings.rpc
     totals: zeroPoint, series: [zeroPoint], active_models: 1, active_tools: 1, next_cursor: null } }),
 } };
 test.each([
-  ["/settings", "Default model"],
-  ["/settings/accounts", "Claude · default"],
-  ["/settings/telemetry", "Model calls"],
-] as const)("%s shows no raw file names, keys, ids or addresses outside Details", async (path, loaded) => {
+  ["/settings", "Default model", "Settings · General"],
+  ["/settings/accounts", "Claude · default", "Settings · Accounts"],
+  ["/settings/telemetry", "Model calls", "Settings · Telemetry"],
+] as const)("%s shows no raw file names, keys, ids or addresses outside Details", async (path, loaded, title) => {
   await withApp("controller", { ...everySettingsPage, path }, async (app) => {
     await app.findAllByText(loaded);
+    expect(document.title).toBe(title);
     const page = document.querySelector(".settings-place .module-frame")!;
     expect(visibleText(page).match(RAW_TOKENS)).toBeNull();
     // sentence case: every heading and button label starts with a capital (D2)

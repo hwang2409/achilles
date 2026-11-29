@@ -98,11 +98,11 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   await gateWait.playwright(settingsPlace.getByText("“Ask before running tools” stays as it is."), "waitFor");
   const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? document.activeElement?.tagName);
   const resetKeeps = async (autoApproveDefault: boolean) => {
-    await page.getByRole("button", { name: "Reset this browser's settings" }).click();
+    await page.getByRole("button", { name: "Reset to defaults" }).click();
     if (await theme(page) !== null) throw new Error("reset did not restore the automatic theme");
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("achilles-settings") ?? "null"));
     if (saved?.theme !== "auto" || saved.uiFont !== "geist" || saved.codeFont !== "system-mono" || saved.size !== 15 || saved.autoApproveDefault !== autoApproveDefault) throw new Error(`reset saved the wrong defaults: ${JSON.stringify(saved)}`);
-    if (await focused() !== "Reset this browser's settings") throw new Error(`reset dropped focus to ${await focused()}`);
+    if (await focused() !== "Reset to defaults") throw new Error(`reset dropped focus to ${await focused()}`);
   };
   // "ask" is the inverse of the stored auto-approve setting: turning it on is direct
   await page.getByRole("switch", { name: "Ask before running tools" }).click();
@@ -141,6 +141,9 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
     throw new Error(`the narrow settings pages are not one row of 44px links: ${JSON.stringify(rows)}`);
   const narrowTargets = await page.locator(".settings-content button").evaluateAll((controls) => controls.map((control) => ({ width: control.getBoundingClientRect().width, height: control.getBoundingClientRect().height })));
   if (narrowTargets.some(({ width, height }) => width < 44 || height < 44)) throw new Error(`narrow settings target is smaller than 44px: ${JSON.stringify(narrowTargets)}`);
+  // a phone says where it is: the page title reads "Settings / General", and the tab says "Settings · General"
+  const crumb = await page.locator(".settings-place h1").evaluate((node) => getComputedStyle(node, "::before").content);
+  if (!crumb.startsWith('"Settings / "') || await page.title() !== "Settings · General") throw new Error(`the narrow settings page does not say Settings: ${crumb}, title ${await page.title()}`);
   if (screenshots) await page.screenshot({ path: `${screenshots}/settings-narrow-390x844.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/allow`);
