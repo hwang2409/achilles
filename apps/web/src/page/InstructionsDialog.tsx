@@ -38,16 +38,18 @@ export function InstructionsDialog({ pageId, opener, onClose, canWrite = false, 
   };
   const close = () => { if (!dirty || window.confirm("Discard your changes to the instructions?")) onClose(); };
   return <Dialog title="Page instructions" opener={opener} onClose={close} className="instructions-dialog" describedBy={noteId}
-    actions={canWrite && <button type="button" onClick={() => void save()} disabled={!dirty || saving} aria-keyshortcuts="Meta+Enter Control+Enter">{saving ? "Saving…" : "Save"}</button>}
     onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(); } }}>
     <div className="dialog-content instructions-content">
       <p id={noteId} className="instructions-hint">Zeta reads these from AGENTS.md in this page's workspace. Applies to new chats and to chats when you open them again.</p>
       {saved
         ? <textarea className="instructions-text" aria-label="Instructions" rows={14} value={text} readOnly={!canWrite} spellCheck onChange={(event) => { setText(event.target.value); setNote(null); }} />
         : !note && <p className="instructions-hint" role="status">Loading instructions…</p>}
-      {saved && canWrite && !text.trim() && saved.exists && <p className="instructions-hint" role="note">Empty text removes the instructions.</p>}
-      {!canWrite && <p className="instructions-hint" role="note">{readOnlyReason}</p>}
-      <p className={note?.error ? "instructions-note instructions-error" : "instructions-note"} role={note?.error ? "alert" : "status"}>{note?.text}</p>
+      <div className="instructions-footer">
+        <p className={note?.error ? "instructions-note instructions-error" : "instructions-note"} role={note?.error ? "alert" : "status"}>{note?.text}</p>
+        {saved && canWrite && !text.trim() && saved.exists && <p className="instructions-hint" role="note">Empty text removes the instructions.</p>}
+        {!canWrite && <p className="instructions-hint" role="note">{readOnlyReason}</p>}
+        {canWrite && <button type="button" className="ui-button ui-button-primary" onClick={() => void save()} disabled={!dirty || saving} aria-keyshortcuts="Meta+Enter Control+Enter">{saving ? "Saving…" : "Save"}</button>}
+      </div>
     </div>
   </Dialog>;
 }

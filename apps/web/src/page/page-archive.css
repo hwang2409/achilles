@@ -25,7 +25,10 @@
 .instructions-hint { margin: 0; color: var(--g1-muted); }
 .instructions-text { width: 100%; min-height: 12lh; resize: vertical; padding: var(--g1-space-2) var(--g1-space-3); color: var(--g1-fg); background: var(--g1-bg); border: var(--g1-border-width) solid var(--g1-control-border); border-radius: var(--g1-radius-control); font: var(--g1-type-sm) / var(--g1-leading-chat) var(--g1-font-mono); }
 .instructions-text:focus-visible { outline: var(--g1-focus-ring); outline-offset: 2px; }
-.instructions-note { min-height: 1lh; margin: 0; color: var(--g1-muted); }
-.instructions-note:empty { min-height: 0; }
+.instructions-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--g1-space-2) var(--g1-space-3); }
+.instructions-footer > p { flex: 1 1 auto; }
+.instructions-footer > p:empty { display: none; }
+.instructions-footer > button:disabled { opacity: .48; cursor: default; }
+.instructions-note { margin: 0; color: var(--g1-muted); }
 .instructions-error { color: var(--g1-danger); }
 @media (pointer: coarse) { .instructions-text { font-size: var(--g1-type-input); } }
