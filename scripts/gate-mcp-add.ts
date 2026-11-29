@@ -13,7 +13,7 @@ const startAdd = (tab: Page) => tab.locator(`[data-write-surface="${WRITE_SURFAC
 const control = (tab: Page, name: string) => addForm(tab).locator(`[name="${name}"]`);
 const button = (tab: Page, name: string) => tab.getByRole("button", { name, exact: true });
 const review = async (tab: Page) => {
-  await button(tab, "review connection").click(opts);
+  await button(tab, "Review connection").click(opts);
   await tab.getByRole("dialog", { name: "review new connection" }).waitFor(opts);
   if (await button(tab, "add connection").isEnabled()) throw new Error("add review bypasses scope proof");
 };
@@ -126,7 +126,7 @@ export async function gateMcpAdd(browser: Browser, origin: string, home: string,
     await button(tab, "open connection to review trust").click(opts);
     await tab.getByRole("heading", { name: "fixture-add-project" }).waitFor(opts);
     await tab.getByRole("region", { name: "connection detail" }).getByText("needs trust").waitFor(opts);
-    await button(tab, "trust").waitFor(opts);
+    await button(tab, "Trust").waitFor(opts);
     if (await Bun.file(trustFile).exists()) throw new Error("add unexpectedly created trust state");
     await tab.setViewportSize({ width: 1440, height: 900 });
     await inspect(tab, mcpAddArtifacts[3]);

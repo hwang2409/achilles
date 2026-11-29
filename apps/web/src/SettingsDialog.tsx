@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   themeChoices,
   resetSettings,
@@ -14,6 +14,7 @@ import {
 import { allowNotifications, notificationsSupported } from "./notify";
 import "./surface/confirmation.css";
 import { Dialog } from "./surface/Dialog";
+import { Segmented } from "./surface/Tabs";
 import { WRITE_SURFACE } from "./writeSurfaces";
 import "./settings-dialog.css";
 
@@ -29,42 +30,15 @@ function Swatch({ theme }: { theme: ThemeChoice }) {
   </span>;
 }
 
+// every choice here is one option of a few: a radio group, so arrow keys move and Tab leaves the group
 function ThemeList({ value, onChange }: { value: ThemeChoice; onChange(value: ThemeChoice): void }) {
-  const options = useRef<Array<HTMLButtonElement | null>>([]);
-  const focus = (index: number) => options.current[index]?.focus();
-  const onKeyDown = (event: KeyboardEvent, index: number) => {
-    const last = themeChoices.length - 1;
-    const next: Record<string, number> = {
-      ArrowDown: Math.min(last, index + 2),
-      ArrowUp: Math.max(0, index - 2),
-      ArrowRight: Math.min(last, index + 1),
-      ArrowLeft: Math.max(0, index - 1),
-      Home: 0,
-      End: last,
-    };
-    if (event.key in next) { event.preventDefault(); focus(next[event.key]!); }
-  };
-  return <div className="theme-options" role="listbox" aria-label="theme">
-    {themeChoices.map((theme, index) => <button
-      key={theme}
-      ref={(node) => { options.current[index] = node; }}
-      type="button"
-      role="option"
-      aria-selected={theme === value}
-      tabIndex={theme === value ? 0 : -1}
-      data-selected={theme === value || undefined}
-      onKeyDown={(event) => onKeyDown(event, index)}
-      onClick={() => onChange(theme)}
-    >
-      <span>{themeLabels[theme]}</span><Swatch theme={theme} />
-    </button>)}
-  </div>;
+  return <Segmented className="theme-options" label="theme" value={value} onChange={onChange}
+    options={themeChoices.map((theme) => ({ value: theme, label: <><span>{themeLabels[theme]}</span><Swatch theme={theme} /></> }))} />;
 }
 
 function Segments<T extends string | number>({ label, value, choices, onChange, surface }: { label: string; value: T; choices: Array<[T, string]>; onChange(value: T): void; surface: string }) {
-  return <div className="settings-segments" role="group" aria-label={label} data-write-surface={surface}>
-    {choices.map(([choice, text]) => <button key={choice} type="button" aria-pressed={choice === value} onClick={() => onChange(choice)}>{text}</button>)}
-  </div>;
+  return <Segmented className="settings-segments" label={label} value={value} onChange={onChange} data-write-surface={surface}
+    options={choices.map(([choice, text]) => ({ value: choice, label: text }))} />;
 }
 
 function Toggle({ label, checked, onChange, disabled, surface, ref }: { label: string; checked: boolean; onChange(value: boolean): void; disabled?: boolean; surface: string; ref?: Ref<HTMLButtonElement> }) {
@@ -99,7 +73,7 @@ function AutoApprove({ open, on, canWrite, serverForcesAsk }: { open: boolean; o
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(false); } }}>
       <p id={effectId}>{effect}</p>
       <div className="confirmation-actions">
-        <button ref={allow} type="button" className="confirmation-primary" onClick={() => close(true)}>allow without asking</button>
+        <button ref={allow} type="button" className="ui-button ui-button-primary" onClick={() => close(true)}>allow without asking</button>
         <button type="button" onClick={() => close(false)}>keep asking</button>
       </div>
     </div></div>}

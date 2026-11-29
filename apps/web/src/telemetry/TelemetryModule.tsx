@@ -12,6 +12,8 @@ import { supportsFeature, TELEMETRY_FEATURE } from "../zeta/connection";
 import { telemetryProblem, type TelemetryProblem } from "./telemetry-client";
 import type { TelemetryStatus } from "./telemetry-types";
 import "./telemetry.css";
+import { Button, ButtonLink } from "../surface/Button";
+import { Tabs } from "../surface/Tabs";
 
 const TABS: { tab: Tab; href: string }[] = [
   { tab: "overview", href: "/telemetry" },
@@ -46,9 +48,7 @@ export function TelemetryModule({ client, pathname, openTelemetrySettings }: {
     setPath(href);
   };
   const tabs = (
-    <nav className="ui-tabs" aria-label="telemetry views">
-      {TABS.map((item) => <a key={item.tab} href={item.href} aria-current={item.tab === tab ? "page" : undefined} onClick={(event) => go(event, item.href)}>{item.tab[0].toUpperCase() + item.tab.slice(1)}</a>)}
-    </nav>
+    <Tabs label="telemetry views" navigate={go} tabs={TABS.map((item) => ({ path: item.href, label: item.tab[0].toUpperCase() + item.tab.slice(1), current: item.tab === tab }))} />
   );
   if (!supportsFeature(client, TELEMETRY_FEATURE)) {
     const stateFeature = "state_read_v1";
@@ -100,7 +100,7 @@ function TelemetryPages({ client, tab, tabs, go, sessionId, openTelemetrySetting
     const reply = shown?.data.tab === "detail" ? shown.data : undefined;
     const missingTrace = problem?.code === "trace_not_found";
     return <Frame detail tools={<Tools status={reply?.status} refreshing={reads.phase === "refreshing"} refresh={reads.refresh} />} tabs={tabs}>
-      {missingTrace ? <section className="tm-banner" role="alert"><div><h2>trace not found</h2><p>the selected trace may have expired.{reply && " showing the last available data."}</p></div><button type="button" className="tm-button" onClick={traceId ? () => setTrace(undefined) : reads.refresh}>{traceId ? "show latest trace" : "retry now"}</button></section>
+      {missingTrace ? <section className="tm-banner" role="alert"><div><h2>trace not found</h2><p>the selected trace may have expired.{reply && " showing the last available data."}</p></div><Button onClick={traceId ? () => setTrace(undefined) : reads.refresh}>{traceId ? "show latest trace" : "retry now"}</Button></section>
         : problem && <FailedBanner problem={problem} updatedAt={reply ? reads.updatedAt : undefined} retrying={reads.retrying} retry={reads.refresh} />}
       {reply ? <div className={shown?.stale ? "tm-stale" : undefined} aria-busy={shown?.stale && !problem || undefined}><SessionDetail key={sessionId} data={reply} sessionId={sessionId} back={back} chooseTrace={(id) => setTrace({ sessionId, id })} /></div>
         : problem ? <div className="td-state"><SessionBackLink back={back} /></div> : <DetailLoading back={back} />}
@@ -155,7 +155,7 @@ function Tools({ status, refreshing, range, chooseRange, refresh }: { status?: T
       {range && chooseRange && <div className="tm-range">
         <EnumListbox label="time range" value={RANGES[range].label} options={RANGE_LABELS} onChange={(label) => chooseRange(RANGE_KEYS.find((key) => RANGES[key].label === label)!)} />
       </div>}
-      <button type="button" className="tm-button tm-refresh" onClick={refresh}><span aria-hidden="true">↻</span>refresh</button>
+      <Button className="tm-refresh" onClick={refresh}><span aria-hidden="true">↻</span>refresh</Button>
     </div>
   );
 }
@@ -214,7 +214,7 @@ function FailedBanner({ problem, updatedAt, retrying, retry }: { problem: Teleme
           {retrying && " · retrying every 5 s"}
         </p>
       </div>
-      <button type="button" className="tm-button tm-danger-button" onClick={retry}>retry now</button>
+      <Button className="tm-retry" variant="danger" onClick={retry}>retry now</Button>
     </section>
   );
 }
@@ -233,7 +233,7 @@ function TelemetryOff({ openSettings }: { openSettings?: () => void }) {
         <div className="tm-turn-on">
           <p>Telemetry is off.</p>
           {openSettings
-            ? <button type="button" className="tm-button tm-primary" onClick={openSettings}>Open settings</button>
+            ? <Button variant="primary" onClick={openSettings}>Open settings</Button>
             : <>
                 <p>add this to <code>settings.toml</code> in your zeta home, then restart running sessions:</p>
                 <pre>{SETTING}</pre>
@@ -251,8 +251,8 @@ function NoTelemetryYet({ rangeLabel, widen }: { rangeLabel: string; widen?: () 
       <h1>no telemetry in the {rangeLabel}</h1>
       <p>sessions send spans when a turn ends. start a chat or wait for a running agent to finish its turn; it shows here within a few seconds.</p>
       <div className="tm-actions">
-        <a className="tm-button tm-primary" href="/">+ new chat</a>
-        {widen && <button type="button" className="tm-button" onClick={widen}>last 7 days</button>}
+        <ButtonLink variant="primary" href="/">+ new chat</ButtonLink>
+        {widen && <Button onClick={widen}>last 7 days</Button>}
       </div>
     </section>
   );
