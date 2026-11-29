@@ -1,12 +1,20 @@
 import type { Page } from "../apps/web/node_modules/playwright";
 
 // the Dialog primitive in real chromium: the scrim darkens the page behind an open dialog (20% light, 50% dark), a mouse-style
-// dialog enters with opacity and scale but only fades under reduced motion, and the keyboard palette opens with no motion
+// dialog enters with opacity and scale but only fades under reduced motion, and the keyboard palette opens with no motion.
+// stacked modals dim the page once: only the top one draws the scrim
 export async function gateDialog(page: Page, origin: string, chatId: string) {
   const viewport = page.viewportSize();
   const field = page.getByRole("textbox", { name: "message", exact: true });
   const settings = page.getByRole("dialog", { name: "settings" });
   const palette = page.getByRole("dialog", { name: "command palette" });
+  const shortcuts = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  // every open dialog's ::backdrop colour, bottom first, once no scrim fade still runs
+  const backdrops = () => page.evaluate(async () => {
+    const open = [...document.querySelectorAll("dialog")].filter((node) => node.open);
+    await Promise.all(open.flatMap((node) => node.getAnimations({ subtree: true }).map((animation) => animation.finished)));
+    return open.map((node) => getComputedStyle(node, "::backdrop").backgroundColor);
+  });
   // one pixel near the bottom-right corner: outside every dialog's box at 1440x900, so only the scrim covers it
   const corner = async () => {
     const png = await page.screenshot({ clip: { x: 1430, y: 890, width: 1, height: 1 } });
@@ -53,6 +61,21 @@ export async function gateDialog(page: Page, origin: string, chatId: string) {
       const expected = without * (1 - alpha);
       if (Math.abs(behind - expected) > 2) failed.push(`${theme}: the scrim is not ${alpha * 100}% black (luminance ${without.toFixed(1)} without a dialog, ${behind.toFixed(1)} behind one, expected ${expected.toFixed(1)})`);
       console.log(`dialog scrim ${theme}: luminance ${without.toFixed(1)} -> ${behind.toFixed(1)}`);
+      // the shortcuts sheet over Settings: Settings hands its scrim to the sheet, so the page stays at the one-modal value
+      await settings.getByRole("button", { name: /^Close/ }).focus();
+      await page.keyboard.press("?");
+      await shortcuts.waitFor({ timeout: 10_000 });
+      const stackedBackdrops = await backdrops();
+      const stacked = await corner();
+      if (stackedBackdrops.length !== 2 || stackedBackdrops[0] !== "rgba(0, 0, 0, 0)" || stackedBackdrops[1] === "rgba(0, 0, 0, 0)")
+        failed.push(`${theme}: only the top modal may draw a scrim, got ::backdrop ${JSON.stringify(stackedBackdrops)} bottom first`);
+      if (Math.abs(stacked - expected) > 2) failed.push(`${theme}: two stacked modals dim the page to luminance ${stacked.toFixed(1)}, expected the one-modal ${expected.toFixed(1)}`);
+      await close(shortcuts);
+      // Settings takes its scrim back once the sheet closes
+      const [settingsBackdrop] = await backdrops();
+      const back = await corner();
+      if (settingsBackdrop === "rgba(0, 0, 0, 0)" || Math.abs(back - expected) > 2) failed.push(`${theme}: after the top modal closed the one below has no scrim (${settingsBackdrop}, luminance ${back.toFixed(1)})`);
+      console.log(`dialog stacked scrim ${theme}: ${JSON.stringify(stackedBackdrops)}, luminance ${stacked.toFixed(1)}, after close ${back.toFixed(1)}`);
       await close(settings);
     }
 

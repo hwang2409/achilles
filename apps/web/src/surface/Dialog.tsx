@@ -8,6 +8,10 @@ type Opener = RefObject<HTMLElement | null> | HTMLElement | null;
 type Held = { node: HTMLDialogElement; locked: RefObject<boolean | undefined> };
 const held: Held[] = [];
 let reshowing = false;
+// only the top modal draws the scrim: each <dialog> paints its own ::backdrop, so stacked modals would darken the page twice
+function restack() {
+  held.forEach(({ node }, at) => node.toggleAttribute("data-covered", at < held.length - 1));
+}
 
 // chromium's close watcher can close a modal (a repeated Esc that is no longer cancelable) and every modal in its group with
 // it. a locked dialog (a review in flight) must stay, and so must every dialog under it, or its owner unmounts it. so when a
@@ -78,9 +82,11 @@ export function Dialog({ open = true, title, label, describedBy, actions, onClos
     if (!node.open) node.showModal();
     const entry = { node, locked };
     held.push(entry);
+    restack();
     self.current = entry;
     return () => {
       if (held.includes(entry)) held.splice(held.indexOf(entry), 1);
+      restack();
       // a still-open modal keeps the page inert, so close it before focus moves back. a shell-owned dialog (no opener) that
       // unmounts is only removed: close() there makes chromium restore focus to the field in a state that drops typed text
       if (node.open && (back || !unmounting.current)) node.close();
@@ -107,6 +113,7 @@ export function Dialog({ open = true, title, label, describedBy, actions, onClos
       if (held.slice(at).some((shown) => shown.locked.current)) reshow(at);
       else {
         held.splice(at, 1);
+        restack();
         onClose();
       }
     }}

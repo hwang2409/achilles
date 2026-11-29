@@ -5,7 +5,7 @@ import { canAcceptMemory, projectInbox, projectKindText, projectMemory, projectM
 const project = { project_id: "p_fixture", name: "cards", path: "/fixture/cards", session_count: 2, memory_count: 3, inbox: { new: 1, claimed: 0, done: 4, extra: 1 }, updated_ns: 1, extra: "x" };
 const safeProject = { id: "p_fixture", name: "cards", path: "/fixture/cards", sessions: 2, memory: 3, inbox: { new: 1, claimed: 0, done: 4 } };
 const memory = { memory_id: "m_1", project_id: "p_fixture", kind: "decision", automatic: true, summary: "Use plain cards.", created_ns: 1, updated_ns: 2, source_session_id: "s", has_body: true, body: "leak" };
-const safeMemory = { id: "m_1", kind: "decision", automatic: true, accepted: null, summary: "Use plain cards.", sourceSession: "s" };
+const safeMemory = { id: "m_1", kind: "decision", automatic: true, accepted: null, summary: "Use plain cards.", sourceSession: "s", created: 0.000001 };
 const message = { message_id: "a1", project_id: "p_fixture", kind: "change_request", status: "new", sender: "p_other", summary: "Sort the cards", created_ns: 5, updated_ns: 5, trusted_assignment: true, has_body: true, body: "leak" };
 const safeMessage = { id: "a1", kind: "change_request", status: "new", sender: "p_other", summary: "Sort the cards", createdNs: 5, trusted: true, hasBody: true };
 const page = (items: unknown[], next_cursor: unknown = null) => ({ items, next_cursor, as_of_ns: 9 });
@@ -15,6 +15,11 @@ const revision = { digest: "a".repeat(64), version_id: "v", schema_version: 1,
 const rows = [
   { label: "memory preserves null source", read: () => projectMemory(page([{ ...memory, source_session_id: null }])),
     expected: { rows: [{ ...safeMemory, sourceSession: null }], nextCursor: null, oldFormat: false } },
+  { label: "memory keeps created_ns as a date", read: () => projectMemory(page([{ ...memory, created_ns: 1762612368504000000 }]))?.rows[0]?.created,
+    expected: Date.UTC(2025, 10, 8, 14, 32, 48, 504) },
+  { label: "memory without created_ns dates a time-sorted id", read: () => projectMemory(page([{ ...memory, memory_id: "m_019a63ec2e78" + "0".repeat(20), created_ns: undefined }]))?.rows[0]?.created,
+    expected: 0x019a63ec2e78 },
+  { label: "memory without created_ns or a time-sorted id has no date", read: () => projectMemory(page([{ ...memory, created_ns: undefined }]))?.rows[0]?.created, expected: null },
   { label: "memory rejects a non-string source", read: () => projectMemory(page([{ ...memory, source_session_id: {} }])), expected: null },
   { label: "revision drops rendered text", read: () => projectMemoryRevision({ memory: revision }), expected: { digest: revision.digest, versionId: "v" } },
   { label: "revision rejects format 1", read: () => projectMemoryRevision({ memory: { digest: revision.digest, files: [] } }), expected: null },
