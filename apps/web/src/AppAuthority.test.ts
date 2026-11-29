@@ -1906,3 +1906,61 @@ test("at 390 the rename field takes the whole header: the crumb and actions step
     happyDOM.setViewport(viewport);
   }
 });
+
+// ux U7 M1 timing: an in-app switch to a chat another tab holds waited out the reload-race retry (4 resumes, 1.5 s)
+describe("an in-app switch and the reload-race retry", () => {
+  const realWait = controlledRetry.wait;
+  let waits = 0;
+  beforeEach(() => { waits = 0; controlledRetry.wait = async () => { waits++; }; });
+  afterEach(() => { controlledRetry.wait = realWait; });
+  const refusal = (id: string) => ({ error: { code: -32014, message: "session is controlled by another client", data: { code: "session_controlled", session_id: id } } });
+  const other = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+  const resumes = (log: string[], id: string) => log.filter((entry) => entry === id).length;
+
+  test("a chat picked in the sidebar that another tab holds opens read-only on the first refusal, with no wait", async () => {
+    const log: string[] = [];
+    await withApp("controller", { attached: true, extraChat: other, rpc: {
+      resume: (params) => { log.push(String(params.session_id)); return params.session_id === "other" ? refusal("other") : undefined; },
+    } }, async (app) => {
+      await waitFor(() => select(app, '[data-part="composer"] textarea'));
+      await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+      await app.findByText("this chat is open or kept running in another tab. you can read it here.", {}, { timeout: 3000 });
+      expect(resumes(log, "other"), "resumes of the held chat").toBe(1);
+      expect(waits, "retry pauses").toBe(0);
+    });
+  });
+
+  test("a page load that names a held chat keeps its reload-race retries: 4 resumes, 3 pauses", async () => {
+    const log: string[] = [];
+    await withApp("controller", { attached: true, rpc: { resume: (params) => { log.push(String(params.session_id)); return refusal("session"); } } }, async (app) => {
+      await app.findByText("this chat is open or kept running in another tab. you can read it here.", {}, { timeout: 3000 });
+      expect(resumes(log, "session")).toBe(4);
+      expect(waits).toBe(3);
+    });
+  });
+
+  // zeta answers one socket's requests in order, and refuses a resume only for another client's chat: model that, and
+  // switch A -> B -> A before B's history answers. this tab must end on A as its controller, never read-only
+  test("a quick A -> B -> A switch ends on A, attached and writable", async () => {
+    const log: string[] = [];
+    let held: string | null = "session";
+    let answer: (() => void) | null = null;
+    await withApp("controller", { attached: true, extraChat: other, joined: { messages: [userMessage] }, rpc: {
+      // this socket holds one chat at a time; its own resume of any chat is never refused
+      resume: (params) => { log.push(String(params.session_id)); held = String(params.session_id); return undefined; },
+      session_history_and_subscribe: (params) => params.session_id === "other" ? new Promise<object>((resolve) => { answer = () => resolve({ result: { messages: [], next_before: null, status: { session: { session_id: "other" }, state: "idle" } } }); }) as never : undefined,
+    } }, async (app) => {
+      await app.findByText("Fixture history title", {}, { timeout: 3000 });
+      await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
+      await waitFor(() => expect(log).toContain("other"));
+      await click(select(app, 'a[data-chat-id="session"]'));
+      await act(async () => answer?.());
+      await app.findByText("Fixture history title", {}, { timeout: 3000 });
+      expect(held).toBe("session");
+      expect(log.at(-1)).toBe("session");
+      expect(app.queryByText("this chat is open or kept running in another tab. you can read it here.")).toBeNull();
+      expect(select(app, '[data-part="composer"]').getAttribute("data-state")).not.toBe("read-only");
+      expect(waits).toBe(0);
+    });
+  });
+});
