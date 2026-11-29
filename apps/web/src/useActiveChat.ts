@@ -163,6 +163,8 @@ export async function attachPage(
   canWrite = false,
   purpose?: ChatCreationInput["purpose"],
   continuing = false,
+  // a url-named chat held elsewhere is asked again this many times (the reload race); an in-app switch passes 0
+  controlledRetries = CONTROLLED_RETRIES,
 ): Promise<EmptyState | ReadyState | BusyState> {
   let ownsLease = false;
   try {
@@ -192,7 +194,7 @@ export async function attachPage(
       let session: { id: string; name: string | null; approvalMode?: string | null; model: string | null; pending: boolean; rebind: boolean; cwd: string | null } = unresumed;
       if (!observer) {
         // only a url-named chat can meet its own reload, so only it waits out the reload race; a default attach falls back at once
-        try { session = await openHomeSession(client, sessionId, credential, page.workspace, serverApprovalMode, () => owner.current(token), selectedId ? CONTROLLED_RETRIES : 0); }
+        try { session = await openHomeSession(client, sessionId, credential, page.workspace, serverApprovalMode, () => owner.current(token), selectedId ? controlledRetries : 0); }
         // only a chat the url names opens read-only; a default attach held elsewhere is the caller's (it starts a new chat)
         catch (caught) { if (!(caught instanceof SessionControlledError) || !selectedId) throw caught; controlledElsewhere = true; }
       }
@@ -258,7 +260,7 @@ export async function attachPage(
     } catch (caught) {
       // a joined create of an earlier attachment stopped and forgot its record: open this attachment's own choice again.
       // bounded: each re-run follows one stopped create, and a stale attachment can no longer start one
-      if (caught instanceof StaleCreation) { if (!owner.current(token)) throw caught; return attachPage(client, key, selectedId, owner, creation, token, create, applyCreateMode, publishReady, forceNew, canWrite, purpose); }
+      if (caught instanceof StaleCreation) { if (!owner.current(token)) throw caught; return attachPage(client, key, selectedId, owner, creation, token, create, applyCreateMode, publishReady, forceNew, canWrite, purpose, false, controlledRetries); }
       if (caught instanceof ChatBusyError) return busy(caught.sessionId);
       if (caught instanceof ParkedLimitError) return busy(null, caught.parked);
       if (errorCode(caught) === TURN_RUNNING && !creation.status(page.id, purpose).pending) return busy(await runningSession(client));
@@ -776,12 +778,16 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
     setAttachSlow(false);
     applyActive(token, { kind: "state", update: (current) => current.phase === "ready" || (retrying && current.phase === "empty") || stopRetryView(current) ? current : { phase: "loading" } });
     const slowTimer = clock.setTimeout(() => { if (owner.current.current(token)) setAttachSlow(true); }, ATTACH_SLOW_MS);
+    // a chat picked in this tab: zeta answers this socket's own resumes in order, so this tab never holds the chat it opens,
+    // and a refusal names another tab at once. only a page load races its own old socket (closing after a reload), and
+    // zeta's refusal does not say which client holds the chat, so only that attach waits and asks again
+    const inAppSwitch = swap.current?.retry === "attach" && swap.current.target?.session_id === selectedId;
     // the url is the tab's chat: a default attach wrote ?chat= without selecting it, and a reconnect must reattach that chat
     void attachPage(client, key, landing || startFresh ? null : selectedId ?? selectedFromUrl(), owner.current, creation.current, token, false, !landing && canWrite ? applyPendingCreateMode : undefined, async (next) => {
       if (!owner.current.current(token)) throw new StaleAttachment();
       if (creation.current.status(next.page.id).pending) publishReady(next, token, readAt);
       else applyActive(token, { kind: "snapshot", state: next, readAt });
-    }, landing || startFresh, !landing && !startFresh && canWrite, undefined, continuing).then((next) => {
+    }, landing || startFresh, !landing && !startFresh && canWrite, undefined, continuing, inAppSwitch ? 0 : CONTROLLED_RETRIES).then((next) => {
       if (!owner.current.current(token)) return;
       // a switch landed: it takes the url now (a refused one never touched it)
       const attempt = swap.current;
