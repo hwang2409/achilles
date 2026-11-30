@@ -15,7 +15,8 @@ test("dockerEnv picks an explicit endpoint, never the current context", async ()
       ["ACHILLES_DOCKER_HOST wins", { HOME: withSocket, ACHILLES_DOCKER_HOST: "unix:///a.sock", DOCKER_HOST: "unix:///b.sock", DOCKER_CONTEXT: "colima-proto" }, { HOME: withSocket, ACHILLES_DOCKER_HOST: "unix:///a.sock", DOCKER_HOST: "unix:///a.sock" }],
       ["DOCKER_HOST kept", { HOME: withSocket, DOCKER_HOST: "unix:///b.sock", DOCKER_CONTEXT: "colima-proto" }, { HOME: withSocket, DOCKER_HOST: "unix:///b.sock" }],
       ["colima default socket", { HOME: withSocket, DOCKER_CONTEXT: "colima-proto" }, { HOME: withSocket, DOCKER_HOST: colima }],
-      ["nothing set, no socket", { HOME: without, DOCKER_CONTEXT: "colima-proto" }, { HOME: without, DOCKER_CONTEXT: "colima-proto" }],
+      ["no host override or colima socket", { HOME: without, DOCKER_CONTEXT: "colima-proto" }, { HOME: without, DOCKER_HOST: "unix:///var/run/docker.sock" }],
+      ["no context override or colima socket", { HOME: without }, { HOME: without, DOCKER_HOST: "unix:///var/run/docker.sock" }],
     ];
     for (const [name, env, expected] of rows) expect(dockerEnv(env), name).toEqual(expected);
   } finally {
