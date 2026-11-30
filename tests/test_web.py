@@ -549,20 +549,20 @@ def test_session_mapping_is_atomic_and_private(monkeypatch, tmp_path: Path) -> N
     home = tmp_path / "achilles"
     home.mkdir(mode=0o755)
     monkeypatch.setenv("ACHILLES_HOME", str(home))
-    client = chat_client()
-    assert (
-        client.put("/api/pages/home/session", json={"session_id": "session-a"}).status_code == 200
-    )
+    with chat_client() as client:
+        assert (
+            client.put("/api/pages/home/session", json={"session_id": "session-a"}).status_code
+            == 200
+        )
 
-    def save(value: str):
-        with chat_client() as active:
-            return active.put(
+        def save(value: str):
+            return client.put(
                 "/api/pages/home/session",
                 json={"expected_session_id": "session-a", "session_id": value},
             )
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        responses = list(pool.map(save, ("session-b", "session-c")))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(save, ("session-b", "session-c")))
     assert [response.status_code for response in responses].count(200) == 1
     assert [response.status_code for response in responses].count(409) == 1
     assert home.stat().st_mode & 0o777 == 0o700
