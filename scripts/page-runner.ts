@@ -36,7 +36,7 @@ async function child() {
   const { value: { name, input, context } } = await requests.next();
   await requests.return(undefined);
   let pending: ((value: any) => void) | undefined;
-  if (context.sql) process.on('message', value => pending?.(value));
+  if (context.sql || context.jobs) process.on('message', value => pending?.(value));
   let queue = Promise.resolve();
   function request(operations: object) {
     const response = queue.then(() => new Promise<any>(resolve => {
@@ -49,9 +49,13 @@ async function child() {
       return value.results;
     });
   }
-  const { sql: grant, ...identity } = context;
+  const { sql: grant, jobs, ...identity } = context;
   const ctx = {
     ...identity, log: (...args: unknown[]) => console.log(...args),
+    ...(jobs ? {
+      enqueueJob: (name: string, input: unknown = null, options: { idempotencyKey?: string } = {}) =>
+        request({ enqueue_job: { name, input, idempotency_key: options.idempotencyKey } }),
+    } : {}),
     ...(grant ? {
       sql: async (sql: string, parameters: unknown[] = []) => (await request({ statements: [{ sql, parameters }] }))[0],
       transaction: (statements: object[]) => request({ statements, transaction: true }),
@@ -112,14 +116,15 @@ async function collect(stream: ReadableStream<Uint8Array>, limit: number, overfl
   return Buffer.concat(chunks);
 }
 
-async function invoke(frame, drained: () => void, capability: (operations: unknown) => Promise<any>) {
+async function invoke(frame, drained: () => void, abort: AbortSignal, capability: (operations: unknown) => Promise<any>) {
   const proc = Bun.spawn([process.execPath, import.meta.path, '--child'], {
     cwd: '/tmp', env: { HOME: '/tmp', PATH: '/usr/local/bin:/usr/bin:/bin' },
     stdin: new Blob([encode({ name: frame.name, input: frame.input, context: {
       pageId: frame.page, revision: frame.revision, traceId: frame.trace, sql: frame.sql,
+      jobs: frame.jobs, job: frame.job,
     } }) + '\n']),
     stdout: 'pipe', stderr: 'pipe',
-    ...(frame.sql ? { serialization: 'json' as const, ipc: (message, child) => {
+    ...(frame.sql || frame.jobs ? { serialization: 'json' as const, ipc: (message, child) => {
       if (!message || Object.keys(message).length !== 1 || !Object.hasOwn(message, 'operations')) return stop('handler_protocol');
       if (Buffer.byteLength(encode(message.operations)) > BODY) {
         child.send({ error: 'sql_invalid' });
@@ -140,6 +145,8 @@ async function invoke(frame, drained: () => void, capability: (operations: unkno
     error ??= code;
     proc.kill(9);
   }
+  const cancel = () => stop('handler_exit');
+  abort.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => stop('handler_timeout'), frame.timeout_ms);
   const out = collect(proc.stdout, BODY, () => stop('result_too_large'));
   const err = collect(proc.stderr, LOG, () => stop('handler_log_overflow'));
@@ -165,6 +172,7 @@ async function invoke(frame, drained: () => void, capability: (operations: unkno
     return { error: 'handler_protocol', ...detail };
   } finally {
     clearTimeout(timer);
+    abort.removeEventListener('abort', cancel);
   }
 }
 
@@ -177,7 +185,8 @@ async function send(frame: object) {
 const digest = /^[a-f0-9]{64}$/;
 async function supervisor() {
   const drained = processGuard();
-  let active = false;
+  let active: Promise<void> | undefined;
+  const abort = new AbortController();
   let reply: { seq: number, resolve: (value: unknown) => void } | undefined;
   let heartbeating = false;
   await send({ kind: 'ready' });
@@ -195,8 +204,13 @@ async function supervisor() {
         resolve(f.result);
         continue;
       }
-      if (active || f?.v !== 1 || f.kind !== 'invoke' || Object.keys(f).length !== 9 + Number(Object.hasOwn(f, 'trace')) + Number(Object.hasOwn(f, 'sql'))
+      if (active || f?.v !== 1 || f.kind !== 'invoke' || Object.keys(f).length !== 9 + Number(Object.hasOwn(f, 'trace')) + Number(Object.hasOwn(f, 'sql')) + Number(Object.hasOwn(f, 'jobs')) + Number(Object.hasOwn(f, 'job'))
           || (Object.hasOwn(f, 'sql') && f.sql !== true)
+          || (Object.hasOwn(f, 'jobs') && f.jobs !== true)
+          || (Object.hasOwn(f, 'job') && (f.jobs !== true || !f.job || Object.keys(f.job).length !== 3
+            || typeof f.job.id !== 'string' || !/^[a-f0-9]{32}$/.test(f.job.id)
+            || typeof f.job.name !== 'string' || !/^[A-Za-z][\w-]{0,63}$/.test(f.job.name)
+            || !Number.isSafeInteger(f.job.attempt) || f.job.attempt < 1 || f.job.attempt > 10))
           || (Object.hasOwn(f, 'trace') && (typeof f.trace !== 'string' || !/^[a-f0-9]{32}$/.test(f.trace)))
           || !/^[a-z0-9_-]{1,64}$/.test(f.page)
           || !Number.isSafeInteger(f.revision) || f.revision < 1
@@ -204,25 +218,28 @@ async function supervisor() {
           || typeof f.id !== 'string' || !/^[a-f0-9]{32}$/.test(f.id)
           || typeof f.name !== 'string' || !/^[A-Za-z_$][\w$]{0,127}$/.test(f.name)
           || !Object.hasOwn(f, 'input') || Buffer.byteLength(encode(f.input)) > BODY
-          || !Number.isSafeInteger(f.timeout_ms) || f.timeout_ms < 1 || f.timeout_ms > 30_000) {
+          || !Number.isSafeInteger(f.timeout_ms) || f.timeout_ms < 1 || f.timeout_ms > (f.job ? 900_000 : 30_000)) {
         process.exit(70);
       }
-      active = true;
-      void (async () => {
+      active = (async () => {
         let seq = 0;
-        const result = await invoke(f, drained, async operations => {
+        const result = await invoke(f, drained, abort.signal, async operations => {
+          if (abort.signal.aborted) return { error: 'invocation_stopped' };
           const result = new Promise(resolve => { reply = { seq: ++seq, resolve }; });
           await send({ kind: 'capability', id: f.id, token: f.token, page: f.page,
             revision: f.revision, seq, operations });
           return result;
         });
-        active = false;
-        await send({ kind: 'result', id: f.id, token: f.token, page: f.page,
+        active = undefined;
+        if (!abort.signal.aborted) await send({ kind: 'result', id: f.id, token: f.token, page: f.page,
           revision: f.revision, ...result });
       })().catch(() => process.exit(70));
     }
   } finally {
     clearInterval(heartbeat);
+    abort.abort();
+    reply?.resolve({ error: 'invocation_stopped' });
+    await active;
   }
 }
 

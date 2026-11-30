@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import json
@@ -21,8 +22,9 @@ from starlette.routing import Mount, Route
 
 from .mcp_server import build_mcp
 from .page_build import PageBuildError
+from .page_jobs import PageJobs
 from .page_routes import call_page_route, route_error
-from .page_runtime import PageRuntime
+from .page_runtime import PageRuntime, PageRuntimeError
 from .pages import (
     CHAT_PURPOSES,
     INSTRUCTIONS_MAX_BYTES,
@@ -262,6 +264,7 @@ class PageAuthMiddleware(BaseHTTPMiddleware):
 def create_app(bind_host: str | None = None) -> Starlette:
     store = PageStore(_home())
     runtime = PageRuntime(store, bind_host)
+    jobs = PageJobs(runtime)
     shell_token = secrets.token_urlsafe(32)
 
     async def page(request):
@@ -354,7 +357,8 @@ function bridge(message){{return new Promise((resolve,reject)=>{{
 }})}}
 const call=(method,collection,document,id)=>bridge({{method,collection,document,id}});
 window.achilles={{server:{{request:(path,{{method="GET",query,headers,body}}={{}})=>
- bridge({{serverRequest:{{path,method,query,headers,body}}}})}},records:{{list:(collection)=>call('list',collection),insert:(collection,document)=>call('insert',collection,document),
+ bridge({{serverRequest:{{path,method,query,headers,body}}}}),enqueueJob:(name,input=null,{{idempotencyKey}}={{}})=>
+ bridge({{jobRequest:{{name,input,idempotency_key:idempotencyKey}}}})}},records:{{list:(collection)=>call('list',collection),insert:(collection,document)=>call('insert',collection,document),
  update:(collection,id,document)=>call('update',collection,document,String(id)),delete:(collection,id)=>call('delete',collection,undefined,String(id))}}}};
 addEventListener('message',event=>{{if(event.source!==parent||event.origin===\"null\")return;
  const item=pending.get(event.data?.requestId);if(!item)return;pending.delete(event.data.requestId);
@@ -409,6 +413,9 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             )
         except KeyError as exc:
             raise HTTPException(404, "page not found") from exc
+        timeline["jobs"] = await asyncio.to_thread(
+            jobs.list, request.path_params["id"], health=True
+        )
         return JSONResponse(timeline, headers={"cache-control": "no-store"})
 
     async def runtime_error(request):
@@ -757,6 +764,19 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             or body["revision"] < 1
         ):
             return fail("invalid_request", 400)
+        if request.url.path.endswith("/jobs"):
+            try:
+                receipt = await asyncio.to_thread(
+                    jobs.enqueue, page_id, body["request"], revision=body["revision"]
+                )
+            except PageRuntimeError as exc:
+                return fail(
+                    exc.code,
+                    {"job_not_found": 404, "stale_revision": 409, "request_too_large": 413}.get(
+                        exc.code, 400
+                    ),
+                )
+            return JSONResponse(receipt, status_code=202, headers={"cache-control": "no-store"})
         result = await call_page_route(
             runtime, page_id, body["request"], revision=body["revision"], trace_id=trace_id
         )
@@ -926,17 +946,21 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             }
         )
 
-    mcp, mcp_lifespan, notify_tools_changed = build_mcp(store, runtime)
+    mcp, mcp_lifespan, notify_tools_changed = build_mcp(store, runtime, jobs)
 
     @asynccontextmanager
     async def lifespan(app):
         with store.serve_lock():
             await anyio.to_thread.run_sync(store.recover_activations)
             async with mcp_lifespan(app):
+                jobs.start()
                 try:
                     yield
                 finally:
-                    await runtime.aclose()
+                    try:
+                        await jobs.aclose()
+                    finally:
+                        await runtime.aclose()
 
     app = Starlette(
         lifespan=lifespan,
@@ -959,6 +983,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
                 page_route,
                 methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             ),
+            Route("/api/pages/{id}/jobs", page_route, methods=["POST"]),
             Route("/api/pages/{id}/frame-bootstrap.js", frame_bootstrap),
             Route("/api/pages/{id}/artifact/{digest}", page_artifact),
             Route("/api/pages/{id}/create-mode", create_mode, methods=["POST"]),

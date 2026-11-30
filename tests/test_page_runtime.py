@@ -9,6 +9,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
@@ -185,6 +186,8 @@ def docker_homes(monkeypatch, tmp_path):
         tmp_path.mkdir(mode=0o700, exist_ok=True)
         monkeypatch.setenv("ACHILLES_HOME", str(tmp_path / "achilles"))
         monkeypatch.setenv("ZETA_HOME", str(tmp_path / "zeta"))
+    if sys.platform == "darwin" and not tmp_path.resolve().is_relative_to(Path.home().resolve()):
+        pytest.fail("docker tests on macOS need TMPDIR under $HOME", pytrace=False)
     return tmp_path
 
 
@@ -220,19 +223,14 @@ def test_docker_startup_sweeps_only_its_home(docker, docker_homes):
                     assert result.returncode != 0, f"startup left the stale {kind} in its own home"
                     await dc(kind, "inspect", other)
 
-                contender = runtime.PageRuntime(store, "127.0.0.1")
-                try:
-                    with pytest.raises(PageRuntimeError, match="^runtime_home_busy$"):
-                        await contender.invoke("home", "identity", None)
-                    await dc("container", "inspect", service.runners["home"].name)
-                finally:
-                    await contender.aclose()
+                contender = guarded_app(bind_host="127.0.0.1").app
+                with pytest.raises(RuntimeError, match="already being served"):
+                    async with contender.router.lifespan_context(contender):
+                        pytest.fail("second app acquired the same home")
+                await dc("container", "inspect", service.runners["home", False].name)
 
-            successor = runtime.PageRuntime(store, "127.0.0.1")
-            try:
-                assert await successor.invoke("home", "identity", None)
-            finally:
-                await successor.aclose()
+            async with _serve("127.0.0.1") as (app, _):
+                assert await app.state.page_runtime.invoke("home", "identity", None)
         finally:
             for name in (stale, other):
                 for kind in ("container", "network"):
@@ -312,7 +310,7 @@ def test_docker_runner_isolation(docker, monkeypatch, docker_homes):
                     await service.invoke("home", "identity", None)
             assert not service.runners
             first = await service.invoke("home", "identity", {"ok": 1})
-            name = service.runners["home"].name
+            name = service.runners["home", False].name
             ident = await dc("container", "inspect", "--format", "{{.Id}}", name)
             second = await service.invoke("home", "identity", {"ok": 2})
             assert (first["input"], second["input"]) == ({"ok": 1}, {"ok": 2})
@@ -353,7 +351,7 @@ def test_docker_runner_isolation(docker, monkeypatch, docker_homes):
                 fixture_port = int((await dc("port", fixture, "8080/tcp")).rsplit(":", 1)[-1])
                 assert fixture_port != 5191
                 assert await service.invoke("peer", "identity", None)
-                peer = service.runners["peer"].name
+                peer = service.runners["peer", False].name
                 peer_ip = await dc(
                     "inspect",
                     "--format",
@@ -454,7 +452,7 @@ def test_docker_runner_isolation(docker, monkeypatch, docker_homes):
                 ident = new_id
 
             for raw in (b"invalid frame\n", b"x" * (runtime._FRAME + 1)):
-                runner = service.runners["home"]
+                runner = service.runners["home", False]
                 runner.app.stdin.write(raw)
                 await asyncio.wait_for(runner.task, 10)
                 assert runner.error == "runner_unavailable"
@@ -464,7 +462,12 @@ def test_docker_runner_isolation(docker, monkeypatch, docker_homes):
             for page in ("three", "four", "five"):
                 _seed(store, page, _BUNDLE)
                 assert await service.invoke(page, "identity", None)
-            assert set(service.runners) == {"home", "three", "four", "five"}
+            assert {page for page, job in service.runners if not job} == {
+                "home",
+                "three",
+                "four",
+                "five",
+            }
             await check_removed(peer)
             names = [runner.name for runner in service.runners.values()]
             summaries = {e["summary"] for e in store.page_events("home")["events"]}
