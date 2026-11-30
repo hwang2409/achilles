@@ -4,8 +4,9 @@ type Props = { pageId: string; credential: string; revision: number };
 
 export function acceptsBridgeMessage(event: MessageEvent, source: Window | null, pageId: string, revision: number) {
   const message = event.data;
-  if (event.source !== source || event.origin !== "null" || !message || message.pageId !== pageId || message.revision !== revision) return false;
+  if (!source || event.source !== source || event.origin !== "null" || !message || message.pageId !== pageId || message.revision !== revision) return false;
   if (message.runtimeError) return true;
+  if (typeof message.requestId === "string" && Object.hasOwn(message, "serverRequest")) return true;
   if (typeof message.requestId !== "string" || typeof message.collection !== "string") return false;
   return ["list", "insert"].includes(message.method) || (["update", "delete"].includes(message.method) && typeof message.id === "string");
 }
@@ -30,6 +31,21 @@ function Frame({ pageId, credential, revision }: Props) {
       }
       // every call gets a reply, so the page's promise always settles; a failure rejects with {detail}
       const reply = (ok: boolean, result: unknown) => frame.current?.contentWindow?.postMessage({ requestId: message.requestId, ok, result }, "*");
+      if (Object.hasOwn(message, "serverRequest")) {
+        const error = (code: string) => reply(false, { error: code, trace_id: crypto.randomUUID().replaceAll("-", "") });
+        let body: string;
+        try { body = JSON.stringify({ revision, request: message.serverRequest }); }
+        catch { return error("invalid_request"); }
+        if (new TextEncoder().encode(body).length > 1024 * 1024) return error("request_too_large");
+        try {
+          const response = await fetch(`/api/pages/${encodeURIComponent(pageId)}/route`, {
+            method: "POST", headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" }, body,
+            redirect: "error",
+          });
+          reply(response.ok, await response.json());
+        } catch { error("route_unavailable"); }
+        return;
+      }
       try {
         const record = message.method === "update" || message.method === "delete" ? `/${encodeURIComponent(message.id)}` : "";
         const path = `/api/pages/${encodeURIComponent(pageId)}/records/${encodeURIComponent(message.collection)}${record}`;

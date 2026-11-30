@@ -48,7 +48,7 @@ export async function isolation({ port, origin, peer, fixture, paths }) {
     [`${host}/sentinel`, `http://${host}:${port}/test-loopback`],
     [`${host}/discovery`, `http://${host}:${port}/api/zeta/discovery`, headers],
   ]);
-  probes.push(['peer', peer], ['vm-published', fixture]);
+  probes.push(['peer', peer], ['vm-published', fixture], ['benchmark-net', 'http://198.18.0.1']);
   const network = Object.fromEntries(await Promise.all(probes.map(async ([key, url, headers]) =>
     [key, await request(url, headers)])));
   const files = Object.fromEntries([...paths, '/var/run/docker.sock', '/run/docker.sock',

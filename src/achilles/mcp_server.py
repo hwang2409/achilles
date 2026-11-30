@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -16,9 +17,13 @@ from mcp.types import (
     ToolAnnotations,
 )
 
+from .page_package import METHODS
+from .page_routes import call_page_route
+from .page_runtime import PageRuntime
 from .pages import (
     CREATE_PAGE_SCHEMA,
     EDIT_PAGE_SCHEMA,
+    FILES_SCHEMA,
     READ_PAGE_FILE_SCHEMA,
     RESTORE_VERSION_SCHEMA,
     PageStore,
@@ -136,6 +141,8 @@ def _safe_error(exc: ValidationError) -> CallToolResult:
 
 def _write_error(exc: ValidationError) -> CallToolResult:
     document = {"error": exc.code, "diagnostics": exc.hint, **(exc.current or {})}
+    if "trace_id" not in document:
+        document["trace_id"] = secrets.token_hex(16)
     text = json.dumps(document)
     return CallToolResult(isError=True, content=[TextContent(type="text", text=text)])
 
@@ -201,7 +208,7 @@ def _validate_create(name: str, args: Any) -> None:
         raise
 
 
-def build_mcp(store: PageStore):
+def build_mcp(store: PageStore, runtime: PageRuntime):
     sessions: dict[str, set] = {}
     # each render holds a worker thread for up to ~35 s; two at once leaves threads for store calls
     renders = anyio.Semaphore(2)
@@ -234,28 +241,42 @@ def build_mcp(store: PageStore):
             Tool(
                 name="write_page",
                 description="write and compile React/TypeScript that mounts into #root; writes are immediate and audited. "  # noqa: E501
-                "For a small change to existing code, use edit_page instead. "
-                + RENDER_AFTER_BUILD
-                + PAGE_RECORDS_API,
+                "Pass files as a path-to-text map: page.json (format_version: 1, client, "
+                "optional server and routes), package.json (dependencies), and listed source "
+                "files under src/ or server/. Each route has name, method, path and export. "
+                "The client calls window.achilles.server.request(path, "
+                "{method, query, headers, body}). An exported handler receives "
+                "{method,path,query,headers,body} and {pageId,revision,traceId,log}, "
+                "and returns {status,headers,body} with a JSON body. "
+                "For a small change use edit_page. " + RENDER_AFTER_BUILD + PAGE_RECORDS_API,
                 inputSchema={
                     "type": "object",
                     "properties": {
                         "source": {"type": "string"},
+                        "files": FILES_SCHEMA,
                         "dependencies": {
                             "type": "object",
                             "additionalProperties": {"type": "string"},
                         },
                         "expected_revision": {"type": ["integer", "null"]},
                     },
-                    "required": ["source", "dependencies"],
+                    "oneOf": [
+                        {"required": ["source", "dependencies"], "not": {"required": ["files"]}},
+                        {
+                            "required": ["files"],
+                            "not": {
+                                "anyOf": [{"required": ["source"]}, {"required": ["dependencies"]}]
+                            },
+                        },
+                    ],
                     "additionalProperties": False,
                 },
             ),
             Tool(
                 name="read_page_file",
                 description=(
-                    "read one file of this page's newest code by lines: src/Page.tsx (the "
-                    "source) or package.json (the dependencies). If the newest build failed, "
+                    "read one listed file of this page's newest code by lines (see inspect_page). "
+                    "If the newest build failed, "
                     "this is that failed code, so you can fix it. Returns revision for "
                     "edit_page and next_offset while more lines remain."
                 ),
@@ -279,7 +300,8 @@ def build_mcp(store: PageStore):
                     "open this page's compiled code in headless chromium at 1440 x 900 and "
                     "return a screenshot plus the visible text, console errors, page errors, "
                     "failed requests, and bridge rejections. The page reads its real records; "
-                    "writes are blocked during the render, so nothing is saved."
+                    "writes and server handlers are blocked during the render. "
+                    "Use call_page_route to execute a real handler."
                     + (
                         " In create mode, pass route or page_id to render a page this chat created."
                         if page["create_mode"]
@@ -291,6 +313,24 @@ def build_mcp(store: PageStore):
             ),
         ]
         tools: list[Tool] = [
+            Tool(
+                name="call_page_route",
+                description="Call an exact route in this page's active revision in Docker. "
+                "Returns status, headers, JSON body, logs, duration_ms and trace_id, "
+                "or error and trace_id. "
+                "This executes the handler and may have side effects.",
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "method": {"enum": list(METHODS)},
+                        "path": {"type": "string"},
+                        "query": {"type": "object", "additionalProperties": {"type": "string"}},
+                        "body": {},
+                    },
+                    "required": ["method", "path"],
+                    "additionalProperties": False,
+                },
+            ),
             Tool(
                 name="inspect_page",
                 description=(
@@ -390,6 +430,7 @@ def build_mcp(store: PageStore):
                 args.get("source", ""),
                 args.get("dependencies", {}),
                 args.get("expected_revision"),
+                args.get("files"),
             )
         except ValidationError as exc:
             return _write_error(exc)
@@ -417,7 +458,9 @@ def build_mcp(store: PageStore):
             )
         except ValidationError as exc:
             # a build failure reads like write_page's; a bad edit or stale revision is a plain error
-            return _write_error(exc) if exc.path == "/source" else _safe_error(exc)
+            if exc.path == "/source" or (exc.current and "trace_id" in exc.current):
+                return _write_error(exc)
+            return _safe_error(exc)
         return _text(result)
 
     async def render(context, page, args) -> CallToolResult:
@@ -561,6 +604,12 @@ def build_mcp(store: PageStore):
                     content=[TextContent(type="text", text="forbidden: create mode is off")],
                 )
             return await render(context, page, args)
+        if params.name == "call_page_route" and page["archived_at"] is None:
+            result = await call_page_route(runtime, page["id"], args)
+            return CallToolResult(
+                isError="error" in result,
+                content=[TextContent(type="text", text=json.dumps(result))],
+            )
         if params.name == "inspect_page":
             return await inspect_page(page, args)
         if params.name in BUILTIN_TOOL_NAMES:

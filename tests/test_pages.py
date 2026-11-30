@@ -40,7 +40,7 @@ def test_old_chat_table_defaults_to_chat_purpose(tmp_path) -> None:
     assert store.chat("old-chat").get("purpose") == "chat"
     assert store.chats(1)[0]["purpose"] == "chat"
     with store.transaction() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
 
 
 def test_old_audit_table_gains_actor_and_record_id(tmp_path) -> None:
@@ -207,7 +207,7 @@ def test_old_database_migrates_in_place_with_backup_and_non_page_data(tmp_path, 
     assert capsys.readouterr().out.strip() == f"Achilles database backup: {backup}"
     assert backup.is_file()
     with sqlite3.connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
         assert (
             db.execute("SELECT name FROM sqlite_master WHERE name='layout_version'").fetchone()
             is None
@@ -256,7 +256,7 @@ def test_migration_after_another_process_migrated_is_a_no_op(monkeypatch, tmp_pa
         racing.close()
 
     with sqlite3.connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
     with sqlite3.connect(backup) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 3, "v3 backup was overwritten"
     assert [path.name for path in tmp_path.iterdir() if path.name.endswith(".tmp")] == []
@@ -313,6 +313,7 @@ def test_v4_database_migrates_to_v5_with_a_backup_and_keeps_every_row(tmp_path, 
     assert capsys.readouterr().out.strip().splitlines() == [
         f"Achilles database backup: {backup}",
         f"Achilles database backup: {database}.pre-page-events-v5.backup",
+        f"Achilles database backup: {database}.pre-page-packages-v6.backup",
     ]
     assert backup.is_file(), "the v4 -> v5 migration wrote no backup"
     with sqlite3.connect(backup) as db:
@@ -321,7 +322,7 @@ def test_v4_database_migrates_to_v5_with_a_backup_and_keeps_every_row(tmp_path, 
         assert "archived_at" not in {row[1] for row in db.execute("PRAGMA table_info(page)")}
     assert _row_counts(backup) == before
     with sqlite3.connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
         assert db.execute("SELECT archived_at FROM page WHERE id='reading'").fetchone() == (None,)
     assert _row_counts(database) == before
     assert not Path(str(database) + ".pre-block-model-v3.backup").exists()
@@ -334,11 +335,11 @@ def test_v4_database_migrates_to_v5_with_a_backup_and_keeps_every_row(tmp_path, 
     assert [path.name for path in tmp_path.iterdir() if path.name.endswith(".tmp")] == []
 
 
-def test_fresh_database_starts_at_v6_without_a_backup(tmp_path, capsys):
+def test_fresh_database_starts_at_v7_without_a_backup(tmp_path, capsys):
     PageStore(tmp_path)
     database = tmp_path / "achilles.sqlite3"
     with sqlite3.connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
         assert "archived_at" in {row[1] for row in db.execute("PRAGMA table_info(page)")}
     assert capsys.readouterr().out == ""
     assert sorted(path.name for path in tmp_path.glob("*.backup")) == []
@@ -348,9 +349,9 @@ def test_newer_database_is_refused_before_any_write(tmp_path):
     database = tmp_path / "achilles.sqlite3"
     with sqlite3.connect(database) as db:
         db.execute("CREATE TABLE page (id TEXT PRIMARY KEY)")
-        db.execute("PRAGMA user_version = 7")
+        db.execute("PRAGMA user_version = 8")
     content = database.read_bytes()
-    with pytest.raises(RuntimeError, match="unsupported Achilles database version: 7"):
+    with pytest.raises(RuntimeError, match="unsupported Achilles database version: 8"):
         PageStore(tmp_path)
     assert database.read_bytes() == content
     assert sorted(path.name for path in tmp_path.glob("*.backup")) == []
@@ -552,6 +553,8 @@ def test_existing_database_gains_a_bounded_page_timeline(tmp_path) -> None:
     store = PageStore(tmp_path)
     with store.transaction() as db:
         db.execute("DROP TABLE IF EXISTS page_event")
+        db.execute("ALTER TABLE code_revision DROP COLUMN files")
+        db.execute("ALTER TABLE code_revision DROP COLUMN server_digest")
         db.execute("PRAGMA user_version = 5")
         db.execute("UPDATE page SET title='existing page' WHERE id='home'")
         db.execute(
@@ -580,7 +583,7 @@ def test_existing_database_gains_a_bounded_page_timeline(tmp_path) -> None:
     from achilles.pages import PAGE_EVENT_DETAIL_CHARS, PAGE_EVENT_LIMIT, append_page_event
 
     with store.transaction() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 7
         db.execute(
             "INSERT INTO page(id,route,title,created_at,updated_at) "
             "VALUES('other','/other','other','then','then')"

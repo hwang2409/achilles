@@ -10,12 +10,14 @@ import sqlite3
 import stat
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from .page_activation import ActivationError, ActivationGate
 from .page_build import PageBuildError, atomic_private_write, build_page, effective_dependencies
+from .page_package import FILE_PATH, validate_files
 from .tools import TOOL_BUNDLE_SCHEMA, bundle_digest, canonical_bundle, validate_bundle
 from .validation import ValidationError, validate_schema
 
@@ -65,11 +67,11 @@ _RESTORE_ARGS_SCHEMA = {
 }
 STALE_BUILD = "build started at revision"
 REBUILD_RETRY_SECONDS = 60
-PAGE_FILES = ("src/Page.tsx", "package.json")
+FILES_SCHEMA = {"type": "object", "additionalProperties": {"type": "string"}}
 READ_PAGE_FILE_SCHEMA = {
     "type": "object",
     "properties": {
-        "path": {"enum": list(PAGE_FILES)},
+        "path": {"type": "string", "pattern": FILE_PATH},
         "offset": {"type": "integer", "minimum": 0, "description": "First line, from 0."},
         "limit": {"type": "integer", "minimum": 1, "maximum": 2000},
     },
@@ -79,7 +81,7 @@ READ_PAGE_FILE_SCHEMA = {
 EDIT_PAGE_SCHEMA = {
     "type": "object",
     "properties": {
-        "path": {"enum": list(PAGE_FILES)},
+        "path": {"type": "string", "pattern": FILE_PATH},
         "edits": {
             "type": "array",
             "minItems": 1,
@@ -194,11 +196,19 @@ _NO_CODE_HINT = "this page has no code yet; write it with write_page."
 
 def _page_files(row: sqlite3.Row) -> dict[str, str]:
     """A code revision as the files an agent reads and edits."""
+    if row["files"] is not None:
+        return json.loads(row["files"])
     package = {"dependencies": json.loads(row["dependencies"])}
     return {
         "src/Page.tsx": row["source"],
         "package.json": json.dumps(package, indent=2, sort_keys=True) + "\n",
     }
+
+
+def page_manifest(code) -> dict[str, Any]:
+    if code["files"] is None:
+        return {"format_version": 1, "client": "src/Page.tsx"}
+    return json.loads(json.loads(code["files"])["page.json"])
 
 
 _CANDIDATE_DIAGNOSTICS_CHARS = 2000
@@ -461,6 +471,32 @@ def _add_page_events(db: sqlite3.Connection, database: Path) -> None:
     db.commit()
 
 
+@contextmanager
+def _activation(gate: ActivationGate, page_id: str):
+    try:
+        with gate.activate(page_id):
+            yield
+    except ActivationError as exc:
+        raise ValidationError(
+            "/revision",
+            "an idle page activation gate",
+            str(exc),
+            current={"trace_id": secrets.token_hex(16)},
+        ) from None
+
+
+def _add_page_packages(db: sqlite3.Connection, database: Path) -> None:
+    _backup_once(db, Path(str(database) + ".pre-page-packages-v6.backup"))
+    db.execute("BEGIN IMMEDIATE")
+    if db.execute("PRAGMA user_version").fetchone()[0] == 6:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(code_revision)")}
+        for column in ("files", "server_digest"):
+            if column not in columns:
+                db.execute(f"ALTER TABLE code_revision ADD COLUMN {column} TEXT")
+        db.execute("PRAGMA user_version = 7")
+    db.commit()
+
+
 PAGE_EVENT_LIMIT = 100
 PAGE_EVENT_DETAIL_CHARS = 4000
 TRUNCATED = "… [truncated]"
@@ -504,9 +540,13 @@ def _recent_page_events(db, page_id: str, limit: int) -> list[dict[str, Any]]:
     ]
 
 
+PageStoreError = sqlite3.Error
+
+
 class PageStore:
     def __init__(self, root: Path):
         self.root = root
+        self.activation = ActivationGate()
         self._failed_rebuilds: dict[tuple[str, str], float] = {}
         for directory in (root, root / "pages", root / "bundles", root / "credentials"):
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -515,7 +555,7 @@ class PageStore:
         self.block_model_backup = block_model_backup(self._database)
         db = self._connect()
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5, 6):
+        if version not in (0, 1, 2, 3, 4, 5, 6, 7):
             db.close()
             raise RuntimeError(f"unsupported Achilles database version: {version}")
         if version in (1, 2, 3):
@@ -525,6 +565,8 @@ class PageStore:
             _add_archived_at(db, self._database)
         if db.execute("PRAGMA user_version").fetchone()[0] == 5:
             _add_page_events(db, self._database)
+        if db.execute("PRAGMA user_version").fetchone()[0] == 6:
+            _add_page_packages(db, self._database)
         db.executescript("""
         CREATE TABLE IF NOT EXISTS page (
           id TEXT PRIMARY KEY, route TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
@@ -536,6 +578,7 @@ class PageStore:
         CREATE TABLE IF NOT EXISTS code_revision (
           page_id TEXT NOT NULL REFERENCES page(id), version INTEGER NOT NULL,
           source TEXT NOT NULL, dependencies TEXT NOT NULL,
+          files TEXT, server_digest TEXT,
           resolved_dependencies TEXT NOT NULL DEFAULT '{}', lockfile TEXT NOT NULL DEFAULT '',
           build_report TEXT NOT NULL DEFAULT '{}',
           digest TEXT, artifact_size INTEGER, diagnostics TEXT, runtime_error TEXT,
@@ -586,6 +629,9 @@ class PageStore:
         ensure_column(db, "code_revision", "resolved_dependencies", "TEXT NOT NULL DEFAULT '{}'")
         ensure_column(db, "code_revision", "lockfile", "TEXT NOT NULL DEFAULT ''")
         ensure_column(db, "code_revision", "build_report", "TEXT NOT NULL DEFAULT '{}'")
+        # Versions below v4 already have their own backup and skip the intermediate migrations.
+        ensure_column(db, "code_revision", "files", "TEXT")
+        ensure_column(db, "code_revision", "server_digest", "TEXT")
         ensure_column(db, "page_record", "revision", "INTEGER NOT NULL DEFAULT 1")
         ensure_column(db, "chat", "purpose", "TEXT NOT NULL DEFAULT 'chat'")
         ensure_column(db, "chat", "titled_by_user", "INTEGER NOT NULL DEFAULT 0")
@@ -610,7 +656,7 @@ class PageStore:
         db.execute(
             "INSERT OR IGNORE INTO chat(session_id,page_id,created_at,updated_at) SELECT zeta_session_id,id,created_at,updated_at FROM page WHERE zeta_session_id IS NOT NULL"  # noqa: E501
         )
-        db.execute("PRAGMA user_version = 6")
+        db.execute("PRAGMA user_version = 7")
         db.commit()
         db.close()
         self._chmod_db()
@@ -779,6 +825,7 @@ class PageStore:
             else {
                 "revision": active["version"],
                 "files": _file_sizes(active),
+                "manifest": page_manifest(active),
                 "source": active["source"],
                 "dependencies": json.loads(active["dependencies"]),
                 "resolved_dependencies": json.loads(active["resolved_dependencies"]),
@@ -843,6 +890,19 @@ class PageStore:
         except sqlite3.Error:
             return False
         return True
+
+    def record_handler_event(self, page_id, revision, *, state, summary, detail, trace_id):
+        with self.transaction() as db:
+            append_page_event(
+                db,
+                page_id,
+                revision,
+                kind="handler",
+                state=state,
+                summary=summary,
+                detail=detail,
+                trace_id=trace_id,
+            )
 
     def page_events(self, page_id: str, revision: int | None = None) -> dict[str, Any]:
         with self._connect() as db:
@@ -1595,10 +1655,17 @@ class PageStore:
     def write_page(
         self,
         page_id: str,
-        source: str,
-        dependencies: dict[str, str],
+        source: str = "",
+        dependencies: dict[str, str] | None = None,
         expected_revision: int | None = None,
+        files: dict[str, str] | None = None,
     ) -> dict[str, Any]:
+        trace = secrets.token_hex(16)
+        if files is not None:
+            manifest, files, dependencies = validate_files(files)
+            source = files[manifest["client"]]
+        if dependencies is None:
+            dependencies = {}
         page = self.page(page_id)
         if page is None:
             raise ValidationError("/page", "an existing page", "not_found")
@@ -1608,7 +1675,8 @@ class PageStore:
         stamp = now()
         error_code = "compile_error"
         try:
-            result = build_page(self.root, page_id, source, dependencies)
+            kwargs = {"files": files} if files is not None else {}
+            result = build_page(self.root, page_id, source, dependencies, **kwargs)
             diagnostics = None
             digest = result["digest"]
             size = result["size"]
@@ -1622,7 +1690,8 @@ class PageStore:
             error_code = exc.code
             digest = None
             size = None
-        with self.transaction() as db:
+        gate = _activation(self.activation, page_id) if diagnostics is None else nullcontext()
+        with gate, self.transaction() as db:
             active = db.execute(
                 "SELECT COALESCE(active_code_revision, 0) FROM page WHERE id=?", (page_id,)
             ).fetchone()[0]
@@ -1640,7 +1709,8 @@ class PageStore:
                 (
                     "INSERT INTO code_revision(page_id,version,source,dependencies,"
                     "resolved_dependencies,lockfile,build_report,digest,artifact_size,"
-                    "diagnostics,runtime_error,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"
+                    "diagnostics,runtime_error,created_at,files,server_digest) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
                 ),
                 (
                     page_id,
@@ -1655,6 +1725,8 @@ class PageStore:
                     diagnostics,
                     None,
                     stamp,
+                    json.dumps(files, sort_keys=True) if files is not None else None,
+                    result.get("server_digest") if diagnostics is None else None,
                 ),
             )
             append_page_event(
@@ -1666,6 +1738,7 @@ class PageStore:
                 summary="Build succeeded"
                 if diagnostics is None
                 else f"Build failed ({error_code})",
+                trace_id=trace,
                 detail=f"Bundle size: {size:,} bytes." if diagnostics is None else diagnostics,
             )
             if diagnostics is None:
@@ -1680,7 +1753,11 @@ class PageStore:
             )
         if diagnostics:
             raise ValidationError(
-                "/source", "a current valid build", error_code, diagnostics, {"revision": version}
+                "/source",
+                "a current valid build",
+                error_code,
+                diagnostics,
+                {"revision": version, "trace_id": trace},
             )
         return {
             "page_id": page_id,
@@ -1710,7 +1787,10 @@ class PageStore:
         if row is None:
             raise ValidationError("/path", "a page with code", "not_found", _NO_CODE_HINT)
         # shortcut: chunks count lines, so one huge line is returned whole; count bytes if needed
-        lines = _page_files(row)[path].splitlines(keepends=True)
+        files = _page_files(row)
+        if path not in files:
+            raise ValidationError("/path", "a listed package file", "not_found")
+        lines = files[path].splitlines(keepends=True)
         end = min(offset + limit, len(lines))
         return {
             "path": path,
@@ -1744,6 +1824,8 @@ class PageStore:
                 {"revision": row["version"]},
             )
         files = _page_files(row)
+        if path not in files:
+            raise ValidationError("/path", "a listed package file", "not_found")
         text = files[path]
         for index, edit in enumerate(edits):
             count = text.count(edit["old_string"])
@@ -1761,6 +1843,8 @@ class PageStore:
                 )
             text = text.replace(edit["old_string"], edit["new_string"], 1)
         files[path] = text
+        if row["files"] is not None:
+            return self.write_page(page_id, expected_revision=active[0], files=files)
         try:
             package = json.loads(files["package.json"])
             dependencies = package["dependencies"]
@@ -1776,7 +1860,7 @@ class PageStore:
         validate_schema(
             {"version": version, "expected_version": expected_version}, _RESTORE_ARGS_SCHEMA
         )
-        with self.transaction() as db:
+        with _activation(self.activation, page_id), self.transaction() as db:
             page = db.execute(
                 "SELECT id,create_mode,active_code_revision FROM page WHERE id=?", (page_id,)
             ).fetchone()
@@ -1794,8 +1878,8 @@ class PageStore:
             ).fetchone()[0]
             stamp = now()
             db.execute(
-                "INSERT INTO code_revision(page_id,version,source,dependencies,resolved_dependencies,lockfile,build_report,digest,artifact_size,diagnostics,runtime_error,created_at) "  # noqa: E501
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO code_revision(page_id,version,source,dependencies,resolved_dependencies,lockfile,build_report,digest,artifact_size,diagnostics,runtime_error,created_at,files,server_digest) "  # noqa: E501
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     page_id,
                     new_version,
@@ -1809,6 +1893,8 @@ class PageStore:
                     None,
                     None,
                     stamp,
+                    source["files"],
+                    source["server_digest"],
                 ),
             )
             db.execute(
@@ -1851,8 +1937,12 @@ class PageStore:
                 json.loads(code["dependencies"]),
                 code["lockfile"] or None,
                 wait=False,
+                **({"files": _page_files(code)} if code["files"] is not None else {}),
             )
-            if built["digest"] != code["digest"]:
+            if (
+                built["digest"] != code["digest"]
+                or built.get("server_digest") != code["server_digest"]
+            ):
                 raise PageBuildError("the rebuilt artifact differs from the saved revision")
         except PageBuildError as exc:
             self._failed_rebuilds[failed] = time.monotonic()
