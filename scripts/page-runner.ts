@@ -21,7 +21,9 @@ async function* lines(stream: AsyncIterable<Uint8Array>) {
       chunk.copy(buf, used, offset, offset + count);
       used += count;
       if (end < 0) break;
-      yield JSON.parse(decoder.decode(buf.subarray(0, used)));
+      const frame = JSON.parse(decoder.decode(buf.subarray(0, used)));
+      buf.fill(0, 0, used);
+      yield frame;
       used = 0;
       offset = end + 1;
     }
@@ -92,11 +94,12 @@ async function collect(stream: ReadableStream<Uint8Array>, limit: number, overfl
 async function invoke(frame, drained: () => void) {
   const proc = Bun.spawn([process.execPath, import.meta.path, '--child'], {
     cwd: '/tmp', env: { HOME: '/tmp', PATH: '/usr/local/bin:/usr/bin:/bin' },
-    stdin: new Blob([encode({ name: frame.name, input: frame.input, context: frame.trace ? {
-      pageId: frame.page, revision: frame.revision, traceId: frame.trace,
-    } : undefined }) + '\n']),
+    stdin: new Blob([encode({ name: frame.name, input: frame.input, context: {
+      pageId: frame.page, revision: frame.revision, traceId: frame.trace, secrets: frame.secrets ?? {},
+    } }) + '\n']),
     stdout: 'pipe', stderr: 'pipe',
   });
+  delete frame.secrets;
   let error: string | undefined;
   function stop(code: string) {
     error ??= code;
@@ -104,12 +107,16 @@ async function invoke(frame, drained: () => void) {
   }
   const timer = setTimeout(() => stop('handler_timeout'), frame.timeout_ms);
   const out = collect(proc.stdout, BODY, () => stop('result_too_large'));
-  const err = collect(proc.stderr, LOG, () => stop('handler_log_overflow'));
+  let logOverflow = false;
+  const err = collect(proc.stderr, LOG, () => {
+    logOverflow = true;
+    stop('handler_log_overflow');
+  });
   try {
     const code = await proc.exited;
     drained();
     const [data, logs] = await Promise.all([out, err]);
-    const detail = frame.trace ? { logs: logs.toString("utf8").slice(0, 2000) } : {};
+    const detail = frame.trace ? { logs: logOverflow ? '' : logs.toString("utf8") } : {};
     if (error) return { error, ...detail };
     if (code === 137 || proc.signalCode === 'SIGKILL') process.exit(70);
     if (code !== 0) return { error: 'handler_exit', ...detail };
@@ -148,8 +155,14 @@ async function supervisor() {
   }, 15_000);
   try {
     for await (const f of lines(process.stdin)) {
-      if (active || f?.v !== 1 || f.kind !== 'invoke' || Object.keys(f).length !== (Object.hasOwn(f, 'trace') ? 10 : 9)
+      if (active || f?.v !== 1 || f.kind !== 'invoke' || Object.keys(f).length !== 9 + Number(Object.hasOwn(f, 'trace')) + Number(Object.hasOwn(f, 'secrets'))
           || (Object.hasOwn(f, 'trace') && (typeof f.trace !== 'string' || !/^[a-f0-9]{32}$/.test(f.trace)))
+          || (Object.hasOwn(f, 'secrets') && (
+            !f.secrets || typeof f.secrets !== 'object' || Array.isArray(f.secrets)
+            || Object.keys(f.secrets).length > 32
+            || Object.entries(f.secrets).some(([name, value]) => !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name)
+              || typeof value !== 'string' || !value || Buffer.byteLength(value) > 4096)
+          ))
           || !/^[a-z0-9_-]{1,64}$/.test(f.page)
           || !Number.isSafeInteger(f.revision) || f.revision < 1
           || typeof f.token !== 'string' || !digest.test(f.token)

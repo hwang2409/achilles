@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 
+from .page_secrets import MAX_SECRETS, SECRET_NAME
 from .validation import ValidationError
 
 FILE_PATH = (
@@ -52,17 +53,28 @@ def validate_files(files):
         invalid("/files", "valid page.json and package.json without duplicate keys")
     if (
         not isinstance(manifest, dict)
-        or set(manifest) - {"format_version", "client", "server", "routes"}
+        or set(manifest) - {"format_version", "client", "server", "routes", "secrets"}
         or type(manifest.get("format_version")) is not int
         or manifest["format_version"] != 1
     ):
-        invalid("/files/page.json", "format_version 1 with client, optional server and routes")
+        invalid(
+            "/files/page.json", "format_version 1 with client, optional server, routes and secrets"
+        )
     for key, prefix in (("client", "src/"), ("server", "server/")):
         if key == "server" and key not in manifest:
             continue
         entry = manifest.get(key)
         if not isinstance(entry, str) or not entry.startswith(prefix) or entry not in files:
             invalid(f"/files/page.json/{key}", f"a listed file under {prefix}", "invalid_path")
+    declared = manifest.get("secrets", [])
+    if (
+        not isinstance(declared, list)
+        or len(declared) > MAX_SECRETS
+        or (declared and "server" not in manifest)
+        or not all(isinstance(name, str) and re.fullmatch(SECRET_NAME, name) for name in declared)
+        or len({name.lower() for name in declared}) != len(declared)
+    ):
+        invalid("/files/page.json/secrets", "up to 32 unique secret names with a server entry")
     routes = manifest.get("routes", [])
     if not isinstance(routes, list) or len(routes) > 64 or (routes and "server" not in manifest):
         invalid("/files/page.json/routes", "up to 64 routes with a server entry")

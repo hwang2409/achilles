@@ -3,6 +3,7 @@ import { shellHeaders } from "../shell";
 import { Button } from "../surface/Button";
 import { ModuleFrame, ModuleState } from "../surface/ModuleState";
 import { pagesRoute, surfaceHref } from "../surface/routes";
+import { PageSecrets } from "./PageSecrets";
 import "./page-health.css";
 
 type PageEvent = {
@@ -44,7 +45,7 @@ export function PageHealth({ pageId, revision, render }: { pageId: string; revis
   else if (!timeline) content = <ModuleState kind="loading" title="reading page health…" />;
   else if (revision) content = <RevisionDetails code={timeline.revision} />;
   else if (render) content = <RenderResult pageId={pageId} event={timeline.events.find((item) => item.kind === "render" && String(item.id) === render)} />;
-  else content = <EventTimeline pageId={pageId} events={timeline.events} />;
+  else content = <><PageSecrets key={pageId} pageId={pageId} /><EventTimeline pageId={pageId} events={timeline.events} /></>;
   return <ModuleFrame title={revision ? `Revision ${revision}` : render ? "Render result" : "Page health"} subtitle={timeline?.title}
     actions={<a className="health-link" href={revision || render ? href : timeline ? surfaceHref(timeline.route) : surfaceHref(pagesRoute.path)}>{revision || render ? "Back to health" : timeline ? "Back to page" : "Back to Pages"}</a>}>
     <div className="page-health">{content}</div>

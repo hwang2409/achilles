@@ -1,0 +1,223 @@
+import asyncio
+import json
+import secrets
+import sqlite3
+import stat
+
+import homes
+import pytest
+from starlette.testclient import TestClient
+from test_page_routes import package
+from test_page_runtime import _seed, docker, docker_homes  # noqa: F401 -- Docker gate fixtures
+
+from achilles import page_routes
+from achilles.page_package import validate_files
+from achilles.page_runtime import PageRuntime, PageRuntimeError
+from achilles.page_secrets import InvalidSecret, SecretRedactor, SecretUnavailable
+from achilles.pages import PageStore
+from achilles.validation import ValidationError
+
+
+def _package(names=("API_KEY",)):
+    files = package()
+    manifest = json.loads(files["page.json"])
+    files["page.json"] = json.dumps({**manifest, "secrets": list(names)})
+    return files
+
+
+def _declare(store, page="home", revision=1, names=("API_KEY",)):
+    with store.transaction() as db:
+        db.execute(
+            "INSERT OR IGNORE INTO code_revision (page_id,version,source,dependencies,created_at) "
+            "VALUES(?,?,'client','{}','now')",
+            (page, revision),
+        )
+        db.execute(
+            "UPDATE code_revision SET files=? WHERE page_id=? AND version=?",
+            (json.dumps(_package(names)), page, revision),
+        )
+        db.execute("UPDATE page SET active_code_revision=? WHERE id=?", (revision, page))
+
+
+@pytest.mark.parametrize("names", [("../../x",), ("x", "X"), ("",), ("ümlaut",), (123,)])
+def test_invalid_secret_declaration(names):
+    with pytest.raises(ValidationError) as exc:
+        validate_files(_package(names))
+    assert exc.value.code == "invalid_manifest"
+    assert exc.value.path == "/files/page.json/secrets"
+
+
+def test_grant_and_revision_intersection(tmp_path):
+    store = PageStore(tmp_path)
+    value = f"synthetic:{secrets.token_hex(16)}"
+    _declare(store)
+    with store.transaction() as db:
+        db.execute(
+            "INSERT INTO page(id,route,title,created_at,updated_at) "
+            "VALUES('peer','/peer','peer','now','now')"
+        )
+    _declare(store, "peer")
+    with pytest.raises(SecretUnavailable):
+        store.invocation_secrets("home", 1, "hello")
+    with pytest.raises(InvalidSecret):
+        store.change_page_secret("home", "UNDECLARED", value=value)
+    assert store.change_page_secret("home", "API_KEY", value=value) == {
+        "name": "API_KEY",
+        "status": "granted",
+    }
+    path = tmp_path / "secrets/home/API_KEY"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert all(
+        stat.S_IMODE(folder.stat().st_mode) == 0o700 for folder in (path.parent, path.parent.parent)
+    )
+    assert store.invocation_secrets("home", 1, "undeclared") == {}
+    assert store.page_secret_status("home")[0]["last_used_at"] is None
+    with pytest.raises(SecretUnavailable):
+        store.invocation_secrets("peer", 1, "hello")
+    snapshot = store.invocation_secrets("home", 1, "hello")
+    assert snapshot == {"API_KEY": value}
+    assert store.page_secret_status("home")[0]["last_used_at"]
+    assert store.inspect_page("home")["secrets"] == {
+        "declared": ["API_KEY"],
+        "granted": ["API_KEY"],
+        "missing": [],
+    }
+    _declare(store, revision=2, names=())
+    assert store.invocation_secrets("home", 2, "hello") == {}
+    store.change_page_secret("home", "API_KEY", revoke=True)
+    assert not path.exists()
+    assert snapshot == {"API_KEY": value}
+    _declare(store, revision=3)
+    with pytest.raises(SecretUnavailable):
+        store.invocation_secrets("home", 3, "hello")
+    assert store.inspect_page("home")["secrets"]["missing"] == ["API_KEY"]
+    with sqlite3.connect(tmp_path / "achilles.sqlite3") as db:
+        assert value not in "\n".join(db.iterdump())
+
+
+def test_secrets_migration_backs_up_before_create(tmp_path):
+    store = PageStore(tmp_path)
+    _declare(store)
+    with store.transaction() as db:
+        db.execute("DROP TABLE page_secret")
+        db.execute("PRAGMA user_version = 7")
+    backup = tmp_path / "achilles.sqlite3.pre-page-secrets-v7.backup"
+    assert not backup.exists()
+    migrated = PageStore(tmp_path)
+    assert migrated.page_secret_status("home")[0]["status"] == "missing"
+    with sqlite3.connect(backup) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (7,)
+        assert db.execute("SELECT COUNT(*) FROM code_revision").fetchone() == (1,)
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='page_secret'").fetchone()
+    original = backup.read_bytes()
+    PageStore(tmp_path)
+    assert backup.read_bytes() == original
+
+
+def test_secret_api_requires_shell_and_only_returns_metadata(tmp_path, monkeypatch):
+    monkeypatch.setenv("ACHILLES_HOME", str(tmp_path))
+    store = PageStore(tmp_path)
+    _declare(store)
+    app = homes.app(bind_host="127.0.0.1")
+    shell = {"x-achilles-shell": app.app.state.shell_token}
+    bearer = {"authorization": f"Bearer {store.ensure_credential('home')}"}
+    value = f"synthetic:{secrets.token_hex(16)}"
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 1234)) as client:
+        url = "/api/pages/home/secrets"
+        for headers in (bearer, shell | {"origin": "null"}):
+            assert client.get(url, headers=headers).status_code == 403
+            assert (
+                client.put(f"{url}/API_KEY", headers=headers, json={"value": value}).status_code
+                == 403
+            )
+            assert client.delete(f"{url}/API_KEY", headers=headers).status_code == 403
+        response = client.put(f"{url}/API_KEY", headers=shell, json={"value": value})
+        assert response.json() == {"name": "API_KEY", "status": "granted"}
+        assert response.headers["cache-control"] == "no-store"
+        assert client.get(url, headers=shell).json() == [
+            {"name": "API_KEY", "declared": True, "status": "granted", "last_used_at": None}
+        ]
+        assert client.delete(f"{url}/API_KEY", headers=shell).json() == {
+            "name": "API_KEY",
+            "status": "revoked",
+        }
+
+
+def test_redactor_replaces_exact_values_in_nested_keys_and_strings():
+    value = 'test\nwith"quotes😀'
+    redact = SecretRedactor([value, value + "more"]).redact
+    assert redact({value: [value + "more", 1, True, None, "ok"]}) == {
+        "[redacted]": ["[redacted]", 1, True, None, "ok"]
+    }
+    assert "[redacted]" not in SecretRedactor(["[redacted]"]).redact("[redacted]")
+
+
+def test_runner_secret_snapshot_and_redaction(docker, docker_homes):  # noqa: F811
+    tmp_path = docker_homes
+    code = tmp_path / "probe.mjs"
+    code.write_text("""
+export async function hello(request, ctx) {
+    const key = ctx.secrets.API_KEY;
+    if (!key) return {status: 200, headers: {}, body: {configured: false}};
+    if (request.query.mode === 'slow') await Bun.sleep(2000);
+    if (request.query.mode === 'overflow') process.stderr.write(key.repeat(65536));
+    process.stderr.write('x '.repeat(999) + key);
+    if (request.query.mode === 'error') throw Error(key);
+    return {status: 200, headers: {},
+            body: {echo: key, env: JSON.stringify(process.env)}};
+}
+export function undeclared(input, ctx) { return Object.keys(ctx.secrets); }
+""")
+    store = PageStore(tmp_path)
+    for page in ("home", "peer"):
+        _seed(store, page, code)
+    _declare(store)
+    value = f"test:{secrets.token_hex(16)}"
+    store.change_page_secret("home", "API_KEY", value=value)
+
+    async def exercise():
+        runtime = PageRuntime(store, "127.0.0.1")
+        try:
+
+            async def route(mode="echo", page="home"):
+                return await page_routes.call_page_route(
+                    runtime, page, {"method": "GET", "path": "/hello", "query": {"mode": mode}}
+                )
+
+            good = await route()
+            assert good["body"]["echo"] == "[redacted]"
+            assert good["logs"].endswith(" [r")
+            assert value not in json.dumps(good)
+            assert value not in docker("inspect", runtime.runners["home"].name).stdout.decode()
+            failed = await route("error")
+            assert failed["error"] == "handler_failed" and failed["logs"].endswith(" [r")
+            overflow = await route("overflow")
+            assert overflow["error"] == "handler_log_overflow" and overflow["logs"] == ""
+            assert await runtime.invoke("home", "undeclared", None) == []
+            _declare(store, "peer", names=())
+            assert (await route(page="peer"))["body"] == {"configured": False}
+            running = asyncio.create_task(route("slow"))
+            try:
+                async with asyncio.timeout(10):
+                    while runtime.runners["home"].invocation is None:
+                        assert not running.done()
+                        await asyncio.sleep(0.01)
+                store.change_page_secret("home", "API_KEY", revoke=True)
+                assert (await asyncio.wait_for(running, 10))["body"]["echo"] == "[redacted]"
+                assert (await route())["error"] == "secret_unavailable"
+                with pytest.raises(PageRuntimeError, match="^secret_unavailable$"):
+                    await runtime.invoke("home", "hello", None)
+            finally:
+                if not running.done():
+                    running.cancel()
+                    await asyncio.wait_for(asyncio.gather(running, return_exceptions=True), 10)
+            assert value not in json.dumps(store.page_events("home"))
+            assert value not in json.dumps(store.inspect_page("home", include_events=True))
+            assert all(
+                value.encode() not in artifact.read_bytes()
+                for artifact in (tmp_path / "bundles").glob("*.mjs")
+            )
+        finally:
+            await runtime.aclose()
+
+    asyncio.run(exercise())

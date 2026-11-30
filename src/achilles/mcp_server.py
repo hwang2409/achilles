@@ -92,6 +92,14 @@ INSPECT_PAGE_OUTPUT_SCHEMA = {
         "create_mode": {"type": "boolean"},
         "code": {"type": ["object", "null"]},
         "candidate": {"type": ["object", "null"]},
+        "secrets": {
+            "type": "object",
+            "properties": {
+                name: {"type": "array", "items": {"type": "string"}}
+                for name in ("declared", "granted", "missing")
+            },
+            "additionalProperties": False,
+        },
         "events": {"type": "array", "items": {"type": "object"}},
         "tools": {"type": "array", "items": {"type": "object"}},
         "collections": {
@@ -345,6 +353,8 @@ def build_mcp(store: PageStore, runtime: PageRuntime):
                     + "Inspect the active React package (file sizes, dependency versions), a "
                     "newer failed build as candidate with its diagnostics, code revision "
                     "history, record counts, tools, and pages created by this page. "
+                    "Secrets lists declared, granted, and missing names only. Declare names in "
+                    "page.json and ask the user to set values in Page health, never in chat. "
                     "Set events to true to include the latest page health events."
                 ),
                 inputSchema=INSPECT_PAGE_SCHEMA,

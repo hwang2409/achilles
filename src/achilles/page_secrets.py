@@ -1,0 +1,138 @@
+"""Private page values and the redaction seam for complete invocation results."""
+
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .page_build import atomic_private_write
+
+SECRET_NAME = r"[A-Za-z][A-Za-z0-9_]{0,63}"
+MAX_SECRETS = 32
+MAX_SECRET_BYTES = 4096
+
+
+class SecretUnavailable(Exception):
+    pass
+
+
+class InvalidSecret(Exception):
+    pass
+
+
+def create_table(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS page_secret (
+            page_id TEXT NOT NULL REFERENCES page(id),
+            name TEXT NOT NULL COLLATE NOCASE,
+            granted INTEGER NOT NULL CHECK(granted IN (0, 1)),
+            last_used_at TEXT,
+            PRIMARY KEY (page_id, name)
+        )
+    """)
+
+
+class PageSecrets:
+    def __init__(self, root: Path):
+        self.root = root / "secrets"
+
+    def _directory(self, page_id):
+        if not re.fullmatch(r"[a-z0-9_-]{1,64}", page_id):
+            raise KeyError(page_id)
+        return self.root / page_id
+
+    def status(self, db, page_id, declared):
+        rows = {
+            row["name"].lower(): row
+            for row in db.execute("SELECT * FROM page_secret WHERE page_id=?", (page_id,))
+        }
+        names = {key: row["name"] for key, row in rows.items()}
+        names.update((name.lower(), name) for name in declared)
+        return [
+            {
+                "name": name,
+                "declared": name in declared,
+                "status": ("granted" if rows[key]["granted"] else "revoked")
+                if key in rows
+                else "missing",
+                "last_used_at": rows[key]["last_used_at"] if key in rows else None,
+            }
+            for key, name in sorted(names.items())
+        ]
+
+    def change(self, db, page_id, declared, name, *, value=None, revoke=False):
+        if not isinstance(name, str) or not re.fullmatch(SECRET_NAME, name):
+            raise InvalidSecret
+        directory = self._directory(page_id)
+        existing = db.execute(
+            "SELECT name FROM page_secret WHERE page_id=? AND name=?", (page_id, name)
+        ).fetchone()
+        if revoke:
+            if not existing:
+                raise InvalidSecret
+            (directory / existing["name"]).unlink(missing_ok=True)
+            db.execute(
+                "UPDATE page_secret SET granted=0 WHERE page_id=? AND name=?", (page_id, name)
+            )
+            return {"name": name, "status": "revoked"}
+        if name not in declared or not isinstance(value, str):
+            raise InvalidSecret
+        try:
+            content = value.encode("utf-8")
+        except UnicodeError:
+            raise InvalidSecret from None
+        if not 1 <= len(content) <= MAX_SECRET_BYTES:
+            raise InvalidSecret
+        for folder in (self.root, directory):
+            folder.mkdir(mode=0o700, exist_ok=True)
+            folder.chmod(0o700)
+        atomic_private_write(directory / (existing["name"] if existing else name), content)
+        db.execute(
+            "INSERT INTO page_secret(page_id,name,granted) VALUES (?,?,1) "
+            "ON CONFLICT(page_id,name) DO UPDATE SET granted=1, last_used_at=NULL",
+            (page_id, name),
+        )
+        return {"name": name, "status": "granted"}
+
+    def snapshot(self, db, page_id, declared):
+        directory = self._directory(page_id)
+        values = {}
+        for name in declared:
+            row = db.execute(
+                "SELECT name FROM page_secret WHERE page_id=? AND name=? AND granted=1",
+                (page_id, name),
+            ).fetchone()
+            if row is None:
+                raise SecretUnavailable
+            try:
+                with (directory / row["name"]).open("rb") as file:
+                    raw = file.read(MAX_SECRET_BYTES + 1)
+                if not 1 <= len(raw) <= MAX_SECRET_BYTES:
+                    raise SecretUnavailable
+                values[name] = raw.decode("utf-8")
+            except (OSError, UnicodeError):
+                raise SecretUnavailable from None
+        stamp = datetime.now(UTC).isoformat()
+        db.executemany(
+            "UPDATE page_secret SET last_used_at=? WHERE page_id=? AND name=?",
+            [(stamp, page_id, name) for name in values],
+        )
+        return values
+
+
+class SecretRedactor:
+    def __init__(self, values=()):
+        self.values = sorted({value for value in values if value}, key=len, reverse=True)
+
+    def redact(self, value):
+        if not self.values:
+            return value
+        if isinstance(value, str):
+            for secret in self.values:
+                value = value.replace(secret, "[redacted]")
+            # A short secret may match the marker or span its edges.
+            return "" if any(secret in value for secret in self.values) else value
+        if isinstance(value, dict):
+            return {self.redact(key): self.redact(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self.redact(item) for item in value]
+        return value

@@ -18,6 +18,8 @@ from typing import Any, Literal
 from .page_activation import ActivationError, ActivationGate
 from .page_build import PageBuildError, atomic_private_write, build_page, effective_dependencies
 from .page_package import FILE_PATH, validate_files
+from .page_secrets import PageSecrets
+from .page_secrets import create_table as create_page_secret_table
 from .tools import TOOL_BUNDLE_SCHEMA, bundle_digest, canonical_bundle, validate_bundle
 from .validation import ValidationError, validate_schema
 
@@ -502,6 +504,15 @@ PAGE_EVENT_DETAIL_CHARS = 4000
 TRUNCATED = "… [truncated]"
 
 
+def _add_page_secrets(db: sqlite3.Connection, database: Path) -> None:
+    _backup_once(db, Path(str(database) + ".pre-page-secrets-v7.backup"))
+    db.execute("BEGIN IMMEDIATE")
+    if db.execute("PRAGMA user_version").fetchone()[0] == 7:
+        create_page_secret_table(db)
+        db.execute("PRAGMA user_version = 8")
+    db.commit()
+
+
 def append_page_event(
     db: sqlite3.Connection,
     page_id: str,
@@ -547,6 +558,7 @@ class PageStore:
     def __init__(self, root: Path):
         self.root = root
         self.activation = ActivationGate()
+        self.secrets = PageSecrets(root)
         self._failed_rebuilds: dict[tuple[str, str], float] = {}
         for directory in (root, root / "pages", root / "bundles", root / "credentials"):
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -555,7 +567,7 @@ class PageStore:
         self.block_model_backup = block_model_backup(self._database)
         db = self._connect()
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5, 6, 7):
+        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8):
             db.close()
             raise RuntimeError(f"unsupported Achilles database version: {version}")
         if version in (1, 2, 3):
@@ -567,6 +579,8 @@ class PageStore:
             _add_page_events(db, self._database)
         if db.execute("PRAGMA user_version").fetchone()[0] == 6:
             _add_page_packages(db, self._database)
+        if db.execute("PRAGMA user_version").fetchone()[0] == 7:
+            _add_page_secrets(db, self._database)
         db.executescript("""
         CREATE TABLE IF NOT EXISTS page (
           id TEXT PRIMARY KEY, route TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
@@ -656,7 +670,8 @@ class PageStore:
         db.execute(
             "INSERT OR IGNORE INTO chat(session_id,page_id,created_at,updated_at) SELECT zeta_session_id,id,created_at,updated_at FROM page WHERE zeta_session_id IS NOT NULL"  # noqa: E501
         )
-        db.execute("PRAGMA user_version = 7")
+        create_page_secret_table(db)
+        db.execute("PRAGMA user_version = 8")
         db.commit()
         db.close()
         self._chmod_db()
@@ -868,9 +883,65 @@ class PageStore:
     def inspect_page(self, page_id: str, include_events: bool = False) -> dict[str, Any]:
         with self._connect() as db:
             result = self._inspect_page(db, page_id)
+            rows = self.secrets.status(
+                db, page_id, (result["code"] or {}).get("manifest", {}).get("secrets", [])
+            )
+            result["secrets"] = {
+                "declared": [row["name"] for row in rows if row["declared"]],
+                "granted": [row["name"] for row in rows if row["status"] == "granted"],
+                "missing": [
+                    row["name"] for row in rows if row["declared"] and row["status"] != "granted"
+                ],
+            }
             if include_events:
                 result["events"] = _recent_page_events(db, page_id, 10)
             return result
+
+    def _secret_manifest(self, db, page_id, revision=None):
+        page = db.execute(
+            "SELECT active_code_revision FROM page WHERE id=? AND archived_at IS NULL", (page_id,)
+        ).fetchone()
+        if page is None:
+            raise KeyError(page_id)
+        row = db.execute(
+            "SELECT files FROM code_revision WHERE page_id=? AND version=?",
+            (page_id, revision if revision is not None else page["active_code_revision"]),
+        ).fetchone()
+        return page_manifest(row) if row is not None else {}
+
+    def page_secret_status(self, page_id):
+        with self._connect() as db:
+            return self.secrets.status(
+                db, page_id, self._secret_manifest(db, page_id).get("secrets", [])
+            )
+
+    def change_page_secret(self, page_id, name, *, value=None, revoke=False):
+        with self.transaction() as db:
+            manifest = self._secret_manifest(db, page_id)
+            result = self.secrets.change(
+                db, page_id, manifest.get("secrets", []), name, value=value, revoke=revoke
+            )
+            append_page_event(
+                db,
+                page_id,
+                None,
+                kind="secret",
+                state="info",
+                summary="Secret revoked" if revoke else "Secret granted",
+            )
+            return result
+
+    def invocation_secrets(self, page_id, revision, export):
+        with self.transaction() as db:
+            manifest = self._secret_manifest(db, page_id, revision)
+            declared = manifest.get("secrets", [])
+            if not declared or not any(
+                entry["export"] == export
+                for field in ("routes", "jobs")
+                for entry in manifest.get(field, [])
+            ):
+                return {}
+            return self.secrets.snapshot(db, page_id, declared)
 
     def record_runner_event(
         self, page_id: str, revision: int | None, summary: str, code: str | None
