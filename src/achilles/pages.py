@@ -507,11 +507,11 @@ TRUNCATED = "… [truncated]"
 
 
 def _add_page_secrets(db: sqlite3.Connection, database: Path) -> None:
-    _backup_once(db, Path(str(database) + ".pre-page-secrets-v8.backup"))
+    _backup_once(db, Path(str(database) + ".pre-page-secrets-v9.backup"))
     db.execute("BEGIN IMMEDIATE")
-    if db.execute("PRAGMA user_version").fetchone()[0] == 8:
+    if db.execute("PRAGMA user_version").fetchone()[0] == 9:
         create_page_secret_table(db)
-        db.execute("PRAGMA user_version = 9")
+        db.execute("PRAGMA user_version = 10")
     db.commit()
 
 
@@ -570,7 +570,7 @@ class PageStore:
         self.block_model_backup = block_model_backup(self._database)
         db = self._connect()
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9):
+        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
             db.close()
             raise RuntimeError(f"unsupported Achilles database version: {version}")
         if version in (1, 2, 3):
@@ -584,12 +584,30 @@ class PageStore:
             _add_page_packages(db, self._database)
         if db.execute("PRAGMA user_version").fetchone()[0] == 7:
             _backup_once(db, Path(str(self._database) + ".pre-page-sql-v7.backup"))
+        if version == 9:
+            _add_page_secrets(db, self._database)
+        if version == 8:
+            _backup_once(db, Path(str(self._database) + ".pre-page-jobs-v8.backup"))
         db.executescript("""
         CREATE TABLE IF NOT EXISTS activation_intent (
           page_id TEXT PRIMARY KEY REFERENCES page(id), old_revision INTEGER,
           candidate_revision INTEGER NOT NULL, migrations TEXT NOT NULL, baseline TEXT NOT NULL,
           snapshot TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase='prepared')
         );
+        CREATE TABLE IF NOT EXISTS page_job (
+          id TEXT PRIMARY KEY, page_id TEXT NOT NULL, pinned_revision INTEGER NOT NULL,
+          name TEXT NOT NULL, input TEXT NOT NULL, idempotency_key TEXT,
+          status TEXT NOT NULL
+            CHECK(status IN ('queued','running','succeeded','failed','cancelled')),
+          attempt INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL,
+          available_at REAL NOT NULL, lease_owner TEXT, lease_expires_at REAL,
+          trace_id TEXT NOT NULL, output TEXT, error TEXT, logs TEXT NOT NULL DEFAULT '',
+          created_at REAL NOT NULL, updated_at REAL NOT NULL,
+          FOREIGN KEY(page_id,pinned_revision) REFERENCES code_revision(page_id,version),
+          UNIQUE(page_id,name,idempotency_key)
+        );
+        CREATE INDEX IF NOT EXISTS page_job_ready ON page_job(status,available_at,id);
+        CREATE INDEX IF NOT EXISTS page_job_recent ON page_job(page_id,created_at DESC,id);
         CREATE TABLE IF NOT EXISTS page (
           id TEXT PRIMARY KEY, route TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
           zeta_session_id TEXT, active_code_revision INTEGER,
@@ -678,13 +696,13 @@ class PageStore:
         db.execute(
             "INSERT OR IGNORE INTO chat(session_id,page_id,created_at,updated_at) SELECT zeta_session_id,id,created_at,updated_at FROM page WHERE zeta_session_id IS NOT NULL"  # noqa: E501
         )
+        if version < 9:
+            db.execute("PRAGMA user_version = 9")
         if version == 0:
             create_page_secret_table(db)
-            db.execute("PRAGMA user_version = 9")
-        elif version < 8:
-            db.execute("PRAGMA user_version = 8")
+            db.execute("PRAGMA user_version = 10")
         db.commit()
-        if version not in (0, 9):
+        if version < 9 and version != 0:
             _add_page_secrets(db, self._database)
         db.close()
         self._chmod_db()
@@ -804,7 +822,7 @@ class PageStore:
 
     @contextmanager
     def serve_lock(self):
-        # The admission gate is in-process. A second server must not recover a live intent.
+        # Activation recovery and the runner sweep must never touch a live peer.
         fd = os.open(self.root / ".page-store.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             try:
@@ -1116,9 +1134,9 @@ class PageStore:
             )
             return result
 
-    def page_secret_redactor(self, page_id):
+    def page_secret_redactor(self, page_id, extra=()):
         with self.transaction() as db:
-            return self.secrets.redactor(db, page_id)
+            return self.secrets.redactor(db, page_id, extra)
 
     def invocation_secrets(self, page_id, revision, export):
         with self.transaction() as db:
@@ -2180,15 +2198,12 @@ class PageStore:
                 )
         return {"revision": new_version, "restored_from": version, "digest": source["digest"]}
 
-    def page_code(self, page_id: str) -> dict[str, Any] | None:
+    def page_code(self, page_id: str, *, revision: int | None = None) -> dict[str, Any] | None:
         with self._connect() as db:
-            row = db.execute(
-                "SELECT active_code_revision FROM page WHERE id=?", (page_id,)
-            ).fetchone()
-            if row is None or row[0] is None:
-                return None
             code = db.execute(
-                "SELECT * FROM code_revision WHERE page_id=? AND version=?", (page_id, row[0])
+                "SELECT * FROM code_revision WHERE page_id=? AND version=COALESCE(?, "
+                "(SELECT active_code_revision FROM page WHERE id=?))",
+                (page_id, revision, page_id),
             ).fetchone()
         return dict(code) if code else None
 

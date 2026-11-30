@@ -142,9 +142,9 @@ class PageSecrets:
         except (OSError, UnicodeError):
             raise SecretUnavailable from None
 
-    def redactor(self, db, page_id):
+    def redactor(self, db, page_id, extra=()):
         directory = self._directory(page_id)
-        values = []
+        values = list(extra)
         for row in db.execute(
             "SELECT name FROM page_secret WHERE page_id=? AND granted=1", (page_id,)
         ):
@@ -159,16 +159,18 @@ class SecretRedactor:
     def __init__(self, values=()):
         self.values = sorted({value for value in values if value}, key=len, reverse=True)
 
-    def redact(self, value):
+    def redact(self, value, marker="[redacted]"):
         if not self.values:
             return value
         if isinstance(value, str):
             for secret in self.values:
-                value = value.replace(secret, "[redacted]")
+                value = value.replace(secret, marker)
             # A short secret may match the marker or span its edges.
             return "" if any(secret in value for secret in self.values) else value
         if isinstance(value, dict):
-            return {self.redact(key): self.redact(item) for key, item in value.items()}
+            return {
+                self.redact(key, marker): self.redact(item, marker) for key, item in value.items()
+            }
         if isinstance(value, list):
-            return [self.redact(item) for item in value]
+            return [self.redact(item, marker) for item in value]
         return value

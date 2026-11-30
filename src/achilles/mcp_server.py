@@ -22,7 +22,7 @@ from .page_activation import ActivationError
 from .page_data import PageDataError
 from .page_package import METHODS
 from .page_routes import call_page_route
-from .page_runtime import PageRuntime
+from .page_runtime import PageRuntime, PageRuntimeError
 from .pages import (
     CREATE_PAGE_SCHEMA,
     EDIT_PAGE_SCHEMA,
@@ -219,7 +219,52 @@ def _validate_create(name: str, args: Any) -> None:
         raise
 
 
-def build_mcp(store: PageStore, runtime: PageRuntime):
+_JOB_ID_SCHEMA = {
+    "type": "object",
+    "properties": {"id": {"type": "string", "pattern": "^[a-f0-9]{32}$"}},
+    "required": ["id"],
+    "additionalProperties": False,
+}
+_JOB_TOOLS = (
+    Tool(
+        name="run_page_job",
+        description="Enqueue a named job from this page's active page.json. "
+        "Returns immediately. Delivery is at-least-once; "
+        "an idempotency key deduplicates enqueue, not effects.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "input": {},
+                "idempotency_key": {"type": "string"},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    ),
+    Tool(
+        name="inspect_page_job",
+        description="Inspect this page's job input, lease, attempts, logs, output and trace. "
+        "Delivery is at-least-once; attempts can repeat effects.",
+        inputSchema=_JOB_ID_SCHEMA,
+        annotations=ToolAnnotations(readOnlyHint=True),
+    ),
+    Tool(
+        name="list_page_jobs",
+        description="List up to 50 recent jobs for this page.",
+        inputSchema={"type": "object", "additionalProperties": False},
+        annotations=ToolAnnotations(readOnlyHint=True),
+    ),
+    Tool(
+        name="cancel_page_job",
+        description="Cancel a queued or running job for this page. "
+        "Does not roll back effects already made.",
+        inputSchema=_JOB_ID_SCHEMA,
+    ),
+)
+
+
+def build_mcp(store: PageStore, runtime: PageRuntime, jobs):
     sessions: dict[str, set] = {}
     # each render holds a worker thread for up to ~35 s; two at once leaves threads for store calls
     renders = anyio.Semaphore(2)
@@ -328,6 +373,7 @@ def build_mcp(store: PageStore, runtime: PageRuntime):
             ),
         ]
         tools: list[Tool] = [
+            *_JOB_TOOLS,
             Tool(
                 name="call_page_route",
                 description="Call an exact route in this page's active revision in Docker. "
@@ -638,6 +684,29 @@ def build_mcp(store: PageStore, runtime: PageRuntime):
             result = await call_page_route(runtime, page["id"], args)
             return CallToolResult(
                 isError="error" in result,
+                content=[TextContent(type="text", text=json.dumps(result))],
+            )
+        job_tool = next((tool for tool in _JOB_TOOLS if tool.name == params.name), None)
+        if job_tool is not None and page["archived_at"] is None:
+            is_error = True
+            try:
+                validate_schema(args, job_tool.input_schema)
+                page_id = page["id"]
+                if params.name == "run_page_job":
+                    result = await asyncio.to_thread(jobs.enqueue, page_id, args)
+                elif params.name == "list_page_jobs":
+                    result = {"jobs": await asyncio.to_thread(jobs.list, page_id)}
+                else:
+                    operation = jobs.cancel if params.name == "cancel_page_job" else jobs.inspect
+                    result = await asyncio.to_thread(operation, page_id, args["id"])
+            except ValidationError as exc:
+                result = {"error": error_document(exc)}
+            except PageRuntimeError as exc:
+                result = {"error": exc.code}
+            else:
+                is_error = False
+            return CallToolResult(
+                isError=is_error,
                 content=[TextContent(type="text", text=json.dumps(result))],
             )
         if params.name == "query_page_db" and page["archived_at"] is None:

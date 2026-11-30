@@ -146,13 +146,13 @@ def test_secrets_migration_backs_up_before_create(tmp_path):
     _declare(store)
     with store.transaction() as db:
         db.execute("DROP TABLE page_secret")
-        db.execute("PRAGMA user_version = 8")
-    backup = tmp_path / "achilles.sqlite3.pre-page-secrets-v8.backup"
+        db.execute("PRAGMA user_version = 9")
+    backup = tmp_path / "achilles.sqlite3.pre-page-secrets-v9.backup"
     assert not backup.exists()
     migrated = PageStore(tmp_path)
     assert migrated.page_secret_status("home")[0]["status"] == "missing"
     with sqlite3.connect(backup) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (8,)
+        assert db.execute("PRAGMA user_version").fetchone() == (9,)
         assert db.execute("SELECT COUNT(*) FROM code_revision").fetchone() == (1,)
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='page_secret'").fetchone()
     original = backup.read_bytes()
@@ -244,7 +244,10 @@ export function undeclared(input, ctx) { return Object.keys(ctx.secrets); }
             assert good["body"]["echo"] == "[redacted]"
             assert good["logs"].endswith(" [r")
             assert value not in json.dumps(good)
-            assert value not in docker("inspect", runtime.runners["home"].name).stdout.decode()
+            assert (
+                value
+                not in docker("inspect", runtime.runners[("home", False)].name).stdout.decode()
+            )
             failed = await route("error")
             assert failed["error"] == "handler_failed" and failed["logs"].endswith(" [r")
             overflow = await route("overflow")
@@ -255,7 +258,7 @@ export function undeclared(input, ctx) { return Object.keys(ctx.secrets); }
             running = asyncio.create_task(route("slow"))
             try:
                 async with asyncio.timeout(10):
-                    while runtime.runners["home"].invocation is None:
+                    while runtime.runners[("home", False)].invocation is None:
                         assert not running.done()
                         await asyncio.sleep(0.01)
                 store.change_page_secret("home", "API_KEY", revoke=True)
@@ -274,6 +277,102 @@ export function undeclared(input, ctx) { return Object.keys(ctx.secrets); }
                 for artifact in (tmp_path / "bundles").glob("*.mjs")
             )
         finally:
+            await runtime.aclose()
+
+    asyncio.run(exercise())
+
+
+def test_job_secret_snapshot_and_redaction(docker, docker_homes):  # noqa: F811
+    from achilles.page_jobs import PageJobs
+
+    code = docker_homes / "job.mjs"
+    code.write_text("""
+export async function work(input, ctx) {
+    const key = ctx.secrets.API_KEY;
+    if (!key) throw Error('missing private injection');
+    const start = await ctx.enqueueJob('followup', { phase: 'start' });
+    while (!(await ctx.sql('SELECT 1 FROM ready')).rows.length) await Bun.sleep(20);
+    await ctx.enqueueJob('followup', { echo: key }, {idempotencyKey: key});
+    process.stderr.write('x '.repeat(999) + key);
+    return { [key]: [key], input, job: ctx.job,
+             envPresent: Object.values(process.env).includes(key),
+             started: !!start.id };
+}
+export function followup(input) { return input; }
+""")
+    store = PageStore(docker_homes)
+    _seed(store, "home", code)
+    files = _package()
+    manifest = json.loads(files["page.json"])
+    manifest.update(
+        jobs=[
+            {"name": "work", "export": "work", "max_attempts": 2},
+            {"name": "followup", "export": "followup"},
+        ],
+        capabilities=["sql"],
+    )
+    files["page.json"] = json.dumps(manifest)
+    with store.transaction() as db:
+        db.execute("UPDATE code_revision SET files=?", (json.dumps(files),))
+    sql_path = docker_homes / "pages/home/data.sqlite3"
+    with sqlite3.connect(sql_path) as db:
+        db.execute("CREATE TABLE ready (flag)")
+    value = f"test:{secrets.token_hex(8)}"
+    store.change_page_secret("home", "API_KEY", value=value)
+
+    async def exercise():
+        runtime = PageRuntime(store, "127.0.0.1")
+        jobs = PageJobs(runtime)
+        receipt = jobs.enqueue("home", {"name": "work", "input": {"echo": value}})
+        attempt = asyncio.create_task(jobs._attempt(jobs._ready()[0]))
+        try:
+            async with asyncio.timeout(40):
+                while not any(row["name"] == "followup" for row in jobs.list("home")):
+                    assert not attempt.done(), jobs.inspect("home", receipt["id"])
+                    await asyncio.sleep(0.02)
+            for runner in runtime.runners.values():
+                assert value not in docker("inspect", runner.name).stdout.decode()
+            store.change_page_secret("home", "API_KEY", revoke=True)
+            with sqlite3.connect(sql_path) as db:
+                db.execute("INSERT INTO ready VALUES (1)")
+            assert await asyncio.wait_for(attempt, 10)
+            done = jobs.inspect("home", receipt["id"])
+            assert done["status"] == "succeeded"
+            assert done["input"] == {"echo": "[redacted]"}
+            assert done["output"] == {
+                "[redacted]": ["[redacted]"],
+                "input": done["input"],
+                "job": {"id": "[redacted]", "name": "work", "attempt": 1},
+                "envPresent": False,
+                "started": True,
+            }
+            assert done["logs"].endswith(" [r")  # exact mask before clipping
+            for row in jobs.list("home"):
+                if row["name"] == "followup":
+                    jobs.cancel("home", row["id"])
+            denied = jobs.enqueue("home", {"name": "work"})
+            assert await asyncio.wait_for(jobs._attempt(jobs._ready()[0]), 10)
+            failed = jobs.inspect("home", denied["id"])
+            assert (failed["status"], failed["attempt"], failed["error"]) == (
+                "failed",
+                1,
+                "secret_unavailable",
+            )
+            health = jobs.list("home", health=True)
+            assert value not in json.dumps(health)
+            assert any(
+                row["output_preview"] and "[redacted]" in row["output_preview"] for row in health
+            )
+            events = store.page_events("home")["events"]
+            assert any("secret_unavailable" in event["summary"] for event in events)
+            with sqlite3.connect(docker_homes / "achilles.sqlite3") as db:
+                assert value not in "\n".join(db.iterdump())
+                assert db.execute(
+                    "SELECT COUNT(*) FROM page_job WHERE input=?", ('{"echo":"[redacted]"}',)
+                ).fetchone() == (2,)
+        finally:
+            attempt.cancel()
+            await asyncio.wait_for(asyncio.gather(attempt, return_exceptions=True), 10)
             await runtime.aclose()
 
     asyncio.run(exercise())
