@@ -8,6 +8,7 @@ import { MAX_RESOLVE, memoryWriteAccess, type MemoryAction, type MemoryReceipt }
 import { canAcceptMemory, hasKindText, isMemoryId, memoryKinds, projectReads, readInbox, readKindText, readMemory, readMemoryEntry, readMessage, readProjectChats, readProjects, Unreadable,
   type Body, type InboxRow, type MemoryKind, type MemoryRow, type MemoryPage, type Page, type ProjectRow } from "./reads";
 import { memoryTitle } from "./memoryTitle";
+import { readReadme } from "./readme";
 import "./projects.css";
 import { Button } from "../surface/Button";
 import { Tabs } from "../surface/Tabs";
@@ -249,18 +250,6 @@ function MemoryTab({ overview, client, projectId, projectName, projectPath, cont
   const [openedId, setOpenedId] = useState<string | null>(null);
   const [toggled, setToggled] = useState<ReadonlySet<MemoryKind>>(new Set());
   const [showAll, setShowAll] = useState<ReadonlySet<MemoryKind>>(new Set());
-  const [reviewing, setReviewing] = useState(false);
-  const tab = useRef<HTMLElement>(null);
-  // moving between the About text and its suggestion list: focus follows, never on the first paint
-  const moved = useRef(false);
-  useEffect(() => {
-    if (!moved.current) return;
-    moved.current = false;
-    tab.current?.querySelector<HTMLElement>(reviewing ? '[aria-labelledby="projects-head-brief"] .projects-entry' : "[data-review-suggestions]")?.focus();
-  }, [reviewing]);
-  const briefs = view.state === "data" ? view.rows.filter((row) => row.kind === "brief") : [];
-  // a project with no About says what it is from its name, folder and newest chats
-  const chats = usePages(client, (reader, _cursor, signal) => readProjectChats(reader, projectId, { signal }), [projectId], view.state === "data" && !briefs.length);
   const opened = view.state === "data" ? view.rows.find(({ id }) => id === openedId) : undefined;
   // A refresh can temporarily have no rows. Forget the id only once the new rows confirm it is gone.
   if (view.state === "data" && openedId !== null && !opened) setOpenedId(null);
@@ -327,7 +316,7 @@ function MemoryTab({ overview, client, projectId, projectName, projectPath, cont
     </li>;
   };
 
-  const section = (kind: MemoryKind, rows: MemoryRow[], foot?: ReactNode) => {
+  const section = (kind: MemoryKind, rows: MemoryRow[], foot?: ReactNode, top?: ReactNode) => {
     const head = `projects-head-${kind}`, body = `projects-body-${kind}`;
     const open = closedAtFirst.has(kind) === toggled.has(kind);
     const all = showAll.has(kind) || rows.length <= VISIBLE;
@@ -339,6 +328,7 @@ function MemoryTab({ overview, client, projectId, projectName, projectPath, cont
           onClick={() => setToggled(flip(toggled, kind))}>{kindLabel[kind]} <small>{rows.length}</small></Button>
       </h2>
       {open && <div id={body} className="projects-section-body">
+        {top}
         <ul className="projects-entries">{shown.map(entry)}</ul>
         <div className="projects-section-foot">
           {rows.length > VISIBLE && <Button variant="ghost" onClick={() => setShowAll(flip(showAll, kind))}>{all ? "Show fewer" : `Show all ${rows.length}`}</Button>}
@@ -349,45 +339,10 @@ function MemoryTab({ overview, client, projectId, projectName, projectPath, cont
     </section>;
   };
 
-  const folder = projectPath === undefined ? null : projectPath === null ? <p className="projects-note">No folder</p>
-    : <details className="projects-folder"><summary>Folder: {projectPath.split("/").filter(Boolean).slice(-2).join("/") || projectPath}</summary><code>{projectPath}</code></details>;
-  // About is the reviewed brief. Zeta's unreviewed suggestions wait behind one control, not one button each.
-  const about = (rows: MemoryRow[]) => {
-    const suggestions = newestFirst(rows.filter(canAcceptMemory));
-    if (managing && rows.length) return section("brief", rows);
-    if (reviewing && canWrite && suggestions.length) return section("brief", suggestions,
-      <Button onClick={() => { moved.current = true; setReviewing(false); }}>Done</Button>);
-    const head = "projects-head-brief";
-    const reviewed = rows.filter((row) => !canAcceptMemory(row));
-    const prose = reviewed.length ? reviewed : suggestions.slice(0, 1);
-    const count = plural(suggestions.length, "suggestion");
-    return <section key="brief" className="projects-section" aria-labelledby={head}>
-      <h2 id={head} className="projects-section-title">About</h2>
-      {prose.length ? <>
-        <About rows={prose.map((row) => summary(row.summary))} tag={!reviewed.length && "Suggested by zeta"}>
-          {suggestions.length > 0 && (canWrite
-            ? <Button data-review-suggestions aria-disabled={waiting} onClick={() => { moved.current = true; setReviewing(true); }}>Review {count}</Button>
-            : <span className="projects-note">{count} from zeta {suggestions.length === 1 ? "is" : "are"} not reviewed yet</span>)}
-        </About>
-        <div className="projects-folder-line">{folder}</div>
-        {rawText("brief")}
-      </> : <div className="projects-summary">
-        <p className="projects-summary-name"><strong>{projectName}</strong> <span className="projects-tag">Automatic summary</span></p>
-        {folder}
-        <h3 className="projects-summary-head">Recent chats</h3>
-        {chats.state === "failed" ? <p className="projects-note">Could not read recent chats.</p>
-          : chats.state === "data" && (chats.rows.length ? <>
-            <ul className="projects-chats">{chats.rows.map((chat) => <li key={chat.id}>
-              <a href={surfaceHref(`/sessions/${encodeURIComponent(chat.id)}`)}>{chat.title ?? `Untitled chat · ${dayOf(chat.updated)}`}</a>
-            </li>)}</ul>
-            <a href={surfaceHref("/sessions")}>See all chats</a>
-          </> : <p className="projects-note">No chats yet.</p>)}
-        <p className="projects-note projects-summary-next">No About yet.</p>
-      </div>}
-    </section>;
-  };
+  const about = (rows: MemoryRow[]) => <AboutSection key="brief" rows={rows} client={client} projectId={projectId} projectName={projectName} projectPath={projectPath}
+    canWrite={canWrite} managing={managing} waiting={waiting} summary={summary} section={section} rawText={rawText("brief")} />;
 
-  return <section ref={tab} className="projects-tab" aria-label="Overview" tabIndex={-1} data-memory-tab>
+  return <section className="projects-tab" aria-label="Overview" tabIndex={-1} data-memory-tab>
     {feedback && <aside className="projects-notice" tabIndex={-1} data-memory-feedback>
       <div role={feedback.error ? "alert" : "status"}>{feedback.message}</div>
       <div className="projects-actions">
@@ -412,7 +367,7 @@ function MemoryTab({ overview, client, projectId, projectName, projectPath, cont
     </aside>}
     {view.state === "data" && !view.rows.length ? <>
       {about([])}
-      <ModuleState kind="empty" title="No notes yet" detail="Zeta adds notes as you chat in this project." />
+      <p className="projects-note">No notes yet. Zeta adds notes as you chat in this project.</p>
     </> : <Paged view={view} noun="notes" empty="">
       {(rows) => memoryKinds.map((kind) => {
         const group = rows.filter((row) => row.kind === kind);
@@ -420,6 +375,83 @@ function MemoryTab({ overview, client, projectId, projectName, projectPath, cont
       })}
     </Paged>}
   </section>;
+}
+
+/** About is the reviewed brief. Zeta's unreviewed suggestions wait behind one control, not one button each. With no
+ * About at all, it says what the project is from its name, folder, folder README and newest chats. */
+function AboutSection({ rows, client, projectId, projectName, projectPath, canWrite, managing, waiting, summary, section, rawText }: {
+  rows: MemoryRow[]; client: ZetaClient; projectId: string; projectName: string; projectPath: string | null | undefined;
+  canWrite: boolean; managing: boolean; waiting: boolean; summary: (text: string) => string;
+  section: (kind: MemoryKind, rows: MemoryRow[], foot?: ReactNode, top?: ReactNode) => ReactNode; rawText: ReactNode;
+}) {
+  const [reviewing, setReviewing] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  // moving between the About text and its suggestion list: focus follows, never on the first paint
+  const moved = useRef(false);
+  useEffect(() => {
+    if (!moved.current) return;
+    moved.current = false;
+    root.current?.querySelector<HTMLElement>(reviewing ? ".projects-entry" : "[data-review-suggestions]")?.focus();
+  }, [reviewing]);
+  const empty = !rows.length;
+  const chats = usePages(client, (reader, _cursor, signal) => readProjectChats(reader, projectId, { signal }), [projectId], empty);
+  const readme = useReadme(empty ? projectPath : null);
+  const suggestions = newestFirst(rows.filter(canAcceptMemory));
+  const review = (on: boolean) => { moved.current = true; setReviewing(on); };
+  const done = <Button onClick={() => review(false)}>Done</Button>;
+  const folder = projectPath === undefined ? null : projectPath === null ? <p className="projects-note">No folder</p>
+    : <details className="projects-folder"><summary>Folder: {projectPath.split("/").filter(Boolean).slice(-2).join("/") || projectPath}</summary><code>{projectPath}</code></details>;
+  let body: ReactNode;
+  if (managing && rows.length) body = section("brief", rows);
+  else if (reviewing && canWrite && suggestions.length) body = section("brief", suggestions, done, <div className="projects-review-top">{done}</div>);
+  else {
+    const head = "projects-head-brief";
+    // an older zeta may send no `accepted`: an automatic row counts as reviewed only once accepted
+    const reviewed = rows.filter((row) => !row.automatic || row.accepted === true);
+    const prose = reviewed.length ? reviewed : newestFirst(rows).slice(0, 1);
+    const count = plural(suggestions.length, "suggestion");
+    body = <section className="projects-section" aria-labelledby={head}>
+      <h2 id={head} className="projects-section-title">About</h2>
+      {prose.length ? <>
+        <About rows={prose.map((row) => summary(row.summary))} tag={!reviewed.length && "Suggested by zeta"}>
+          {suggestions.length > 0 && (canWrite
+            ? <Button data-review-suggestions aria-disabled={waiting} onClick={() => review(true)}>Review {count}</Button>
+            : <span className="projects-note">{count} from zeta {suggestions.length === 1 ? "is" : "are"} not reviewed yet</span>)}
+        </About>
+        <div className="projects-folder-line">{folder}</div>
+        {rawText}
+      </> : <div className="projects-summary">
+        <p className="projects-summary-name"><strong>{projectName}</strong> <span className="projects-tag">Automatic summary</span></p>
+        {readme && <figure className="projects-readme">
+          <blockquote>{readme}</blockquote>
+          <figcaption><span className="projects-tag">From the folder's README</span></figcaption>
+        </figure>}
+        {folder}
+        <h3 className="projects-summary-head">Recent chats</h3>
+        {chats.state === "failed" ? <p className="projects-note">Could not read recent chats.</p>
+          : chats.state === "data" && (chats.rows.length ? <>
+            <ul className="projects-chats">{chats.rows.map((chat) => <li key={chat.id}>
+              <a href={surfaceHref(`/sessions/${encodeURIComponent(chat.id)}`)}>{chat.title ?? `Untitled chat · ${dayOf(chat.updated)}`}</a>
+            </li>)}</ul>
+            <a href={surfaceHref("/sessions")}>See all chats</a>
+          </> : <p className="projects-note">No chats yet.</p>)}
+        <p className="projects-note projects-summary-next">No About yet.</p>
+      </div>}
+    </section>;
+  }
+  return <div ref={root} className="projects-about-block">{body}</div>;
+}
+
+/** The folder README's first paragraph: read once per folder, quietly nothing when there is none. */
+function useReadme(path: string | null | undefined) {
+  const [readme, setReadme] = useState<{ path: string; text: string | null } | null>(null);
+  useEffect(() => {
+    if (!path) return;
+    const abort = new AbortController();
+    void readReadme(path, abort.signal).then((text) => { if (!abort.signal.aborted) setReadme({ path, text }); });
+    return () => abort.abort();
+  }, [path]);
+  return readme !== null && readme.path === path ? readme.text : null;
 }
 
 /** The project brief as text: three lines, and the rest behind "Show more" when it does not fit. */
