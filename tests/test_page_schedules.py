@@ -15,6 +15,7 @@ from achilles.page_jobs import PageJobs
 from achilles.page_package import validate_files
 from achilles.page_runtime import PageRuntimeError
 from achilles.page_schedule import next_cron, next_run
+from achilles.page_secrets import SecretRedactor
 from achilles.pages import PageStore
 from achilles.validation import ValidationError
 
@@ -113,6 +114,16 @@ def test_exact_keys_and_restart_coalescing_with_two_contenders(scheduled):
         assert (
             db.execute("SELECT count(*) FROM page_event WHERE kind='schedule'").fetchone()[0] == 4
         )
+
+
+def test_schedule_rows_redact_values_not_keys(scheduled, monkeypatch):
+    store, _clock = scheduled
+    store.write_page("home", files=package(INTERVAL))
+    short = SecretRedactor(["interval_", "pul"])
+    monkeypatch.setattr(store.secrets, "redactor", lambda *_args: short)
+    (row,) = queue(store).list_schedules("home")
+    assert row["interval_seconds"] == 60
+    assert row["name"] == "[redacted]se"
 
 
 def test_job_insert_and_cursor_rollback_together(scheduled):

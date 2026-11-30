@@ -284,7 +284,7 @@ class PageJobs:
             ).fetchall()
             redact = self.store.secrets.redactor(db, page).redact
         return [
-            redact(dict(row))
+            {key: redact(value) for key, value in dict(row).items()}
             | {
                 "enabled": bool(row["enabled"]),
                 "last_run_at": _utc(row["last_run_at"]) if row["last_run_at"] is not None else None,
