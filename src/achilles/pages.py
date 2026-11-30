@@ -1196,19 +1196,40 @@ class PageStore:
             return self.secrets.snapshot(db, page_id, declared)
 
     def record_runner_event(
-        self, page_id: str, revision: int | None, summary: str, code: str | None
+        self,
+        page_id: str,
+        revision: int | None,
+        summary: str,
+        code: str | None,
+        *,
+        job: bool = False,
+        trace_id: str | None = None,
     ) -> bool:
         try:
             with self.transaction() as db:
                 if db.execute("SELECT 1 FROM page WHERE id=?", (page_id,)).fetchone():
+                    lane = "job" if job else "route"
+                    if summary == "runner_started":
+                        prior = db.execute(
+                            "SELECT summary,trace_id FROM page_event WHERE page_id=? "
+                            "AND kind='runner' AND detail LIKE ? "
+                            "AND summary IN ('runner_started','runner_restarted','runner_crashed') "
+                            "ORDER BY id DESC LIMIT 1",
+                            (page_id, f"{lane}:%"),
+                        ).fetchone()
+                        if prior and prior["summary"] == "runner_crashed":
+                            summary, trace_id = "runner_restarted", prior["trace_id"]
                     append_page_event(
                         db,
                         page_id,
                         revision,
                         kind="runner",
-                        state="ok" if summary == "runner_started" else "error",
+                        state="ok"
+                        if summary in {"runner_started", "runner_restarted"}
+                        else "error",
                         summary=summary,
-                        detail=code or "",
+                        detail=f"{lane}: {code or ''}".rstrip(),
+                        trace_id=trace_id,
                     )
         except sqlite3.Error:
             return False
@@ -1226,6 +1247,32 @@ class PageStore:
                 detail=detail,
                 trace_id=trace_id,
             )
+
+    def page_event_batch(self, page_id, revision, credential_hash, after):
+        """Check the active frame and read one replay window in the same snapshot."""
+        with closing(self._connect()) as db:
+            db.execute("BEGIN")
+            page = db.execute(
+                "SELECT active_code_revision FROM page WHERE id=? "
+                "AND credential_hash=? AND archived_at IS NULL",
+                (page_id, credential_hash),
+            ).fetchone()
+            if page is None:
+                raise PermissionError
+            if page[0] != revision:
+                raise ValueError("stale revision")
+            reset = (
+                after is not None
+                and db.execute(
+                    "SELECT 1 FROM page_event WHERE page_id=? AND id=?", (page_id, after)
+                ).fetchone()
+                is None
+            )
+            events = db.execute(
+                "SELECT * FROM page_event WHERE page_id=? AND id>? ORDER BY id LIMIT 16",
+                (page_id, 0 if reset else after or 0),
+            )
+            return reset, [dict(row) for row in events]
 
     def page_events(self, page_id: str, revision: int | None = None) -> dict[str, Any]:
         with self._connect() as db:

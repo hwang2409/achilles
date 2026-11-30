@@ -96,3 +96,35 @@ test("a failed records call replies ok:false with {detail}, so the page's promis
     globalThis.fetch = originalFetch;
   }
 });
+
+test("live pulls require the current document and leave at most one fetch in flight", async () => {
+  const originalFetch = globalThis.fetch;
+  let count = 0;
+  let release!: (response: Response) => void;
+  globalThis.fetch = (() => { count++; return new Promise<Response>(resolve => { release = resolve; }); }) as typeof fetch;
+  const view = render(createElement(PageFrame, { pageId: "home", credential: "c", revision: 3 }));
+  const replies: unknown[] = [];
+  try {
+    const frame = view.container.querySelector("iframe")!;
+    Object.defineProperty(frame, "contentWindow", { value: source });
+    const port = { postMessage: (message: unknown) => replies.push(message), close() {} } as unknown as MessagePort;
+    const data = { pageId: "home", revision: 3, eventsAfter: null };
+    const pull = (overrides: Partial<MessageEventInit> = {}) =>
+      dispatchEvent(new MessageEvent("message", { data, origin: "null", source, ports: [port], ...overrides }));
+    pull({ source: {} as Window });
+    pull({ data: { ...data, revision: 2 } });
+    pull({ data: { ...data, pageId: "other" } });
+    pull({ ports: [] });
+    expect(count).toBe(0);
+    pull();
+    pull();
+    expect(count).toBe(1);
+    expect(replies).toEqual([{ ok: false, result: "retry" }]);
+    await act(async () => { release(Response.json({ events: [{ page_id: "other" }] })); });
+    expect(replies).toEqual([{ ok: false, result: "retry" }, { ok: false, result: "stop" }]);
+  } finally {
+    view.unmount();
+    release?.(Response.json({ events: [] }));
+    globalThis.fetch = originalFetch;
+  }
+});
