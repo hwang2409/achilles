@@ -26,6 +26,7 @@ test("accepts only this opaque frame and declared record methods", () => {
   expect(acceptsBridgeMessage(event(route), source, "home", 3)).toBeTrue();
   expect(acceptsBridgeMessage(event(route, "null", {} as Window), source, "home", 3)).toBeFalse();
   expect(acceptsBridgeMessage(event(route), source, "home", 4)).toBeFalse();
+  expect(acceptsBridgeMessage(event(route, "null", null), null, "home", 3)).toBeFalse();
 });
 
 test("a page that moves to a new revision while open reloads its frame, so records calls still answer", async () => {
@@ -36,7 +37,10 @@ test("a page that moves to a new revision while open reloads its frame, so recor
   const loadedWith = new WeakMap<HTMLIFrameElement, number>();
   const frameOf = (view: ReturnType<typeof render>, revision: number) => {
     const frame = view.container.querySelector("iframe")!;
-    if (!loadedWith.has(frame)) loadedWith.set(frame, revision);
+    if (!loadedWith.has(frame)) {
+      loadedWith.set(frame, revision);
+      Object.defineProperty(frame, "contentWindow", { value: { postMessage() {} } });
+    }
     return frame;
   };
   const view = render(createElement(PageFrame, { pageId: "home", credential: "c", revision: 1 }));
@@ -60,6 +64,7 @@ test("switching to another page at the same revision drops the old page's error 
   const view = render(createElement(PageFrame, { pageId: "a", credential: "c", revision: 1 }));
   try {
     const frame = view.container.querySelector("iframe")!;
+    Object.defineProperty(frame, "contentWindow", { value: { postMessage() {} } });
     await act(async () => {
       dispatchEvent(new MessageEvent("message", { origin: "null", source: frame.contentWindow, data: { pageId: "a", revision: 1, runtimeError: "boom" } }));
     });
