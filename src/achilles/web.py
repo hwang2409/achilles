@@ -416,6 +416,9 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         timeline["jobs"] = await asyncio.to_thread(
             jobs.list, request.path_params["id"], health=True
         )
+        timeline["schedules"] = await asyncio.to_thread(
+            jobs.list_schedules, request.path_params["id"]
+        )
         return JSONResponse(timeline, headers={"cache-control": "no-store"})
 
     async def runtime_error(request):
