@@ -38,6 +38,7 @@ import { focusable } from "../apps/web/src/focusable";
 import { expectBrowserErrors } from "./browser-errors";
 import { freeGatePort } from "./gate-port";
 import { assertPageCrumbOneLine } from "./gate-geometry";
+import { gateButtonStyles } from "./gate-buttons";
 
 const root = new URL("..", import.meta.url).pathname;
 
@@ -245,6 +246,7 @@ try {
     if (!await waitForExit(child, 15_000)) throw new Error("serve cwd: zeta serve did not exit");
   }, join(temp, "sc"));
   browser = await chromium.launch({ headless: true });
+  await gateButtonStyles(browser, join(root, "apps/web/dist"));
   const authHome = join(temp, "auth-zeta");
   const authDiscovery = join(authHome, "run/serve.ws.json");
   const authAccounts = join(temp, "auth-accounts");
@@ -347,7 +349,7 @@ try {
         socket.send(raw);
       });
     });
-    const review = authPage.getByRole("dialog", { name: "review chat account switch" });
+    const review = authPage.getByRole("dialog", { name: "Review chat account switch" });
     const capture = async (name: string, locator: Locator, device?: CDPSession) => {
       if (!screenshotDir) return;
       await locator.evaluate(async element => {
@@ -368,7 +370,7 @@ try {
     const confirm = async (account: string, chat: string) => {
       await review.waitFor({ timeout: 10_000 });
       if (!(await review.textContent())?.includes(chat)) throw new Error("account switch did not name the active chat");
-      const action = review.getByRole("button", { name: "switch chat account", exact: true });
+      const action = review.getByRole("button", { name: "Switch chat account", exact: true });
       if (await action.isEnabled()) throw new Error("switch review did not require the typed account id");
       await review.getByRole("textbox").fill(account);
       await action.click();

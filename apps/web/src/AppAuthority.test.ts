@@ -1,6 +1,8 @@
 import "./test-dom";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { act, createElement } from "react";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, sep } from "node:path";
 import type { RenderResult } from "@testing-library/react";
 
 import { isMac } from "./keyboard";
@@ -327,7 +329,7 @@ const accountFixture = (requests: { method: string; params: Record<string, unkno
 });
 
 async function proveSwitch(app: RenderResult, writes: string[]) {
-  const dialog = app.getByRole("dialog", { name: "review chat account switch" });
+  const dialog = app.getByRole("dialog", { name: "Review chat account switch" });
   const submit = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   expect(dialog.textContent).toContain("Fixture chat");
   expect(dialog.textContent).toContain(fromAccount);
@@ -397,7 +399,7 @@ test("chat account switch busy refusal permits one retry; a dropped reply is set
     await click(select(app, tag("auth.switch")));
     const submit = await proveSwitch(app, writes);
     await click(submit);
-    expect(app.getByText(/not changed. zeta is busy/)).toBeTruthy();
+    expect(app.getByText(/Not changed. Zeta is busy/)).toBeTruthy();
     expect(attempts).toBe(1);
     await click(submit);
     expect(await app.findByText(/current account confirmed as anthropic:fixture-ready/, {}, { timeout: 3_000 })).toBeTruthy();
@@ -440,7 +442,7 @@ const browserLogin = (cancel: boolean): Row => {
       if (cancel) {
         await click(select(app, tag("accounts.login-cancel")));
         expect(writes).toEqual(["login_start"]);
-        await click(app.getByRole("group").querySelector(".confirmation-actions .ui-button-primary")!);
+        await click(app.getByRole("group").querySelector(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
         expect(writes).toEqual(["login_start", "login_cancel"]);
         expect(app.getByText(/^Signed in at/)).toBeTruthy();
         expect(requests.filter(method => method === "account_list")).toHaveLength(2);
@@ -491,9 +493,9 @@ function mcpAdd(): Row {
     expect(document.body.innerHTML).not.toContain(mcpAddCanary);
     expect(roles).toHaveLength(start);
     expect(writes).toEqual([]);
-    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions .ui-button-primary")!;
+    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!;
     expect(confirm.disabled).toBe(true);
-    await click(app.getByRole("checkbox", { name: "i reviewed the scope for this connection" }));
+    await click(app.getByRole("checkbox", { name: "I reviewed the scope for this connection" }));
     expect(confirm.disabled).toBe(false);
     await act(async () => { fireEvent.submit(confirm.form!); });
     expect(command.value).toBe("");
@@ -526,14 +528,14 @@ function mcpWrite(id: "mcp.enabled" | "mcp.trusted" | "mcp.remove" | "mcp.test",
     await click(trigger);
     expect(writes).toEqual([]);
     expect(roles).toHaveLength(requestStart);
-    if (id === "mcp.test") await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
-    else if (id !== "mcp.enabled") await change(app.getByRole("textbox", { name: "type fixture-project to confirm" }), "fixture-project");
-    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions .ui-button-primary")!;
+    if (id === "mcp.test") await click(app.getByRole("checkbox", { name: "I reviewed the scope" }));
+    else if (id !== "mcp.enabled") await change(app.getByRole("textbox", { name: "Type fixture-project to confirm" }), "fixture-project");
+    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!;
     expect(confirm.disabled).toBe(false);
     if (id === "mcp.enabled") await click(confirm);
     else await act(async () => { fireEvent.submit(confirm.form!); });
     if (authority === "observer") {
-      expect(app.getByRole("alert").textContent).toContain("too many tabs control zeta");
+      expect(app.getByRole("alert").textContent).toContain("Too many tabs control zeta");
       expect(roles.slice(requestStart)).toEqual(["controller"]);
       expect(writes).toEqual([]);
     } else {
@@ -574,9 +576,9 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
     try {
       const startReview = async () => {
         await click(select(app, tag("mcp.auth-start")));
-        const dialog = app.getByRole("dialog", { name: "review OAuth sign-in" });
+        const dialog = app.getByRole("dialog", { name: "Review OAuth sign-in" });
         expect(disabled(dialog.querySelector("button[type=submit]")!)).toBe(true);
-        await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
+        await click(app.getByRole("checkbox", { name: "I reviewed the scope" }));
         edited = changed;
         await act(async () => {
           fireEvent.submit(dialog.querySelector("form")!);
@@ -586,8 +588,8 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
       const initial = roles.length;
       if (action === "logout") {
         await click(select(app, tag("mcp.auth-logout")));
-        const dialog = app.getByRole("dialog", { name: "review saved sign-in deletion" });
-        const proof = app.getByRole("textbox", { name: `type ${name} to confirm` });
+        const dialog = app.getByRole("dialog", { name: "Review saved sign-in deletion" });
+        const proof = app.getByRole("textbox", { name: `Type ${name} to confirm` });
         await change(proof, "not-the-name");
         expect(disabled(dialog.querySelector("button[type=submit]")!)).toBe(true);
         await change(proof, name);
@@ -599,7 +601,7 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
         await startReview();
       }
       if (authority === "observer") {
-        expect(app.getByRole("alert").textContent).toContain("too many tabs control zeta");
+        expect(app.getByRole("alert").textContent).toContain("Too many tabs control zeta");
         expect(roles.slice(initial)).toEqual(["controller"]);
         expect(writes).toEqual([]);
         expect(replacements).toEqual([]);
@@ -607,7 +609,7 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
       }
       if (changed) {
         expect(writes, `${action}: stale review must not send an OAuth write`).toEqual([]);
-        expect(app.getByRole("alert").textContent).toContain("configuration changed elsewhere");
+        expect(app.getByRole("alert").textContent).toContain("Configuration changed elsewhere");
         expect(roles.slice(initial)).toEqual([]);
         expect(replacements).toEqual([]);
         if (action === "start") expect(popup.closed).toBe(true);
@@ -617,7 +619,7 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
         await click(select(app, tag("mcp.auth-cancel")));
         const group = app.getByRole("group", { name: /started saving the credential/ });
         expect(writes).toEqual(["mcp_auth_start"]);
-        await click(group.querySelector(".confirmation-actions .ui-button-primary")!);
+        await click(group.querySelector(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
       }
       expect(writes).toEqual(action === "cancel" ? ["mcp_auth_start", "mcp_auth_cancel"] : [`mcp_auth_${action}`]);
       expect(roles.slice(initial)).toEqual([]);
@@ -677,7 +679,7 @@ function agentControl(id: "agents.spawn" | "agents.cancel"): Row {
       expect(app.getAllByText(READ_ONLY_REASON).length).toBeGreaterThan(0);
       // the click on the unavailable control opens no review
       await click(control);
-      expect(document.querySelector(".confirmation-actions .ui-button-primary") === null, "review opened").toBe(true);
+      expect(document.querySelector(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)") === null, "review opened").toBe(true);
       expect(writes.slice(written)).toEqual([]);
       return;
     }
@@ -690,10 +692,10 @@ function agentControl(id: "agents.spawn" | "agents.cancel"): Row {
     } else await click(await app.findByRole("button", { name: "cancel run" }));
     expect(roles).toHaveLength(before);
     expect(writes.slice(written)).toEqual([]);
-    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions .ui-button-primary")!;
+    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!;
     expect(confirm.disabled).toBe(true);
-    if (spawning) await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
-    else await change(app.getByRole("textbox", { name: /type fixture-profile · ture-run to confirm/ }), "fixture-profile · ture-run");
+    if (spawning) await click(app.getByRole("checkbox", { name: "I reviewed the scope" }));
+    else await change(app.getByRole("textbox", { name: /Type fixture-profile · ture-run to confirm/ }), "fixture-profile · ture-run");
     expect(confirm.disabled).toBe(false);
     await act(async () => { fireEvent.submit(confirm.form!); });
     expect(await app.findByText(spawning ? /spawned fixture-profile:/ : /cancellation requested\./)).toBeTruthy();
@@ -721,7 +723,7 @@ type Held = [string, string] | null;
 const busyText = "zeta is busy. wait for the parent to be idle, then try again.";
 const notConfirmed = "We could not confirm this. Check the Agents list before trying again.";
 const heldStates = {
-  pending: ["Confirming…", "finishing…"],
+  pending: ["Confirming…", "Finishing…"],
   ok: null,
   error: ["Not changed", busyText],
   unknown: ["Result unknown", notConfirmed],
@@ -790,14 +792,14 @@ const writeFlows = {
     await change(app.getByRole("combobox", { name: "profile" }), "fixture-profile");
     await change(app.getByRole("textbox", { name: "task" }), "reviewed task");
     await act(async () => { fireEvent.submit((select(app, tag("agents.spawn")) as HTMLButtonElement).form!); });
-    await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
+    await click(app.getByRole("checkbox", { name: "I reviewed the scope" }));
     await act(async () => { fireEvent.submit(reviewDialog()!.querySelector("form")!); });
   } },
   cancel: { method: "child_run_cancel", ok: { accepted: true, run_id: "fixture-run", state: "cancelling" },
     after: [agentRun({ status: "finishing", accepts_follow_ups: false, current_step: "finishing" })], list: ["fixture-profile fixture taskfinishing"], send: async (app: RenderResult) => {
     if (!app.queryByRole("button", { name: "cancel run" })) await click(await waitFor(() => select(app, ".chat-agents-runs .agents-row")));
     await click(await app.findByRole("button", { name: "cancel run" }));
-    await change(app.getByRole("textbox", { name: /type fixture-profile · ture-run to confirm/ }), "fixture-profile · ture-run");
+    await change(app.getByRole("textbox", { name: /Type fixture-profile · ture-run to confirm/ }), "fixture-profile · ture-run");
     await act(async () => { fireEvent.submit(reviewDialog()!.querySelector("form")!); });
   } },
 } as const;
@@ -853,7 +855,7 @@ test.each(heldTable)("a %s review off screen by %s while its request ends %s: ze
         "review on top with focus").toEqual([true, false, true]);
       if (shown) expect([...reviewDialog()!.querySelectorAll<HTMLInputElement>(".confirmation-proof input")].map((input) => input.type === "checkbox" ? input.checked : input.value),
         "the proof the user gave").toEqual([write === "spawn" ? true : "fixture-profile · ture-run"]);
-      if (state === "pending" && shown) expect((reviewDialog()!.querySelector(".ui-button-primary") as HTMLButtonElement).disabled, "a pending review cannot be sent again").toBe(true);
+      if (state === "pending" && shown) expect(reviewDialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, "a pending review cannot be sent again").toBe(true);
       // where focus goes when the review ends: its opener, or after a remount closed the spawn form, the form's toggle
       const opener = write === "cancel" ? "cancel run" : route.unmounts ? "+ spawn agent" : "review spawn";
       if (state === "pending" && shown) {
@@ -949,7 +951,7 @@ test("a held agents review does not take focus from a field with typed text; it 
     await act(async () => { void tabReviews.send(reviewKey("agentsSpawn", "session"), attempt); });
     expect([agentsDialog(), reviewDialog(), document.activeElement === field], "typing: nothing opens, focus stays").toEqual([null, null, true]);
     await act(async () => { field.blur(); fireEvent.focusOut(field); });
-    await waitFor(() => expect(reviewDialog()?.querySelector(".confirmation-status")?.textContent).toBe("finishing…"));
+    await waitFor(() => expect(reviewDialog()?.querySelector(".confirmation-status")?.textContent).toBe("Finishing…"));
   });
 });
 
@@ -1091,7 +1093,7 @@ const rows: Record<WriteSurfaceId, Row> = {
       return;
     }
     await run("/accounts");
-    expect(app.queryByRole("dialog", { name: "review chat account switch" })).toBeNull();
+    expect(app.queryByRole("dialog", { name: "Review chat account switch" })).toBeNull();
     expect(writes).not.toContain("account_switch");
     await run(`/accounts ${toAccount}`);
     await click(await proveSwitch(app, writes));
@@ -1172,7 +1174,7 @@ const rows: Record<WriteSurfaceId, Row> = {
     // the edit control appears on a revealed file that zeta sent as a raw document; it takes control like "+ new".
     await click(await app.findByRole("button", { name: /fixture-skill/ }));
     await click(app.getByText("show skill text", { selector: "button", exact: true }));
-    await click(await app.findByText("edit", { selector: tag("library.edit"), exact: true }));
+    await click(await app.findByText("Edit", { selector: tag("library.edit"), exact: true }));
     if (authority === "observer") {
       expect(app.getByText(/^zeta is still full at .+\.$/)).toBeTruthy();
       expect(app.container.querySelector(".library-editor")).toBeNull();
@@ -1196,9 +1198,9 @@ const rows: Record<WriteSurfaceId, Row> = {
     await click(await app.findByText("turn on telemetry", { selector: tag("settings.telemetry") }));
     const dialog = await app.findByRole("dialog", { name: "turn on telemetry" });
     await click(app.getByRole("checkbox", { name: "i understand this applies to every zeta on this computer" }));
-    await click(dialog.querySelector<HTMLElement>(".confirmation-actions .ui-button-primary")!);
+    await click(dialog.querySelector<HTMLElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
     if (authority === "observer") {
-      expect((await app.findByRole("alert")).textContent).toBe("not changed. too many tabs control zeta, or another app does. close one, then try again.");
+      expect((await app.findByRole("alert")).textContent).toBe("Not changed. Too many tabs control zeta, or another app does. Close one, then try again.");
       return;
     }
     // the time is its own element: match the receipt's whole text
@@ -1430,6 +1432,53 @@ test("a typed create draft comes back after the socket drops and reconnects", as
   });
 });
 
+// every Tabs set switches its view in place: the page stays loaded (the socket is not opened again), focus stays on the
+// clicked tab, the address names the new view and Back has one more entry. a module page has no chat, so the switch asks
+// zeta for no chat state
+const tabProject = { project_id: "p_tabs", name: "tabs", path: "/fixture/tabs", session_count: 0, memory_count: 0, inbox: { new: 0, claimed: 0, done: 0 } };
+// keyed by the file that renders the Tabs set; the guard below fails when a file renders <Tabs and has no row here
+const tabSets: [string, Options, string][] = [
+  ["library/LibraryModule.tsx", { ...library(false), rpc: { ...library(false).rpc, agent_profile_catalog: () => ({ result: { revision: "r", data: { items: [] } } }) } }, "/agent-profiles"],
+  ["mcp/McpViews.tsx", { path: "/settings/connections", rpc: {
+    hello: (params) => ({ result: { protocol_version: "1.2", capabilities: { features: params.features, requests: ["mcp_server_list"] } } }),
+    mcp_server_list: () => ({ result: { revision: "a".repeat(64), data: { items: [] } } }),
+  } }, "/settings/connections/user"],
+  ["projects/ProjectsModule.tsx", { path: "/projects/p_tabs/memory", rpc: { state_projects: () => ({ result: { items: [tabProject], next_cursor: null, as_of_ns: 1 } }) } }, "/projects/p_tabs/inbox"],
+  ["settings/SettingsPlace.tsx", { path: "/settings" }, "/settings/accounts"],
+  ["telemetry/TelemetryModule.tsx", { path: "/settings/telemetry", rpc: { telemetry_overview: () => ({ error: { code: -32000, message: "fixture: no telemetry" } }) } },
+    "/settings/telemetry/sessions"],
+];
+test("every file that renders <Tabs has a row in the in-place tab table", () => {
+  const root = import.meta.dir;
+  const found = (readdirSync(root, { recursive: true }) as string[])
+    .filter((file) => file.endsWith(".tsx") && !/\.test\.tsx$/.test(file))
+    .flatMap((file) => readFileSync(join(root, file), "utf8").split("\n").flatMap((line, index) => /<Tabs\b/.test(line) ? [{ file: file.split(sep).join("/"), at: `${file.split(sep).join("/")}:${index + 1}` }] : []));
+  const keys = new Set(tabSets.map(([file]) => file));
+  expect({ missing: found.filter(({ file }) => !keys.has(file)).map(({ at }) => at), stale: [...keys].filter((key) => !found.some(({ file }) => file === key)) })
+    .toEqual({ missing: [], stale: [] });
+});
+test.each(tabSets)("%s tabs switch the view in place and keep focus on the clicked tab", async (_name, options, next) => {
+  await withApp("controller", options, async (app, _writes, requests) => {
+    const tab = () => app.container.querySelector<HTMLAnchorElement>(`.ui-tabs a[href="${next}"]`);
+    await waitFor(() => expect(tab()).not.toBeNull());
+    const start = requests.length;
+    const entries = history.length;
+    let navigated = true;
+    const seen = (event: Event) => { navigated = !event.defaultPrevented; };
+    document.addEventListener("click", seen);
+    try {
+      tab()!.focus();
+      await click(tab()!);
+    } finally { document.removeEventListener("click", seen); }
+    await waitFor(() => expect(tab()?.getAttribute("aria-current")).toBe("page"));
+    for (let turn = 0; turn < 5; turn++) await act(async () => {});
+    const current = [...tab()!.closest(".ui-tabs")!.querySelectorAll("a[aria-current]")].map((link) => link.getAttribute("href"));
+    expect({ navigated, path: location.pathname, added: history.length - entries, focus: document.activeElement?.getAttribute("href"), current })
+      .toEqual({ navigated: false, path: next, added: 1, focus: next, current: [next] });
+    expect(requests.slice(start).filter((method) => ["hello", "resume", "new_session", "session_history_and_subscribe", "GET /api/zeta/discovery"].includes(method))).toEqual([]);
+  });
+});
+
 const requestApprovalChange = async (app: RenderResult) => {
   await click(select(app, tag("composer.auto-approve")));
 };
@@ -1455,10 +1504,10 @@ test.each([
       await click(await app.findByText("turn on telemetry", { selector: tag("settings.telemetry") }));
       const dialog = await app.findByRole("dialog", { name: "turn on telemetry" });
       await click(app.getByRole("checkbox", { name: "i understand this applies to every zeta on this computer" }));
-      await click(dialog.querySelector<HTMLElement>(".confirmation-actions .ui-button-primary")!);
+      await click(dialog.querySelector<HTMLElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
     } else {
       await click(await app.findByText("turn off", { selector: tag("settings.telemetry") }));
-      await click(document.querySelector<HTMLElement>("#telemetry .confirmation-actions .ui-button-primary")!);
+      await click(document.querySelector<HTMLElement>("#telemetry .confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
     }
     await app.findByText(reason);
     const turnOff = app.getByText("turn off", { selector: tag("settings.telemetry") });
@@ -1618,7 +1667,7 @@ test.each([
     const cancel = await app.findByRole("button", { name: "cancel run" });
     expect(disabled(cancel)).toBe(true);
     await click(cancel);
-    expect(document.querySelector(".confirmation-actions .ui-button-primary") === null, "review opened").toBe(true);
+    expect(document.querySelector(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)") === null, "review opened").toBe(true);
     await change(await app.findByRole("textbox", { name: "message fixture-profile" }), "fixture follow-up");
     expect(disabled(select(app, tag("agents.send")))).toBe(true);
     expect(app.getAllByText(controlledReason).length).toBeGreaterThan(0);
@@ -2670,6 +2719,23 @@ test.each([
       expect(pushes).not.toHaveBeenCalled();
     });
   } finally { pushes.mockRestore(); }
+});
+
+// Back or Forward to an old address takes its Settings page in place too, on the same connection
+test.each([
+  ["/accounts", "/settings/accounts", "Accounts"],
+  ["/connections/user/fixture", "/settings/connections/user/fixture", "Connections"],
+  ["/telemetry/sessions/s_fixture", "/settings/telemetry/sessions/s_fixture", "Telemetry"],
+  ["/settings#telemetry", "/settings/telemetry", "Telemetry"],
+] as const)("Back or Forward to the old address %s lands on %s", async (old, next, page) => {
+  await withApp("controller", { path: "/settings", rpc: { telemetry_overview: () => ({ error: { code: -32000, message: "fixture: no telemetry" } }) } }, async (app, _writes, requests) => {
+    await waitFor(() => expect(currentPage(app)).toEqual(["General"]));
+    const start = requests.length;
+    await act(async () => { history.replaceState({}, "", old); dispatchEvent(new PopStateEvent("popstate")); });
+    await waitFor(() => expect(currentPage(app)).toEqual([page]));
+    expect(location.pathname + location.hash).toBe(next);
+    expect(requests.slice(start).filter((method) => method === "hello")).toEqual([]);
+  });
 });
 
 test("on a Settings page the sidebar lists Settings once, current, and never Accounts, Connections or Telemetry", async () => {

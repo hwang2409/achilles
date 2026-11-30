@@ -1,4 +1,4 @@
-/* the one modal: a firm 1px edge, the container radius, one tight floating shadow, and the token scrim behind (style.css).
+/* the one modal: a firm, visible 1px edge, the container radius, no shadow (the scrim behind already lifts it; style.css).
    a dialog sets --dialog-width for its own measure; a phone always gets the full width. --dialog-inset is the one side inset
    of the bar and the content, so a dialog's own parts (a review body, palette rows) line up with the title */
 .dialog {
@@ -10,9 +10,9 @@
   color: var(--g1-fg);
   font: var(--achilles-ui-size, var(--g1-type-chat)) / var(--g1-leading-chat) var(--achilles-ui-font, var(--g1-font-ui));
   background: var(--g1-bg);
-  border: var(--g1-border-width) solid color-mix(in srgb, var(--g1-fg) 14%, transparent);
+  border: var(--g1-border-width) solid var(--g1-border-group);
   border-radius: var(--g1-radius-container);
-  box-shadow: var(--g1-shadow-floating);
+  box-shadow: none;
   overflow: hidden;
 }
 .dialog[open] { display: flex; flex-direction: column; }
@@ -23,8 +23,8 @@
 .dialog-actions { display: flex; align-items: center; gap: var(--g1-space-2); }
 /* status text in the bar is quiet; an action button keeps the ink of an enabled control */
 .dialog-actions > :not(button) { color: var(--g1-muted); }
-/* the close word hangs its padding outside, so it ends on the content edge like the rows below */
-.dialog-close { flex: none; display: inline-flex; align-items: center; gap: var(--g1-space-2); margin-inline-end: calc(-1 * var(--g1-space-2)); color: var(--g1-fg); }
+/* close is a secondary action: the control edge, like every secondary Button, ending on the content edge */
+.dialog-close { flex: none; display: inline-flex; align-items: center; gap: var(--g1-space-2); border-color: var(--g1-control-border); color: var(--g1-fg); }
 .dialog-close kbd { font-family: inherit; }
 
 /* the body scrolls; a scroll that reaches its end does not move the page behind */

@@ -96,3 +96,52 @@ test("view tabs compute the same padding, ink and fill in Library, Connections a
     current: { padding: "8px", ink: "rgb(10, 10, 10)", fill: "rgb(1, 1, 1)" }, other: { padding: "8px", ink: "rgb(105, 105, 105)", fill: "transparent" },
     currentHovered: "rgb(1, 1, 1)", otherHovered: { padding: "8px", ink: "rgb(10, 10, 10)", fill: "rgb(2, 2, 2)" } }));
 });
+
+// review U3b m4: a switch whose new tab never rendered left its focus claim set, so a later Forward to that address with focus
+// on <body> moved focus onto the tab
+test("a tab switch that no tab claims does not take focus on a later visit to that address", async () => {
+  history.replaceState(null, "", "/fixture/a");
+  const tabs = (current: string) => <Tabs label="fixture" tabs={["/fixture/a", "/fixture/b"].map((path) => ({ path, label: path, current: path === current }))} />;
+  const app = render(tabs("/fixture/a"));
+  try {
+    await act(async () => { fireEvent.click(app.getByText("/fixture/b")); });
+    expect(location.pathname).toBe("/fixture/b");
+    // the module showed something else: no tab claimed the switch. then Back, and Forward with focus on <body>
+    app.rerender(<p>elsewhere</p>);
+    for (const path of ["/fixture/a", "/fixture/b"]) await act(async () => { history.replaceState(null, "", path); dispatchEvent(new PopStateEvent("popstate")); });
+    (document.activeElement as HTMLElement | null)?.blur();
+    app.rerender(tabs("/fixture/b"));
+    expect(document.activeElement?.tagName).toBe("BODY");
+  } finally { app.unmount(); }
+});
+
+test("a tab switch the new view claims puts focus on the new current tab after a remount", async () => {
+  history.replaceState(null, "", "/fixture/a");
+  const tabs = (current: string) => <Tabs label="fixture" tabs={["/fixture/a", "/fixture/b"].map((path) => ({ path, label: path, current: path === current }))} />;
+  const app = render(<div key="a">{tabs("/fixture/a")}</div>);
+  try {
+    await act(async () => { fireEvent.click(app.getByText("/fixture/b")); });
+    app.rerender(<div key="b">{tabs("/fixture/b")}</div>);
+    expect(document.activeElement?.getAttribute("href")).toBe("/fixture/b");
+  } finally { app.unmount(); }
+});
+
+// review U3b m1: Back or Forward claims no tab, so focus stayed on the tab the user clicked before, which is no longer current
+test("Back with focus on a tab moves focus to the new current tab of that set, and leaves focus elsewhere alone", async () => {
+  history.replaceState(null, "", "/fixture/a");
+  const tabs = (current: string) => <><button type="button">elsewhere</button>
+    <Tabs label="fixture" tabs={["/fixture/a", "/fixture/b"].map((path) => ({ path, label: path, current: path === current }))} /></>;
+  const app = render(tabs("/fixture/a"));
+  const pop = async (path: string) => { await act(async () => { history.replaceState(null, "", path); dispatchEvent(new PopStateEvent("popstate")); }); app.rerender(tabs(path)); };
+  try {
+    app.getByText("/fixture/b").focus();
+    await act(async () => { fireEvent.click(app.getByText("/fixture/b")); });
+    app.rerender(tabs("/fixture/b"));
+    expect(document.activeElement?.getAttribute("href")).toBe("/fixture/b");
+    await pop("/fixture/a");
+    expect(document.activeElement?.getAttribute("href")).toBe("/fixture/a");
+    app.getByText("elsewhere").focus();
+    await pop("/fixture/b");
+    expect(document.activeElement?.textContent).toBe("elsewhere");
+  } finally { app.unmount(); }
+});
