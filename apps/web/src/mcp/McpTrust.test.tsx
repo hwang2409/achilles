@@ -25,7 +25,7 @@ const configs = {
 } as const;
 type Kind = keyof typeof configs;
 const wire = (scope: "user" | "project", kind: Kind, trusted: boolean, enabled = true) => ({ name: "fixture", scope, enabled, trusted,
-  status: kind.startsWith("sse") ? "malformed" : trusted ? "configured" : "pending trust", auth: "none", tool_count: null, config: configs[kind] });
+  status: kind.startsWith("sse") ? "malformed" : !enabled ? "disabled" : scope === "project" && !trusted ? "pending trust" : "configured", auth: "none", tool_count: null, config: configs[kind] });
 const listed = (...items: object[]) => ({ revision: b, data: { items } });
 
 function owner() {
@@ -103,10 +103,15 @@ for (const scope of ["user", "project"] as const) for (const transport of ["stdi
   expect(Boolean(ui.queryByRole("button", { name: "open connection to review trust" }))).toBe(scope === "project");
 });
 
-// the badge says what blocks a project definition; a trusted one reads as configured
-for (const trusted of [true, false]) test(`badge: project stdio ${trusted ? "trusted" : "untrusted"}`, () => {
-  const row = projectMcpList(listed(wire("project", "stdio", trusted)), "project")![0] as McpRow;
+for (const [name, kind, trusted, enabled, label] of [
+  ["trusted enabled", "stdio", true, true, "configured"],
+  ["trusted disabled", "stdio", true, false, "off"],
+  ["untrusted enabled", "stdio", false, true, "Needs trust"],
+  ["untrusted disabled", "stdio", false, false, "Needs trust"],
+  ["malformed untrusted disabled", "sse+oauth", false, false, "invalid definition"],
+] as const) test(`badge: project ${name}`, () => {
+  const row = projectMcpList(listed(wire("project", kind, trusted, enabled)), "project")![0] as McpRow;
   const ui = render(<ConnectionDetail row={row} detailOpen offline={false} heading={{ current: null }} shadows={() => null} detailList={null}
     project go={() => {}} failure={() => null} tested={null} back="/connections"><></></ConnectionDetail>);
-  expect(ui.container.querySelector(".mcp-detail-meta .mcp-status")!.textContent).toBe(trusted ? "configured" : "Needs trust");
+  expect(ui.container.querySelector(".mcp-detail-meta .mcp-status")!.textContent).toBe(label);
 });

@@ -12,7 +12,7 @@ const labels = {
   configured: "configured", disabled: "off", "pending trust": "Needs trust",
   "skipped-missing-env": "missing configured environment", malformed: "invalid definition",
 };
-const statusOf = (row: McpRow) => row.status === "configured" && needsProjectTrust(row) ? "pending trust" : row.status;
+const statusOf = (row: McpRow) => row.status !== "malformed" && needsProjectTrust(row) ? "pending trust" : row.status;
 const transportOf = (row: McpRow) => row.config.transport === "stdio" ? "local command"
   : row.config.transport === "streamable-http" ? "remote HTTP" : "not available";
 const detailPath = (row: McpRow) => `${LIST}/${row.scope}/${encodeURIComponent(row.name)}`;
