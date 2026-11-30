@@ -350,9 +350,9 @@ def test_newer_database_is_refused_before_any_write(tmp_path):
     database = tmp_path / "achilles.sqlite3"
     with sqlite3.connect(database) as db:
         db.execute("CREATE TABLE page (id TEXT PRIMARY KEY)")
-        db.execute("PRAGMA user_version = 8")
+        db.execute("PRAGMA user_version = 999")
     content = database.read_bytes()
-    with pytest.raises(RuntimeError, match="unsupported Achilles database version: 8"):
+    with pytest.raises(RuntimeError, match="unsupported Achilles database version: 999"):
         PageStore(tmp_path)
     assert database.read_bytes() == content
     assert sorted(path.name for path in tmp_path.glob("*.backup")) == []
