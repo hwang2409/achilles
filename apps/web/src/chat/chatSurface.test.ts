@@ -37,13 +37,14 @@ const shellTool: ToolItem = {
   active: false, is_error: false, canceled: false, version: 1,
 } as unknown as ToolItem;
 
-test("at 390 a shell tool row is still one line: the phrase cut with an ellipsis, then the status mark", () => {
+test("at 390 a shell tool row is still one line: the phrase cut with an ellipsis, then the status mark right after it", () => {
   happyDOM.setViewport({ width: 390, height: 844 });
   const running = { ...shellTool, active: true };
   const store = { ...createRunStore(), getItem: () => running };
   const { container } = render(React.createElement("section", { className: "transcript" }, React.createElement(RunProvider, { store }, React.createElement(CompactTool, { id: "tool" }))));
   const part = (name: string) => getComputedStyle(container.querySelector(`[data-part="${name}"]`)!);
-  expect(part("tool-header").gridTemplateColumns).toBe("auto minmax(0, 1fr) auto");
+  // the phrase column is only as wide as the phrase, so the mark sits next to it, not at the far edge (S6a strict M1)
+  expect(part("tool-header").gridTemplateColumns).toBe("auto minmax(0, max-content) auto minmax(0, 1fr)");
   const phrase = part("tool-phrase");
   expect([phrase.whiteSpace, phrase.textOverflow, phrase.overflow]).toEqual(["nowrap", "ellipsis", "hidden"]);
   expect(container.querySelector('[data-part="tool-status"]')?.getAttribute("aria-label")).toBe("Running");

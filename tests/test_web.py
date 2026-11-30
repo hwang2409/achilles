@@ -7,6 +7,7 @@ import shutil
 import signal
 import socket
 import sqlite3
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -1712,11 +1713,6 @@ def test_discovery_rejects_invalid_port(monkeypatch, tmp_path: Path, port: objec
         (None, 5191, None),
         ("home", 5191, "make dev"),
         ("home", 5297, "make dev PORT=5297"),
-        (
-            "attached",
-            5190,
-            "zeta serve --ws 0 --ws-discovery {path} --ws-origin http://127.0.0.1:5190",
-        ),
     ],
 )
 def test_stopped_zeta_names_the_command_for_this_achilles(
@@ -1724,9 +1720,8 @@ def test_stopped_zeta_names_the_command_for_this_achilles(
 ) -> None:
     monkeypatch.setenv("ACHILLES_HOME", str(tmp_path / "achilles"))
     monkeypatch.setenv("ZETA_HOME", str(tmp_path / "zeta"))
-    path = tmp_path / "achilles/run/serve.json" if discovery == "home" else tmp_path / "serve.json"
     if discovery:
-        monkeypatch.setenv("ACHILLES_ZETA_DISCOVERY", str(path))
+        monkeypatch.setenv("ACHILLES_ZETA_DISCOVERY", str(tmp_path / "achilles/run/serve.json"))
     else:
         monkeypatch.delenv("ACHILLES_ZETA_DISCOVERY", raising=False)
     origin = f"http://127.0.0.1:{port}"
@@ -1734,7 +1729,66 @@ def test_stopped_zeta_names_the_command_for_this_achilles(
         "/api/zeta/discovery", headers={"origin": origin, "host": f"127.0.0.1:{port}"}
     )
     assert response.status_code == 503
-    assert response.json()["start"] == (start and start.format(path=path))
+    assert response.json()["start"] == start
+
+
+def test_attached_zeta_recovery_launches_in_the_registered_pages_project(
+    monkeypatch, tmp_path: Path
+) -> None:
+    achilles = tmp_path / "achilles's home"
+    discovery = tmp_path / "attached serve.json"
+    zeta_home = tmp_path / "zeta"
+    monkeypatch.setenv("ACHILLES_HOME", str(achilles))
+    monkeypatch.setenv("ACHILLES_ZETA_DISCOVERY", str(discovery))
+    with TestClient(homes.app(), base_url="http://127.0.0.1:5190") as client:
+        response = client.get("/api/zeta/discovery")
+    assert response.status_code == 503
+
+    # Like the pinned zeta, the fake serve selects its project once, at launch.
+    zeta = tmp_path / "zeta-cli" / "zeta"
+    zeta.parent.mkdir()
+    zeta.write_text(
+        """#!/bin/sh
+set -eu
+registration="$ZETA_HOME/pages-project"
+case "$1" in
+    project)
+        [ "$2" = init ] && [ -d "$3" ] && [ "$4" = --name ] && [ "$5" = 'achilles pages' ] &&
+            [ "$6" = --scope ] && [ "$7" = directory ] || exit 2
+        /bin/mkdir -p "$ZETA_HOME"
+        printf '%s\\n' "$3" > "$registration"
+        ;;
+    serve)
+        [ "$2" = --ws ] && [ "$3" = 0 ] && [ "$4" = --ws-discovery ] &&
+            [ "$5" = "$DISCOVERY" ] && [ "$6" = --ws-origin ] &&
+            [ "$7" = 'http://127.0.0.1:5190' ] && [ "$8" = --cwd ] &&
+            [ "$9" = "$PAGES_ROOT" ] || exit 2
+        if [ -f "$registration" ] &&
+            IFS= read -r project_root < "$registration" && [ "$project_root" = "$9" ]; then
+            printf '%s\\n' 'achilles pages'
+        fi
+        ;;
+    *) exit 2 ;;
+esac
+"""
+    )
+    zeta.chmod(0o700)
+    result = subprocess.run(
+        ["/bin/sh", "-c", response.json()["start"]],
+        cwd=tmp_path,
+        env={
+            "HOME": str(tmp_path),
+            "ZETA_HOME": str(zeta_home),
+            "PATH": str(zeta.parent),
+            "DISCOVERY": str(discovery),
+            "PAGES_ROOT": str((achilles / "pages").resolve()),
+        },
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+    )
+    assert result.stdout.strip() == "achilles pages"
 
 
 def test_chat_list_includes_a_chat_only_after_its_first_message(tmp_path: Path) -> None:
@@ -2237,3 +2291,75 @@ def test_render_runner_failure_is_a_plain_error_and_kills_its_group(
     else:
         os.killpg(group, signal.SIGKILL)
         pytest.fail(f"process group {group} still had a live process")
+
+
+def _insert_chats(store: PageStore, page_id: str, count: int, start: int, prefix: str) -> None:
+    with store.transaction() as db:
+        db.execute(
+            "INSERT OR IGNORE INTO page(id,route,title,created_at,updated_at) VALUES(?,?,?,?,?)",
+            (page_id, f"/{page_id}", page_id, "2025-01-01", "2025-01-01"),
+        )
+        for index in range(count):
+            stamp = f"2025-01-01T00:{(start + index) // 60:02d}:{(start + index) % 60:02d}"
+            db.execute(
+                "INSERT INTO chat(session_id,page_id,title,created_at,updated_at) "
+                "VALUES(?,?,?,?,?)",
+                (f"{prefix}{index:03d}", page_id, f"{prefix} {index}", stamp, stamp),
+            )
+
+
+def test_chat_list_filters_by_page_newest_first(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    _insert_chats(store, "older", 3, 0, "a")
+    _insert_chats(store, "busy", 60, 10, "b")
+    client = chat_client()
+    listed = client.get("/api/chats?page=older&limit=50").json()
+    assert [row["session_id"] for row in listed["chats"]] == ["a002", "a001", "a000"]
+    assert listed["next"] is None
+    assert {row["page_route"] for row in listed["chats"]} == {"/older"}
+    # the open chat is named only for its own page
+    named = client.get("/api/chats?page=older&include=b000").json()["chats"]
+    assert [row["session_id"] for row in named] == ["a002", "a001", "a000"]
+    assert client.get("/api/chats?page=missing").json()["chats"] == []
+    assert client.get("/api/chats?page=missing").json()["made_from"] is None
+
+
+def test_page_chat_list_names_the_page_a_built_page_came_from(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    with store.transaction() as db:
+        db.execute(
+            "INSERT INTO page(id,route,title,created_at,updated_at,created_by_page_id) "
+            "VALUES('reading','/reading','reading list','2025-01-02','2025-01-02','home')"
+        )
+        # the chat that built it lives on home; the store does not record which chat built it
+        db.execute(
+            "INSERT INTO chat(session_id,page_id,title,created_at,updated_at,purpose) "
+            "VALUES('builder','home','make a reading list','2025-01-02','2025-01-02','page_build')"
+        )
+    client = chat_client()
+    listed = client.get("/api/chats?page=reading").json()
+    assert listed.get("made_from") == {"route": "/", "title": "home"}
+    assert listed["chats"] == []
+    assert client.get("/api/chats?page=home").json()["made_from"] is None
+    assert "made_from" not in client.get("/api/chats").json()
+
+
+def test_page_chat_list_pages_500_chats_by_cursor(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    _insert_chats(store, "big", 500, 0, "c")
+    _insert_chats(store, "other", 30, 600, "d")
+    client = chat_client()
+    seen: list[str] = []
+    stamps: list[str] = []
+    url = "/api/chats?page=big&limit=20"
+    pages = 0
+    while url:
+        listed = client.get(url).json()
+        pages += 1
+        assert len(listed["chats"]) == 20
+        seen.extend(row["session_id"] for row in listed["chats"])
+        stamps.extend(row["updated_at"] for row in listed["chats"])
+        url = listed["next"] and f"/api/chats?page=big&limit=20&before={listed['next']}"
+    assert pages == 25
+    assert seen == [f"c{index:03d}" for index in reversed(range(500))]
+    assert stamps == sorted(stamps, reverse=True)

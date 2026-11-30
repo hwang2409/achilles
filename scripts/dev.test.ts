@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
+import { PAGES_PROJECT_NAME } from "../apps/web/src/zeta/project";
 import { mcpDecision, ownedProcessMatches, processIdentity, serveDecision, webInstallDecision, zetaExecutable, zetaRemediationMessage, zetaRevisionDecision, zetaStoredFormatMessage, type ProcessIdentity } from "./dev";
 
 const root = resolve(new URL("..", import.meta.url).pathname);
@@ -264,7 +265,10 @@ test("the real dev entry preserves MCP wiring and owns its process lifecycle", a
     cp(resolve(root, "pyproject.toml"), resolve(testRoot, "pyproject.toml")),
     cp(resolve(root, "uv.lock"), resolve(testRoot, "uv.lock")),
     cp(resolve(root, "scripts/dev.ts"), resolve(testRoot, "scripts/dev.ts")),
+    cp(resolve(root, "scripts/dockerEnv.ts"), resolve(testRoot, "scripts/dockerEnv.ts")),
     cp(resolve(root, "scripts/stop.ts"), resolve(testRoot, "scripts/stop.ts")),
+    cp(resolve(root, "scripts/zetaEnv.ts"), resolve(testRoot, "scripts/zetaEnv.ts")),
+    cp(resolve(root, "scripts/serveRoot.ts"), resolve(testRoot, "scripts/serveRoot.ts")),
     cp(resolve(root, "scripts/locked.py"), resolve(testRoot, "scripts/locked.py")),
     cp(resolve(root, "src/achilles"), resolve(testRoot, "src/achilles"), { recursive: true }),
   ]);
@@ -297,7 +301,7 @@ test("the real dev entry preserves MCP wiring and owns its process lifecycle", a
   const fakeServer = resolve(temp, "server.ts");
   await writeFile(fakeServer, `import { appendFileSync } from "node:fs";
 const port = Number(process.argv[process.argv.indexOf("--port") + 1] ?? process.argv[2]);
-appendFileSync(process.env.FAKE_SERVER_PIDS!, JSON.stringify({ pid: process.pid, zeta_home: process.env.ACHILLES_ZETA_HOME ?? null }) + "\\n");
+appendFileSync(process.env.FAKE_SERVER_PIDS!, JSON.stringify({ pid: process.pid, zeta_home: process.env.ACHILLES_ZETA_HOME ?? null, docker: [process.env.DOCKER_HOST ?? null, process.env.DOCKER_CONTEXT ?? null] }) + "\\n");
 const server = Bun.serve({ port, hostname: "127.0.0.1", fetch(request) { return Response.json({ url: new URL(request.url).origin }); } });
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => { server.stop(true); process.exit(0); });
 await new Promise(() => {});
@@ -320,7 +324,7 @@ if (args.includes("--help")) {
   process.exit(0);
 }
 if (args[0] === "serve") {
-  appendFileSync(process.env.FAKE_ZETA_ENV!, JSON.stringify(process.env.ZETA_TOOL_SUBPROCESS ?? null) + "\\n");
+  appendFileSync(process.env.FAKE_ZETA_ENV!, JSON.stringify({ toolSubprocess: process.env.ZETA_TOOL_SUBPROCESS ?? null, docker: [process.env.DOCKER_HOST ?? null, process.env.DOCKER_CONTEXT ?? null] }) + "\\n");
   const ws = Number(args[args.indexOf("--ws") + 1]);
   const origins = args.reduce<string[]>((values, arg, index) => arg === "--ws-origin" ? [...values, args[index + 1]] : values, []);
   const discovery = args[args.indexOf("--ws-discovery") + 1];
@@ -343,7 +347,7 @@ if (args[0] === "serve") {
       : { items: [{ task_id: "t1", status: work === "task" ? "running" : "cancelled" }], next_cursor: null };
     socket.send(JSON.stringify({ jsonrpc: "2.0", id: call.id, result }));
   } } });
-  writeFileSync(discovery, JSON.stringify({ pid: process.pid, started, command, port: ws, origins, observer_token: "observer-test-token" }));
+  writeFileSync(discovery, JSON.stringify({ pid: process.pid, started, command, port: ws, origins, cwd: process.cwd(), observer_token: "observer-test-token" }));
   for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => process.exit(0));
   const parent = Number(process.env.FAKE_PARENT_PID);
   const watchdog = setInterval(() => {
@@ -394,6 +398,8 @@ exec /usr/bin/git "$@"
     ZETA_TOOL_SUBPROCESS: "1",
     FAKE_PARENT_PID: String(process.pid),
     FAKE_ZETA_RUNNING: resolve(temp, "turn-running"),
+    ACHILLES_DOCKER_HOST: "unix:///achilles-test/docker.sock",
+    DOCKER_CONTEXT: "colima-proto",
   };
   const track = async (args: string[], options: Parameters<typeof Bun.spawn>[1]) => {
     const tracked = await spawnTracked(args, options);
@@ -411,12 +417,20 @@ exec /usr/bin/git "$@"
     expect(first.exitCode, first.stderr).toBe(0);
     expect(first.stdout).toContain("mcp.json: unchanged");
     expect(first.stderr, "an agent-started make dev must warn before it starts zeta serve").toContain(agentShellWarning);
-    expect((await readFile(serveEnv, "utf8")).trim().split("\n")[0], "make dev must pass ZETA_TOOL_SUBPROCESS to zeta serve unchanged").toBe('"1"');
+    const firstServeEnv = JSON.parse((await readFile(serveEnv, "utf8")).trim().split("\n")[0]);
+    expect(firstServeEnv.toolSubprocess, "make dev must pass ZETA_TOOL_SUBPROCESS to zeta serve unchanged").toBe("1");
+    expect(firstServeEnv.docker, "the owned zeta serve must use the explicit docker endpoint").toEqual([baseEnv.ACHILLES_DOCKER_HOST, null]);
     const callsAfterFirst = (await readFile(calls, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[]);
     const startedServe = callsAfterFirst.find((args) => args[0] === "serve" && !args.includes("--help"));
     expect(startedServe?.flatMap((arg, index) => arg === "--ws-origin" ? [startedServe[index + 1]] : [])).toEqual([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
     expect(startedServe?.[startedServe.indexOf("--ws-discovery") + 1]).toBe(resolve(achillesHome, "run/serve.json"));
     expect(await readFile(resolve(home, "run/serve.ws.json"), "utf8")).toBe("shared discovery sentinel");
+    // zeta fixes its read scope from its cwd at start: the serve starts in the pages root, after the pages project exists
+    const ownedServe = JSON.parse(await readFile(resolve(achillesHome, "run/serve.json"), "utf8")) as { cwd: string };
+    expect(ownedServe.cwd, "the owned zeta serve must start in the pages root").toBe(resolve(await realpath(achillesHome), "pages"));
+    const registered = callsAfterFirst.findIndex((args) => args[0] === "project");
+    expect(callsAfterFirst[registered]).toEqual(["project", "init", resolve(achillesHome, "pages"), "--name", PAGES_PROJECT_NAME, "--scope", "directory"]);
+    expect(registered).toBeLessThan(callsAfterFirst.indexOf(startedServe!));
     const firstZetaState = JSON.parse(await readFile(resolve(devCache, "zeta-serve.json"), "utf8")) as ProcessIdentity & { executable: string };
     expect(firstZetaState.executable).toBe(fakeZeta);
     zetaPid = firstZetaState.pid;
@@ -426,8 +440,9 @@ exec /usr/bin/git "$@"
     managed.push(firstState);
     expect(alive(firstState.pid)).toBe(true);
     // the owned serve runs on ZETA_HOME, so achilles reads old chats' sessions from exactly that home
-    const firstServer = JSON.parse((await readFile(serverPids, "utf8")).trim().split("\n")[0]!) as { zeta_home: string | null };
+    const firstServer = JSON.parse((await readFile(serverPids, "utf8")).trim().split("\n")[0]!) as { zeta_home: string | null; docker: (string | null)[] };
     expect(firstServer.zeta_home).toBe(home);
+    expect(firstServer.docker, "achilles serve must run page builds on the explicit docker endpoint, not the current context").toEqual(["unix:///achilles-test/docker.sock", null]);
 
     const attached = await runDev({ ...baseEnv, ACHILLES_ZETA_DISCOVERY: resolve(achillesHome, "run/serve.json") });
     expect(attached.exitCode, attached.stderr).toBe(0);
@@ -447,6 +462,17 @@ exec /usr/bin/git "$@"
     expect(changedPinState.pid).not.toBe(firstZetaState.pid);
     expect(alive(firstZetaState.pid), "changed zeta pin must replace the owned serve").toBe(false);
     discovered.push(changedPinState);
+
+    // a serve that make dev started before the pages-root cwd has no `cwd` in its state: it is project-less, so replace it
+    const { cwd: _, ...projectLess } = changedPinState as typeof changedPinState & { cwd?: string };
+    await writeFile(resolve(devCache, "zeta-serve.json"), JSON.stringify(projectLess));
+    const projectLessRun = await runDev();
+    expect(projectLessRun.exitCode, projectLessRun.stderr).toBe(0);
+    const pagesRootState = JSON.parse(await readFile(resolve(devCache, "zeta-serve.json"), "utf8")) as ProcessIdentity & { cwd?: string };
+    expect(pagesRootState.pid).not.toBe(changedPinState.pid);
+    expect(alive(changedPinState.pid), "a project-less owned serve must be replaced").toBe(false);
+    expect(pagesRootState.cwd).toBe(resolve(achillesHome, "pages"));
+    discovered.push(pagesRootState);
 
     const defaultRun = await runDev({ ...baseEnv, ACHILLES_USE_PATH_ZETA: "0" });
     expect(defaultRun.exitCode, defaultRun.stderr).toBe(0);
@@ -476,7 +502,7 @@ exec /usr/bin/git "$@"
     await rm(dirtyFile);
 
     const callsAfterSecond = (await readFile(calls, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[]);
-    expect(callsAfterSecond.filter((args) => args[0] === "serve" && !args.includes("--help"))).toHaveLength(3);
+    expect(callsAfterSecond.filter((args) => args[0] === "serve" && !args.includes("--help"))).toHaveLength(4);
     expect(await readFile(resolve(home, "run/serve.ws.json"), "utf8")).toBe("shared discovery sentinel");
 
     const ownedDiscovery = resolve(achillesHome, "run/serve.json");
@@ -500,7 +526,7 @@ exec /usr/bin/git "$@"
     const { ZETA_TOOL_SUBPROCESS: _agentShell, ...userEnv } = baseEnv;
     const zetaState = async () => JSON.parse(await readFile(resolve(devCache, "zeta-serve.json"), "utf8")) as ProcessIdentity & { agentShell?: boolean; pin: string };
     const serveStarts = async () => (await readFile(calls, "utf8")).trim().split("\n").filter((line) => { const args = JSON.parse(line) as string[]; return args[0] === "serve" && !args.includes("--help"); }).length;
-    const lastServeEnv = async () => JSON.parse((await readFile(serveEnv, "utf8")).trim().split("\n").at(-1)!) as string | null;
+    const lastServeEnv = async () => JSON.parse((await readFile(serveEnv, "utf8")).trim().split("\n").at(-1)!) as { toolSubprocess: string | null; docker: (string | null)[] };
     const agentServe = await zetaState();
     expect(agentServe.agentShell, "make dev must record that an agent shell started the serve").toBe(true);
 
@@ -555,7 +581,13 @@ exec /usr/bin/git "$@"
     expect(userServe.pid).not.toBe(agentServe.pid);
     expect(alive(agentServe.pid), "the agent-started serve must stop").toBe(false);
     expect(await serveStarts()).toBe(startsBeforeRestart + 1);
-    expect(await lastServeEnv(), "the new serve must not get ZETA_TOOL_SUBPROCESS").toBeNull();
+    const replacementEnv = await lastServeEnv();
+    expect(replacementEnv.toolSubprocess, "the new serve must not get ZETA_TOOL_SUBPROCESS").toBeNull();
+    expect(replacementEnv.docker).toEqual([baseEnv.ACHILLES_DOCKER_HOST, null]);
+    expect(JSON.parse(await readFile(ownedDiscovery, "utf8")).cwd).toBe(ownedServe.cwd);
+    const restartCalls = (await readFile(calls, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[]);
+    const restarted = restartCalls.findLastIndex((args) => args[0] === "serve" && !args.includes("--help"));
+    expect(restartCalls[restarted - 1]).toEqual(callsAfterFirst[registered]);
     expect(userServe.agentShell).toBe(false);
     expect(restartRun.stderr).not.toContain(agentShellWarning);
 
@@ -580,7 +612,7 @@ exec /usr/bin/git "$@"
     discovered.push(bothState);
     expect(alive(agentAgain.pid)).toBe(false);
     expect(bothState.agentShell).toBe(false);
-    expect(await lastServeEnv()).toBeNull();
+    expect((await lastServeEnv()).toolSubprocess).toBeNull();
     zetaPid = bothState.pid;
 
     await writeFile(webStamp, "test-web-stamp-2");
@@ -768,6 +800,9 @@ test("web dependencies reinstall when apps/web changed even if the fulcrum build
   await Promise.all([
     cp(resolve(root, "fulcrum.rev"), resolve(testRoot, "fulcrum.rev")),
     cp(resolve(root, "scripts/dev.ts"), resolve(testRoot, "scripts/dev.ts")),
+    cp(resolve(root, "scripts/dockerEnv.ts"), resolve(testRoot, "scripts/dockerEnv.ts")),
+    cp(resolve(root, "scripts/zetaEnv.ts"), resolve(testRoot, "scripts/zetaEnv.ts")),
+    cp(resolve(root, "scripts/serveRoot.ts"), resolve(testRoot, "scripts/serveRoot.ts")),
     cp(resolve(root, "apps/web/package.json"), resolve(testRoot, "apps/web/package.json")),
     cp(resolve(root, "apps/web/bun.lock"), resolve(testRoot, "apps/web/bun.lock")),
   ]);

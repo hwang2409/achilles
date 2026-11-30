@@ -9,7 +9,7 @@ import { ConnectionDetail, ConnectionList, FailedRead, scopeOf, scopePath, type 
 import { McpAdd } from "./McpAdd";
 import { McpAuth, McpPendingElsewhere } from "./McpAuthActions";
 import { McpActions } from "./McpActions";
-import { needsMcpTestTrust, type McpOwner, type McpTestOutcome, type McpTestResult } from "./mcpOwner";
+import { needsProjectTrust, type McpOwner, type McpTestOutcome, type McpTestResult } from "./mcpOwner";
 import "./mcp.css";
 
 const LIST = connectionsRoute.path;
@@ -147,11 +147,11 @@ export function McpModule({ client, owner, pathname, connecting, retryConnection
 }
 
 const testAction = reviewText("test connection");
-const testTrust = reviewText("trust this project connection before testing it.");
+const testTrust = reviewText("Trust this project connection before testing it.");
 const testUnknown = reviewText("result unknown. close this review to start a new test. the request was not retried.");
 type TestReceipt = McpTestResult | { status: "unknown" };
 
-function McpTest({ owner, row, revision, online, heading, last, setLast }: {
+export function McpTest({ owner, row, revision, online, heading, last, setLast }: {
   owner: McpOwner; row: McpRow; revision: string; online: boolean; heading: RefObject<HTMLHeadingElement | null>;
   last: TestReceipt | null; setLast: (result: TestReceipt) => void;
 }) {
@@ -159,7 +159,7 @@ function McpTest({ owner, row, revision, online, heading, last, setLast }: {
   const flight = useRef<string | null>(null);
   const [review, setReview] = useState<{ id: number; target: McpRow & { revision: string } } | null>(null);
   const target = { ...row, revision };
-  const needsTrust = needsMcpTestTrust(target);
+  const needsTrust = needsProjectTrust(target);
   const reviewed = review?.target;
 
   useLayoutEffect(() => () => { if (flight.current) owner.close(flight.current); }, [owner]);

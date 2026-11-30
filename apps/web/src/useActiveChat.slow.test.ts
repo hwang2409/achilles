@@ -989,6 +989,7 @@ test.each([
   ["build then new chat", "build", "new", false],
   ["Enter and click in the same tick", "new", "new", true],
   ["refused build permits retry", "build", "build", false],
+  ["Try again builds its request once and keeps the draft", "build", "build", true],
 ] as const)("chat creation guard: %s", async (name, first, second, sameTick) => {
   const draft = "  make a reading list\nwith tags  ";
   const location = new URL("http://achilles.test/create");
@@ -1000,6 +1001,7 @@ test.each([
   const navigations: string[] = [];
   const refused = name === "refused build permits retry";
   const failedOrdinary = name === "build leaves a failed ordinary chat for its own retry";
+  const retried = name === "Try again builds its request once and keeps the draft" ? "a synthetic failed request" : undefined;
   let ordinaryAttempts = 0;
   let sessions = 0;
   setGlobals({
@@ -1035,7 +1037,7 @@ test.each([
   expect(sessions).toBe(0);
   expect(underlying.resumes).toBe(0);
   await act(async () => { active.build.setDraft(draft); });
-  const call = (kind: "new" | "build") => kind === "new" ? active.newChat() : active.build.start();
+  const call = (kind: "new" | "build") => kind === "new" ? active.newChat() : active.build.start(retried);
   if (failedOrdinary) await act(async () => { await active.newChat(); });
   let start: Promise<void> | undefined;
   let duplicate: Promise<void> | undefined;
@@ -1077,10 +1079,10 @@ test.each([
     expect(active.state).toMatchObject({ phase: "ready", sessionId: "build-chat", page: { id: "home", create_mode: first === "build" } });
     expect(mode).toEqual(first === "build" ? [{ enabled: true }] : []);
     if (first === "build") {
-      expect(deliveries[0]).toEqual({ session_id: "build-chat", delivery_id: expect.any(String), text: draft });
+      expect(deliveries[0]).toEqual({ session_id: "build-chat", delivery_id: expect.any(String), text: retried ?? draft });
       expect(deliveries[0].delivery_id).toMatch(/^[0-9a-f-]{36}$/);
       expect(deliveries).toHaveLength(refused ? 2 : 1);
-      expect(active.build.draft).toBe("");
+      expect(active.build.draft).toBe(retried ? draft : "");
     } else expect(deliveries).toEqual([]);
     if (failedOrdinary) {
       await act(async () => { await active.newChat(); });
@@ -1092,6 +1094,49 @@ test.each([
     firstDelivery.resolve({ accepted: false });
     await Promise.all([start, duplicate]);
   }
+});
+
+// N6: the build target is one value; a reconnect rebuilds it, and the rebuild must keep the text its delivery id carries
+test("retry build after a failed Try again and a reconnect sends the same request under the same delivery id and keeps the draft", async () => {
+  const draft = "my own half-typed idea";
+  const request = "a synthetic failed request";
+  const location = new URL("http://achilles.test/create");
+  const deliveries: Array<{ session_id: string; delivery_id: string; text: string }> = [];
+  setGlobals({
+    localStorage: new MemoryStorage(), location,
+    history: { pushState(_state: unknown, _title: string, path: string) { location.href = new URL(path, location.href).href; } },
+    addEventListener() {}, removeEventListener() {},
+    fetch: async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === "/api/pages/home") return Response.json(page);
+      if (url === "/api/pages/home/credential") return Response.json({ credential: "synthetic" });
+      if (url === "/api/pages/home/chats") return Response.json({}, { status: 201 });
+      if (url === "/api/pages/home/create-mode") return Response.json({ create_mode: true });
+      if (url.startsWith("/api/chats?")) return Response.json({ chats: [{ ...chat, session_id: "build-chat", purpose: "page_build" }], next: null });
+      if (url === "/api/chats/build-chat") return new Response(null, { status: 204 });
+      throw new Error(`unexpected fetch ${url}`);
+    },
+  });
+  const underlying = client();
+  const zeta = { ...underlying, async request(method: string, params: typeof deliveries[number]) {
+    if (method === "new_session") return { session: { session_id: "build-chat" } };
+    if (method === "send") { deliveries.push(params); return { accepted: deliveries.length > 1 }; }
+    return underlying.request(method);
+  } };
+  let active!: ReturnType<typeof useActiveChat>;
+  const Harness = ({ connected }: { connected: boolean }) => { active = useActiveChat(connected ? zeta as never : null, connected, undefined, true, undefined, "/create"); return null; };
+  await act(async () => { mounted = render(createElement(Harness, { connected: true })); });
+  await flushUntil(() => active.state.phase === "empty");
+  await act(async () => { active.build.setDraft(draft); });
+  await act(async () => { await active.build.start(request); });
+  expect(active.build.error).toContain("did not accept");
+  expect(active.build.locked).toBe(true);
+  await act(async () => { mounted!.rerender(createElement(Harness, { connected: false })); });
+  await act(async () => { mounted!.rerender(createElement(Harness, { connected: true })); });
+  await act(async () => { await active.build.start(); });
+  expect(deliveries.map((row) => row.text)).toEqual([request, request]);
+  expect(deliveries[1]!.delivery_id).toBe(deliveries[0]!.delivery_id);
+  expect(active.build.draft).toBe(draft);
 });
 
 test("a default attach names its chat in the url, so a reload or reconnect reopens this tab's chat, not the page's newest", async () => {
@@ -1133,7 +1178,7 @@ test("a default attach names its chat in the url, so a reload or reconnect reope
   expect(resumed.at(-1), "the reconnect resumed the page's newest chat, not the url's").toBe("chat");
 });
 
-test("a new tab whose default chat is open in another tab gets its own new chat, not zeta's refusal, and Back leaves", async () => {
+test("a new tab whose default chat is open in another tab shows the new-chat box, makes its chat on the first send, and Back leaves", async () => {
   const location = { pathname: "/", search: "", hash: "", href: "http://achilles.test/", origin: "http://achilles.test", assign() {} };
   const go = (path: string) => { const url = new URL(path, location.href); Object.assign(location, { pathname: url.pathname, search: url.search, hash: url.hash, href: url.href }); };
   // the tab's history: the entry it arrived on, plus any it pushes
@@ -1174,6 +1219,7 @@ test("a new tab whose default chat is open in another tab gets its own new chat,
       if (method === "session_settings") return { model: "offline", approval_mode: "allow" };
       if (method === "session_history_and_subscribe") return { messages: [], next_before: null, status: { state: "idle", pending_approvals: [] } };
       if (method === "status") return { session: { session_id: "fresh" }, state: "idle" };
+      if (method === "send") return { accepted: true };
       throw new Error(`unexpected ${method}`);
     },
     replay: async (_id: string, refresh: () => Promise<unknown[]>) => { await refresh(); return { store: { getState: () => ({ outline: [] }), resync() {} }, release() {} }; },
@@ -1184,10 +1230,18 @@ test("a new tab whose default chat is open in another tab gets its own new chat,
   let active!: ReturnType<typeof useActiveChat>;
   const Harness = () => { active = useActiveChat(zeta as never, true, clock as never, true); return null; };
   await act(async () => { mounted = render(createElement(Harness)); });
-  for (let flush = 0; flush < 40 && !(active.state.phase === "ready" || active.state.phase === "error"); flush += 1) await act(async () => {});
-  expect(active.state.phase === "error" ? active.state.error : active.state.phase, "the tab showed zeta's refusal instead of opening a new chat").toBe("ready");
+  for (let flush = 0; flush < 40 && !(active.state.phase === "empty" || active.state.phase === "ready" || active.state.phase === "error"); flush += 1) await act(async () => {});
+  for (let flush = 0; flush < 40; flush += 1) await act(async () => {});
+  expect(active.state.phase === "error" ? active.state.error : active.state.phase, "the tab showed zeta's refusal or made a chat on load").toBe("empty");
+  expect(active.state).toMatchObject({ phase: "empty", newChat: true });
+  expect(creates, "a page load made a zeta session before any send").toBe(0);
+  expect(resumed).toEqual(["chat"]);
+  expect(location.search).toBe("");
+  expect(entries, "the load added a history entry").toEqual(["/"]);
+  await act(async () => { await active.send("first message", { steer: false }, () => {}); });
+  for (let flush = 0; flush < 40 && active.state.phase !== "ready"; flush += 1) await act(async () => {});
   expect(active.state).toMatchObject({ phase: "ready", sessionId: "fresh" });
-  expect(resumed[0]).toBe("chat");
+  expect(creates, "the first send did not make exactly one chat").toBe(1);
   expect(location.search).toBe("?chat=fresh");
   // Back: go to the previous entry of this tab, if it has one; else the browser leaves achilles
   if (current > 0) {

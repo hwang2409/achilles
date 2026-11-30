@@ -19,14 +19,16 @@ type Terminal =
   | { state: "failed"; detail: string };
 type RefreshedCatalog = { client: ZetaClient; value: AccountCatalog };
 type Login = { target: LoginTarget } & (
-  | { state: "starting" | "pending" | "cancelling" | "settling" }
+  | { state: "starting" | "pending" | "cancelling" }
   | (Terminal & { at: Date })
 );
 type Popup = Pick<Window, "opener" | "closed" | "close"> & { location: Pick<Location, "replace"> };
 type Attempt = {
-  target: LoginTarget; popup: Popup | null; client: ZetaClient | null; timer?: ReturnType<typeof setTimeout>;
+  target: LoginTarget; popup: Popup | null; client: ZetaClient | null; timer?: ReturnType<typeof setTimeout>; bound?: ReturnType<typeof setTimeout>;
   unsubscribe?: () => void; abort: AbortController; settling?: boolean;
 };
+// how long the status waits for the user to finish signing in, in the provider's tab, before it stops saying it is waiting
+export const SIGN_IN_WAIT_MS = 300_000;
 const record = (value: unknown) => value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
 function outcome(wire: unknown): Terminal | { state: "pending" } {
   const { state, error } = record(wire);
@@ -73,6 +75,7 @@ export function createAccountLogin(
   };
   const clean = (attempt: Attempt) => {
     clearTimeout(attempt.timer);
+    clearTimeout(attempt.bound);
     attempt.unsubscribe?.();
     attempt.abort.abort();
     closePopup(attempt);
@@ -80,26 +83,29 @@ export function createAccountLogin(
   const options = (attempt: Attempt) => ({ signal: attempt.abort.signal, timeoutMs: 20_000 });
   const rpc = (attempt: Attempt, method: "login_status" | "login_cancel") => attempt.client!.request(method, { provider: attempt.target.provider }, options(attempt));
 
+  // the attempt ends at its result; the catalog reread runs after it, so a slow read never holds the result back
   async function settle(attempt: Attempt, result: Terminal, reread = true) {
     if (active !== attempt || attempt.settling) return;
     attempt.settling = true;
     clearTimeout(attempt.timer);
+    clearTimeout(attempt.bound);
     attempt.unsubscribe?.();
     closePopup(attempt);
-    const at = new Date();
-    const controller = attempt.client;
-    let catalog: AccountCatalog | null = null;
-    if (controller) {
-      publish({ state: "settling", target: attempt.target });
-      try {
-        if (reread && connection.client === controller) catalog = await readAccounts(controller, undefined, options(attempt));
-      } catch { /* The receipt is independent of whether the catalog could be refreshed. */ }
-      attempt.abort.abort();
-    }
-    if (active !== attempt) return;
     active = null;
-    if (catalog && connection.client) refreshed = { client: connection.client, value: catalog };
-    publish({ ...result, target: attempt.target, at });
+    publish({ ...result, target: attempt.target, at: new Date() });
+    void rereadCatalog(attempt, reread);
+  }
+  async function rereadCatalog(attempt: Attempt, reread: boolean) {
+    const controller = attempt.client;
+    try {
+      if (!reread || !controller || connection.client !== controller) return;
+      const value = await readAccounts(controller, undefined, options(attempt));
+      if (connection.client !== controller) return;
+      refreshed = { client: controller, value };
+      // a new snapshot object, so views that read the snapshot render the new catalog
+      if (snapshot) publish({ ...snapshot });
+    } catch { /* The receipt is independent of whether the catalog could be refreshed. */ }
+    finally { attempt.abort.abort(); }
   }
 
   async function cancelAttempt(attempt: Attempt, popupFailed = false) {
@@ -130,11 +136,16 @@ export function createAccountLogin(
   }
   const schedule = (attempt: Attempt) => { attempt.timer = setTimeout(() => void poll(attempt), pollMs); };
 
-  async function dispatchStart(attempt: Attempt) {
+  async function dispatchStart(attempt: Attempt, bound: AbortSignal) {
     const { target } = attempt;
     let result: Terminal | { state: "pending" };
     try {
-      const wire: unknown = await attempt.client!.request("login_start", target, options(attempt));
+      // the review's bound is this request's only limit; its end is an unknown start, like a dropped reply
+      const stop = () => attempt.abort.abort();
+      bound.addEventListener("abort", stop, { once: true });
+      let wire: unknown;
+      try { wire = await attempt.client!.request("login_start", target, { signal: attempt.abort.signal }); }
+      finally { bound.removeEventListener("abort", stop); }
       if (active !== attempt || attempt.settling) return;
       result = outcome(wire);
       if (result.state === "pending") {
@@ -148,6 +159,8 @@ export function createAccountLogin(
     }
     if (result.state !== "pending") return await settle(attempt, result, result.state !== "unknown");
     publish({ state: "pending", target });
+    // the user's sign-in is bounded: no result in time is unknown, and the catalog read says what zeta has. nothing is cancelled
+    attempt.bound = setTimeout(() => { if (snapshot?.state === "pending") void settle(attempt, { state: "unknown" }); }, SIGN_IN_WAIT_MS);
     schedule(attempt);
   }
 
@@ -155,31 +168,38 @@ export function createAccountLogin(
     snapshot: () => snapshot,
     catalog: () => refreshed,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    async start({ provider, account }: LoginTarget) {
-      if (active || (provider !== "claude" && provider !== "codex")) return;
+    /** Opens sign-in up to the user's own step. `bound` is the review's wait, the one limit on login_start. Returns this
+     * attempt's state then, or null when it did not start. */
+    async start({ provider, account }: LoginTarget, bound: AbortSignal): Promise<Login | null> {
+      if (active || (provider !== "claude" && provider !== "codex")) return null;
       const target = account === undefined ? { provider } : { provider, account };
       // The catalog supplies named targets; copy only the validated identity to this attempt.
       const identity = loginIdentity(target);
-      if (!safeAccountId(identity) || !identity.startsWith(provider === "claude" ? "anthropic:" : "codex:")) return;
+      if (!safeAccountId(identity) || !identity.startsWith(provider === "claude" ? "anthropic:" : "codex:")) return null;
       const attempt: Attempt = { target, popup: null, client: null, abort: new AbortController() };
       active = attempt;
-      try {
-        attempt.popup = open();
-        if (!attempt.popup || attempt.popup.closed) return await settle(attempt, { state: "blocked" });
-        attempt.popup.opener = null;
-      } catch { return await settle(attempt, { state: "blocked" }); }
-      publish({ state: "starting", target });
-      // an observer tab (zeta was full at load) takes control first and keeps it; a controller sends at once
-      const refusal = await connection.takeControl();
-      if (active !== attempt) return;
-      if (refusal) return await settle(attempt, { state: "failed", detail: refusal });
-      const client = connection.client;
-      if (!client || connection.state.phase !== "connected" || connection.state.authority !== "controller") return await settle(attempt, { state: "unknown" });
-      attempt.client = client;
-      attempt.unsubscribe = client.onClose(() => void settle(attempt, { state: "unknown" }, false));
-      await dispatchStart(attempt);
+      await begin(attempt, target, bound);
+      return snapshot;
     },
     async cancel() { if (active && snapshot?.state === "pending") await cancelAttempt(active); },
     stop() { if (active) clean(active); active = null; },
   };
+
+  async function begin(attempt: Attempt, target: LoginTarget, bound: AbortSignal) {
+    try {
+      attempt.popup = open();
+      if (!attempt.popup || attempt.popup.closed) return await settle(attempt, { state: "blocked" });
+      attempt.popup.opener = null;
+    } catch { return await settle(attempt, { state: "blocked" }); }
+    publish({ state: "starting", target });
+    // an observer tab (zeta was full at load) takes control first and keeps it; a controller sends at once
+    const refusal = await connection.takeControl();
+    if (active !== attempt) return;
+    if (refusal) return await settle(attempt, { state: "failed", detail: refusal });
+    const client = connection.client;
+    if (!client || connection.state.phase !== "connected" || connection.state.authority !== "controller") return await settle(attempt, { state: "unknown" });
+    attempt.client = client;
+    attempt.unsubscribe = client.onClose(() => void settle(attempt, { state: "unknown" }, false));
+    await dispatchStart(attempt, bound);
+  }
 }
