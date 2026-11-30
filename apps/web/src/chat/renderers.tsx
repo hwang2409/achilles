@@ -23,9 +23,24 @@ export const AuthRecoveryContext = createContext<({ id: string; sessionId: strin
 export function ErrorRow({ id }: { id: string }) {
   const recovery = useContext(AuthRecoveryContext);
   const item = useItem(id);
-  const code = item?.type === "error" && item.event.type === "error" ? item.event.error.code : undefined;
+  const error = item?.type === "error" && item.event.type === "error" ? item.event.error : undefined;
+  const code = error?.code;
   if (recovery?.id === id) return <AuthErrorRecovery key={`${recovery.sessionId}:${id}:${recovery.canWrite}`} {...recovery} code={code} />;
+  const plain = code !== "auth_error" && error ? providerErrorLine(error.message) : undefined;
+  // the provider's raw reply (JSON, request ids, retry seconds) is for a bug report: one plain line, the rest when asked
+  if (plain) return <div data-part="item" data-kind="error" data-state="error" data-id={id}>
+    <div>{plain}</div>
+    <details><summary>Details</summary><div style={rawText}>{error!.message}</div></details>
+  </div>;
   return <><Fallback id={id} />{code === "auth_error" && <a href={settingsHref("accounts")}>Open accounts</a>}</>;
+}
+// as fulcrum's own error row draws its text: wrapped, never one wide line
+const rawText = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
+/** one plain line for a model service's HTTP error ("Anthropic HTTP 429: {…}"), or undefined for any other error */
+export function providerErrorLine(message: string) {
+  const status = /\bHTTP\s+([45]\d\d)\b/.exec(message)?.[1];
+  if (!status) return;
+  return status === "429" || /rate_limit/.test(message) ? "The model was rate-limited. Zeta stopped." : "The model service returned an error.";
 }
 // copy of App.tsx renderer; U7d removes the App.tsx original and imports this
 export function ChatNotification({ id }: { id: string }) {

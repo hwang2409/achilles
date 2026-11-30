@@ -1283,7 +1283,7 @@ test.each(WRITE_SURFACES)("public authority: $id", async ({ id, visibility }) =>
 
 test.each([
   ["child", { parent_session_id: "parent" }, "This is a sub-agent's chat. Open its parent chat to continue."],
-  ["leased", { in_use: true, owner_pid: 999999 }, "this session is active in another zeta process. close it there, then try again."],
+  ["leased", { in_use: true, owner_pid: 999999 }, "This chat is open in another Zeta window. Close it there, then try again."],
   ["offline", {}, "Connect to zeta to continue this chat."],
   ["pending", {}, "Opening this chat…"],
 ] as const)("session continuation detail: %s", async (name, metadata, reason) => {
@@ -1332,8 +1332,8 @@ for (const authority of ["controller", "observer"] as const) test(`continuation 
 });
 
 test.each([
-  [-32004, "session_owned", "this session is active in another zeta process. close it there, then try again."],
-  [-32003, "session_not_found", "this session no longer exists. refresh sessions to update the list."],
+  [-32004, "session_owned", "This chat is open in another Zeta window. Close it there, then try again."],
+  [-32003, "session_not_found", "This chat no longer exists. Refresh the list of chats."],
 ] as const)("continuation attachment sanitizes %s %s", async (code, reason, copy) => {
   const resume = () => ({ error: { code, message: "fixture raw error 999999", data: { code: reason, owner: { pid: 999999, surface: "fixture surface" } } } });
   await withApp("controller", { path: "/?chat=session#continue-chat", chat, rpc: { resume } }, async (app, writes) => {
