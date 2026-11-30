@@ -204,7 +204,10 @@ def test_old_database_migrates_in_place_with_backup_and_non_page_data(tmp_path, 
     store = PageStore(tmp_path)
 
     backup = Path(str(database) + ".pre-block-model-v3.backup")
-    assert capsys.readouterr().out.strip() == f"Achilles database backup: {backup}"
+    assert capsys.readouterr().out.strip().splitlines() == [
+        f"Achilles database backup: {backup}",
+        f"Achilles database backup: {database}.pre-page-secrets-v8.backup",
+    ]
     assert backup.is_file()
     with sqlite3.connect(database) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 9
