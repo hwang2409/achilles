@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { shellHeaders } from "../shell";
+import { Button } from "../surface/Button";
 import { ModuleFrame, ModuleState } from "../surface/ModuleState";
 import { pagesRoute, surfaceHref } from "../surface/routes";
 import "./page-health.css";
@@ -73,20 +74,52 @@ function RenderResult({ pageId, event }: { pageId: string; event?: PageEvent }) 
   </section>;
 }
 
+const eventClock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+const eventDate = new Intl.DateTimeFormat(undefined, { dateStyle: "short" });
+const stateMark = { ok: "✓", error: "×", info: "·" };
+
+function EventDetail({ detail }: { detail: string }) {
+  const [copyStatus, setCopyStatus] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(detail);
+      setCopyStatus("Copied");
+    } catch {
+      setCopyStatus("Could not copy");
+    }
+  }
+  return <>
+    <pre tabIndex={0} role="region" aria-label="Event detail">{detail}</pre>
+    <div className="health-links">
+      <Button variant="ghost" onClick={copy}>Copy detail</Button>
+      <span role="status">{copyStatus}</span>
+    </div>
+  </>;
+}
+
 function EventTimeline({ pageId, events }: { pageId: string; events: PageEvent[] }) {
   if (!events.length) return <ModuleState kind="empty" title="no events yet" detail="Builds, frame errors, and render checks will appear here." />;
+  const today = new Date().toDateString();
   return <ol className="health-events" aria-label="Page events, newest first">
-    {events.map((item) => <li key={item.id}>
-      <details>
-        <summary><span className="health-row">{time(item.created_at)}<span>{item.kind}</span><span className="health-state" data-state={item.state}>{item.state}</span><span>{item.summary}</span></span></summary>
-        <div className="health-detail">
-          {item.detail && <pre>{item.detail}</pre>}
-          <div className="health-links">
-            <RevisionLink pageId={pageId} revision={item.revision} />
-            {item.kind === "render" && <a className="health-link" href={pageHealthHref(pageId, `/render/${item.id}`)}>Render result</a>}
+    {events.map((item) => {
+      const date = new Date(item.created_at);
+      return <li key={item.id}>
+        <details>
+          <summary><span className="health-row">
+            <time dateTime={item.created_at} title={item.created_at}>{(date.toDateString() === today ? eventClock : eventDate).format(date)}</time>
+            <span>{item.kind}</span>
+            <span className="health-state" data-state={item.state}><span aria-hidden="true">{stateMark[item.state]} </span>{item.state}</span>
+            <span>{item.summary}</span>
+          </span></summary>
+          <div className="health-detail">
+            {item.detail && <EventDetail detail={item.detail} />}
+            <div className="health-links">
+              <RevisionLink pageId={pageId} revision={item.revision} />
+              {item.kind === "render" && <a className="health-link" href={pageHealthHref(pageId, `/render/${item.id}`)}>Render result</a>}
+            </div>
           </div>
-        </div>
-      </details>
-    </li>)}
+        </details>
+      </li>;
+    })}
   </ol>;
 }
