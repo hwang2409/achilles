@@ -261,7 +261,9 @@ def _bundle_server(docker: str, workspace: Path, manifest: dict) -> list[str]:
         step="server bundle",
     )
     _check_step(result, entry)
-    exports = sorted({route["export"] for route in manifest.get("routes", [])})
+    exports = sorted(
+        {entry["export"] for key in ("routes", "jobs") for entry in manifest.get(key, [])}
+    )
     verifier = """
         const wanted = JSON.parse(process.argv[1]);
         const source = await Bun.file('server.mjs').text();

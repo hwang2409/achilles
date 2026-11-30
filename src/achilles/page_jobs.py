@@ -1,0 +1,426 @@
+"""Durable page jobs. The runtime's home lock and sweep precede restart recovery."""
+
+import asyncio
+import json
+import logging
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import closing, suppress
+from dataclasses import dataclass, field
+
+from .page_activation import ActivationError
+from .page_routes import _redact
+from .page_runtime import _BODY, PageRuntimeError, _json
+from .pages import append_page_event, page_manifest
+
+ATTEMPT_SECONDS = 15 * 60
+LEASE_MARGIN = 120
+RENEW_SECONDS = 30
+POLL_SECONDS = 0.25
+DELIVERY = "at-least-once; enqueue keys do not deduplicate effects"
+_LOG = logging.getLogger(__name__)
+
+
+def _event(db, row, state, summary):
+    append_page_event(
+        db,
+        row["page_id"],
+        row["pinned_revision"],
+        kind="job",
+        state=state,
+        summary=f"{row['name']}: {summary}",
+        trace_id=row["trace_id"],
+        detail=f"{row['id']} · attempt {row['attempt']}/{row['max_attempts']}",
+    )
+
+
+def _redact_value(value):
+    if isinstance(value, dict):
+        return {
+            key: "[redacted]"
+            if re.search(r"authorization|cookie|password|secret|token|api[_-]?key", key, re.I)
+            else _redact_value(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_value(item) for item in value]
+    return _redact(value) if isinstance(value, str) else value
+
+
+def _receipt(row):
+    return {key: row[key] for key in ("id", "name", "status", "pinned_revision", "trace_id")} | {
+        "delivery": DELIVERY
+    }
+
+
+def _summary(row):
+    return _receipt(row) | {
+        key: row[key]
+        for key in (
+            "attempt",
+            "max_attempts",
+            "available_at",
+            "lease_expires_at",
+            "created_at",
+            "updated_at",
+            "error",
+        )
+    }
+
+
+class PageJobs:
+    def __init__(self, runtime):
+        self.runtime = runtime
+        self.store = runtime.store
+        self.task = None
+        runtime.jobs = self
+
+    def enqueue(self, page, args, *, revision=None):
+        with self.store.transaction() as db:
+            return self._enqueue(db, page, args, revision)
+
+    def _enqueue(self, db, page, args, revision=None):
+        if not isinstance(args, dict) or set(args) - {"name", "input", "idempotency_key"}:
+            raise PageRuntimeError("invalid_job_request")
+        name, key = args.get("name"), args.get("idempotency_key")
+        if (
+            not isinstance(name, str)
+            or not re.fullmatch(r"[A-Za-z][\w-]{0,63}", name, re.ASCII)
+            or (
+                key is not None
+                and (not isinstance(key, str) or not re.fullmatch(r"[!-~]{1,128}", key))
+            )
+        ):
+            raise PageRuntimeError("invalid_job_request")
+        try:
+            payload = _json(args.get("input"))
+        except (ValueError, TypeError, UnicodeError, RecursionError):
+            raise PageRuntimeError("invalid_job_request") from None
+        if len(payload) > _BODY:
+            raise PageRuntimeError("request_too_large")
+        code = db.execute(
+            "SELECT r.* FROM page p JOIN code_revision r ON r.page_id=p.id AND "
+            "r.version=p.active_code_revision WHERE p.id=? AND p.archived_at IS NULL",
+            (page,),
+        ).fetchone()
+        if revision is not None and (not code or code["version"] != revision):
+            raise PageRuntimeError("stale_revision")
+        if key is not None:
+            prior = db.execute(
+                "SELECT * FROM page_job WHERE page_id=? AND name=? AND idempotency_key=?",
+                (page, name, key),
+            ).fetchone()
+            if prior:
+                return _receipt(prior)
+        job = (
+            next((j for j in page_manifest(code).get("jobs", []) if j["name"] == name), None)
+            if code
+            else None
+        )
+        if job is None:
+            raise PageRuntimeError("job_not_found")
+        stamp = time.time()
+        row = db.execute(
+            "INSERT INTO page_job (id,page_id,pinned_revision,name,input,idempotency_key,status,"
+            "max_attempts,available_at,trace_id,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,'queued',?,?,?,?,?)"
+            " RETURNING *",
+            (
+                secrets.token_hex(16),
+                page,
+                code["version"],
+                name,
+                payload.decode(),
+                key,
+                job.get("max_attempts", 1),
+                stamp,
+                secrets.token_hex(16),
+                stamp,
+                stamp,
+            ),
+        ).fetchone()
+        _event(db, row, "info", "queued")
+        return _receipt(row)
+
+    def inspect(self, page, job_id):
+        with closing(self.store._connect()) as db:
+            row = db.execute(
+                "SELECT * FROM page_job WHERE page_id=? AND id=?", (page, job_id)
+            ).fetchone()
+        if row is None:
+            raise PageRuntimeError("job_not_found")
+        return _summary(row) | {
+            "input": json.loads(row["input"]),
+            "logs": row["logs"],
+            "output": json.loads(row["output"]) if row["output"] is not None else None,
+        }
+
+    def list(self, page, *, health=False):
+        fields = (
+            "id,name,status,pinned_revision,trace_id,attempt,max_attempts,available_at,"
+            "lease_expires_at,created_at,updated_at,error"
+        )
+        if health:
+            fields += ",logs,substr(output,1,2000) AS output_preview"
+        with closing(self.store._connect()) as db:
+            rows = db.execute(
+                f"SELECT {fields} FROM page_job WHERE page_id=? "
+                "ORDER BY created_at DESC,id DESC LIMIT ?",
+                (page, 20 if health else 50),
+            ).fetchall()
+        return [
+            _summary(row)
+            | ({"logs": row["logs"], "output_preview": row["output_preview"]} if health else {})
+            for row in rows
+        ]
+
+    def cancel(self, page, job_id):
+        with self.store.transaction() as db:
+            row = db.execute(
+                "UPDATE page_job SET status='cancelled',lease_owner=NULL,"
+                "lease_expires_at=NULL,updated_at=? "
+                "WHERE page_id=? AND id=? AND status IN ('queued','running') RETURNING *",
+                (time.time(), page, job_id),
+            ).fetchone()
+            if row:
+                _event(db, row, "info", "cancelled")
+            else:
+                row = db.execute(
+                    "SELECT * FROM page_job WHERE page_id=? AND id=?", (page, job_id)
+                ).fetchone()
+        if row is None:
+            raise PageRuntimeError("job_not_found")
+        return _receipt(row)
+
+    def capability(self, call, operations):
+        lease = call.job
+        is_enqueue = isinstance(operations, dict) and set(operations) == {"enqueue_job"}
+        if lease is None and not is_enqueue:
+            return self.store.data.execute(call, operations)
+        # Serialize the ownership check with cancellation and reassignment through the host effect.
+        with self.store.transaction() as db:
+            expires = lease.expires(db) if lease is not None else None
+            if lease is not None:
+                if expires is None:
+                    raise PageRuntimeError("job_lease_lost")
+                call.lease_stopped = lambda: time.time() >= expires
+            if call.stopped() or not self.store.activation.registered(call.page, call.task):
+                raise PageRuntimeError("invocation_stopped")
+            if is_enqueue:
+                result = self._enqueue(
+                    db,
+                    call.page,
+                    operations["enqueue_job"],
+                    None if lease is not None else call.revision,
+                )
+                if call.stopped():
+                    raise PageRuntimeError("invocation_stopped")
+                return {"results": result}
+            return self.store.data.execute(call, operations)
+
+    def _ready(self):
+        with closing(self.store._connect()) as db:
+            return db.execute(
+                """SELECT id,page_id,pinned_revision,name,trace_id FROM (
+                    SELECT *, row_number() OVER (PARTITION BY page_id ORDER BY available_at,id) n
+                    FROM page_job WHERE status='queued' AND available_at<=?
+                ) WHERE n=1 ORDER BY available_at,id""",
+                (time.time(),),
+            ).fetchall()
+
+    def _recover(self):
+        with self.store.transaction() as db:
+            for row in db.execute("SELECT * FROM page_job WHERE status='running'").fetchall():
+                self._settle(db, row, "job_interrupted")
+
+    @staticmethod
+    def _settle(db, row, error, *, output=None, logs="", terminal=False):
+        stamp = time.time()
+        retry = error and not terminal and row["attempt"] < row["max_attempts"]
+        status = "queued" if retry else "failed" if error else "succeeded"
+        available = stamp + min(60, 2 ** row["attempt"]) if retry else stamp
+        updated = db.execute(
+            "UPDATE page_job SET status=?,available_at=?,lease_owner=NULL,lease_expires_at=NULL,"
+            "error=?,output=?,logs=?,updated_at=? "
+            "WHERE id=? AND status='running' AND lease_owner=? RETURNING *",
+            (status, available, error, output, logs, stamp, row["id"], row["lease_owner"]),
+        ).fetchone()
+        if updated:
+            _event(
+                db, updated, "error" if error else "ok", f"{status} ({error})" if error else status
+            )
+
+    async def _attempt(self, row):
+        lease = _Lease(self, row)
+        error, output = None, None
+        child = asyncio.create_task(self._invoke(lease))
+        try:
+            next_renew = time.monotonic() + RENEW_SECONDS
+            while not child.done():
+                done, _ = await asyncio.wait((child,), timeout=POLL_SECONDS)
+                if done:
+                    break
+                if lease.claimed:
+                    renew = time.monotonic() >= next_renew
+                    if not await asyncio.to_thread(lease.check, renew):
+                        error = "job_lease_lost"
+                        break
+                    if renew:
+                        next_renew = time.monotonic() + RENEW_SECONDS
+            if error is None:
+                output = await asyncio.shield(child)
+        except (PageRuntimeError, ActivationError) as exc:
+            error = str(exc)
+        except asyncio.CancelledError:
+            error = "job_interrupted"
+            raise
+        finally:
+            if not child.done():
+                child.cancel()
+                with suppress(asyncio.CancelledError, ActivationError, PageRuntimeError):
+                    await child
+            if lease.claimed and lease.cleanup_ok:
+                await asyncio.to_thread(lease.finish, error, output)
+        return lease.claimed
+
+    async def _invoke(self, lease):
+        row = lease.row
+        page, revision = row["page_id"], row["pinned_revision"]
+        code = await asyncio.to_thread(self.store.page_code, page, revision=revision)
+        job = next(j for j in page_manifest(code)["jobs"] if j["name"] == row["name"])
+        return await self.store.activation.run(
+            page,
+            lambda: self.runtime.invoke_admitted(
+                page,
+                job["export"],
+                None,
+                timeout=ATTEMPT_SECONDS,
+                job_lease=lease,
+                trace_id=row["trace_id"],
+                logs=lease.logs.append,
+            ),
+        )
+
+    async def _run(self):
+        recovered = False
+        while True:
+            try:
+                if not recovered:
+                    # Don't start Docker on homes that have never used jobs.
+                    with_jobs = await asyncio.to_thread(self._has_work)
+                    if with_jobs:
+                        await self.runtime._ensure_started()
+                        await asyncio.to_thread(self._recover)
+                        recovered = True
+                if recovered:
+                    for row in await asyncio.to_thread(self._ready):
+                        if await self._attempt(row):
+                            break
+            except (PageRuntimeError, sqlite3.Error) as exc:
+                _LOG.warning("page jobs unavailable: %s", type(exc).__name__)
+                await asyncio.sleep(2)
+            await asyncio.sleep(POLL_SECONDS)
+
+    def _has_work(self):
+        with closing(self.store._connect()) as db:
+            return (
+                db.execute(
+                    "SELECT 1 FROM page_job WHERE status IN ('queued','running') LIMIT 1"
+                ).fetchone()
+                is not None
+            )
+
+    def start(self):
+        if self.runtime.enabled:
+            self.task = asyncio.create_task(self._run())
+
+    async def aclose(self):
+        if self.task is not None:
+            self.task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.task
+
+
+@dataclass
+class _Lease:
+    jobs: PageJobs
+    row: sqlite3.Row
+    owner: str = field(default_factory=lambda: secrets.token_hex(16))
+    claimed: bool = False
+    cleanup_ok: bool = True
+    deadline: float = 0
+    logs: list[str] = field(default_factory=list)
+
+    def _claim(self):
+        with self.jobs.store.transaction() as db:
+            stamp = time.time()
+            row = db.execute(
+                "UPDATE page_job SET status='running',attempt=attempt+1,"
+                "lease_owner=?,lease_expires_at=?,"
+                "updated_at=? WHERE id=? AND status='queued' AND available_at<=? "
+                "AND attempt<max_attempts RETURNING *",
+                (self.owner, stamp + ATTEMPT_SECONDS + LEASE_MARGIN, stamp, self.row["id"], stamp),
+            ).fetchone()
+            if row:
+                _event(db, row, "info", "running")
+        if row:
+            self.row = row
+            self.deadline = time.monotonic() + ATTEMPT_SECONDS
+            self.claimed = True
+        return self.claimed
+
+    async def claim(self):
+        task = asyncio.create_task(asyncio.to_thread(self._claim))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            await task
+            raise
+
+    def expires(self, db):
+        row = db.execute(
+            "SELECT lease_expires_at FROM page_job "
+            "WHERE id=? AND status='running' AND lease_owner=?",
+            (self.row["id"], self.owner),
+        ).fetchone()
+        return row[0] if row and row[0] > time.time() else None
+
+    def check(self, renew):
+        if not renew:
+            with closing(self.jobs.store._connect()) as db:
+                return self.expires(db) is not None
+        with self.jobs.store.transaction() as db:
+            stamp = time.time()
+            expires = stamp + max(0, self.deadline - time.monotonic()) + LEASE_MARGIN
+            return (
+                db.execute(
+                    "UPDATE page_job SET lease_expires_at=? WHERE id=? AND status='running' "
+                    "AND lease_owner=? AND lease_expires_at>?",
+                    (expires, self.row["id"], self.owner, stamp),
+                ).rowcount
+                == 1
+            )
+
+    def finish(self, error, output):
+        try:
+            wire = _json(_redact_value(output)) if not error else None
+        except RecursionError:
+            wire = None
+            error = "result_too_large"
+        if wire is not None and len(wire) > _BODY:
+            wire = None
+            error = "result_too_large"
+        with self.jobs.store.transaction() as db:
+            if self.expires(db) is None:
+                error = "job_lease_lost"
+                wire = None
+            self.jobs._settle(
+                db,
+                self.row,
+                error,
+                output=wire.decode() if wire is not None else None,
+                logs=_redact("\n".join(self.logs)),
+                terminal=error in ("revision_schema_stale", "page_not_found", "export_not_found"),
+            )

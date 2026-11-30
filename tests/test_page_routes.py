@@ -37,7 +37,7 @@ def package():
         ({"src/escape\\path.ts": "bad"}, "invalid_path"),
         ({"page.json": '{"format_version":1,"client":"src/absent.tsx"}'}, "invalid_path"),
         (
-            {"page.json": '{"format_version":1,"client":"src/Page.tsx","jobs":[]}'},
+            {"page.json": '{"format_version":1,"client":"src/Page.tsx","jobs":[{"name":"bad"}]}'},
             "invalid_manifest",
         ),
         (

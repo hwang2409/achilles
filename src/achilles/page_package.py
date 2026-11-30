@@ -58,7 +58,7 @@ def validate_files(files):
     if (
         not isinstance(manifest, dict)
         or set(manifest)
-        - {"format_version", "client", "server", "routes", "capabilities", "migrations"}
+        - {"format_version", "client", "server", "routes", "capabilities", "migrations", "jobs"}
         or type(manifest.get("format_version")) is not int
         or manifest["format_version"] != 1
     ):
@@ -111,6 +111,26 @@ def validate_files(files):
             invalid("/files/page.json/routes", "unique names and method/path pairs")
         names.add(route["name"])
         addresses.add(address)
+    jobs = manifest.get("jobs", [])
+    if not isinstance(jobs, list) or len(jobs) > 64 or (jobs and "server" not in manifest):
+        invalid("/files/page.json/jobs", "up to 64 jobs with a server entry")
+    names = set()
+    for job in jobs:
+        if (
+            not isinstance(job, dict)
+            or set(job) - {"name", "export", "max_attempts"}
+            or not isinstance(job.get("name"), str)
+            or not re.fullmatch(r"[A-Za-z][\w-]{0,63}", job["name"], re.ASCII)
+            or job["name"] in names
+            or not isinstance(job.get("export"), str)
+            or not re.fullmatch(EXPORT, job["export"], re.ASCII)
+            or type(job.get("max_attempts", 1)) is not int
+            or not 1 <= job.get("max_attempts", 1) <= 10
+        ):
+            invalid(
+                "/files/page.json/jobs", "unique named jobs with an export and max_attempts 1–10"
+            )
+        names.add(job["name"])
     if (
         not isinstance(package, dict)
         or set(package) != {"dependencies"}

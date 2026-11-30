@@ -14,7 +14,9 @@ type PageEvent = {
   summary: string;
   detail: string;
 };
+type Job = { id: string; name: string; status: string; attempt: number; max_attempts: number; trace_id: string; error: string | null; logs: string; output_preview: string | null };
 type Timeline = {
+  jobs: Job[];
   title: string;
   route: string;
   events: PageEvent[];
@@ -44,7 +46,23 @@ export function PageHealth({ pageId, revision, render }: { pageId: string; revis
   else if (!timeline) content = <ModuleState kind="loading" title="reading page health…" />;
   else if (revision) content = <RevisionDetails code={timeline.revision} />;
   else if (render) content = <RenderResult pageId={pageId} event={timeline.events.find((item) => item.kind === "render" && String(item.id) === render)} />;
-  else content = <EventTimeline pageId={pageId} events={timeline.events} />;
+  else content = <>
+    {!!timeline.jobs?.length && <section aria-label="Recent jobs">
+      <h2>Recent jobs</h2>
+      <ol className="health-events">
+        {timeline.jobs.map((job) => <li key={job.id}><details>
+          <summary>{job.name} · {job.status} · {job.attempt}/{job.max_attempts} attempts</summary>
+          <div className="health-detail">
+            <p>Job {job.id}<br />Trace {job.trace_id}</p>
+            {job.error && <p>{job.error}</p>}
+            {job.logs && <><p>Logs</p><pre>{job.logs}</pre></>}
+            {job.output_preview !== null && <><p>Output preview</p><pre>{job.output_preview}</pre></>}
+          </div>
+        </details></li>)}
+      </ol>
+    </section>}
+    <EventTimeline pageId={pageId} events={timeline.events} />
+  </>;
   return <ModuleFrame title={revision ? `Revision ${revision}` : render ? "Render result" : "Page health"} subtitle={timeline?.title}
     actions={<a className="health-link" href={revision || render ? href : timeline ? surfaceHref(timeline.route) : surfaceHref(pagesRoute.path)}>{revision || render ? "Back to health" : timeline ? "Back to page" : "Back to Pages"}</a>}>
     <div className="page-health">{content}</div>

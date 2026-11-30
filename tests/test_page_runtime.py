@@ -224,7 +224,7 @@ def test_docker_startup_sweeps_only_its_home(docker, docker_homes):
                 try:
                     with pytest.raises(PageRuntimeError, match="^runtime_home_busy$"):
                         await contender.invoke("home", "identity", None)
-                    await dc("container", "inspect", service.runners["home"].name)
+                    await dc("container", "inspect", service.runners["home", False].name)
                 finally:
                     await contender.aclose()
 
@@ -312,7 +312,7 @@ def test_docker_runner_isolation(docker, monkeypatch, docker_homes):
                     await service.invoke("home", "identity", None)
             assert not service.runners
             first = await service.invoke("home", "identity", {"ok": 1})
-            name = service.runners["home"].name
+            name = service.runners["home", False].name
             ident = await dc("container", "inspect", "--format", "{{.Id}}", name)
             second = await service.invoke("home", "identity", {"ok": 2})
             assert (first["input"], second["input"]) == ({"ok": 1}, {"ok": 2})
@@ -353,7 +353,7 @@ def test_docker_runner_isolation(docker, monkeypatch, docker_homes):
                 fixture_port = int((await dc("port", fixture, "8080/tcp")).rsplit(":", 1)[-1])
                 assert fixture_port != 5191
                 assert await service.invoke("peer", "identity", None)
-                peer = service.runners["peer"].name
+                peer = service.runners["peer", False].name
                 peer_ip = await dc(
                     "inspect",
                     "--format",
@@ -454,7 +454,7 @@ def test_docker_runner_isolation(docker, monkeypatch, docker_homes):
                 ident = new_id
 
             for raw in (b"invalid frame\n", b"x" * (runtime._FRAME + 1)):
-                runner = service.runners["home"]
+                runner = service.runners["home", False]
                 runner.app.stdin.write(raw)
                 await asyncio.wait_for(runner.task, 10)
                 assert runner.error == "runner_unavailable"
@@ -464,7 +464,12 @@ def test_docker_runner_isolation(docker, monkeypatch, docker_homes):
             for page in ("three", "four", "five"):
                 _seed(store, page, _BUNDLE)
                 assert await service.invoke(page, "identity", None)
-            assert set(service.runners) == {"home", "three", "four", "five"}
+            assert {page for page, job in service.runners if not job} == {
+                "home",
+                "three",
+                "four",
+                "five",
+            }
             await check_removed(peer)
             names = [runner.name for runner in service.runners.values()]
             summaries = {e["summary"] for e in store.page_events("home")["events"]}
