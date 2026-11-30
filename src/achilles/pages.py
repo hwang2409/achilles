@@ -802,7 +802,7 @@ class PageStore:
 
     @contextmanager
     def serve_lock(self):
-        # The admission gate is in-process. A second server must not recover a live intent.
+        # Activation recovery and the runner sweep must never touch a live peer.
         fd = os.open(self.root / ".page-store.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             try:

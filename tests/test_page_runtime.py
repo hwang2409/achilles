@@ -220,19 +220,13 @@ def test_docker_startup_sweeps_only_its_home(docker, docker_homes):
                     assert result.returncode != 0, f"startup left the stale {kind} in its own home"
                     await dc(kind, "inspect", other)
 
-                contender = runtime.PageRuntime(store, "127.0.0.1")
-                try:
-                    with pytest.raises(PageRuntimeError, match="^runtime_home_busy$"):
-                        await contender.invoke("home", "identity", None)
-                    await dc("container", "inspect", service.runners["home", False].name)
-                finally:
-                    await contender.aclose()
+                with pytest.raises(RuntimeError, match="already being served"):
+                    async with _serve("127.0.0.1"):
+                        pytest.fail("second app acquired the same home")
+                await dc("container", "inspect", service.runners["home", False].name)
 
-            successor = runtime.PageRuntime(store, "127.0.0.1")
-            try:
-                assert await successor.invoke("home", "identity", None)
-            finally:
-                await successor.aclose()
+            async with _serve("127.0.0.1") as (app, _):
+                assert await app.state.page_runtime.invoke("home", "identity", None)
         finally:
             for name in (stale, other):
                 for kind in ("container", "network"):

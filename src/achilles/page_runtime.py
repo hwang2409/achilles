@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import hashlib
 import hmac
 import ipaddress
@@ -157,34 +156,24 @@ def _remove_owned(kind: str, name: str, owner: str | None, *, home: str | None =
     _checked(kind, "rm", *(["-f"] if kind == "container" else []), ident)
 
 
-def _lock_and_sweep(root: Path, home: str) -> int:
-    lock = os.open(root / ".page-runtime.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    try:
-        # Keep the lock for the entire runtime lifetime so another serve can't sweep live pages.
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise PageRuntimeError("runtime_home_busy") from None
-        for kind in ("container", "network"):
-            result = _docker(
-                kind,
-                "ls",
-                *(["--all"] if kind == "container" else []),
-                "--quiet",
-                "--no-trunc",
-                "--filter",
-                f"label={_HOME}={home}",
-            )
-            if result.returncode:
-                raise PageRuntimeError("runner_unavailable")
-            for ident in result.stdout.decode().splitlines():
-                if not re.fullmatch(r"[a-f0-9]{64}", ident):
-                    raise PageRuntimeError("runner_cleanup_failed")
-                _remove_owned(kind, ident, None, home=home)
-    except BaseException:
-        os.close(lock)
-        raise
-    return lock
+def _sweep(home: str) -> None:
+    # The app holds PageStore.serve_lock before recovery and until runtime teardown.
+    for kind in ("container", "network"):
+        result = _docker(
+            kind,
+            "ls",
+            *(["--all"] if kind == "container" else []),
+            "--quiet",
+            "--no-trunc",
+            "--filter",
+            f"label={_HOME}={home}",
+        )
+        if result.returncode:
+            raise PageRuntimeError("runner_unavailable")
+        for ident in result.stdout.decode().splitlines():
+            if not re.fullmatch(r"[a-f0-9]{64}", ident):
+                raise PageRuntimeError("runner_cleanup_failed")
+            _remove_owned(kind, ident, None, home=home)
 
 
 def _supervisor() -> Path:
@@ -636,7 +625,7 @@ class PageRuntime:
         self.enabled = _loopback(bind_host)
         self.owner = secrets.token_hex(16)
         self.home = hashlib.sha256(os.fsencode(store.root.resolve())).hexdigest()
-        self._startup: asyncio.Task[int] | None = None
+        self._startup: asyncio.Task[None] | None = None
         self.runners: dict[tuple[str, bool], _Runner] = {}
         self.admitted: set[tuple[str, bool]] = set()
         self.jobs = None
@@ -655,9 +644,7 @@ class PageRuntime:
         if self.closed:
             raise PageRuntimeError("runner_unavailable")
         if self._startup is None:
-            self._startup = asyncio.create_task(
-                asyncio.to_thread(_lock_and_sweep, self.store.root, self.home)
-            )
+            self._startup = asyncio.create_task(asyncio.to_thread(_sweep, self.home))
         task = self._startup
         try:
             await asyncio.shield(task)
@@ -829,4 +816,4 @@ class PageRuntime:
         startup, self._startup = self._startup, None
         if startup is not None:
             with suppress(OSError, ValueError, subprocess.TimeoutExpired, PageRuntimeError):
-                os.close(await asyncio.shield(startup))
+                await asyncio.shield(startup)
