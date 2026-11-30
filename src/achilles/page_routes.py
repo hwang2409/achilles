@@ -3,14 +3,13 @@
 import asyncio
 import re
 import secrets
-import sqlite3
 import time
 from dataclasses import dataclass, field
 
 from .page_activation import ActivationError
 from .page_package import METHODS, ROUTE_PATH
 from .page_runtime import _BODY, PageRuntime, PageRuntimeError, _json
-from .pages import append_page_event, page_manifest
+from .pages import PageStoreError, page_manifest
 
 REQUEST_HEADERS = {"accept", "content-type"}
 RESPONSE_HEADERS = {"content-type"}
@@ -122,19 +121,6 @@ class _RouteCall:
             raise PageRuntimeError("method_not_allowed")
         raise PageRuntimeError("route_not_found")
 
-    def event(self, store, page_id, state, summary, logs):
-        with store.transaction() as db:
-            append_page_event(
-                db,
-                page_id,
-                self.revision,
-                kind="handler",
-                state=state,
-                summary=summary,
-                detail=logs,
-                trace_id=self.trace_id,
-            )
-
 
 async def call_page_route(
     runtime: PageRuntime, page_id: str, args, *, revision=None, trace_id=None
@@ -150,12 +136,20 @@ async def call_page_route(
         code = exc.code if isinstance(exc, PageRuntimeError) else str(exc)
         result = route_error(code, call.trace_id)
         state, summary = "error", code
-    except sqlite3.Error:
+    except PageStoreError:
         return route_error("route_unavailable", call.trace_id)
     logs = _redact("\n".join(call.logs))
     try:
-        await asyncio.to_thread(call.event, runtime.store, page_id, state, summary, logs)
-    except sqlite3.Error:
+        await asyncio.to_thread(
+            runtime.store.record_handler_event,
+            page_id,
+            call.revision,
+            state=state,
+            summary=summary,
+            detail=logs,
+            trace_id=call.trace_id,
+        )
+    except PageStoreError:
         return route_error("route_unavailable", call.trace_id)
     return {
         **result,

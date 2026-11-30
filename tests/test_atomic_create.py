@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -275,14 +276,14 @@ def test_inspect_page_allows_creator_and_keeps_other_pages_scoped(creation_clien
     assert json.loads(missing["content"][0]["text"]) == expected
 
 
-def test_create_mode_off_lists_read_only_inspect_and_no_write_builtins(creation_client):
-    # the home chat is not a page chat: with create mode off it can only inspect
+def test_create_mode_off_lists_page_calls_and_inspect_but_no_authoring_tools(creation_client):
+    # create mode gates authoring, not calls to routes already declared by the page
     root, store, client, headers = creation_client
     mcp(client, headers, 2, "tools/call", {"name": "create_page", "arguments": request()})
     store.set_create_mode("home", False)
 
     catalog = mcp(client, headers, 4, "tools/list", {})
-    assert sorted(tool["name"] for tool in catalog["tools"]) == ["inspect_page"]
+    assert sorted(tool["name"] for tool in catalog["tools"]) == ["call_page_route", "inspect_page"]
     inspect = next(tool for tool in catalog["tools"] if tool["name"] == "inspect_page")
     assert "create mode is currently OFF" in inspect["description"]
     assert inspect["annotations"]["readOnlyHint"] is True
@@ -319,6 +320,7 @@ def test_page_chat_edits_its_own_page_without_create_mode(creation_client):
     names = sorted(tool["name"] for tool in catalog["tools"])
     assert names == [
         "add_book",
+        "call_page_route",
         "edit_page",
         "inspect_page",
         "read_page_file",
@@ -903,6 +905,7 @@ def test_create_page_atomically_publishes_initial_tools_and_page_catalog(creatio
         "read_page_file",
         "edit_page",
         "render_page",
+        "call_page_route",
         "inspect_page",
         "restore_version",
         "add_book",
@@ -1440,7 +1443,8 @@ def test_page_files_read_edit_and_restore_over_public_mcp(creation_client, monke
             "expected_revision": 2,
         },
     )
-    assert error and broken == {
+    assert error and re.fullmatch(r"[0-9a-f]{32}", broken.pop("trace_id"))
+    assert broken == {
         "error": "compile_error",
         "diagnostics": "src/Page.tsx:2:1: Unexpected BROKEN",
         "revision": 3,

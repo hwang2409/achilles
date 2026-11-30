@@ -540,6 +540,9 @@ def _recent_page_events(db, page_id: str, limit: int) -> list[dict[str, Any]]:
     ]
 
 
+PageStoreError = sqlite3.Error
+
+
 class PageStore:
     def __init__(self, root: Path):
         self.root = root
@@ -887,6 +890,19 @@ class PageStore:
         except sqlite3.Error:
             return False
         return True
+
+    def record_handler_event(self, page_id, revision, *, state, summary, detail, trace_id):
+        with self.transaction() as db:
+            append_page_event(
+                db,
+                page_id,
+                revision,
+                kind="handler",
+                state=state,
+                summary=summary,
+                detail=detail,
+                trace_id=trace_id,
+            )
 
     def page_events(self, page_id: str, revision: int | None = None) -> dict[str, Any]:
         with self._connect() as db:
