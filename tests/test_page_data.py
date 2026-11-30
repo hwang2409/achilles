@@ -4,7 +4,8 @@ import sqlite3
 import subprocess
 import sys
 import threading
-from contextlib import closing
+from contextlib import closing, nullcontext
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -126,6 +127,41 @@ def test_transactions_read_only_and_limits(store):
     assert execute(
         store, {"sql": "SELECT name FROM items WHERE name=?", "parameters": ["hello; world"]}
     )[0]["rows"] == [["hello; world"]]
+
+
+@pytest.mark.parametrize("kind", ["live", "page_dir", "snapshot_dir", "snapshot", "copy"])
+def test_sql_rejects_storage_symlinks_before_open(store, monkeypatch, tmp_path, kind):
+    page = store.root / "pages/home"
+    snapshot = "f" * 32
+    target = tmp_path / "symlink-target"
+    if kind in {"live", "page_dir"}:
+        link = page / "data.sqlite3" if kind == "live" else page
+        link.rename(target)
+        operation = partial(store.data.query, "home", {"sql": "SELECT 1"})
+    elif kind == "copy":
+        directory = page / "copy-fixture"
+        directory.mkdir()
+        link = directory / "data.sqlite3"
+        monkeypatch.setattr(
+            "achilles.page_data.tempfile.TemporaryDirectory",
+            lambda **kwargs: nullcontext(directory),
+        )
+        operation = partial(store.data.test_migrations, "home", MORE)
+    else:
+        link = page / "snapshots"
+        if kind == "snapshot_dir":
+            link.rename(target)
+        else:
+            link /= f"{snapshot}.sqlite3"
+        operation = partial(store.data.snapshot, "home", snapshot, MORE)
+    link.symlink_to(target, target_is_directory=target.is_dir())
+
+    def unexpected_connect(*args, **kwargs):
+        pytest.fail("SQLite was opened before the storage symlink was refused")
+
+    monkeypatch.setattr(sqlite3, "connect", unexpected_connect)
+    with pytest.raises(PageDataError, match="^sql_unsafe_path$"):
+        operation()
 
 
 def test_bad_migration_and_ledger_rules(store):
