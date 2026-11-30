@@ -49,13 +49,14 @@ async function child() {
       return value.results;
     });
   }
-  const { sql: grant, jobs, ...identity } = context;
+  const { sql: grant, jobs, job, ...identity } = context;
   const ctx = {
     ...identity, log: (...args: unknown[]) => console.log(...args),
     ...(jobs ? {
       enqueueJob: (name: string, input: unknown = null, options: { idempotencyKey?: string } = {}) =>
         request({ enqueue_job: { name, input, idempotency_key: options.idempotencyKey } }),
     } : {}),
+    ...(job ? { job: { ...job, progress: (percent: number) => request({ job_progress: percent }) } } : {}),
     ...(grant ? {
       sql: async (sql: string, parameters: unknown[] = []) => (await request({ statements: [{ sql, parameters }] }))[0],
       transaction: (statements: object[]) => request({ statements, transaction: true }),

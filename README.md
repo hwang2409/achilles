@@ -46,6 +46,15 @@ list every `migrations/NNNN_name.sql` file in `page.json` in strictly increasing
 
 `query_page_db({sql, parameters?})` is the page-bound MCP tool for one read-only statement. it returns the same result object (`changes: 0`) or `{error, statement_index?}`. it does not take a page or path selector and does not create a missing database.
 
+### live page events
+
+`window.achilles.events.subscribe(listener)` returns an unsubscribe function. the first pull in a frame replays the retained timeline, then new events arrive in order. listeners share that feed. the shell authenticates each bounded poll and keeps the bearer outside the frame. if a listener returns a promise, the frame waits for it before pulling more events. unsubscribe when the view no longer needs updates.
+
+- `{type: "event", id, page_id, revision, kind, state, created_at, trace_id, summary, detail}` is a timeline entry. `id` is a decimal string. `revision` and `trace_id` may be null. the timeline includes events from earlier revisions, such as jobs pinned to older code.
+- `{type: "reset", page_id, oldest_id}` means the cursor fell behind retention. refresh job or app state from its source of truth; the retained events follow the reset. `oldest_id` is null if no entries remain.
+
+jobs can call `await ctx.job.progress(percent)` with an integer from 0 through 100. it writes a `kind: "job"` entry with a `progress N%` summary, subject to the same host call budget as SQL and enqueue. it does not change the job's status. queued, running, progress, and terminal events share the `trace_id` in the enqueue receipt. use the trace to match events to a job; use durable job or app state, not the bounded timeline, to decide what work is complete.
+
 ## eval harness
 
 see [EVALS.md](EVALS.md) for how to run one task or the suite, read the report, and add a task.

@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -356,11 +358,46 @@ function bridge(message){{return new Promise((resolve,reject)=>{{
  parent.postMessage({{...identity,requestId,...message}},'*');
 }})}}
 const call=(method,collection,document,id)=>bridge({{method,collection,document,id}});
-window.achilles={{server:{{request:(path,{{method="GET",query,headers,body}}={{}})=>
+const listeners=new Set();let cursor=null,polling=false,stopped=false;
+function pull(){{return new Promise((resolve,reject)=>{{
+ const {{port1,port2}}=new MessageChannel();
+ const timeout=setTimeout(()=>{{port1.close();reject("retry");}},12000);
+ port1.onmessage=({{data}})=>{{
+  clearTimeout(timeout);port1.close();
+  data.ok?resolve(data.result):reject(data.result);
+ }};
+ parent.postMessage({{...identity,eventsAfter:cursor}},location.origin,[port2]);
+}});}}
+async function poll(){{
+ if(polling||stopped)return;polling=true;
+ while(listeners.size){{
+  let batch;
+  try{{batch=await pull();}}
+  catch(error){{
+   if(error==="stop"){{stopped=true;break;}}
+   await new Promise(resolve=>setTimeout(resolve,1000));continue;
+  }}
+  if(!listeners.size)break;
+  // The next pull acknowledges this batch. No message queue builds behind a slow listener.
+  for(const item of batch.events){{
+   if(item.page_id!==identity.pageId)continue;
+   for(const listener of [...listeners]){{
+    if(listeners.has(listener))try{{await listener(item);}}catch(error){{console.error(error);}}
+   }}
+  }}
+  cursor=batch.cursor;
+ }}
+ polling=false;
+}}
+window.achilles={{events:{{subscribe(listener){{
+ if(typeof listener!=="function")throw new TypeError("listener must be a function");
+ const callback=item=>listener(item);listeners.add(callback);void poll();
+ return ()=>listeners.delete(callback);
+}}}},server:{{request:(path,{{method="GET",query,headers,body}}={{}})=>
  bridge({{serverRequest:{{path,method,query,headers,body}}}}),enqueueJob:(name,input=null,{{idempotencyKey}}={{}})=>
  bridge({{jobRequest:{{name,input,idempotency_key:idempotencyKey}}}})}},records:{{list:(collection)=>call('list',collection),insert:(collection,document)=>call('insert',collection,document),
  update:(collection,id,document)=>call('update',collection,document,String(id)),delete:(collection,id)=>call('delete',collection,undefined,String(id))}}}};
-addEventListener('message',event=>{{if(event.source!==parent||event.origin===\"null\")return;
+addEventListener('message',event=>{{if(event.source!==parent||event.origin!==location.origin)return;
  const item=pending.get(event.data?.requestId);if(!item)return;pending.delete(event.data.requestId);
  event.data.ok?item.resolve(event.data.result):item.reject(event.data.result);
 }});
@@ -727,6 +764,62 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             raise HTTPException(403, "same-origin request required")
         return await page_bearer(request)
 
+    async def page_events_live(request):
+        page_id = await require_page_bearer(request)
+        revision = request.query_params.get("revision", "")
+        if not re.fullmatch(r"[1-9][0-9]{0,17}", revision):
+            raise HTTPException(400, "invalid revision")
+        token = request.headers["authorization"][7:].encode()
+        credential_hash = hashlib.sha256(token).hexdigest()
+
+        def cursor(event_id):
+            mac = hmac.digest(token, f"page-events:{page_id}:{event_id}".encode(), "sha256")
+            return f"{event_id}.{mac.hex()}"
+
+        after = request.headers.get("x-achilles-event-cursor")
+        event_id = None
+        if after is not None:
+            match = re.fullmatch(r"([1-9][0-9]{0,18})\.[a-f0-9]{64}", after)
+            if not match or not hmac.compare_digest(after, cursor(match[1])):
+                raise HTTPException(400, "invalid cursor")
+            event_id = int(match[1])
+            if event_id > 2**63 - 1:
+                raise HTTPException(400, "invalid cursor")
+
+        deadline = asyncio.get_running_loop().time() + 4
+        while True:
+            try:
+                reset, rows = await asyncio.to_thread(
+                    store.page_event_batch, page_id, int(revision), credential_hash, event_id
+                )
+            except PermissionError:
+                raise HTTPException(403, "forbidden") from None
+            except ValueError:
+                raise HTTPException(409, "stale revision") from None
+            if reset or rows or asyncio.get_running_loop().time() >= deadline:
+                break
+            if await request.is_disconnected():
+                return Response(status_code=204)
+            await asyncio.sleep(0.25)
+
+        events = [{**row, "type": "event", "id": str(row["id"])} for row in rows]
+        if reset:
+            events.insert(
+                0,
+                {
+                    "type": "reset",
+                    "page_id": page_id,
+                    "oldest_id": events[0]["id"] if events else None,
+                },
+            )
+        return JSONResponse(
+            {
+                "events": events,
+                "cursor": cursor(rows[-1]["id"]) if rows else None if reset else after,
+            },
+            headers={"cache-control": "no-store"},
+        )
+
     async def capped_json(request):
         raw = b""
         async for chunk in request.stream():  # stop reading at the cap, even for a chunked body
@@ -976,6 +1069,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             Route("/api/pages/{id}/session", session, methods=["PUT"]),
             Route("/api/pages/{id}/credential", credential),
             Route("/api/pages/{id}/events", page_events),
+            Route("/api/pages/{id}/events/live", page_events_live),
             Route("/api/pages/{id}/runtime-error", runtime_error, methods=["POST"]),
             Route("/api/pages/{id}/frame", page_frame),
             Route(

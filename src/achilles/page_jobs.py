@@ -203,6 +203,9 @@ class PageJobs:
     def _capability(self, call, operations):
         lease = call.job
         is_enqueue = isinstance(operations, dict) and set(operations) == {"enqueue_job"}
+        is_progress = isinstance(operations, dict) and set(operations) == {"job_progress"}
+        if is_progress and lease is None:
+            raise PageRuntimeError("job_progress_unavailable")
         if lease is None and not is_enqueue:
             return self.store.data.execute(call, operations)
         # Serialize the ownership check with cancellation and reassignment through the host effect.
@@ -214,6 +217,12 @@ class PageJobs:
                 call.lease_stopped = lambda: time.time() >= expires
             if call.stopped() or not self.store.activation.registered(call.page, call.task):
                 raise PageRuntimeError("invocation_stopped")
+            if is_progress:
+                percent = operations["job_progress"]
+                if type(percent) is not int or not 0 <= percent <= 100:
+                    raise PageRuntimeError("invalid_job_progress")
+                _event(db, lease.row, "info", f"progress {percent}%")
+                return {"results": None}
             if is_enqueue:
                 result = self._enqueue(
                     db,

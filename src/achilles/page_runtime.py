@@ -241,6 +241,7 @@ class _Invocation:
     deadline: float
     result: asyncio.Future
     logs: Callable[[str], None] | None = None
+    trace_id: str | None = None
 
     task: asyncio.Task | None = None
     sql: bool = False
@@ -427,7 +428,9 @@ class _Runner:
             async with asyncio.timeout(_START_DEADLINE):
                 if await _read_frame(self.app.stdout) != {"v": 1, "kind": "ready"}:
                     raise PageRuntimeError("runner_unavailable")
-            await self.runtime._event(self.page, "runner_started", revision=self.revision)
+            await self.runtime._event(
+                self.page, "runner_started", revision=self.revision, job=self.key[1]
+            )
             self.ready.set()
             deadline = time.monotonic() + _HEARTBEAT_DEADLINE
             while not self.stopping:
@@ -470,7 +473,14 @@ class _Runner:
             if directory is not None:
                 await asyncio.to_thread(directory.cleanup)
             if self.error is not None:
-                await self.runtime._event(self.page, "runner_crashed", self.error, self.revision)
+                await self.runtime._event(
+                    self.page,
+                    "runner_crashed",
+                    self.error,
+                    self.revision,
+                    job=self.key[1],
+                    trace_id=self.invocation.trace_id if self.invocation else None,
+                )
             self.ready.set()
             if self.invocation is not None and not self.invocation.result.done():
                 self.invocation.result.set_result(("runner_unavailable", None))
@@ -557,6 +567,7 @@ class _Runner:
             time.monotonic() + timeout + 2,
             result,
             logs,
+            trace_id=trace_id,
             task=asyncio.current_task(),
             sql=self.sql,
             job=job_lease,
@@ -632,11 +643,24 @@ class PageRuntime:
         self.closed = False
 
     async def _event(
-        self, page: str, summary: str, code: str | None = None, revision: int | None = None
+        self,
+        page: str,
+        summary: str,
+        code: str | None = None,
+        revision: int | None = None,
+        *,
+        job: bool = False,
+        trace_id: str | None = None,
     ) -> None:
         _LOG.info("page runtime: %s page=%s code=%s", summary, page, code)
         if not await asyncio.to_thread(
-            self.store.record_runner_event, page, revision, summary, code
+            self.store.record_runner_event,
+            page,
+            revision,
+            summary,
+            code,
+            job=job,
+            trace_id=trace_id,
         ):
             _LOG.warning("could not persist page runtime event")
 
