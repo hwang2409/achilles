@@ -1426,11 +1426,12 @@ test("try again shows it is trying, then says the chat is still held", async () 
   });
 });
 
-test("a default attach whose newest chat is held elsewhere opens a fresh chat without retrying", async () => {
+test("a default attach whose newest chat is held elsewhere shows the new-chat box without retrying and makes no chat", async () => {
   await withApp("controller", { chat, rpc: { resume: () => refusal } }, async (app, writes) => {
-    for (let turn = 0; turn < 20 && !writes.includes("new_session"); turn++) await act(async () => {});
-    // one refused resume, then the fresh chat (this fixture's new_session reuses the id, so its own resume follows)
-    expect(writes.slice(0, writes.indexOf("new_session"))).toEqual(["resume"]);
+    await waitFor(() => select(app, ".empty-chat"));
+    for (let turn = 0; turn < 20; turn++) await act(async () => {});
+    // one refused resume, and no new_session: the chat is made on the first send
+    expect(writes).toEqual(["resume"]);
     expect(app.queryByText(notice)).toBeNull();
   });
 });

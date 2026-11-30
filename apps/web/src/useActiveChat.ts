@@ -201,7 +201,7 @@ export async function attachPage(
       if (!observer) {
         // only a url-named chat can meet its own reload, so only it waits out the reload race; a default attach falls back at once
         try { session = await openHomeSession(client, sessionId, credential, page.workspace, serverApprovalMode, () => owner.current(token), selectedId ? controlledRetries : 0); }
-        // only a chat the url names opens read-only; a default attach held elsewhere is the caller's (it starts a new chat)
+        // only a chat the url names opens read-only; a default attach held elsewhere is the caller's (it shows the new-chat box)
         catch (caught) { if (!(caught instanceof SessionControlledError) || !selectedId) throw caught; controlledElsewhere = true; }
       }
       const reader = observer || controlledElsewhere;
@@ -249,11 +249,13 @@ export async function attachPage(
       catch (caught) {
         if (caught instanceof ChatBusyError) return busy(caught.sessionId);
         if (caught instanceof ParkedLimitError) return busy(null, caught.parked);
+        // a page load whose default chat another tab holds shows the page's new-chat box: the chat is made on the first send
+        if (caught instanceof SessionControlledError && !selectedId && !create) return { phase: "empty", page, serverApprovalMode, credential, newChat: true };
         if (!(caught instanceof SessionNotFoundError)) { if (caught instanceof Error) failedChat.set(caught, sessionId); throw caught; }
         if (continuing) throw new Error(sessionMissing);
         if (selectedId) throw new MissingChatError(creationInput, page.route === "/" ? "/" : page.route);
-        // only a lost home chat is replaced: the replacement moves page.zeta_session_id. a lost newer chat falls back to home
-        if (sessionId === page.zeta_session_id) create = true;
+        // a lost chat falls back to the next one, then to the new-chat box. the first send replaces a lost home chat
+        // (it moves page.zeta_session_id); a page load never creates one
       }
     }
     if (!canWrite || (!pending && !create)) return { phase: "empty", page, serverApprovalMode, credential };
@@ -837,9 +839,6 @@ export function useActiveChat(client: ZetaClient | null, connected: boolean, clo
       } else if (caught instanceof MissingChatError && owner.current.current(token)) {
         missingCreation.current = { input: caught.input, route: caught.route };
         applyActive(token, { kind: "state", update: { phase: "missing" } });
-      } else if (caught instanceof SessionControlledError && canWrite && !selectedId && !selectedFromUrl() && owner.current.current(token)) {
-        // a default attach met the page's newest chat open in another tab: this tab gets its own new chat instead
-        openFresh(location.pathname, true);
       } else if (!(caught instanceof StaleAttachment) && owner.current.current(token)) {
         const sessionId = caught instanceof Error ? failedChat.get(caught) : undefined;
         applyActive(token, { kind: "state", update: { phase: "error", error: attachmentError(caught, "loading", canWrite), ...(sessionId ? { sessionId } : {}) } });

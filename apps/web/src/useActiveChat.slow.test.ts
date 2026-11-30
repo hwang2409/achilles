@@ -1133,7 +1133,7 @@ test("a default attach names its chat in the url, so a reload or reconnect reope
   expect(resumed.at(-1), "the reconnect resumed the page's newest chat, not the url's").toBe("chat");
 });
 
-test("a new tab whose default chat is open in another tab gets its own new chat, not zeta's refusal, and Back leaves", async () => {
+test("a new tab whose default chat is open in another tab shows the new-chat box, makes its chat on the first send, and Back leaves", async () => {
   const location = { pathname: "/", search: "", hash: "", href: "http://achilles.test/", origin: "http://achilles.test", assign() {} };
   const go = (path: string) => { const url = new URL(path, location.href); Object.assign(location, { pathname: url.pathname, search: url.search, hash: url.hash, href: url.href }); };
   // the tab's history: the entry it arrived on, plus any it pushes
@@ -1174,6 +1174,7 @@ test("a new tab whose default chat is open in another tab gets its own new chat,
       if (method === "session_settings") return { model: "offline", approval_mode: "allow" };
       if (method === "session_history_and_subscribe") return { messages: [], next_before: null, status: { state: "idle", pending_approvals: [] } };
       if (method === "status") return { session: { session_id: "fresh" }, state: "idle" };
+      if (method === "send") return { accepted: true };
       throw new Error(`unexpected ${method}`);
     },
     replay: async (_id: string, refresh: () => Promise<unknown[]>) => { await refresh(); return { store: { getState: () => ({ outline: [] }), resync() {} }, release() {} }; },
@@ -1184,10 +1185,18 @@ test("a new tab whose default chat is open in another tab gets its own new chat,
   let active!: ReturnType<typeof useActiveChat>;
   const Harness = () => { active = useActiveChat(zeta as never, true, clock as never, true); return null; };
   await act(async () => { mounted = render(createElement(Harness)); });
-  for (let flush = 0; flush < 40 && !(active.state.phase === "ready" || active.state.phase === "error"); flush += 1) await act(async () => {});
-  expect(active.state.phase === "error" ? active.state.error : active.state.phase, "the tab showed zeta's refusal instead of opening a new chat").toBe("ready");
+  for (let flush = 0; flush < 40 && !(active.state.phase === "empty" || active.state.phase === "ready" || active.state.phase === "error"); flush += 1) await act(async () => {});
+  for (let flush = 0; flush < 40; flush += 1) await act(async () => {});
+  expect(active.state.phase === "error" ? active.state.error : active.state.phase, "the tab showed zeta's refusal or made a chat on load").toBe("empty");
+  expect(active.state).toMatchObject({ phase: "empty", newChat: true });
+  expect(creates, "a page load made a zeta session before any send").toBe(0);
+  expect(resumed).toEqual(["chat"]);
+  expect(location.search).toBe("");
+  expect(entries, "the load added a history entry").toEqual(["/"]);
+  await act(async () => { await active.send("first message", { steer: false }, () => {}); });
+  for (let flush = 0; flush < 40 && active.state.phase !== "ready"; flush += 1) await act(async () => {});
   expect(active.state).toMatchObject({ phase: "ready", sessionId: "fresh" });
-  expect(resumed[0]).toBe("chat");
+  expect(creates, "the first send did not make exactly one chat").toBe(1);
   expect(location.search).toBe("?chat=fresh");
   // Back: go to the previous entry of this tab, if it has one; else the browser leaves achilles
   if (current > 0) {

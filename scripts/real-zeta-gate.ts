@@ -19,6 +19,7 @@ import { childRecoveryArtifacts, gateChildRecovery } from "./gate-child-recovery
 import { gateParkedChats, parkArtifacts } from "./gate-park";
 import { awaitOldChatMoved, gatePagesProject, seedOldChat } from "./gate-pages-project";
 import { attentionArtifacts, gateAttention } from "./gate-attention";
+import { gateNoEmptyChat } from "./gate-no-empty-chat";
 import { gateNotifications } from "./gate-notify";
 import { gateGraceContinue, graceArtifacts } from "./gate-grace";
 import { gateMcpAdd, mcpAddArtifacts } from "./gate-mcp-add";
@@ -949,8 +950,6 @@ with _database() as db:
     page.locator("[data-session-id]").getAttribute("data-session-id", { timeout: 20_000 }).catch(async (error) => {
       throw new Error(`${error}\nhome session id missing at ${page.url()}: ${redact(await page.locator("body").innerText({ timeout: 10_000 }))}`);
     });
-  const first = await homeSessionId();
-  if (!first) throw new Error("home session id missing");
   const requests = () =>
     frames
       .map((frame) => {
@@ -974,7 +973,15 @@ with _database() as db:
     ).length !== 2
   )
     throw new Error("stale session was not resumed once before and once after setup recovery");
-  if (requests().filter((frame) => frame.method === "new_session").length !== 1)
+  // a lost home chat shows the new-chat box: the page load makes no chat, the first send makes its replacement
+  if (zetaSessionCount() !== 0) throw new Error(`loading home with a lost home chat made ${zetaSessionCount()} zeta sessions before any send`);
+  await gateWait.playwright(page.locator(".empty-chat"), "waitFor", { timeout: 20_000 });
+  await field.fill("first home send");
+  await field.press("Enter");
+  await gateWait.playwright(page.getByText("first home ready", { exact: true }), "waitFor", { timeout: 20_000 });
+  const first = await homeSessionId();
+  if (!first) throw new Error("home session id missing");
+  if (zetaSessionCount() !== 1)
     throw new Error("stale session did not fall back to exactly one replacement");
   await assertServerAskWins(page, first, requests, awaitApprovalMode);
   await expectBrowserErrors(page, [{ method: "GET", url: expectedNotFoundUrl, status: 404 }], async () => {
@@ -3196,6 +3203,22 @@ with _database() as db:
     await writeFile(join(screenshotDir, "run-proof.md"), `# observer fallback evidence\n\n- exact head: ${(await Bun.$`git rev-parse HEAD`.text()).trim()}\n- zeta pin: ${zetaRef}\n- final captures: observer-active-chat-390x760.png, observer-active-chat-1440x900.png, observer-controller-restored-1440x900.png, observer-refused-390x844.png, observer-refused-1440x900.png, observer-settings-1440x900.png, observer-takeover-no-reload-1440x900.png\n- registry: ${registryWriteSurfaceIds.length} ids\n- rendered ids observed: ${renderedWriteSurfaceIds.size}\n- websocket roles: ${observerSockets.filter((row) => row.direction === "sent" && row.method === "hello").map((row) => row.role).join(" → ")}\n- observer and rejected-controller mutation checks: passed\n- controller restoration send and reversible settings mutation: passed\n`);
   }
   await gateCreatePlace(observerPage, origin, gateWait);
+  // last: its first send moves home's chat mapping to a chat of its own zeta
+  const emptyHome = join(temp, "empty-zeta");
+  const emptyCwd = join(temp, "empty-cwd");
+  const emptyDiscovery = join(emptyHome, "ws.json");
+  await mkdir(emptyHome, { mode: 0o700 });
+  await mkdir(emptyCwd, { mode: 0o700 });
+  await Bun.write(join(emptyHome, "mcp.json"), JSON.stringify({ servers: { achilles: { transport: "streamable-http", url: `${origin}/mcp/` } } }));
+  const seedQuestions = start("uv", ["run", "python", "-c", "from achilles.web import _database; db=_database(); db.execute(\"INSERT INTO page(id,route,title,created_at,updated_at) VALUES('questions','/questions','questions',datetime('now'),datetime('now'))\"); db.commit(); db.close()"], env);
+  if (!(await waitForExit(seedQuestions, 10_000)) || seedQuestions.exitCode !== 0) throw new Error(`questions page seed exited ${seedQuestions.exitCode}`);
+  const emptyServer = start("uv", ["run", "--project", zeta, "python", join(root, "scripts/no-empty-chat-server.py")], {
+    ...env, ZETA_HOME: emptyHome, ZETA_ACCOUNT_HOME: emptyHome, ZETA_PROOF_DISCOVERY: emptyDiscovery, ZETA_PROOF_CWD: emptyCwd,
+  });
+  await waitFor(async () => await Bun.file(emptyDiscovery).exists(), "no-empty-chat zeta discovery");
+  const emptyZeta = await readDiscovery(emptyDiscovery);
+  await gateNoEmptyChat(browser, origin, { ...emptyZeta, url: `ws://127.0.0.1:${emptyZeta.port}` }, emptyHome, "/gate-page-1");
+  await stop(emptyServer);
   if (process.env.SCREENSHOT_PATH) await observerPage.screenshot({ path: process.env.SCREENSHOT_PATH, fullPage: true });
   passed = true;
   console.log(`real-zeta gate passed: session ${first}, created /reading with tools, late call rejected`);
