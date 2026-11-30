@@ -283,7 +283,11 @@ def test_create_mode_off_lists_page_calls_and_inspect_but_no_authoring_tools(cre
     store.set_create_mode("home", False)
 
     catalog = mcp(client, headers, 4, "tools/list", {})
-    assert sorted(tool["name"] for tool in catalog["tools"]) == ["call_page_route", "inspect_page"]
+    assert sorted(tool["name"] for tool in catalog["tools"]) == [
+        "call_page_route",
+        "inspect_page",
+        "query_page_db",
+    ]
     inspect = next(tool for tool in catalog["tools"] if tool["name"] == "inspect_page")
     assert "create mode is currently OFF" in inspect["description"]
     assert inspect["annotations"]["readOnlyHint"] is True
@@ -323,6 +327,7 @@ def test_page_chat_edits_its_own_page_without_create_mode(creation_client):
         "call_page_route",
         "edit_page",
         "inspect_page",
+        "query_page_db",
         "read_page_file",
         "render_page",
         "restore_version",
@@ -906,6 +911,7 @@ def test_create_page_atomically_publishes_initial_tools_and_page_catalog(creatio
         "edit_page",
         "render_page",
         "call_page_route",
+        "query_page_db",
         "inspect_page",
         "restore_version",
         "add_book",

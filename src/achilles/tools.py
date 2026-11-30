@@ -28,6 +28,7 @@ _RESERVED_NAMES = (
     "edit_page",
     "render_page",
     "call_page_route",
+    "query_page_db",
 )
 
 _JSON_SCHEMA = {

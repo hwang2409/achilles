@@ -22,6 +22,30 @@ a page's own chat can edit that page without create mode; create mode is needed 
 
 pages are React/TypeScript packages compiled by achilles. `create_page` accepts source and npm dependencies, or creates a minimal React shell when the package is omitted. `write_page` appends a compiled revision, and `restore_version` restores code or a data tool by appending another revision so history is never rewritten.
 
+`write_page({files, expected_revision?})` accepts a path-to-text map. include `package.json` with a `dependencies` object, the listed source files, and `page.json`. for example:
+
+```json
+{
+  "format_version": 1,
+  "client": "src/Page.tsx",
+  "server": "server/handlers.ts",
+  "routes": [{"name": "total", "method": "GET", "path": "/total", "export": "total"}],
+  "capabilities": ["sql"],
+  "migrations": ["migrations/0001_init.sql"]
+}
+```
+
+server handlers receive `(request, ctx)` and return `{status, headers, body}` with a JSON body. the client calls `window.achilles.server.request('/total')`. only a revision with the `sql` grant gets these server-side helpers:
+
+- `await ctx.sql(sql, parameters = [])` runs one statement; bind values with `?`, not string interpolation. it returns `{columns, rows, changes}`. `rows` contains arrays in column order; `changes` is the affected-row count for direct writes when reported by SQLite, zero for reads.
+- `await ctx.transaction([{sql, parameters}, ...])` runs up to 32 statements in order and returns an array of the same results. if any statement fails, all writes in that call roll back. errors have `code` and, when applicable, a zero-based `statementIndex`.
+
+parameters and results use JSON strings, numbers, and null. blobs are not returned directly; use `hex()` for binary results. for exact 64-bit integers outside JavaScript's safe integer range, bind decimal strings and return the values as text. calls are bounded by time, statement size, and result size (1,000 rows and 512 KiB of encoded row/column data per call). schema changes belong in migrations. attach/detach, extensions, file functions, explicit transaction control, and unsafe pragmas are not allowed.
+
+list every `migrations/NNNN_name.sql` file in `page.json` in strictly increasing number order. achilles tests pending migrations on a copy before activation, then applies them atomically with a digest ledger. don't edit applied files or add a migration before one that's already applied. restoring old code does not roll back its database. the database and its snapshots stay on the host, outside the runner and revision package.
+
+`query_page_db({sql, parameters?})` is the page-bound MCP tool for one read-only statement. it returns the same result object (`changes: 0`) or `{error, statement_index?}`. it does not take a page or path selector and does not create a missing database.
+
 ## eval harness
 
 see [EVALS.md](EVALS.md) for how to run one task or the suite, read the report, and add a task.

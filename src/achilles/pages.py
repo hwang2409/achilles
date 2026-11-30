@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -10,13 +11,14 @@ import sqlite3
 import stat
 import tempfile
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 from .page_activation import ActivationError, ActivationGate
 from .page_build import PageBuildError, atomic_private_write, build_page, effective_dependencies
+from .page_data import PageData, PageDataError
 from .page_package import FILE_PATH, validate_files
 from .tools import TOOL_BUNDLE_SCHEMA, bundle_digest, canonical_bundle, validate_bundle
 from .validation import ValidationError, validate_schema
@@ -547,6 +549,7 @@ class PageStore:
     def __init__(self, root: Path):
         self.root = root
         self.activation = ActivationGate()
+        self.data = PageData(root, self.activation)
         self._failed_rebuilds: dict[tuple[str, str], float] = {}
         for directory in (root, root / "pages", root / "bundles", root / "credentials"):
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -555,7 +558,7 @@ class PageStore:
         self.block_model_backup = block_model_backup(self._database)
         db = self._connect()
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5, 6, 7):
+        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8):
             db.close()
             raise RuntimeError(f"unsupported Achilles database version: {version}")
         if version in (1, 2, 3):
@@ -567,7 +570,14 @@ class PageStore:
             _add_page_events(db, self._database)
         if db.execute("PRAGMA user_version").fetchone()[0] == 6:
             _add_page_packages(db, self._database)
+        if version == 7:
+            _backup_once(db, Path(str(self._database) + ".pre-page-sql-v7.backup"))
         db.executescript("""
+        CREATE TABLE IF NOT EXISTS activation_intent (
+          page_id TEXT PRIMARY KEY REFERENCES page(id), old_revision INTEGER,
+          candidate_revision INTEGER NOT NULL, migrations TEXT NOT NULL, baseline TEXT NOT NULL,
+          snapshot TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase='prepared')
+        );
         CREATE TABLE IF NOT EXISTS page (
           id TEXT PRIMARY KEY, route TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
           zeta_session_id TEXT, active_code_revision INTEGER,
@@ -656,7 +666,7 @@ class PageStore:
         db.execute(
             "INSERT OR IGNORE INTO chat(session_id,page_id,created_at,updated_at) SELECT zeta_session_id,id,created_at,updated_at FROM page WHERE zeta_session_id IS NOT NULL"  # noqa: E501
         )
-        db.execute("PRAGMA user_version = 7")
+        db.execute("PRAGMA user_version = 8")
         db.commit()
         db.close()
         self._chmod_db()
@@ -664,6 +674,178 @@ class PageStore:
         workspace = self.root / "pages" / "home" / "workspace"
         workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
         workspace.chmod(0o700)
+
+    @staticmethod
+    def _migrations(files):
+        return (
+            {path: files[path] for path in json.loads(files["page.json"]).get("migrations", [])}
+            if files
+            else {}
+        )
+
+    @staticmethod
+    def _promote(db, page_id, old, candidate):
+        result = db.execute(
+            "UPDATE page SET active_code_revision=?,updated_at=? "
+            "WHERE id=? AND active_code_revision IS ?",
+            (candidate, now(), page_id, old),
+        )
+        if result.rowcount != 1:
+            raise PageDataError("activation_revision_changed")
+
+    def _prepare_activation(self, page_id, old, candidate, migrations):
+        snapshot = secrets.token_hex(16)
+        baseline, pending = self.data.snapshot(page_id, snapshot, migrations)
+        if not pending:
+            with self.transaction() as db:
+                self._promote(db, page_id, old, candidate)
+            return
+        digests = self.data.digests(migrations)
+        with self.transaction() as db:
+            active = db.execute(
+                "SELECT active_code_revision FROM page WHERE id=?", (page_id,)
+            ).fetchone()[0]
+            if active != old:
+                raise PageDataError("activation_revision_changed")
+            db.execute(
+                "INSERT INTO activation_intent VALUES(?,?,?,?,?,?,'prepared')",
+                (page_id, old, candidate, json.dumps(digests), json.dumps(baseline), snapshot),
+            )
+            intent = db.execute(
+                "SELECT * FROM activation_intent WHERE page_id=?", (page_id,)
+            ).fetchone()
+        try:
+            self.data.apply(page_id, migrations, pending)
+        except PageDataError:
+            self._recover_activation(intent)
+            raise
+        try:
+            self._finish_activation(intent, "activation_promoted")
+        except (PageDataError, sqlite3.Error):
+            self.activation.block(page_id)
+            raise PageDataError("activation_recovery_required") from None
+
+    def _finish_activation(self, intent, outcome):
+        page_id, old, candidate = (
+            intent[key] for key in ("page_id", "old_revision", "candidate_revision")
+        )
+        with self.transaction() as db:
+            current = db.execute(
+                "SELECT * FROM activation_intent WHERE page_id=?", (page_id,)
+            ).fetchone()
+            active = db.execute(
+                "SELECT active_code_revision FROM page WHERE id=?", (page_id,)
+            ).fetchone()[0]
+            if current != intent or active != old:
+                raise PageDataError("activation_intent_changed")
+            if outcome == "activation_promoted":
+                # Future schedule/webhook declarations must be replaced in this same transaction.
+                self._promote(db, page_id, old, candidate)
+            else:
+                db.execute(
+                    "UPDATE code_revision SET diagnostics=? WHERE page_id=? AND version=?",
+                    (outcome, page_id, candidate),
+                )
+            db.execute("DELETE FROM activation_intent WHERE page_id=?", (page_id,))
+            append_page_event(
+                db,
+                page_id,
+                candidate,
+                kind="activation",
+                state="ok" if outcome == "activation_promoted" else "error",
+                summary=outcome,
+            )
+
+    def _recover_activation(self, intent):
+        page_id = intent["page_id"]
+        baseline = json.loads(intent["baseline"])
+        expected = {**baseline, **json.loads(intent["migrations"])}
+        try:
+            ledger = self.data.ledger(page_id)
+            if ledger == expected:
+                outcome = "activation_promoted"
+            elif ledger == baseline:
+                outcome = "activation_rolled_back"
+            else:
+                self.data.restore_snapshot(page_id, intent["snapshot"], baseline)
+                outcome = "activation_snapshot_restored"
+            self._finish_activation(intent, outcome)
+        except (PageDataError, sqlite3.Error):
+            self.activation.block(page_id)
+            with self.transaction() as db:
+                append_page_event(
+                    db,
+                    page_id,
+                    intent["candidate_revision"],
+                    kind="activation",
+                    state="error",
+                    summary="activation_recovery_required",
+                    detail="operator action required; page admission is closed",
+                )
+            raise PageDataError("activation_recovery_required") from None
+
+    @contextmanager
+    def serve_lock(self):
+        # The admission gate is in-process. A second server must not recover a live intent.
+        fd = os.open(self.root / ".page-store.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError("Achilles home is already being served") from None
+            yield
+        finally:
+            os.close(fd)
+
+    def recover_activations(self):
+        with closing(self._connect()) as db:
+            intents = db.execute("SELECT * FROM activation_intent").fetchall()
+        for intent in intents:
+            with self.activation.activate(intent["page_id"]):
+                try:
+                    self._recover_activation(intent)
+                except PageDataError:
+                    # Keep only the affected page closed; the durable event reports operator action.
+                    pass
+
+    @staticmethod
+    def _migration_error(exc):
+        location = exc.migration or "page database"
+        if exc.statement_index is not None:
+            location += f" (statement {exc.statement_index})"
+        return f"{exc.code}: {location}"
+
+    def _activate_migrations(self, page_id, old, candidate, migrations, trace):
+        try:
+            self._prepare_activation(page_id, old, candidate, migrations)
+        except (PageDataError, sqlite3.Error) as exc:
+            if isinstance(exc, sqlite3.Error):
+                # A failed control DB commit may have left an intent. Require restart to decide.
+                self.activation.block(page_id)
+                exc = PageDataError("activation_recovery_required")
+            with self.transaction() as db:
+                detail = self._migration_error(exc)
+                db.execute(
+                    "UPDATE code_revision SET diagnostics=? WHERE page_id=? AND version=?",
+                    (detail, page_id, candidate),
+                )
+                append_page_event(
+                    db,
+                    page_id,
+                    candidate,
+                    kind="activation",
+                    state="error",
+                    summary=exc.code,
+                    trace_id=trace,
+                    detail=detail,
+                )
+            raise ValidationError(
+                "/files",
+                "valid page migrations",
+                exc.code,
+                detail,
+                {"revision": candidate, "trace_id": trace},
+            ) from None
 
     def _connect(self):
         connection = sqlite3.connect(self._database, timeout=5)
@@ -1672,6 +1854,7 @@ class PageStore:
         current = page["active_code_revision"] or 0
         if expected_revision is not None and expected_revision != current:
             raise ValidationError("/expected_revision", "current code revision", "conflict")
+        migrations = self._migrations(files)
         stamp = now()
         error_code = "compile_error"
         try:
@@ -1680,6 +1863,12 @@ class PageStore:
             diagnostics = None
             digest = result["digest"]
             size = result["size"]
+            if migrations:
+                self.data.test_migrations(page_id, migrations)
+        except PageDataError as exc:
+            diagnostics = self._migration_error(exc)
+            error_code = exc.code
+            digest = size = None
         except PageBuildError as exc:
             result = {
                 "dependencies": dependencies,
@@ -1691,66 +1880,66 @@ class PageStore:
             digest = None
             size = None
         gate = _activation(self.activation, page_id) if diagnostics is None else nullcontext()
-        with gate, self.transaction() as db:
-            active = db.execute(
-                "SELECT COALESCE(active_code_revision, 0) FROM page WHERE id=?", (page_id,)
-            ).fetchone()[0]
-            stale = active != current
-            if stale:
-                diagnostics = f"{STALE_BUILD} {current}, but revision {active} is now active"
-                error_code = "conflict"
-                digest = None
-                size = None
-            version = db.execute(
-                "SELECT COALESCE(MAX(version), 0) + 1 FROM code_revision WHERE page_id=?",
-                (page_id,),
-            ).fetchone()[0]
-            db.execute(
-                (
-                    "INSERT INTO code_revision(page_id,version,source,dependencies,"
-                    "resolved_dependencies,lockfile,build_report,digest,artifact_size,"
-                    "diagnostics,runtime_error,created_at,files,server_digest) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-                ),
-                (
+        with gate:
+            with self.transaction() as db:
+                active = db.execute(
+                    "SELECT COALESCE(active_code_revision, 0) FROM page WHERE id=?", (page_id,)
+                ).fetchone()[0]
+                stale = active != current
+                if stale:
+                    diagnostics = f"{STALE_BUILD} {current}, but revision {active} is now active"
+                    error_code = "conflict"
+                    digest = None
+                    size = None
+                version = db.execute(
+                    "SELECT COALESCE(MAX(version), 0) + 1 FROM code_revision WHERE page_id=?",
+                    (page_id,),
+                ).fetchone()[0]
+                db.execute(
+                    (
+                        "INSERT INTO code_revision(page_id,version,source,dependencies,"
+                        "resolved_dependencies,lockfile,build_report,digest,artifact_size,"
+                        "diagnostics,runtime_error,created_at,files,server_digest) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                    ),
+                    (
+                        page_id,
+                        version,
+                        source,
+                        json.dumps(result.get("dependencies", dependencies), sort_keys=True),
+                        json.dumps(result.get("resolved_dependencies", {}), sort_keys=True),
+                        result.get("lockfile", ""),
+                        _build_report(result),
+                        digest,
+                        size,
+                        diagnostics,
+                        None,
+                        stamp,
+                        json.dumps(files, sort_keys=True) if files is not None else None,
+                        result.get("server_digest") if diagnostics is None else None,
+                    ),
+                )
+                append_page_event(
+                    db,
                     page_id,
                     version,
-                    source,
-                    json.dumps(result.get("dependencies", dependencies), sort_keys=True),
-                    json.dumps(result.get("resolved_dependencies", {}), sort_keys=True),
-                    result.get("lockfile", ""),
-                    _build_report(result),
-                    digest,
-                    size,
-                    diagnostics,
-                    None,
-                    stamp,
-                    json.dumps(files, sort_keys=True) if files is not None else None,
-                    result.get("server_digest") if diagnostics is None else None,
-                ),
-            )
-            append_page_event(
-                db,
-                page_id,
-                version,
-                kind="build",
-                state="ok" if diagnostics is None else "error",
-                summary="Build succeeded"
-                if diagnostics is None
-                else f"Build failed ({error_code})",
-                trace_id=trace,
-                detail=f"Bundle size: {size:,} bytes." if diagnostics is None else diagnostics,
-            )
-            if diagnostics is None:
-                db.execute(
-                    "UPDATE page SET active_code_revision=?,updated_at=? WHERE id=?",
-                    (version, stamp, page_id),
+                    kind="build",
+                    state="ok" if diagnostics is None else "error",
+                    summary="Build succeeded"
+                    if diagnostics is None
+                    else f"Build failed ({error_code})",
+                    trace_id=trace,
+                    detail=f"Bundle size: {size:,} bytes." if diagnostics is None else diagnostics,
                 )
-            db.execute(
-                "INSERT INTO audit(page_id,action,version_digest,created_at,actor) "
-                "VALUES(?,?,?,?,?)",
-                (page_id, "write_page", digest, stamp, "page"),
-            )
+                if diagnostics is None and not migrations:
+                    self._promote(db, page_id, active or None, version)
+                db.execute(
+                    "INSERT INTO audit(page_id,action,version_digest,created_at,actor) "
+                    "VALUES(?,?,?,?,?)",
+                    (page_id, "write_page", digest, stamp, "page"),
+                )
+            if diagnostics is None and migrations:
+                self._activate_migrations(page_id, active or None, version, migrations, trace)
         if diagnostics:
             raise ValidationError(
                 "/source",
@@ -1860,51 +2049,57 @@ class PageStore:
         validate_schema(
             {"version": version, "expected_version": expected_version}, _RESTORE_ARGS_SCHEMA
         )
-        with _activation(self.activation, page_id), self.transaction() as db:
-            page = db.execute(
-                "SELECT id,create_mode,active_code_revision FROM page WHERE id=?", (page_id,)
-            ).fetchone()
-            if page is None or not edits_own_page(page):
-                raise PermissionError("forbidden: create mode is off")
-            if page["active_code_revision"] != expected_version:
-                raise ValidationError("/expected_version", "current code revision", "conflict")
-            source = db.execute(
-                "SELECT * FROM code_revision WHERE page_id=? AND version=?", (page_id, version)
-            ).fetchone()
-            if source is None or source["digest"] is None:
-                raise ValidationError("/version", "a successful code revision", "not_found")
-            new_version = db.execute(
-                "SELECT COALESCE(MAX(version),0)+1 FROM code_revision WHERE page_id=?", (page_id,)
-            ).fetchone()[0]
-            stamp = now()
-            db.execute(
-                "INSERT INTO code_revision(page_id,version,source,dependencies,resolved_dependencies,lockfile,build_report,digest,artifact_size,diagnostics,runtime_error,created_at,files,server_digest) "  # noqa: E501
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    page_id,
-                    new_version,
-                    source["source"],
-                    source["dependencies"],
-                    source["resolved_dependencies"],
-                    source["lockfile"],
-                    source["build_report"],
-                    source["digest"],
-                    source["artifact_size"],
-                    None,
-                    None,
-                    stamp,
-                    source["files"],
-                    source["server_digest"],
-                ),
-            )
-            db.execute(
-                "UPDATE page SET active_code_revision=?,updated_at=? WHERE id=?",
-                (new_version, stamp, page_id),
-            )
-            db.execute(
-                "INSERT INTO audit(page_id,action,version_digest,created_at,actor) VALUES(?,?,?,?,?)",  # noqa: E501
-                (page_id, "restore_code", source["digest"], stamp, "page"),
-            )
+        with _activation(self.activation, page_id):
+            with self.transaction() as db:
+                page = db.execute(
+                    "SELECT id,create_mode,active_code_revision FROM page WHERE id=?", (page_id,)
+                ).fetchone()
+                if page is None or not edits_own_page(page):
+                    raise PermissionError("forbidden: create mode is off")
+                if page["active_code_revision"] != expected_version:
+                    raise ValidationError("/expected_version", "current code revision", "conflict")
+                source = db.execute(
+                    "SELECT * FROM code_revision WHERE page_id=? AND version=?", (page_id, version)
+                ).fetchone()
+                if source is None or source["digest"] is None or source["diagnostics"] is not None:
+                    raise ValidationError("/version", "a successful code revision", "not_found")
+                migrations = self._migrations(_page_files(source)) if source["files"] else {}
+                new_version = db.execute(
+                    "SELECT COALESCE(MAX(version),0)+1 FROM code_revision WHERE page_id=?",
+                    (page_id,),
+                ).fetchone()[0]
+                stamp = now()
+                db.execute(
+                    "INSERT INTO code_revision(page_id,version,source,dependencies,resolved_dependencies,lockfile,build_report,digest,artifact_size,diagnostics,runtime_error,created_at,files,server_digest) "  # noqa: E501
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        page_id,
+                        new_version,
+                        source["source"],
+                        source["dependencies"],
+                        source["resolved_dependencies"],
+                        source["lockfile"],
+                        source["build_report"],
+                        source["digest"],
+                        source["artifact_size"],
+                        None,
+                        None,
+                        stamp,
+                        source["files"],
+                        source["server_digest"],
+                    ),
+                )
+                if not migrations:
+                    self._promote(db, page_id, expected_version, new_version)
+                db.execute(
+                    "INSERT INTO audit(page_id,action,version_digest,created_at,actor) VALUES(?,?,?,?,?)",  # noqa: E501
+                    (page_id, "restore_code", source["digest"], stamp, "page"),
+                )
+            if migrations:
+                # A successful historical revision never reapplies or reverses a migration.
+                self._activate_migrations(
+                    page_id, expected_version, new_version, migrations, secrets.token_hex(16)
+                )
         return {"revision": new_version, "restored_from": version, "digest": source["digest"]}
 
     def page_code(self, page_id: str) -> dict[str, Any] | None:
