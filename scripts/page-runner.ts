@@ -102,7 +102,7 @@ async function invoke(frame, drained: () => void) {
   }
   const timer = setTimeout(() => stop('handler_timeout'), frame.timeout_ms);
   const out = collect(proc.stdout, BODY, () => stop('result_too_large'));
-  const err = collect(proc.stderr, LOG, () => stop('result_too_large'));
+  const err = collect(proc.stderr, LOG, () => stop('handler_log_overflow'));
   try {
     const code = await proc.exited;
     drained();

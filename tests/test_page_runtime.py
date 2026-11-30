@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -172,7 +174,8 @@ def test_owned_cleanup_refuses_wrong_label(monkeypatch):
 _BUNDLE = Path(__file__).with_name("fixtures") / "page-runner.mjs"
 
 
-def test_docker_runner_isolation(docker, monkeypatch, tmp_path):
+@pytest.fixture
+def docker_homes(monkeypatch, tmp_path):
     # Colima may not mount the macOS system temp directory.
     if scratch := os.environ.get("ACHILLES_RUNTIME_TEST_ROOT"):
         pytest_tmp = tmp_path
@@ -180,6 +183,64 @@ def test_docker_runner_isolation(docker, monkeypatch, tmp_path):
         tmp_path.mkdir(mode=0o700, exist_ok=True)
         monkeypatch.setenv("ACHILLES_HOME", str(tmp_path / "achilles"))
         monkeypatch.setenv("ZETA_HOME", str(tmp_path / "zeta"))
+    return tmp_path
+
+
+def test_docker_startup_sweeps_only_its_home(docker, docker_homes):
+    async def dc(*args):
+        result = await asyncio.to_thread(docker, *args)
+        assert result.returncode == 0, result.stderr.decode()
+
+    async def exercise():
+        owner = secrets.token_hex(16)
+        stale, other = (f"achilles-page-sweep-{owner}-{n}" for n in ("same", "other"))
+        try:
+            async with _serve("127.0.0.1") as (app, _):
+                service = app.state.page_runtime
+                store = service.store
+                _seed(store, "home", _BUNDLE)
+                digest = hashlib.sha256(os.fsencode(store.root.resolve())).hexdigest()
+                foreign = digest[:-1] + ("0" if digest[-1] != "0" else "1")
+                for name, home in ((stale, digest), (other, foreign)):
+                    labels = (
+                        "--label",
+                        f"{runtime._OWNER}={owner}",
+                        "--label",
+                        f"achilles.runtime-home={home}",
+                    )
+                    await dc("network", "create", *labels, name)
+                    await dc(
+                        "create", "--name", name, "--network", name, *labels, runtime._BUILD_IMAGE
+                    )
+                assert await service.invoke("home", "identity", None)
+                for kind in ("container", "network"):
+                    result = await asyncio.to_thread(docker, kind, "inspect", stale)
+                    assert result.returncode != 0, f"startup left the stale {kind} in its own home"
+                    await dc(kind, "inspect", other)
+
+                contender = runtime.PageRuntime(store, "127.0.0.1")
+                try:
+                    with pytest.raises(PageRuntimeError, match="^runtime_home_busy$"):
+                        await contender.invoke("home", "identity", None)
+                    await dc("container", "inspect", service.runners["home"].name)
+                finally:
+                    await contender.aclose()
+
+            successor = runtime.PageRuntime(store, "127.0.0.1")
+            try:
+                assert await successor.invoke("home", "identity", None)
+            finally:
+                await successor.aclose()
+        finally:
+            for name in (stale, other):
+                for kind in ("container", "network"):
+                    await asyncio.to_thread(runtime._remove_owned, kind, name, owner)
+
+    asyncio.run(asyncio.wait_for(exercise(), 180))
+
+
+def test_docker_runner_isolation(docker, monkeypatch, docker_homes):
+    tmp_path = docker_homes
     zeta_home = Path(os.environ["ZETA_HOME"])
     zeta_home.mkdir(mode=0o700)
     zeta_sentinel = zeta_home / "discovery.json"
@@ -353,6 +414,7 @@ def test_docker_runner_isolation(docker, monkeypatch, tmp_path):
                 ("stall", "handler_timeout"),
                 ("exit", "handler_exit"),
                 ("overflow", "result_too_large"),
+                ("logOverflow", "handler_log_overflow"),
                 ("badResponse", "handler_protocol"),
             ):
                 with pytest.raises(PageRuntimeError, match=f"^{code}$"):

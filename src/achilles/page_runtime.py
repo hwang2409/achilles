@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import hashlib
 import hmac
 import ipaddress
@@ -30,6 +31,7 @@ _HEARTBEAT_DEADLINE = 30
 _START_DEADLINE = 20
 _OWNER = "achilles.owner"
 _PAGE = "achilles.page-runtime"
+_HOME = "achilles.runtime-home"
 _WARM = threading.BoundedSemaphore(4)
 _ACTIVE = threading.BoundedSemaphore(2)
 _JOB = threading.BoundedSemaphore(1)
@@ -40,6 +42,7 @@ _CHILD_ERRORS = {
     "export_not_found",
     "handler_exit",
     "handler_failed",
+    "handler_log_overflow",
     "handler_protocol",
     "handler_timeout",
     "result_too_large",
@@ -74,7 +77,7 @@ def _checked(*args: str, timeout: float = 15) -> None:
 
 
 _FIREWALL_DOCKERFILE = f"""FROM {_BUILD_IMAGE}
-RUN apt-get update && apt-get install -y --no-install-recommends nftables=1.1.3-1 \
+RUN apt-get update && apt-get install -y --no-install-recommends nftables \
     && rm -rf /var/lib/apt/lists/*
 """.encode()
 _FIREWALL_LABEL = "achilles.page-firewall-image"
@@ -127,17 +130,59 @@ add rule inet achilles input ct state established,related accept
 """.encode()  # noqa: E501
 
 
-def _remove_owned(kind: str, name: str, owner: str) -> None:
+def _remove_owned(kind: str, name: str, owner: str | None, *, home: str | None = None) -> None:
     labels = ".Config.Labels" if kind == "container" else ".Labels"
-    result = _docker(
-        kind, "inspect", "--format", f'{{{{.Id}}}} {{{{index {labels} "{_OWNER}"}}}}', name
-    )
+    fmt = f'{{{{.Id}}}} {{{{index {labels} "{_OWNER}"}}}}'
+    if home is not None:
+        fmt += f' {{{{index {labels} "{_HOME}"}}}}'
+    result = _docker(kind, "inspect", "--format", fmt, name)
     if result.returncode and (b"No such" in result.stderr or b"not found" in result.stderr):
         return
-    ident, _, label = result.stdout.decode().strip().partition(" ")
-    if result.returncode or label != owner or not re.fullmatch(r"[a-f0-9]{64}", ident):
+    ident, _, values = result.stdout.decode().strip().partition(" ")
+    actual_owner, _, actual_home = values.partition(" ")
+    authorized = (
+        actual_owner == owner
+        if owner is not None
+        else home is not None and re.fullmatch(r"[a-f0-9]{32}", actual_owner) is not None
+    )
+    if (
+        result.returncode
+        or not authorized
+        or actual_home != (home or "")
+        or not re.fullmatch(r"[a-f0-9]{64}", ident)
+    ):
         raise PageRuntimeError("runner_cleanup_failed")
     _checked(kind, "rm", *(["-f"] if kind == "container" else []), ident)
+
+
+def _lock_and_sweep(root: Path, home: str) -> int:
+    lock = os.open(root / ".page-runtime.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        # Keep the lock for the entire runtime lifetime so another serve can't sweep live pages.
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise PageRuntimeError("runtime_home_busy") from None
+        for kind in ("container", "network"):
+            result = _docker(
+                kind,
+                "ls",
+                *(["--all"] if kind == "container" else []),
+                "--quiet",
+                "--no-trunc",
+                "--filter",
+                f"label={_HOME}={home}",
+            )
+            if result.returncode:
+                raise PageRuntimeError("runner_unavailable")
+            for ident in result.stdout.decode().splitlines():
+                if not re.fullmatch(r"[a-f0-9]{64}", ident):
+                    raise PageRuntimeError("runner_cleanup_failed")
+                _remove_owned(kind, ident, None, home=home)
+    except BaseException:
+        os.close(lock)
+        raise
+    return lock
 
 
 def _supervisor() -> Path:
@@ -248,7 +293,14 @@ class _Runner:
         except OSError:
             raise PageRuntimeError("artifact_unavailable") from None
         firewall = _firewall_image()
-        labels = ["--label", f"{_OWNER}={self.runtime.owner}", "--label", f"{_PAGE}={self.page}"]
+        labels = [
+            "--label",
+            f"{_OWNER}={self.runtime.owner}",
+            "--label",
+            f"{_PAGE}={self.page}",
+            "--label",
+            f"{_HOME}={self.runtime.home}",
+        ]
         _checked("network", "create", "--driver", "bridge", "--ipv6=false", *labels, self.name)
         _checked(
             "run",
@@ -315,12 +367,13 @@ class _Runner:
         )
         if result.returncode:
             raise PageRuntimeError("runner_firewall_unavailable")
-        _remove_owned("container", self.setup_name, self.runtime.owner)
+        _remove_owned("container", self.setup_name, self.runtime.owner, home=self.runtime.home)
 
     def _cleanup(self) -> None:
-        _remove_owned("container", self.setup_name, self.runtime.owner)
-        _remove_owned("container", self.name, self.runtime.owner)
-        _remove_owned("network", self.name, self.runtime.owner)
+        owner, home = self.runtime.owner, self.runtime.home
+        _remove_owned("container", self.setup_name, owner, home=home)
+        _remove_owned("container", self.name, owner, home=home)
+        _remove_owned("network", self.name, owner, home=home)
 
     async def _run(self) -> None:
         directory = None
@@ -484,6 +537,8 @@ class PageRuntime:
         self.store = store
         self.enabled = _loopback(bind_host)
         self.owner = secrets.token_hex(16)
+        self.home = hashlib.sha256(os.fsencode(store.root.resolve())).hexdigest()
+        self._startup: asyncio.Task[int] | None = None
         self.runners: dict[str, _Runner] = {}
         self.admitted: set[str] = set()
         self.closed = False
@@ -496,6 +551,79 @@ class PageRuntime:
             self.store.record_runner_event, page, revision, summary, code
         ):
             _LOG.warning("could not persist page runtime event")
+
+    async def _ensure_started(self) -> None:
+        if self.closed:
+            raise PageRuntimeError("runner_unavailable")
+        if self._startup is None:
+            self._startup = asyncio.create_task(
+                asyncio.to_thread(_lock_and_sweep, self.store.root, self.home)
+            )
+        task = self._startup
+        try:
+            await asyncio.shield(task)
+        except (OSError, ValueError, subprocess.TimeoutExpired, PageRuntimeError) as exc:
+            if self._startup is task:
+                self._startup = None
+            if isinstance(exc, PageRuntimeError):
+                raise
+            raise PageRuntimeError("runner_unavailable") from None
+
+    async def _admit(self, page_id: str, job: bool) -> _Runner | None:
+        deadline = time.monotonic() + _ADMISSION_SECONDS
+        while not self.closed:
+            current = self.runners.get(page_id)
+            if (
+                page_id not in self.admitted
+                and (current is None or not current.busy)
+                and _try_slot(job)
+            ):
+                self.admitted.add(page_id)
+                if current is not None:
+                    current.busy = True
+                return current
+            if job or time.monotonic() >= deadline:
+                raise PageRuntimeError("runtime_busy")
+            await asyncio.sleep(0.05)
+        raise PageRuntimeError("runner_unavailable")
+
+    async def _resolve_runner(self, page_id: str, current: _Runner | None) -> _Runner:
+        page = await asyncio.to_thread(self.store.page, page_id)
+        if page is None or page["id"] != page_id or page["archived_at"] is not None:
+            raise PageRuntimeError("page_not_found")
+        revision = page["active_code_revision"]
+        if not revision:
+            raise PageRuntimeError("artifact_unavailable")
+        if current is not None and (current.stopping or current.revision != revision):
+            await current.close()
+            if not current.cleaned:
+                raise PageRuntimeError("runner_unavailable")
+            current = None
+        if self.closed:
+            raise PageRuntimeError("runner_unavailable")
+        if current is not None:
+            return current
+
+        await self._ensure_started()
+        if self.closed:
+            raise PageRuntimeError("runner_unavailable")
+        if not _WARM.acquire(blocking=False):
+            idle = min(
+                (r for r in self.runners.values() if not r.busy),
+                key=lambda r: r.idle_since,
+                default=None,
+            )
+            if idle is None:
+                raise PageRuntimeError("runtime_busy")
+            idle.busy = True
+            try:
+                await idle.close()
+            finally:
+                idle.busy = False
+            if self.closed or not _WARM.acquire(blocking=False):
+                raise PageRuntimeError("runtime_busy")
+        runner = self.runners[page_id] = _Runner(self, page_id, revision)
+        return runner
 
     async def invoke(
         self,
@@ -519,25 +647,8 @@ class PageRuntime:
             or not 0.001 <= timeout <= 30
         ):
             raise PageRuntimeError("invalid_invocation")
-        deadline = time.monotonic() + _ADMISSION_SECONDS
-        while True:
-            if self.closed:
-                raise PageRuntimeError("runner_unavailable")
-            current = self.runners.get(page_id)
-            if (
-                page_id not in self.admitted
-                and (current is None or not current.busy)
-                and _try_slot(claim_job is not None)
-            ):
-                self.admitted.add(page_id)
-                if current is not None:
-                    current.busy = True
-                break
-            if claim_job is not None or time.monotonic() >= deadline:
-                raise PageRuntimeError("runtime_busy")
-            await asyncio.sleep(0.05)
-
-        runner = current
+        job = claim_job is not None
+        runner = await self._admit(page_id, job)
         try:
             try:
                 wire = _json(payload)
@@ -545,36 +656,7 @@ class PageRuntime:
                 raise PageRuntimeError("invalid_invocation") from None
             if len(wire) > _BODY:
                 raise PageRuntimeError("request_too_large")
-            page = await asyncio.to_thread(self.store.page, page_id)
-            if page is None or page["id"] != page_id or page["archived_at"] is not None:
-                raise PageRuntimeError("page_not_found")
-            revision = page["active_code_revision"]
-            if not revision:
-                raise PageRuntimeError("artifact_unavailable")
-            if runner is not None and (runner.stopping or runner.revision != revision):
-                await runner.close()
-                if not runner.cleaned:
-                    raise PageRuntimeError("runner_unavailable")
-                runner = None
-            if self.closed:
-                raise PageRuntimeError("runner_unavailable")
-            if runner is None:
-                if not _WARM.acquire(blocking=False):
-                    idle = min(
-                        (r for r in self.runners.values() if not r.busy),
-                        key=lambda r: r.idle_since,
-                        default=None,
-                    )
-                    if idle is None:
-                        raise PageRuntimeError("runtime_busy")
-                    idle.busy = True
-                    try:
-                        await idle.close()
-                    finally:
-                        idle.busy = False
-                    if self.closed or not _WARM.acquire(blocking=False):
-                        raise PageRuntimeError("runtime_busy")
-                runner = self.runners[page_id] = _Runner(self, page_id, revision)
+            runner = await self._resolve_runner(page_id, runner)
             if claim_job is not None:
                 await runner.ready.wait()
                 if runner.stopping:
@@ -598,3 +680,7 @@ class PageRuntime:
     async def aclose(self) -> None:
         self.closed = True
         await asyncio.gather(*(runner.close() for runner in list(self.runners.values())))
+        startup, self._startup = self._startup, None
+        if startup is not None:
+            with suppress(OSError, ValueError, subprocess.TimeoutExpired, PageRuntimeError):
+                os.close(await asyncio.shield(startup))

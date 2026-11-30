@@ -6,6 +6,10 @@ export const identity = input => ({ pid: process.pid, ppid: process.ppid, input 
 export const stall = () => Bun.sleep(60_000);
 export const exit = () => process.exit(42);
 export const overflow = () => 'x'.repeat(1_100_000);
+export const logOverflow = async () => {
+  process.stderr.write('x'.repeat(70_000));
+  await Bun.sleep(60_000);
+};
 export const badResponse = () => { process.stdout.write('not a frame\n'); return null; };
 export const killSupervisor = () => { process.kill(process.ppid, 'SIGKILL'); return Bun.sleep(60_000); };
 export const orphan = () => {
