@@ -29,5 +29,6 @@ export function memoryTitle(summary: string) {
   if (chars.length <= MAX) return sentence;
   const cut = chars.slice(0, MAX - 1).join("");
   const edge = /\s/.test(chars[MAX - 1]!) ? cut.length : cut.search(/\s\S*$/);
-  return `${(edge > 0 ? cut.slice(0, edge) : cut).trimEnd()}…`;
+  // a word edge that drops more than half the title ("a <long token>" -> "a…") loses to a cut by characters
+  return `${(edge >= cut.length / 2 ? cut.slice(0, edge) : cut).trimEnd()}…`;
 }

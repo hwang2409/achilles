@@ -385,7 +385,7 @@ test("with no reviewed entry, about shows the newest suggestion, tagged, and a r
 });
 
 test("an empty project still says what it is: name, folder and its newest chats", async () => {
-  const chats = () => page([{ session_id: "s_one", title: "fixture chat", updated_ns: JAN_15 }, { session_id: "s_two", title: null, updated_ns: JAN_15 - DAY }]);
+  const chats = () => page([{ session_id: "s_one", project_id: "p_target", title: "fixture chat", updated_ns: JAN_15 }, { session_id: "s_two", project_id: "p_target", title: null, updated_ns: JAN_15 - DAY }]);
   const { view, asked } = aboutPage([], { chats });
   const about = within(await aboutOf(view));
   await waitFor(() => expect(about.getAllByRole("link", { name: /chat/ }).length).toBeGreaterThanOrEqual(2));
