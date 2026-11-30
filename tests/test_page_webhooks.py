@@ -3,7 +3,7 @@ import json
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 from homes import app
@@ -291,3 +291,27 @@ def test_rotation_revoke_and_revision_are_scoped(hook_app):
         ("other", 2),
         ("work", 1),
     ]
+
+
+def test_revocation_wins_against_a_request_already_reading_its_body(hook_app, monkeypatch):
+    application, store = hook_app
+    authenticated, resume = Event(), Event()
+    authenticate = application.webhooks.authenticate
+
+    def pause_after_auth(*args):
+        authenticate(*args)
+        authenticated.set()
+        assert resume.wait(timeout=5)
+
+    with local(application) as client, ThreadPoolExecutor(max_workers=1) as sender:
+        hook = issue(client, application)
+        monkeypatch.setattr(application.webhooks, "authenticate", pause_after_auth)
+        pending = sender.submit(client.post, hook["path"], headers=auth(hook), json={})
+        try:
+            assert authenticated.wait(timeout=5)
+            assert client.post(CONTROL + "revoke", headers=shell(application)).status_code == 200
+        finally:
+            resume.set()
+        rejected = pending.result(timeout=5)
+        assert (rejected.status_code, rejected.json()) == (401, {"error": "webhook_unauthorized"})
+    assert query(store, "SELECT id FROM page_job") == []

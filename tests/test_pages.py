@@ -335,7 +335,7 @@ def test_v4_database_migrates_to_v5_with_a_backup_and_keeps_every_row(tmp_path, 
     assert [path.name for path in tmp_path.iterdir() if path.name.endswith(".tmp")] == []
 
 
-def test_fresh_database_starts_at_v8_without_a_backup(tmp_path, capsys):
+def test_fresh_database_creates_current_schema_without_a_backup(tmp_path, capsys):
     PageStore(tmp_path)
     database = tmp_path / "achilles.sqlite3"
     with sqlite3.connect(database) as db:
@@ -349,9 +349,9 @@ def test_newer_database_is_refused_before_any_write(tmp_path):
     database = tmp_path / "achilles.sqlite3"
     with sqlite3.connect(database) as db:
         db.execute("CREATE TABLE page (id TEXT PRIMARY KEY)")
-        db.execute("PRAGMA user_version = 11")
+        db.execute("PRAGMA user_version = 999")
     content = database.read_bytes()
-    with pytest.raises(RuntimeError, match="unsupported Achilles database version: 11"):
+    with pytest.raises(RuntimeError, match="unsupported Achilles database version: 999"):
         PageStore(tmp_path)
     assert database.read_bytes() == content
     assert sorted(path.name for path in tmp_path.glob("*.backup")) == []
