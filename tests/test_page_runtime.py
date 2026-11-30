@@ -9,6 +9,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
@@ -185,6 +186,8 @@ def docker_homes(monkeypatch, tmp_path):
         tmp_path.mkdir(mode=0o700, exist_ok=True)
         monkeypatch.setenv("ACHILLES_HOME", str(tmp_path / "achilles"))
         monkeypatch.setenv("ZETA_HOME", str(tmp_path / "zeta"))
+    if sys.platform == "darwin" and not tmp_path.resolve().is_relative_to(Path.home().resolve()):
+        pytest.fail("docker tests on macOS need TMPDIR under $HOME", pytrace=False)
     return tmp_path
 
 
