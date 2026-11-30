@@ -72,9 +72,11 @@ def validate_files(files):
         or len(declared) > MAX_SECRETS
         or (declared and "server" not in manifest)
         or not all(isinstance(name, str) and re.fullmatch(SECRET_NAME, name) for name in declared)
-        or len({name.lower() for name in declared}) != len(declared)
+        or len(set(declared)) != len(declared)
     ):
-        invalid("/files/page.json/secrets", "up to 32 unique secret names with a server entry")
+        invalid(
+            "/files/page.json/secrets", "up to 32 unique uppercase secret names with a server entry"
+        )
     routes = manifest.get("routes", [])
     if not isinstance(routes, list) or len(routes) > 64 or (routes and "server" not in manifest):
         invalid("/files/page.json/routes", "up to 64 routes with a server entry")

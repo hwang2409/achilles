@@ -1,12 +1,14 @@
 """Private page values and the redaction seam for complete invocation results."""
 
+import os
 import re
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .page_build import atomic_private_write
 
-SECRET_NAME = r"[A-Za-z][A-Za-z0-9_]{0,63}"
+SECRET_NAME = r"[A-Z][A-Z0-9_]{0,63}"
 MAX_SECRETS = 32
 MAX_SECRET_BYTES = 4096
 
@@ -23,7 +25,7 @@ def create_table(db):
     db.execute("""
         CREATE TABLE IF NOT EXISTS page_secret (
             page_id TEXT NOT NULL REFERENCES page(id),
-            name TEXT NOT NULL COLLATE NOCASE,
+            name TEXT NOT NULL,
             granted INTEGER NOT NULL CHECK(granted IN (0, 1)),
             last_used_at TEXT,
             PRIMARY KEY (page_id, name)
@@ -39,6 +41,14 @@ class PageSecrets:
         if not re.fullmatch(r"[a-z0-9_-]{1,64}", page_id):
             raise KeyError(page_id)
         return self.root / page_id
+
+    def _check_directories(self, directory, *, create=False):
+        for folder in (self.root, directory):
+            if create:
+                folder.mkdir(mode=0o700, exist_ok=True)
+            info = folder.lstat()
+            if info.st_uid != os.geteuid() or info.st_mode != (stat.S_IFDIR | 0o700):
+                raise OSError("unsafe page secret directory")
 
     def status(self, db, page_id, declared):
         rows = {
@@ -62,13 +72,16 @@ class PageSecrets:
         if not isinstance(name, str) or not re.fullmatch(SECRET_NAME, name):
             raise InvalidSecret
         directory = self._directory(page_id)
-        existing = db.execute(
-            "SELECT name, granted FROM page_secret WHERE page_id=? AND name=?", (page_id, name)
-        ).fetchone()
         if revoke:
-            if not existing or existing["name"] != name:
+            if not db.execute(
+                "SELECT 1 FROM page_secret WHERE page_id=? AND name=?", (page_id, name)
+            ).fetchone():
                 raise InvalidSecret
-            (directory / existing["name"]).unlink(missing_ok=True)
+            try:
+                self._check_directories(directory)
+                (directory / name).unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass
             db.execute(
                 "UPDATE page_secret SET granted=0 WHERE page_id=? AND name=?", (page_id, name)
             )
@@ -81,18 +94,11 @@ class PageSecrets:
             raise InvalidSecret from None
         if not 1 <= len(content) <= MAX_SECRET_BYTES:
             raise InvalidSecret
-        # Case-insensitive filesystems cannot store both names. A differently-cased
-        # declaration does not inherit a grant; revoke the original name first.
-        if existing and existing["name"] != name and existing["granted"]:
-            raise InvalidSecret
-        for folder in (self.root, directory):
-            folder.mkdir(mode=0o700, exist_ok=True)
-            folder.chmod(0o700)
+        self._check_directories(directory, create=True)
         atomic_private_write(directory / name, content)
         db.execute(
             "INSERT INTO page_secret(page_id,name,granted) VALUES (?,?,1) "
-            "ON CONFLICT(page_id,name) DO UPDATE SET name=excluded.name, "
-            "granted=1, last_used_at=NULL",
+            "ON CONFLICT(page_id,name) DO UPDATE SET granted=1, last_used_at=NULL",
             (page_id, name),
         )
         return {"name": name, "status": "granted"}
@@ -102,12 +108,12 @@ class PageSecrets:
         values = {}
         for name in declared:
             row = db.execute(
-                "SELECT name FROM page_secret WHERE page_id=? AND name=? AND granted=1",
+                "SELECT 1 FROM page_secret WHERE page_id=? AND name=? AND granted=1",
                 (page_id, name),
             ).fetchone()
-            if row is None or row["name"] != name:
+            if row is None:
                 raise SecretUnavailable
-            values[name] = self._read(directory / row["name"])
+            values[name] = self._read(directory, name)
         stamp = datetime.now(UTC).isoformat()
         db.executemany(
             "UPDATE page_secret SET last_used_at=? WHERE page_id=? AND name=?",
@@ -115,10 +121,20 @@ class PageSecrets:
         )
         return values
 
-    @staticmethod
-    def _read(path):
+    def _read(self, directory, name):
+        if not re.fullmatch(SECRET_NAME, name):
+            raise SecretUnavailable
         try:
-            with path.open("rb") as file:
+            self._check_directories(directory)
+            fd = os.open(directory / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as file:
+                info = os.fstat(file.fileno())
+                if (
+                    info.st_uid != os.geteuid()
+                    or info.st_mode != (stat.S_IFREG | 0o600)
+                    or info.st_nlink != 1
+                ):
+                    raise SecretUnavailable
                 raw = file.read(MAX_SECRET_BYTES + 1)
             if not 1 <= len(raw) <= MAX_SECRET_BYTES:
                 raise SecretUnavailable
@@ -133,7 +149,7 @@ class PageSecrets:
             "SELECT name FROM page_secret WHERE page_id=? AND granted=1", (page_id,)
         ):
             try:
-                values.append(self._read(directory / row["name"]))
+                values.append(self._read(directory, row["name"]))
             except SecretUnavailable:
                 continue  # a missing file has no stored value to redact
         return SecretRedactor(values)

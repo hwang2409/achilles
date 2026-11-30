@@ -436,7 +436,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             raise HTTPException(404, "page not found") from None
         except InvalidSecret:
             raise HTTPException(
-                400, "use a declared name and a value up to 4096 UTF-8 bytes"
+                400, "use a declared uppercase name and a value up to 4096 UTF-8 bytes"
             ) from None
         except (PageStoreError, OSError):
             raise HTTPException(503, "could not update page secrets") from None

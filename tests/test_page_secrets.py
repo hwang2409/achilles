@@ -100,6 +100,47 @@ def test_grant_and_revision_intersection(tmp_path):
         assert value not in "\n".join(db.iterdump())
 
 
+def test_case_variant_cannot_declare_or_mutate_existing_grant(tmp_path):
+    store = PageStore(tmp_path)
+    _declare(store)
+    store.change_page_secret("home", "API_KEY", value="synthetic-canonical")
+    with pytest.raises(ValidationError) as exc:
+        validate_files(_package(("api_key",)))
+    assert exc.value.code == "invalid_manifest"
+    for args in ({"value": "synthetic-case-variant"}, {"revoke": True}):
+        with pytest.raises(InvalidSecret):
+            store.change_page_secret("home", "api_key", **args)
+    assert store.invocation_secrets("home", 1, "hello") == {"API_KEY": "synthetic-canonical"}
+
+
+@pytest.mark.parametrize("component", ["secrets", "home", "API_KEY"])
+def test_secret_paths_refuse_symlinks(tmp_path, component):
+    store = PageStore(tmp_path)
+    _declare(store)
+    store.change_page_secret("home", "API_KEY", value="synthetic-original")
+    path = tmp_path / "secrets"
+    if component != "secrets":
+        path /= "home"
+    if component == "API_KEY":
+        path /= "API_KEY"
+    target = tmp_path / "symlink-target"
+    path.rename(target)
+    path.symlink_to(target, target_is_directory=target.is_dir())
+    with pytest.raises(SecretUnavailable):
+        store.invocation_secrets("home", 1, "hello")
+    if component != "API_KEY":
+        with pytest.raises(OSError):
+            store.change_page_secret("home", "API_KEY", value="synthetic-replacement")
+        with pytest.raises(OSError):
+            store.change_page_secret("home", "API_KEY", revoke=True)
+        original = (target / "home" if component == "secrets" else target) / "API_KEY"
+        assert original.read_text() == "synthetic-original"
+    else:
+        store.change_page_secret("home", "API_KEY", value="synthetic-replacement")
+        assert not path.is_symlink()
+        assert target.read_text() == "synthetic-original"
+
+
 def test_secrets_migration_backs_up_before_create(tmp_path):
     store = PageStore(tmp_path)
     _declare(store)
