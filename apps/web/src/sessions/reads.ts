@@ -1,6 +1,7 @@
 import { fromZetaHistory, type ZetaClient } from "@fulcrum/zeta";
 import { historyImageLoader, supportsFeature, supportsRequest } from "../zeta/connection";
 import { HISTORY_READ_FEATURE, readOtherHistory, rpcCode } from "../zeta/historyRead";
+import { taskText } from "../agents/doing";
 
 const paging = "list_sessions_paging";
 const stateRead = "state_read_v1";
@@ -30,7 +31,7 @@ function metadata(v: unknown) {
       (v.in_use !== undefined && typeof v.in_use !== "boolean") || (v.resident !== undefined && typeof v.resident !== "boolean") ||
       (v.parent_session_id !== undefined && project(v.parent_session_id) === undefined) ||
       ["name", "model", "provider", "cwd", "first_message_preview"].some((key) => v[key] != null && typeof v[key] !== "string")) return;
-  return { id: v.session_id, title: text(v.name) ?? text(v.first_message_preview) ?? `untitled · ${v.session_id.slice(0, 8)}`, name: text(v.name), preview: text(v.first_message_preview), project: project(v.project_id),
+  return { id: v.session_id, title: text(v.name) ?? text(v.first_message_preview) ?? "Untitled chat", name: text(v.name), preview: text(v.first_message_preview), project: project(v.project_id),
     model: text(v.model), provider: text(v.provider), cwd: text(v.cwd), created: date(v.created_at), updated: date(v.updated_at),
     parent: project(v.parent_session_id), inUse: v.in_use === true, resident: v.resident === true };
 }
@@ -43,7 +44,13 @@ function collectionRow(v: unknown, kind: Collection, sessionId: string) {
   if (!isObject(v) || v.session_id !== sessionId || !nonempty(v.status) || !collectionStatuses.includes(v.status)) return;
   const id = kind === "agents" ? v.run_id : v.task_id;
   if (!nonempty(id)) return;
-  return { id, label: text(kind === "agents" ? v.profile : v.kind), status: v.status };
+  return { id, label: text(kind === "agents" ? v.profile : v.kind), status: v.status, task: undefined as string | undefined };
+}
+// the run catalog's task text per run id; state_session names no task
+const runCatalog = ["agent_run_catalog_v1", "agent_run_catalog"] as const;
+function runTask(v: unknown) {
+  if (!isObject(v) || !nonempty(v.run_id) || typeof v.description !== "string") return;
+  return { id: v.run_id, task: taskText({ agentType: text(v.agent_type), description: v.description }) };
 }
 
 // zeta's split (#1597): "action" lists open decisions and deferred items, "fyi" open answers and decided notes
@@ -253,7 +260,18 @@ export function createSessionsReader(client: ZetaClient, advertised = (method: s
           if (cursor === null) snapshot = parsed;
           return cursorPage(v);
         }, (v) => collectionRow(v, kind, id));
-        return { ...page, items: [...page.items.values()], state: snapshot, reportedAt: Date.now() };
+        const items = [...page.items.values()];
+        if (kind === "agents" && items.length && grant(...runCatalog)) {
+          // names are a nicety: a failed catalog read keeps the rows, without their tasks
+          const tasks = await walk(async (cursor: string | null) => {
+            const v = await request(runCatalog[1], { root_session_id: id, limit: 100, ...(cursor ? { cursor } : {}) }, signal);
+            if (!isObject(v) || !isObject(v.data) || !Array.isArray(v.data.items)) throw invalid();
+            return { rows: v.data.items as unknown[], next: nonempty(v.data.next_cursor) ? v.data.next_cursor : null };
+          }, runTask).catch(() => undefined);
+          signal.throwIfAborted();
+          for (const item of items) item.task = tasks?.items.get(item.id)?.task || undefined;
+        }
+        return { ...page, items, state: snapshot, reportedAt: Date.now() };
       } catch (error) {
         if (rpcCode(error) === -32601) throw new ReadLimit(oldState);
         throw error;

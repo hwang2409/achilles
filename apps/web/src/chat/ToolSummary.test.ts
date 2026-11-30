@@ -164,14 +164,14 @@ test.each([
 // zeta names MCP tools `<server>__<tool>` (zeta src/zeta/mcp/config.py); the `mcp__` prefix is the shape other hosts use.
 describe("a tool call is one quiet line", () => {
   const cases = [
-    ["bash", { command: "npm install", timeout: 120 }, "added 3 packages", "Ran npm install"],
-    ["read", { path: "/repo/src/app.ts", limit: 40 }, "export const app = 1;", "Read app.ts"],
-    ["edit", { path: "/repo/src/app.ts", old_string: "1", new_string: "2" }, "edited /repo/src/app.ts", "Edited app.ts"],
-    ["write", { path: "/repo/notes.md", content: "# notes" }, "wrote 7 bytes", "Wrote notes.md"],
-    ["websearch", { query: "orca ui" }, "1. Orca UI kit", 'Searched the web for "orca ui"'],
-    ["agent", { prompt: "count the lines", description: "count lines", agent_type: "worker" }, "child agent-1 started", "Started agent: count lines"],
-    ["github__create_issue", { title: "parser bug", body: "steps" }, "created issue 12", "Used create issue (github)"],
-    ["mcp__github__create_issue", { title: "parser bug" }, "created issue 13", "Used create issue (github)"],
+    ["bash", { command: "npm install", timeout: 120 }, "added 3 packages", "Ran npm install", "Command failed: npm install"],
+    ["read", { path: "/repo/src/app.ts", limit: 40 }, "export const app = 1;", "Read app.ts", "Couldn't read app.ts"],
+    ["edit", { path: "/repo/src/app.ts", old_string: "1", new_string: "2" }, "edited /repo/src/app.ts", "Edited app.ts", "Couldn't edit app.ts"],
+    ["write", { path: "/repo/notes.md", content: "# notes" }, "wrote 7 bytes", "Wrote notes.md", "Couldn't write notes.md"],
+    ["websearch", { query: "orca ui" }, "1. Orca UI kit", 'Searched the web for "orca ui"', 'Couldn\'t search the web for "orca ui"'],
+    ["agent", { prompt: "count the lines", description: "count lines", agent_type: "worker" }, "child agent-1 started", "Started agent: count lines", "Couldn't start agent: count lines"],
+    ["github__create_issue", { title: "parser bug", body: "steps" }, "created issue 12", "Used create issue (github)", "Couldn't use create issue (github)"],
+    ["mcp__github__create_issue", { title: "parser bug" }, "created issue 13", "Used create issue (github)", "Couldn't use create issue (github)"],
   ] as const;
   const mount = (name: string, args: Record<string, unknown>, content: string, is_error = false) => {
     const store = createRunStore((job) => job());
@@ -199,11 +199,11 @@ describe("a tool call is one quiet line", () => {
     if (resolveToolView(zetaTools, { id: "call", name, arguments: args })) expect(body).toContain("took 1.2 s");
   });
 
-  test.each(cases)("a failed %s shows its failure mark and error line while closed", (name, args, _content, phrase) => {
+  test.each(cases)("a failed %s shows its failure verb, mark, and plain error line while closed", (name, args, _content, _phrase, failed) => {
     const { header } = mount(name, args, "boom: no such file", true);
     expect(header.querySelector('[data-part="tool-status"][data-status="failed"]')?.getAttribute("aria-label")).toBe("Failed");
-    expect(header.querySelector(".compact-tool-error")?.textContent).toBe("failed: boom: no such file");
-    expect(header.textContent).toStartWith(phrase);
+    expect(header.querySelector(".compact-tool-error")?.textContent).toBe("Boom: no such file");
+    expect(header.querySelector('[data-part="tool-phrase"]')?.textContent).toBe(failed);
     expect(header.textContent).not.toMatch(/\bdone\b|\d\s*ms\b/);
   });
 
@@ -213,14 +213,14 @@ describe("a tool call is one quiet line", () => {
     expect(mounted.container.querySelector('[data-part="tool-argument"]')?.textContent).toBe("cd /repo && npm test");
   });
 
-  test("a running call shows only a running mark", () => {
+  test("a running call says so in its verb and a running mark", () => {
     const store = createRunStore((job) => job());
     const call = { id: "call", name: "bash", arguments: { command: "sleep 5" } };
     store.dispatch({ type: "tool_start", tool_call: call, view: resolveToolView(zetaTools, call) });
     const id = "tool:call";
     const { container } = render(React.createElement(RunProvider, { store }, React.createElement(CompactTool, { id })));
     const header = container.querySelector('[data-part="tool-header"]')!;
-    expect(header.textContent).toBe("Ran sleep 5");
+    expect(header.textContent).toBe("Running sleep 5");
     expect(header.querySelector('[data-part="tool-status"]')?.getAttribute("aria-label")).toBe("Running");
   });
 });

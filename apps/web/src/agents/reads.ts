@@ -10,10 +10,10 @@ const capabilities = { catalog: ["agent_run_catalog_v1", "agent_run_catalog"], s
 type Source = keyof typeof capabilities;
 export const sourceNote = {
   catalog: null,
-  state: "full agent details need a newer zeta. showing stored agent state.",
-  attached: "runs from other sessions need a newer zeta. showing the attached session.",
+  state: "Full agent details need a newer zeta. Showing stored agent state.",
+  attached: "Agents from other chats need a newer zeta. Showing the open chat.",
 };
-export const unavailable = "child details need a newer zeta.";
+export const unavailable = "Agent details need a newer zeta.";
 export const catalogStatuses = ["running", "idle", "finishing", "suspended", "completed", "failed", "canceled"] as const;
 // zeta sends "suspended" only to a client that negotiated this feature; an older zeta rejects it as a catalog filter
 export const recoveryFeature = "child_recovery";
@@ -25,6 +25,7 @@ export const agentStatuses = [...catalogStatuses, "waiting", "unknown"] as const
 export const statusChoices = (source: Source, recovery: boolean) => (source === "catalog" ? catalogStatuses : agentStatuses.filter((state) => source === "attached" ? state !== "waiting" : state !== "finishing"))
   .filter((state) => state !== "suspended" || (recovery && source !== "state"));
 export const rowKey = (root: string, run: string) => JSON.stringify([root, run]);
+const sameState = (row: AgentStatus, filter: AgentStatus) => row === filter || (filter === "running" && row === "finishing");
 
 export type AgentRun = {
   runId: string;
@@ -169,7 +170,7 @@ async function acceptsSendOf(client: ZetaClient, sessionId: string, signal: Abor
  * Owns the selected read source, report and continuation generation, and each run row: the report's row with the
  * run's live row (child_run_events) from this client's session store laid over it. Refresh retains the last valid report.
  */
-export function createAgentRunsReader(client: ZetaClient, advertised = (method: string) => supportsRequest(client, method), now = Date.now) {
+export function createAgentRunsReader(client: ZetaClient, advertised = (method: string) => supportsRequest(client, method), now = Date.now, firstPages = 5) {
   let state: Snapshot = { refreshing: true };
   let snapshot = state;
   let pending: AbortController | undefined;
@@ -228,13 +229,16 @@ export function createAgentRunsReader(client: ZetaClient, advertised = (method: 
     if (source === "attached") {
       if (!attached || root && root !== attached) return { rows: [], omitted: 0 };
       const { rows, next, omitted } = await attachedPage(client, attached, typeof cursor === "number" ? cursor : 0, signal);
-      return { rows: status ? rows.filter((row) => row.status === status) : rows, next, omitted };
+      return { rows: status ? rows.filter((row) => sameState(row.status, status)) : rows, next, omitted };
     }
-    const state = source === "catalog" ? catalogStatuses.find((s) => s === status) : stateStatuses.find((s) => statusesForState[s] === status);
-    if (status && !state) return { rows: [], omitted: 0 };
+    // "finishing" is a moment of "Working": the catalog filters by one state, so a Working read filters here
+    const both = source === "catalog" && status === "running";
+    const state = both ? undefined : source === "catalog" ? catalogStatuses.find((s) => s === status) : stateStatuses.find((s) => statusesForState[s] === status);
+    if (status && !state && !both) return { rows: [], omitted: 0 };
     const params = source === "catalog" ? { limit: 100, ...(cursor === undefined ? {} : { cursor }), ...(root ? { root_session_id: root } : {}), ...(state ? { state } : {}) }
       : { limit: 100, cursor: cursor ?? null, ...(root ? { session_id: root } : {}), ...(state ? { status: state } : {}) };
-    const result = page(await client.request(capabilities[source][1], params, { signal, timeoutMs: 12000 }), source, root);
+    const read = page(await client.request(capabilities[source][1], params, { signal, timeoutMs: 12000 }), source, root);
+    const result = both ? { ...read, rows: read.rows.filter((row) => sameState(row.status, "running")) } : read;
     // a live run takes a message only when zeta says so: ask child_run_list for the attached session's answer, once per report
     if (cursor === undefined) side = {};
     const live = result.rows.filter((row) => !isTerminal(row.status));
@@ -282,6 +286,22 @@ export function createAgentRunsReader(client: ZetaClient, advertised = (method: 
       void request(state.report?.filters ?? {});
     }, Math.min(2 ** 31 - 1, Math.max(0, next + RECHECK_AFTER_MS - now())));
   };
+  // zeta pages one chat's runs before the next chat's, so one page can hold a single busy chat: a read takes a few
+  // pages, so every chat shows. a failed later page keeps the pages read; Load more retries from there
+  const fill = async (start: Page, source: Source, attached: string | null, filters: AgentFilters, signal: AbortSignal) => {
+    const read = { ...start, rows: [...start.rows] };
+    const cursors = new Set<Cursor>();
+    for (let page = 1; page < firstPages && read.next !== undefined && !cursors.has(read.next); page++) {
+      cursors.add(read.next);
+      try {
+        const more = await load(source, filters, attached, read.next, signal);
+        read.rows.push(...more.rows);
+        read.omitted += more.omitted;
+        read.next = more.next;
+      } catch { signal.throwIfAborted(); break; }
+    }
+    return read;
+  };
   const request = async (filters: AgentFilters, more = false) => {
     const base = state.report;
     const cursor = more ? continuation : undefined;
@@ -318,7 +338,7 @@ export function createAgentRunsReader(client: ZetaClient, advertised = (method: 
       }
       const result = await first(filters, signal);
       signal.throwIfAborted();
-      if (result.source) commit(result.page, result.source, result.attached, false);
+      if (result.source) commit(await fill(result.page, result.source, result.attached, filters, signal), result.source, result.attached, false);
       else publish({ refreshing: false, unsupported: true });
     } catch (error) {
       if (!signal.aborted) publish({ report: base, refreshing: false, warning: warning(error) });
@@ -338,6 +358,7 @@ export function createAgentRunsReader(client: ZetaClient, advertised = (method: 
 }
 
 /** A control result needs a complete, exact-root read, not a partial display snapshot. */
+// `signal` is the only limit: the review's bound on the write path that reads this
 export async function readControlRoot(client: ZetaClient, root: string, signal: AbortSignal) {
   const rows = new Map<string, AgentRun>();
   const seen = new Set<Cursor>();
@@ -345,7 +366,7 @@ export async function readControlRoot(client: ZetaClient, root: string, signal: 
   do {
     signal.throwIfAborted();
     const result = page(await client.request("agent_run_catalog", { root_session_id: root, limit: 100,
-      ...(cursor === undefined ? {} : { cursor }) }, { signal, timeoutMs: 5000 }), "catalog", root);
+      ...(cursor === undefined ? {} : { cursor }) }, { signal }), "catalog", root);
     if (result.omitted || (result.next !== undefined && seen.has(result.next))) throw bad();
     for (const run of result.rows) rows.set(run.runId, run);
     cursor = result.next;
@@ -361,8 +382,11 @@ const OUTCOME_PAGES = 8;
  * A finished run's outcome as the chat's sub-agent card shows it: its reply, or the error it stopped with. The catalog
  * row has no outcome, so it comes from the chat's own transcript, the card's source. Undefined when it is not found.
  */
-export async function readRunOutcome(client: ZetaClient, run: Pick<AgentRun, "sessionId" | "runId">, signal: AbortSignal,
+export async function readRunOutcome(client: ZetaClient, run: Pick<AgentRun, "sessionId" | "runId" | "status">, signal: AbortSignal,
   advertised?: (method: string) => boolean): Promise<string | undefined> {
+  // only an ending of the row's own kind: a run that failed after an earlier follow-up finished never shows that reply
+  const ending = run.status === "completed" ? "done" : run.status === "failed" ? "error" : undefined;
+  if (!ending) return undefined;
   const reader = createSessionsReader(client, advertised);
   // transcript() reads only the row's id
   const chat = { id: run.sessionId } as SessionRow;
@@ -371,7 +395,7 @@ export async function readRunOutcome(client: ZetaClient, run: Pick<AgentRun, "se
     read = await reader.transcript(chat, read, signal);
     // the rows held stay in transcript order whichever way zeta pages them: the last ending is the run's outcome
     const ended = fromZetaHistory(read.rows).flatMap((event) =>
-      event.type === "sub_agent" && event.childRunId === run.runId && event.summary ? [event.summary] : []);
+      event.type === "sub_agent" && event.childRunId === run.runId && event.status === ending && event.summary ? [event.summary] : []);
     if (ended.length) return ended.at(-1);
     if (!read.next) return undefined;
   }

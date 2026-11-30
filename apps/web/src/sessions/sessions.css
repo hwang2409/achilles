@@ -1,9 +1,7 @@
 .sessions-frame { font: var(--achilles-ui-size, 14px)/1.5 var(--achilles-ui-font, var(--g1-font-ui)); }
 .sessions-frame :is(a, button, input):focus-visible { outline: var(--g1-focus-ring); outline-offset: -2px; }
-.sessions-frame button:not(:disabled, [aria-disabled="true"]):hover { background-color: var(--g1-hover); }
 .sessions-frame button:disabled { color: var(--fulcrum-muted); cursor: default; }
-/* the time column has a fixed width, 10ch so locale labels like "12:45 p.m." fit: each row is its own grid, so a max-content column moved every other column per row */
-.sessions-split { --sessions-columns: minmax(0, 1fr) minmax(0, .6fr) 5rem 10ch; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr); flex: 1; min-height: 0; }
+.sessions-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr); flex: 1; min-height: 0; }
 .sessions-catalog, .sessions-detail { min-width: 0; overflow: auto; scrollbar-width: thin; }
 /* a flex column down to the transcript, so its virtual timeline gets a definite height; the top rows keep their size */
 .sessions-detail { display: flex; flex-direction: column; min-height: 0; }
@@ -18,18 +16,20 @@
 .sessions-filters .enum-listbox-button { background-color: var(--fulcrum-bg); }
 .sessions-filters button:not(.enum-listbox-button), .sessions-notice button { min-height: var(--g1-control-height); padding-inline: 10px; }
 .sessions-rows, .sessions-collection { margin: 0; padding: 0; list-style: none; }
-.sessions-row { display: grid; grid-template-columns: var(--sessions-columns); align-items: center; gap: 8px; padding: 8px var(--g1-page-gutter); border-bottom: 1px solid var(--g1-rule); }
-.sessions-row > span { min-width: 0; }
-.sessions-row :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sessions-row > span:nth-child(2) { font-size: inherit; overflow-wrap: anywhere; }
-.sessions-row > span:last-child { text-align: end; min-width: 4ch; }
-.sessions-row:not(.sessions-labels) { border-left: var(--g1-selection-width) solid transparent; padding-left: calc(var(--g1-page-gutter) - var(--g1-selection-width)); min-height: var(--g1-list-row-height); }
-.sessions-row:not(.sessions-labels):hover { background: var(--g1-hover); }
+/* the title takes the free width; the time keeps its own width on the title line; the lines below span the row, so no
+   word can run into another */
+.sessions-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: 8px; padding: 8px var(--g1-page-gutter); border-bottom: 1px solid var(--g1-rule);
+  border-left: var(--g1-selection-width) solid transparent; padding-left: calc(var(--g1-page-gutter) - var(--g1-selection-width)); min-height: var(--g1-list-row-height); }
+.sessions-row :is(strong, small) { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sessions-row > small { grid-column: 1 / -1; }
+.sessions-row-time { text-align: end; }
 .sessions-row[aria-current="page"] { border-left-color: var(--g1-selection); background: var(--g1-selected); }
 .sessions-row strong { font-weight: 500; }
 .sessions-row[aria-current="page"] strong { font-weight: 650; }
-.sessions-row small, .sessions-labels, .sessions-row time { color: var(--fulcrum-muted); font-variant-numeric: tabular-nums; }
-.sessions-labels, .sessions-row time, .sessions-row .sessions-state { font-size: inherit; }
+.sessions-row small, .sessions-row time { color: var(--fulcrum-muted); font-variant-numeric: tabular-nums; }
+.sessions-row time, .sessions-row .sessions-state { font-size: inherit; }
+.sessions-row .sessions-state { display: inline; }
+.sessions-row .sessions-state::before { display: inline-block; margin-right: .55ch; vertical-align: middle; }
 .sessions-state { display: inline-flex; align-items: center; gap: .55ch; color: var(--fulcrum-muted); white-space: nowrap; }
 .sessions-state::before { content: ""; width: var(--g1-status-mark); height: var(--g1-status-mark); flex: none; border: 1px solid currentColor; }
 .sessions-state:not([data-status="unknown"])::before { background: currentColor; }
@@ -60,6 +60,11 @@
 .sessions-help { margin: 8px 0 0; }
 .sessions-notice { margin: 0; padding: 8px var(--g1-page-gutter); color: var(--fulcrum-muted); background: var(--fulcrum-surface); border-bottom: 1px solid var(--g1-rule); font-size: inherit; }
 .sessions-fields dd > p { margin: 0; }
+.sessions-raw { margin-top: var(--g1-space-2); color: var(--fulcrum-muted); }
+.sessions-raw summary { cursor: pointer; }
+.sessions-raw p { margin: var(--g1-space-1) 0 0; overflow-wrap: anywhere; }
+.sessions-command { display: flex; flex-wrap: wrap; align-items: center; gap: var(--g1-space-2); margin: var(--g1-space-2) 0 0; }
+.sessions-command code { overflow-wrap: anywhere; }
 .sessions-collection li { padding-block: var(--g1-space-1); }
 .sessions-history-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: var(--g1-space-2); }
 .sessions-history, .sessions-attention { flex: 1 1 0; min-height: min(24rem, 60dvh); }
@@ -69,7 +74,6 @@
 .sessions-attention-link { color: var(--fulcrum-accent); font-variant-numeric: tabular-nums; text-decoration: underline; text-decoration-color: var(--g1-rule); text-underline-offset: 3px; }
 .sessions-row-attention { color: var(--fulcrum-warn); }
 .sessions-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.sessions-attention-link:hover { text-decoration-color: currentColor; }
 .sessions-attention-group { margin-bottom: var(--g1-space-5); }
 .sessions-attention-group h3 { margin: 0; font-size: inherit; font-weight: 600; }
 .sessions-attention-group h3 span { margin-left: .5ch; color: var(--fulcrum-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -85,12 +89,19 @@
 .sessions-attention-kind[data-kind="decision"]::before { background: currentColor; }
 .sessions-attention-empty { margin: 0; padding: 8px 0; border-top: 1px solid var(--fulcrum-border); color: var(--fulcrum-muted); }
 @media (max-width: 760px), (max-height: 500px) {
-  .sessions-split { display: flex; flex-direction: column; --sessions-columns: minmax(0, 1fr) 5rem 10ch; }
+  .sessions-split { display: flex; flex-direction: column; }
   .sessions-catalog, .sessions-detail { flex: 1 1 0; }
   .sessions-catalog { border-right: 0; }
-  .sessions-split[data-detail="true"] .sessions-catalog, .sessions-split[data-detail="false"] .sessions-detail, .sessions-row > span:nth-child(2) { display: none; }
+  .sessions-split[data-detail="true"] .sessions-catalog, .sessions-split[data-detail="false"] .sessions-detail { display: none; }
   .sessions-filters input { font-size: max(16px, 1em); }
-  .sessions-detail { padding: var(--g1-space-4); }
+  /* one scroll on a phone: the pane scrolls, so the summary moves away and the transcript then fills the screen.
+     the virtual timeline of fulcrum keeps its own scroll box, as tall as the pane, not what the summary leaves */
+  .sessions-detail { display: block; container-type: size; padding: var(--g1-space-4); }
+  .sessions-history { height: 100cqh; min-height: 0; }
+  .sessions-attention { overflow: visible; min-height: 0; }
+  .sessions-title h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .sessions-title p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sessions-started { display: none; }
   .sessions-fields > div { grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); }
   .sessions-attention-group li { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
   .sessions-attention-title { grid-column: 1 / -1; grid-row: 2; }
@@ -102,3 +113,8 @@
 }
 /* a time never wraps onto two lines */
 .sessions-row time { white-space: nowrap; }
+/* hover only where a real pointer hovers, as style.css does */
+@media (hover: hover) and (pointer: fine) {
+  .sessions-row:hover { background: var(--g1-hover); }
+  .sessions-attention-link:hover { text-decoration-color: currentColor; }
+}

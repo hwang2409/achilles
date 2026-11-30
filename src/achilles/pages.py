@@ -1108,11 +1108,15 @@ class PageStore:
         before: tuple[str, str] | None = None,
         query: str | None = None,
         include: str | None = None,
+        page: str | None = None,
     ) -> list[dict[str, Any]]:
         # a chat with no message sent is listed only when the caller names it (the open chat)
         clauses: list[str] = ["(c.message_sent OR c.session_id IS ?)"]
         parameters: list[Any] = [include]
         with self._connect() as db:
+            if page is not None:
+                clauses.append("c.page_id = ?")
+                parameters.append(page)
             if before is not None:
                 updated_at, session_id = before
                 clauses.append("(c.updated_at < ? OR (c.updated_at = ? AND c.session_id < ?))")
@@ -1131,6 +1135,16 @@ class PageStore:
                 (*parameters, limit + 1),
             ).fetchall()
         return [chat_row(row) for row in rows]
+
+    def page_creator(self, page_id: str) -> dict[str, str] | None:
+        # the page whose chat made this one; the chat itself is not recorded, so it is never guessed
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT creator.route,creator.title FROM page p "
+                "JOIN page creator ON creator.id=p.created_by_page_id WHERE p.id=?",
+                (page_id,),
+            ).fetchone()
+        return None if row is None else {"route": row["route"], "title": row["title"]}
 
     def unsent_chat_ids(self) -> list[str]:
         # the complement of the `chats()` rule: what the sidebar hides unless the caller names it
