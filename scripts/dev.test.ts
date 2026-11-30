@@ -322,7 +322,7 @@ if (args.includes("--help")) {
   process.exit(0);
 }
 if (args[0] === "serve") {
-  appendFileSync(process.env.FAKE_ZETA_ENV!, JSON.stringify(process.env.ZETA_TOOL_SUBPROCESS ?? null) + "\\n");
+  appendFileSync(process.env.FAKE_ZETA_ENV!, JSON.stringify({ toolSubprocess: process.env.ZETA_TOOL_SUBPROCESS ?? null, docker: [process.env.DOCKER_HOST ?? null, process.env.DOCKER_CONTEXT ?? null] }) + "\\n");
   const ws = Number(args[args.indexOf("--ws") + 1]);
   const origins = args.reduce<string[]>((values, arg, index) => arg === "--ws-origin" ? [...values, args[index + 1]] : values, []);
   const discovery = args[args.indexOf("--ws-discovery") + 1];
@@ -398,7 +398,9 @@ exec /usr/bin/git "$@"
     expect(first.exitCode, first.stderr).toBe(0);
     expect(first.stdout).toContain("mcp.json: unchanged");
     expect(first.stderr, "an agent-started make dev must warn before it starts zeta serve").toContain(agentShellWarning);
-    expect((await readFile(serveEnv, "utf8")).trim().split("\n")[0], "make dev must pass ZETA_TOOL_SUBPROCESS to zeta serve unchanged").toBe('"1"');
+    const firstServeEnv = JSON.parse((await readFile(serveEnv, "utf8")).trim().split("\n")[0]);
+    expect(firstServeEnv.toolSubprocess, "make dev must pass ZETA_TOOL_SUBPROCESS to zeta serve unchanged").toBe("1");
+    expect(firstServeEnv.docker, "the owned zeta serve must use the explicit docker endpoint").toEqual([baseEnv.ACHILLES_DOCKER_HOST, null]);
     const callsAfterFirst = (await readFile(calls, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[]);
     const startedServe = callsAfterFirst.find((args) => args[0] === "serve" && !args.includes("--help"));
     expect(startedServe?.flatMap((arg, index) => arg === "--ws-origin" ? [startedServe[index + 1]] : [])).toEqual([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);

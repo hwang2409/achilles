@@ -216,7 +216,7 @@ async function chooseOwnedServe(discovery: string, requestedOrigin: string, exec
   const warning = toolSubprocessWarning(process.env); if (warning) console.error(warning);
   await mkdir(pagesRoot, { recursive: true, mode: 0o700 });
   registerPagesProject(executable, pagesRoot, { ...process.env, ZETA_HOME: home }, { realHome: true });
-  const child = Bun.spawn(args, { cwd: pagesRoot, stdout: log, stderr: log, env: zetaEnv({ ...process.env, PWD: pagesRoot, ZETA_HOME: home }, { realHome: true }), detached: true });
+  const child = Bun.spawn(args, { cwd: pagesRoot, stdout: log, stderr: log, env: zetaEnv(dockerEnv({ ...process.env, PWD: pagesRoot, ZETA_HOME: home }), { realHome: true }), detached: true });
   let outcome: "ready" | "exited";
   try { outcome = await Promise.race([waitForSpawnedServe(discovery, child.pid, ws).then(() => "ready" as const), child.exited.then(() => "exited" as const)]); }
   catch (error) { child.kill(); await child.exited; throw new Error(`${error instanceof Error ? error.message : error}. fix the error and retry:\n${await tail(logPath)}`); }
