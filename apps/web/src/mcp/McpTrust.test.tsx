@@ -9,8 +9,10 @@ import { McpAdd } from "./McpAdd";
 import { McpAuth } from "./McpAuthActions";
 import { ConnectionDetail } from "./McpViews";
 import * as mcpModule from "./McpModule";
+import { withReviews } from "../surface/testReviews";
 // bun links CommonJS react-dom before this file's imports run, so it loads only after the DOM above exists.
-const { act, cleanup, fireEvent, render, within } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render: bare, within } = await import("@testing-library/react");
+const render = withReviews(bare);
 
 afterEach(() => { cleanup(); document.body.replaceChildren(); });
 
