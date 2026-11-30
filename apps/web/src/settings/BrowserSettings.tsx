@@ -78,8 +78,8 @@ function AskBeforeTools({ autoApprove, canWrite, forced }: { autoApprove: boolea
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(false); } }}>
       <p id={effectId}>New chats will run tools without asking.</p>
       <div className="confirmation-actions">
-        <button ref={allow} type="button" className="ui-button ui-button-primary" onClick={() => close(true)}>Run without asking</button>
-        <button type="button" onClick={() => close(false)}>Keep asking</button>
+        <Button ref={allow} variant="primary" onClick={() => close(true)}>Run without asking</Button>
+        <Button onClick={() => close(false)}>Keep asking</Button>
       </div>
     </div></div>}
   </div>;

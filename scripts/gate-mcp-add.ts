@@ -14,12 +14,12 @@ const control = (tab: Page, name: string) => addForm(tab).locator(`[name="${name
 const button = (tab: Page, name: string) => tab.getByRole("button", { name, exact: true });
 const review = async (tab: Page) => {
   await button(tab, "Review connection").click(opts);
-  await tab.getByRole("dialog", { name: "review new connection" }).waitFor(opts);
-  if (await button(tab, "add connection").isEnabled()) throw new Error("add review bypasses scope proof");
+  await tab.getByRole("dialog", { name: "Review new connection" }).waitFor(opts);
+  if (await button(tab, "Add connection").isEnabled()) throw new Error("add review bypasses scope proof");
 };
 const confirm = async (tab: Page) => {
-  await tab.getByRole("checkbox", { name: "i reviewed the scope for this connection" }).check(opts);
-  await button(tab, "add connection").click(opts);
+  await tab.getByRole("checkbox", { name: "I reviewed the scope for this connection" }).check(opts);
+  await button(tab, "Add connection").click(opts);
 };
 const fill = async (tab: Page, values: Record<string, string>) => {
   for (const [name, value] of Object.entries(values)) await control(tab, name).fill(value, opts);
@@ -93,7 +93,7 @@ export async function gateMcpAdd(browser: Browser, origin: string, home: string,
     await inspect(tab, mcpAddArtifacts[0]);
     await review(tab);
     await inspect(tab);
-    await button(tab, "back to fields").click(opts);
+    await button(tab, "Back to fields").click(opts);
     await assertCleared(tab);
     if (writes.length !== 0) throw new Error("cancelled add wrote to zeta");
     await fill(tab, { name: "fixture-add-local", command: mark("command"), argument: mark("argument") });
@@ -127,7 +127,7 @@ export async function gateMcpAdd(browser: Browser, origin: string, home: string,
     await assertCleared(tab);
     await button(tab, "open connection to review trust").click(opts);
     await tab.getByRole("heading", { name: "fixture-add-project" }).waitFor(opts);
-    await tab.getByRole("region", { name: "connection detail" }).getByText("needs trust").waitFor(opts);
+    await tab.getByRole("region", { name: "connection detail" }).getByText("Needs trust", { exact: true }).waitFor(opts);
     await button(tab, "Trust").waitFor(opts);
     if (await Bun.file(trustFile).exists()) throw new Error("add unexpectedly created trust state");
     await tab.setViewportSize({ width: 1440, height: 900 });
@@ -141,7 +141,7 @@ export async function gateMcpAdd(browser: Browser, origin: string, home: string,
     await confirm(tab);
     await tab.getByRole("alert").filter({ hasText: "zeta refused the name or fields" }).waitFor(opts);
     await assertCleared(tab);
-    await button(tab, "back to fields").click(opts);
+    await button(tab, "Back to fields").click(opts);
     await control(tab, "transport").selectOption("http", opts);
     await fill(tab, { name: mark("name"), url: `ftp://example.invalid/${mark("url")}` });
     await review(tab);
@@ -150,7 +150,7 @@ export async function gateMcpAdd(browser: Browser, origin: string, home: string,
     await assertCleared(tab);
     if (await Bun.file(userFile).text() !== beforeFailures || errors.filter((code) => code === -32602).length !== 2) throw new Error("duplicate or malformed add did not fail cleanly");
     await inspect(tab);
-    await button(tab, "back to fields").click(opts);
+    await button(tab, "Back to fields").click(opts);
     await control(tab, "transport").selectOption("stdio", opts);
     await fill(tab, { name: "fixture-stale-add", command: mark("command") });
     await review(tab);
@@ -161,7 +161,7 @@ export async function gateMcpAdd(browser: Browser, origin: string, home: string,
     await tab.getByRole("alert").filter({ hasText: "configuration changed elsewhere" }).waitFor(opts);
     await assertCleared(tab);
     if (!errors.includes(-32009) || (await Bun.file(userFile).text()).includes("fixture-stale-add")) throw new Error("stale add unexpectedly wrote");
-    await button(tab, "back to fields").click(opts);
+    await button(tab, "Back to fields").click(opts);
     await tab.getByRole("link", { name: /fixture-outside/ }).waitFor(opts);
     await fill(tab, { command: mark("command") });
     await review(tab);

@@ -18,9 +18,16 @@
 .agents-lane-note p { margin: 0; font-variant-numeric: tabular-nums; }
 .agents-lane-note p + p { margin-top: 4px; }
 .agents-lane { border-top: 1px solid var(--fulcrum-border); }
-.agents-lane h2 { display: flex; justify-content: space-between; gap: 8px; margin: 0; padding: 12px var(--g1-page-gutter) 6px; font-size: inherit; overflow-wrap: anywhere; }
-.agents-lane :is(h2 small, h3) { color: var(--fulcrum-muted); font-weight: 400; }
-.agents-lane h2 small { white-space: nowrap; }
+.agents-lane h2 { margin: 0; font-size: inherit; }
+/* a chat's group: its title and its summary, one row that opens and closes the list; no motion, it is opened often.
+   the chevron and its gap hang in the gutter, so the title starts where a row's task does */
+.agents-lane .agents-lane-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 var(--g1-space-2); width: 100%; min-height: var(--g1-list-row-height); padding: var(--g1-space-2) var(--g1-page-gutter) var(--g1-space-2) calc(var(--g1-page-gutter) - var(--g1-space-3)); border-radius: 0; font-weight: var(--g1-weight-strong); text-align: start; overflow-wrap: anywhere; }
+.agents-lane .agents-lane-head:active { scale: none; }
+.agents-lane-head::before { content: ""; width: var(--g1-space-1); height: var(--g1-space-1); border: solid var(--fulcrum-muted); border-width: 0 1px 1px 0; rotate: -45deg; }
+.agents-lane-head[aria-expanded="true"]::before { rotate: 45deg; }
+.agents-lane :is(.agents-lane-head small, h3) { color: var(--fulcrum-muted); font-weight: 400; }
+/* the summary sits under the title, as a row's doing line sits under its task */
+.agents-lane-head small { grid-column: 2; font-size: inherit; font-variant-numeric: tabular-nums; }
 .agents-lane h3 { margin: 8px 16px 4px; font-size: inherit; }
 .agents-lane ul { margin: 0 0 8px; padding: 0; list-style: none; }
 .agents-row { display: flex; align-items: center; gap: 8px; min-height: var(--g1-list-row-height); padding: 4px var(--g1-page-gutter) 4px calc(var(--g1-page-gutter) - var(--g1-selection-width)); border-inline-start: var(--g1-selection-width) solid transparent; border-bottom: 1px solid var(--g1-rule); }
@@ -66,8 +73,7 @@
 .agents-activity-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--g1-space-2); margin-block: var(--g1-space-2); }
 .agents-activity-bar .ui-button { margin-inline-start: auto; }
 .agents-activity > .module-state { padding-inline: 0; }
-.agents-timeline { height: clamp(10rem, 50dvh, 34rem); }
-.agents-timeline { display: flex; flex-direction: column; border-top: 1px solid var(--g1-rule); }
+.agents-timeline { display: flex; flex-direction: column; height: clamp(10rem, 50dvh, 34rem); border-top: 1px solid var(--g1-rule); }
 .agents-timeline > .transcript { flex: 1 1 0; min-height: 0; }
 @media (min-width: 1600px) { .agents-split { grid-template-columns: minmax(0, 36%) minmax(0, 1fr); } }
 @media (max-width: 760px), (max-height: 500px) {
@@ -115,8 +121,12 @@
 .agents-frame select { padding-inline-end: 32px; }
 /* refresh is a quiet text action, as on Sessions and Library */
 .agents-filters .ui-button { border-color: transparent; }
-.chat-agents-runs { margin: 0; padding: 0; list-style: none; }
-.chat-agents-runs .agents-row { width: 100%; border-block-start: 0; border-inline-end: 0; color: inherit; background: none; font: inherit; text-align: start; }
+/* the list spans the dialog frame: row text starts on the title's inset, the selection bar sits in the inset beside it */
+.chat-agents-runs { margin: 0 calc(-1 * var(--dialog-inset)); padding: 0; list-style: none; }
+.chat-agents-runs .agents-row { width: 100%; padding-inline: calc(var(--dialog-inset) - var(--g1-selection-width)) var(--dialog-inset); border-block-start: 0; border-inline-end: 0; color: inherit; background: none; font: inherit; text-align: start; }
+/* the dialog frame is the last row's edge: no second line on it */
+.chat-agents-runs li:last-child .agents-row { border-bottom: 0; }
+.chat-agents-summary { margin: var(--g1-space-2) 0; color: var(--fulcrum-muted); font-variant-numeric: tabular-nums; }
 .chat-agents-runs .agents-row[aria-current="true"] { border-inline-start-color: var(--g1-selection); background: var(--g1-selected); }
 .chat-agents .agents-detail { display: block; overflow: visible; }
 @media (max-width: 420px) { .chat-agents .agents-run-head dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; } }

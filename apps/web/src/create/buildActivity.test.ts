@@ -41,13 +41,22 @@ const approval = { ...idle(), state: "tool", pending_approvals: [{ tool_call: { 
 const offline = Error("socket closed");
 const inactive = Object.assign(Error("session is not active"), { code: -32003 });
 const done = [call(), result, end];
+// The shape of achilles' create_page validation error (mcp_server._safe_error), with a synthetic hint.
+const unavailable = '{"code": "build_unavailable", "expected": "a valid build", "hint": "page build isolation is unavailable: docker was not found", "path": "/package/source"}';
 const madeExpenses = [call("expenses-call"), resultOf("expenses-call", '{"route":"/expenses"}'), end];
 // This tab watched the build run: a live pass saw it running before it finished.
 const ran = (id = chat.session_id): Load => ({ status: runningOf(id), history: [call(id === chat.session_id ? undefined : "expenses-call")] });
 
+// zeta's history bound for a text block (protocol.py `bounded`): the first 8,000 UTF-8 bytes, then a marker
+function zetaBounded(text: string, limit = 8000) {
+  const raw = new TextEncoder().encode(text);
+  if (raw.length <= limit) return text;
+  return `${new TextDecoder().decode(raw.slice(0, limit)).replace(/\uFFFD$/, "")}... [truncated: ${raw.length - limit} bytes]`;
+}
+
 /** One page load: zeta's status reply, and the history reply when the status names a build. */
 type Load = { status: object | Error; history?: unknown[] | Error; superseded?: unknown[]; older?: boolean };
-type Shown = { state: string | null; reason?: string | null; results?: string[]; tools?: string[] };
+type Shown = { state: string | null; reason?: string | null; results?: string[]; tools?: string[]; why?: string; request?: string };
 type Row = { name: string; loads: Load[]; recover?: Load; chats?: Chat[]; pages?: PageLink[]; id?: string; shown: Shown; building?: number; needsYou?: number; receipt?: string | null; dismiss?: number; cold?: boolean; at?: string };
 
 // Each load is a fresh page load in the same tab (same sessionStorage); the last one is asserted.
@@ -77,6 +86,23 @@ const ROWS: Row[] = [
   { name: "a build that finishes after an acknowledgement shows a new receipt", chats: [third, chat], pages: [reading, expenses], dismiss: 1, loads: [ran(), { status: idle(), history: done }, ran(third.session_id), { status: idle(third.session_id), history: madeExpenses }], shown: { state: "done", results: ["/reading-list"] }, receipt: "/expenses" },
   { name: "a remembered confirmed route survives a later tail without the result", loads: [{ status: idle(), history: done }, { status: idle(), history: [call("later", "achilles__update_page"), end] }], shown: { state: "done", reason: null, results: ["/reading-list"] } },
   { name: "a create_page approval zeta asks again for after a restart is unfinished", loads: [{ status: idle(), history: [call("again"), resultOf("again", "tool changed after approval: achilles__create_page; request a new approval", true), end] }], shown: { state: "unfinished", reason: null, results: [] } },
+  { name: "N6: a failed build says why in plain words: the first clause of the hint, no code, no JSON", loads: [{ status: idle(), history: [call("error"), resultOf("error", unavailable, true), end] }], shown: { state: "failed", why: "Page build isolation is unavailable" } },
+  { name: "N6: a compile error is named, not its compiler output", loads: [{ status: idle(), history: [call("error"), resultOf("error", '{"code": "compile_error", "expected": "a valid build", "hint": "src/page.tsx:3:5: ERROR: Expected \\";\\"", "path": "/package/source"}', true), end] }], shown: { state: "failed", why: "The page code did not compile" } },
+  { name: "N6: a plain-text tool error shows its first line", loads: [{ status: idle(), history: [call("error"), resultOf("error", "forbidden: create mode is off", true), end] }], shown: { state: "failed", why: "Forbidden: create mode is off" } },
+  { name: "N6: a turn that failed with no create_page error still says why", loads: [{ status: idle(), history: [call(), { ...end, data: { turn_id: "reading-turn", reason: "error" } }] }], shown: { state: "failed", why: "The build chat stopped with an error" } },
+  { name: "N6: a remembered failed build keeps its reason after a reload", loads: [{ status: idle(), history: [call("error"), resultOf("error", unavailable, true), end] }, { status: idle("newer") }], shown: { state: "failed", reason: null, why: "Page build isolation is unavailable" } },
+  // zeta stores a long tool result cut, with a note after it: this JSON does not parse
+  { name: "N6: a cut compile error still says the code did not compile, never its JSON", loads: [{ status: idle(), history: [call("error"), resultOf("error", `{"code": "compile_error", "expected": "a valid build", "hint": "${"src/page.tsx:3:5: ERROR ".repeat(500)}\n[output truncated: 16384 bytes total]`, true), end] }], shown: { state: "failed", why: "The page code did not compile" } },
+  { name: "N6: a cut error of another code says the page could not be built", loads: [{ status: idle(), history: [call("error"), resultOf("error", '{"code": "build_unavailable", "hint": "page bu', true), end] }], shown: { state: "failed", why: "The page could not be built" } },
+  { name: "N6: a refused page address is named for the user, not as the model's instruction", loads: [{ status: idle(), history: [call("error"), resultOf("error", '{"code": "invalid_input", "expected": "pattern ^/", "hint": "Use a valid page route whose first segment is not reserved.", "path": "/route"}', true), end] }], shown: { state: "failed", why: "That page address is not allowed" } },
+  { name: "N6: a read that holds the chat's start keeps the whole first message as the request", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: `  ${"a long synthetic request ".repeat(12)}  ` }] }, call("error"), resultOf("error", unavailable, true), end] }], shown: { state: "failed", request: "a long synthetic request ".repeat(12).trim() } },
+  // zeta keeps the first 8,000 UTF-8 bytes of a history text block and appends a marker (zeta protocol.py `bounded`)
+  { name: "N6: 3,000 CJK characters come back cut by bytes, so the request is unknown", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: zetaBounded("字".repeat(3000)) }] }, call("error"), resultOf("error", unavailable, true), end] }], shown: { state: "failed", request: undefined } },
+  { name: "N6: a short text that ends in zeta's truncation marker is not the whole request", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: "a synthetic request... [truncated: 12 bytes]" }] }, call("error"), resultOf("error", unavailable, true), end] }], shown: { state: "failed", request: undefined } },
+  { name: "N6: a text of exactly 8,000 bytes is whole: zeta cuts only above the bound", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: zetaBounded("a".repeat(8000)) }] }, call("error"), resultOf("error", unavailable, true), end] }], shown: { state: "failed", request: "a".repeat(8000) } },
+  { name: "N6: one byte over the bound comes back cut, so the request is unknown", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: zetaBounded("é".repeat(4000) + "a") }] }, call("error"), resultOf("error", unavailable, true), end] }], shown: { state: "failed", request: undefined } },
+  { name: "N6: a read that starts after the chat's start has no request", loads: [{ status: idle(), history: [{ role: "user", content: [{ type: "text", text: "a later follow-up" }] }, call("error"), resultOf("error", unavailable, true), end], older: true }], shown: { state: "failed", request: undefined } },
+  { name: "N6: a later successful create_page clears the reason", loads: [{ status: idle(), history: [call("error"), resultOf("error", unavailable, true), call(), result, end] }], shown: { state: "done", why: undefined } },
   { name: "a canceled create_page call is unfinished, not failed", loads: [{ status: idle(), history: [call("cancel"), resultOf("cancel", "tool execution canceled", true), end] }], shown: { state: "unfinished", reason: null, results: [] } },
   { name: "L7: a tail without the create_page call and nothing remembered is no claim", loads: [{ status: idle(), history: [end], older: true }], shown: { state: null } },
   { name: "L6: a follow-up turn that ends on a build is a new completion", dismiss: 1, loads: [ran(), { status: idle(), history: done }, ran(), { status: { ...idle(), last_turn_outcome: { turn_id: "follow-turn" } }, history: [{ role: "user", content: [] }, { ...end, data: { turn_id: "follow-turn", reason: "completed" } }], older: true }], shown: { state: "done", results: ["/reading-list"] }, receipt: "/reading-list" },
@@ -184,7 +210,7 @@ function mountShell({ needsYou = 0, sessionId = null as string | null, waiting =
 test("open page goes to the shown receipt's page, not the next unseen one", () => {
   const shell = mountShell();
   try {
-    act(() => { shell.view.getByText("open page").click(); });
+    act(() => { shell.view.getByText("Open page").click(); });
     expect(location.pathname).toBe("/expenses");
   } finally { shell.close(); }
 });
@@ -192,7 +218,7 @@ test("open page goes to the shown receipt's page, not the next unseen one", () =
 test("open page: a new-tab click is the browser's, Space opens like a button", () => {
   const shell = mountShell();
   try {
-    const open = shell.view.getByText("open page");
+    const open = shell.view.getByText("Open page");
     for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
       const click = new MouseEvent("click", { bubbles: true, cancelable: true, ...modifier });
       act(() => { open.dispatchEvent(click); });

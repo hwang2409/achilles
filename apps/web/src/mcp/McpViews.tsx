@@ -1,18 +1,18 @@
-import { useState, type MouseEvent, type ReactNode, type Ref } from "react";
+import { useState, type MouseEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { ModuleState } from "../surface/ModuleState";
 import { Tabs } from "../surface/Tabs";
 import { OBSERVER_READ_REASON } from "../zeta";
 import { connectionsRoute, surfaceHref } from "../surface/routes";
 import { mcpScopes, type McpReads, type McpRow, type McpScope } from "./mcpReads";
-import type { McpTestResult } from "./mcpOwner";
+import { needsProjectTrust, type McpTestResult } from "./mcpOwner";
 import { Button } from "../surface/Button";
 
 const LIST = connectionsRoute.path;
 const labels = {
-  configured: "configured", disabled: "off", "pending trust": "needs trust",
+  configured: "configured", disabled: "off", "pending trust": "Needs trust",
   "skipped-missing-env": "missing configured environment", malformed: "invalid definition",
 };
-const statusOf = (row: McpRow) => row.status === "configured" && !row.trusted ? "pending trust" : row.status;
+const statusOf = (row: McpRow) => row.status !== "malformed" && needsProjectTrust(row) ? "pending trust" : row.status;
 const transportOf = (row: McpRow) => row.config.transport === "stdio" ? "local command"
   : row.config.transport === "streamable-http" ? "remote HTTP" : "not available";
 const detailPath = (row: McpRow) => `${LIST}/${row.scope}/${encodeURIComponent(row.name)}`;
@@ -38,13 +38,13 @@ type ViewProps = {
 };
 
 export function ConnectionList({ snapshot, scope, activeScope, row, detailOpen, offline, shadows, go, failure, addConnection }: ViewProps & {
-  snapshot: Snapshot; scope: McpScope; activeScope: Ref<HTMLAnchorElement>; addConnection?: () => void;
+  snapshot: Snapshot; scope: McpScope; activeScope: RefObject<HTMLAnchorElement | null>; addConnection?: () => void;
 }) {
   const list = snapshot[scope];
   const rows = "rows" in list ? list.rows : [];
   return <section className="mcp-list" aria-label="configured connections">
     <div className="mcp-list-head">
-      <Tabs label="connection scope" navigate={go} currentRef={activeScope} tabs={mcpScopes.map((view) => ({ path: scopePath(view), current: scope === view,
+      <Tabs label="connection scope" currentRef={activeScope} tabs={mcpScopes.map((view) => ({ path: scopePath(view), current: scope === view,
         label: <>{view[0].toUpperCase() + view.slice(1)} {"rows" in snapshot[view] ? null : <span aria-label="unavailable">—</span>}</> }))} />
     </div>
     {list && "failure" in list ? failure(list.failure, scope === "project")

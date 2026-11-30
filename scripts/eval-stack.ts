@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
+import { dockerEnv } from "./dockerEnv";
 import { connectEvalProtocol } from "./eval-protocol";
+import { assertServeAtPagesRoot, PAGES_PROJECT } from "./serveRoot";
+import { zetaEnv } from "./zetaEnv";
 
 export const TOOL_POLICY = "achilles__*,mcp_discover";
 // the label shown in the report when a task opts into the live page-chat tool set (zeta settings default: full tool set)
@@ -100,10 +103,10 @@ export class ProcessOwner {
     return process;
   }
   // output goes to files and the deadline lives in the watchdog shell, so this waits only for the child's exit
-  async run(command: string, args: string[], cwd?: string, timeoutMs = 15_000, stdin?: number) {
+  async run(command: string, args: string[], cwd?: string, timeoutMs = 15_000, stdin?: number, env?: NodeJS.ProcessEnv) {
     const label = [command, ...args.slice(0, 2)].join(" "); const out = scratchFile(); const err = scratchFile(); const started = performance.now();
     try {
-      const process = this.spawn(command, args, { cwd, stdio: [stdin ?? "ignore", out.fd, err.fd] }, false, timeoutMs);
+      const process = this.spawn(command, args, { cwd, env, stdio: [stdin ?? "ignore", out.fd, err.fd] }, false, timeoutMs);
       const exit = await new Promise<{ code: number | null; signal: string | null; error?: string }>(resolveExit => { process.once("exit", (code, signal) => resolveExit({ code, signal })); process.once("error", error => resolveExit({ code: null, signal: null, error: error.message })); });
       const pgid = process.pid;
       try {
@@ -157,8 +160,8 @@ async function selectedModel(owner: ProcessOwner, zeta: string, sourceHome: stri
 function childEnvironment(root: string, accountHome: string, ollamaBaseUrl?: string) {
   const env: NodeJS.ProcessEnv = {};
   // page builds run in docker: achilles serve must use the daemon the fixture setup used
-  for (const key of ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR", "NO_PROXY", "DOCKER_HOST", "DOCKER_CONTEXT"]) if (Bun.env[key]) env[key] = Bun.env[key];
-  return { ...env, ACHILLES_HOME: join(root, "achilles-home"), ACHILLES_ZETA_DISCOVERY: join(root, "zeta-home/run/serve.ws.json"), ZETA_HOME: join(root, "zeta-home"), ZETA_ACCOUNT_HOME: accountHome, ZETA_ANTHROPIC_OAUTH_COMPAT: "1", ...(ollamaBaseUrl ? { ZETA_OLLAMA_BASE_URL: ollamaBaseUrl } : {}) };
+  for (const key of ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR", "NO_PROXY", "ACHILLES_DOCKER_HOST", "DOCKER_HOST", "DOCKER_CONTEXT"]) if (Bun.env[key]) env[key] = Bun.env[key];
+  return { ...dockerEnv(env), ACHILLES_HOME: join(root, "achilles-home"), ACHILLES_ZETA_DISCOVERY: join(root, "zeta-home/run/serve.ws.json"), ZETA_HOME: join(root, "zeta-home"), ZETA_ACCOUNT_HOME: accountHome, ZETA_ANTHROPIC_OAUTH_COMPAT: "1", ...(ollamaBaseUrl ? { ZETA_OLLAMA_BASE_URL: ollamaBaseUrl } : {}) };
 }
 async function prepareTargetWeb(owner: ProcessOwner, achillesDir: string) {
   const cache = join(achillesDir, ".cache", "fulcrum");
@@ -240,7 +243,7 @@ async function waitForDiscovery(owner: ProcessOwner, root: string, process: Chil
 }
 
 async function startAttempt(config: EvalStackConfig, owner: ProcessOwner, root: string, achillesDir: string, zeta: string, selected: { provider: string; model: string }, shas: { achilles: string; zeta: string }, accountHome: string): Promise<EvalStack> {
-  await mkdir(join(root, "zeta-home/run"), { recursive: true }); await mkdir(join(root, "achilles-home"), { recursive: true }); await mkdir(join(root, "page-workspaces"), { recursive: true });
+  await mkdir(join(root, "zeta-home/run"), { recursive: true }); await mkdir(join(root, "achilles-home"), { recursive: true });
   await Bun.write(join(root, "zeta-home/settings.toml"), "[memory]\nauto = false\n[inbox]\nenabled = false\n");
   const achillesPort = await freePort(); const zetaPort = await freePort(new Set([achillesPort]));
   await Bun.write(join(root, "zeta-home/mcp.json"), JSON.stringify({ servers: { achilles: { transport: "streamable-http", url: `http://127.0.0.1:${achillesPort}/mcp/` } } }));
@@ -263,9 +266,15 @@ async function startAttempt(config: EvalStackConfig, owner: ProcessOwner, root: 
     // a live-tools task drops the narrow eval tool policy so the session carries zeta's full default tool set, exactly
     // like a `make dev` / achilles serve page chat; the achilles__* MCP tools stay available either way
     const toolArgs = config.liveTools ? [] : ["--tools", TOOL_POLICY];
-    const spawnZeta = () => { const zetaLog = openSync(join(root, "zeta-home/serve.log"), "a"); const child = owner.spawn("uv", ["run", "--project", zeta, "zeta", "--yolo", "--max-turns", String(config.maxTurns ?? DEFAULT_MAX_TURNS), "serve", "--ws", String(zetaPort), "--ws-origin", achillesOrigin, "--provider", selected.provider, "--model", selected.model, ...toolArgs, "--cwd", join(root, "page-workspaces"), "--no-auto-memory"], { cwd: root, env, stdio: ["ignore", zetaLog, zetaLog] }); closeSync(zetaLog); return child; };
+    // zeta reads chats by id only in serve's launch project, taken from its cwd at start: register the pages project,
+    // then start serve exactly at its root (as make dev does)
+    const pagesRoot = join(root, "achilles-home/pages");
+    progress("zeta pages project"); const registered = await owner.run("uv", ["run", "--project", zeta, "zeta", "project", "init", pagesRoot, "--name", PAGES_PROJECT, "--scope", "directory"], pagesRoot, 120_000, undefined, zetaEnv(env, { tempRoot: root }));
+    if (registered.exitCode) throw new Error(`zeta project init ${pagesRoot} failed: ${registered.stderr.trim()}`);
+    const spawnZeta = () => { const zetaLog = openSync(join(root, "zeta-home/serve.log"), "a"); const child = owner.spawn("uv", ["run", "--project", zeta, "zeta", "--yolo", "--max-turns", String(config.maxTurns ?? DEFAULT_MAX_TURNS), "serve", "--ws", String(zetaPort), "--ws-origin", achillesOrigin, "--provider", selected.provider, "--model", selected.model, ...toolArgs, "--cwd", pagesRoot, "--no-auto-memory"], { cwd: pagesRoot, env: zetaEnv(env, { tempRoot: root }), stdio: ["ignore", zetaLog, zetaLog] }); closeSync(zetaLog); return child; };
     progress("zeta serve"); let zetaProcess = spawnZeta();
     const discovery = await waitForDiscovery(owner, root, zetaProcess, config.signal);
+    await assertServeAtPagesRoot(JSON.parse(await readFile(join(root, "zeta-home/run/serve.ws.json"), "utf8")));
     // the same serve again on the same port and home; the stale discovery file goes first so the wait sees the new process
     const restartZeta = async () => {
       const killed_pid = zetaProcess.pid!; await owner.kill(zetaProcess); await rm(join(root, "zeta-home/run/serve.ws.json"), { force: true });

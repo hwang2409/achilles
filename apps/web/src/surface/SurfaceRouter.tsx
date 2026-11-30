@@ -33,21 +33,34 @@ import { canonicalPath, chatsRoute, createRoute, matchSurfaceRoute, newChatInten
 
 const connectionLabels: Partial<Record<Connection["state"]["phase"], string>> = { connected: "zeta connected", connecting: "connecting to zeta", not_running: "zeta is not running" };
 
+// an old address (/accounts, /connections/…, /telemetry/…, /settings#…) takes its Settings one in place, so Back skips it
+function canonicalize() {
+  const moved = canonicalPath(location.pathname, location.hash);
+  if (!moved) return;
+  const next = new URL(moved, location.href);
+  next.search = location.search;
+  history.replaceState(history.state, "", next);
+}
+
+const isCatalog = (pathname: string) => { const route = matchSurfaceRoute(pathname); return route !== undefined && route !== chatsRoute && route !== createRoute; };
+
 export function SurfaceRouter() {
-  const [{ route, pathname, connection, catalog }] = useState(() => {
-    // an old address (/accounts, /connections/…, /telemetry/…) takes its Settings one in place, so Back skips it
-    const moved = canonicalPath(location.pathname, location.hash);
-    if (moved) {
-      const next = new URL(moved, location.href);
-      next.search = location.search;
-      history.replaceState(history.state, "", next);
-    }
-    const pathname = location.pathname;
-    const route = matchSurfaceRoute(pathname);
-    const catalog = route !== undefined && route !== chatsRoute && route !== createRoute;
+  const [{ connection, catalog }] = useState(() => {
+    canonicalize();
+    const catalog = isCatalog(location.pathname);
     // every tab is its own zeta controller; it falls back to observer only when zeta has no free control slot.
-    return { route, pathname, connection: createConnection({ origin: location.origin }), catalog };
+    return { connection: createConnection({ origin: location.origin }), catalog };
   });
+  // on a module page a tab switch (Tabs) moves the address in place, and the route follows it on the same connection.
+  // the chat surface keeps its own address handling; an address outside the module pages loads that page
+  const [pathname, setPathname] = useState(() => location.pathname);
+  useEffect(() => {
+    if (!catalog) return;
+    const moved = () => { canonicalize(); if (isCatalog(location.pathname)) setPathname(location.pathname); else location.reload(); };
+    addEventListener("popstate", moved);
+    return () => removeEventListener("popstate", moved);
+  }, [catalog]);
+  const route = matchSurfaceRoute(pathname);
   const connectionState = useSyncExternalStore(connection.subscribe, () => connection.state);
   const client = connection.client;
   const [accountLogin] = useState(() => createAccountLogin(connection));

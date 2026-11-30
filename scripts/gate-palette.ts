@@ -107,7 +107,7 @@ export async function gatePalette(page: Page, chatId: string, waitFor: WaitFor, 
   await runCommand(otherPage, otherPage);
   await waitFor(async () => new URL(page.url()).pathname !== "/" && await page.getByRole("textbox", { name: "message", exact: true }).count() === 1, `palette goes to page ${otherPage}`);
   await page.keyboard.press("ControlOrMeta+k");
-  await runCommand("prove chat", "prove chat");
+  await runCommand("first home send", "first home send");
   await waitFor(async () => await page.locator("[data-session-id]").getAttribute("data-session-id") === chatId, "palette opens a chat");
   await page.keyboard.press("ControlOrMeta+k");
   await runCommand("toggle vim", "toggle vim mode");

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { Toggle } from "../settings/BrowserSettings";
+import { Button } from "../surface/Button";
 import { Confirmation, reviewText, type ReviewText } from "../surface/Confirmation";
 import { WRITE_SURFACE } from "../writeSurfaces";
 import { supportsFeature } from "../zeta";
@@ -85,7 +86,7 @@ function SavedSwitch({ id, heading, client, control: { withControl, live }, reco
   let line: ReactNode;
   if (load.kind === "loading") line = <span className="tm-setting-skeleton" aria-label="Checking the saved setting" />;
   else if (load.kind === "failed") line = <>{load.unsafe ? "Zeta will not change its settings file: it is a link or a shared file." : "Could not read this setting from zeta."}
-    {!load.unsafe && <button type="button" className="settings-link" onClick={reread}>Try again</button>}</>;
+    {!load.unsafe && <Button variant="ghost" onClick={reread}>Try again</Button>}</>;
   else line = settings!.malformed && !settings!.editable ? "Zeta's settings file has an error. Zeta will not start until it is fixed."
     : telemetryLine(settings!.telemetry, recording, change?.enabled ?? null);
 
@@ -105,7 +106,7 @@ function SavedSwitch({ id, heading, client, control: { withControl, live }, reco
       effect={reviewText("Zeta will record how long things take and how many tokens they use, never what you or the agents write.")}
       scope={reviewText("Every zeta on this computer.")} current={reviewText("Off")} after={reviewText("On after zeta restarts")}
       undo={reviewText("Turn it off here at any time.")}
-      details={reviewText("Saves [otel] in settings.toml in your zeta home and sends traces to the built-in receiver on 127.0.0.1:4323. Zeta needs zeta[otel] installed; this zeta checks itself first and refuses with the reason here. Another zeta install without zeta[otel] will not start until you turn this off.")}
+      details={<details className="ui-details confirmation-details"><summary>Details</summary><p>Saves [otel] in settings.toml in your zeta home and sends traces to the built-in receiver on 127.0.0.1:4323. Zeta needs zeta[otel] installed; this zeta checks itself first and refuses with the reason here. Another zeta install without zeta[otel] will not start until you turn this off.</p></details>}
       proof={{ kind: "scope", label: reviewText("I understand this applies to every zeta on this computer.") }}
       action={reviewText("Turn on telemetry")} keep={reviewText("Keep it off")} {...op(settings, true)} />}
     {note && <p className="tm-setting-note" tabIndex={-1} role={stale ? "alert" : "status"}>{note}</p>}

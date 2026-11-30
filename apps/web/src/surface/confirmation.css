@@ -8,8 +8,6 @@
   --confirmation-action-text: var(--g1-primary-text);
   --dialog-width: 34rem;
 }
-.confirmation-dialog[data-proof="name"] { --confirmation-action: var(--g1-danger);
-  --confirmation-action-text: var(--g1-bg); }
 .confirmation-dialog form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .confirmation-dialog footer {
   flex: none;
@@ -92,16 +90,21 @@
   .confirmation-name input, .confirmation-scope { min-width: 44px; min-height: 44px; }
 }
 :is(.confirmation-inline, .confirmation-dialog) button:disabled { cursor: default; opacity: .48; }
-:is(.confirmation-inline, .confirmation-dialog) button.ui-button-primary:not(:disabled) {
+:is(.confirmation-inline, .confirmation-dialog) button.ui-button-danger { --confirmation-action: var(--g1-danger); --confirmation-action-text: var(--g1-bg); }
+/* the commit is filled: primary, or danger for a loss */
+:is(.confirmation-inline, .confirmation-dialog) button:is(.ui-button-primary, .ui-button-danger):not(:disabled) {
   color: var(--confirmation-action-text);
   background: var(--confirmation-action);
   border-color: var(--confirmation-action);
 }
-:is(.confirmation-inline, .confirmation-dialog) button.ui-button-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--confirmation-action) 89%, var(--confirmation-action-text)); }
-.confirmation-dialog button.ui-button-primary:disabled { border-style: dashed; color: var(--g1-muted); }
+:is(.confirmation-inline, .confirmation-dialog) button:is(.ui-button-primary, .ui-button-danger):hover:not(:disabled) { background: color-mix(in srgb, var(--confirmation-action) 89%, var(--confirmation-action-text)); }
+/* a commit that waits for its proof is an empty dashed box whose label stays readable: no fill, no fade */
+:is(.confirmation-inline, .confirmation-dialog) button:is(.ui-button-primary, .ui-button-danger):disabled {
+  background: transparent; border-style: dashed; border-color: var(--g1-control-border); color: var(--g1-muted); opacity: 1;
+}
 :is(.confirmation-inline, .confirmation-dialog, .confirmation-activity) :focus-visible, .confirmation-trigger:focus-visible {
   outline: var(--g1-focus-ring);
-  outline-offset: 2px;
+  outline-offset: var(--g1-focus-offset);
 }
 
 @media (max-width: 37.5rem) {
@@ -114,6 +117,10 @@
     border-radius: 0;
   }
   .confirmation-dialog[data-proof="name"] .confirmation-body { flex-grow: 1; }
+  /* the sheet scrolls as one area, so no row (undo) hides in an inner scroll; the footer stays in reach at the bottom */
+  .confirmation-dialog form { flex: 1 0 auto; }
+  .confirmation-body, .confirmation-proof { overflow-y: visible; }
+  .confirmation-dialog footer { position: sticky; bottom: 0; }
   .confirmation-body dl > div { grid-template-columns: minmax(0, 1fr); }
   .confirmation-name input { font-size: max(1rem, 1em); }
   .confirmation-dialog footer { padding-bottom: max(10px, env(safe-area-inset-bottom)); }

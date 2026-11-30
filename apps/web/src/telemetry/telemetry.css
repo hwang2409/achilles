@@ -78,7 +78,7 @@
 .tm-setting h2 { margin: 0; font-size: inherit; font-weight: var(--g1-weight-strong); }
 .tm-setting p { margin: 0; }
 .tm-setting-line { color: var(--g1-muted); }
-.tm-setting-line .settings-link { margin-inline-start: var(--g1-space-2); }
+.tm-setting-line .ui-button { margin-inline-start: var(--g1-space-2); }
 .tm-setting-note { color: var(--g1-warn); }
 .tm-setting-note[role="alert"] { color: var(--g1-danger); }
 .tm-setting-skeleton { display: inline-block; width: 24ch; height: 1em; vertical-align: middle; background: var(--g1-hover); border-radius: var(--g1-radius-control); }

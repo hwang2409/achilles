@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.8.17"
@@ -27,6 +29,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - id: pin
         run: echo "sha=$(tr -d '[:space:]' < fulcrum.rev)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
@@ -34,6 +38,7 @@ jobs:
           repository: hwang2409/fulcrum
           ref: ${{ steps.pin.outputs.sha }}
           path: .cache/fulcrum
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.13
@@ -53,6 +58,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-browser-checks
       - run: bun run ../../scripts/real-zeta-gate.ts
         env:
@@ -70,17 +77,31 @@ jobs:
   evals:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      BASELINE_ACHILLES: a5a8ea4a8c26635d7bb9dae1da23e3272b8cc6c7
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-browser-checks
       # eval setup looks for each zeta pin at .cache/zeta-<sha>: the pinned one is the checkout above, and the baseline
-      # achilles revision a5a8ea4a below pins dbcb2570; checked out here, so no eval clones zeta at runtime
+      # achilles revision's pin is checked out below, so no eval clones zeta at runtime
       - run: ln -s "$PWD/.cache/zeta" ".cache/zeta-$(tr -d '[:space:]' < zeta.rev)"
+      - id: baseline-zeta
+        run: |
+          git fetch --depth=1 origin "$BASELINE_ACHILLES"
+          echo "sha=$(git show "$BASELINE_ACHILLES:zeta.rev" | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: hwang2409/zeta
-          ref: dbcb2570e94500f09ec02f1a85356438ad23c08d
-          path: .cache/zeta-dbcb2570e94500f09ec02f1a85356438ad23c08d
+          ref: ${{ steps.baseline-zeta.outputs.sha }}
+          path: .cache/zeta-${{ steps.baseline-zeta.outputs.sha }}
+          persist-credentials: false
+      - name: achilles, zeta and fulcrum checkouts keep no job token
+        run: |
+          configs=$(ls .git/config .cache/zeta*/.git/config .cache/fulcrum/.git/config)
+          echo "$configs"
+          if grep -iE 'extraheader|AUTHORIZATION' $configs; then echo "::error::a checkout kept the job token"; exit 1; fi
       - name: eval make target prepares fresh web dependencies
         timeout-minutes: 2
         run: |
@@ -115,8 +136,7 @@ jobs:
       - name: eval setup accepts the baseline achilles revision
         timeout-minutes: 10
         run: |
-          git fetch --depth=1 origin a5a8ea4a8c26635d7bb9dae1da23e3272b8cc6c7
-          git worktree add --detach .cache/achilles-baseline a5a8ea4a8c26635d7bb9dae1da23e3272b8cc6c7
+          git worktree add --detach .cache/achilles-baseline "$BASELINE_ACHILLES"
           # earlier steps let the pinned zeta create ~/.zeta at its storage epoch; an older baseline zeta refuses a newer home
           ZETA_HOME="$RUNNER_TEMP/baseline-zeta-home" EVAL_BACKEND=scripted EVAL_SETUP_ONLY=1 ACHILLES_DIR="$PWD/.cache/achilles-baseline" BASE=none REPORT_DIR=.cache/eval-ci-baseline-setup scripts/eval-watchdog.sh 120 bun scripts/eval.ts
       - run: |
@@ -210,6 +230,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - id: pin
         run: echo "sha=$(tr -d '[:space:]' < fulcrum.rev)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
@@ -217,6 +239,7 @@ jobs:
           repository: hwang2409/fulcrum
           ref: ${{ steps.pin.outputs.sha }}
           path: .cache/fulcrum
+          persist-credentials: false
       # eval setup in `bun test ./scripts/` looks for the pinned zeta here, so it clones nothing
       - id: zeta-pin
         run: echo "sha=$(tr -d '[:space:]' < zeta.rev)" >> "$GITHUB_OUTPUT"
@@ -225,6 +248,12 @@ jobs:
           repository: hwang2409/zeta
           ref: ${{ steps.zeta-pin.outputs.sha }}
           path: .cache/zeta-${{ steps.zeta-pin.outputs.sha }}
+          persist-credentials: false
+      - name: achilles, zeta and fulcrum checkouts keep no job token
+        run: |
+          configs=$(ls .git/config .cache/zeta*/.git/config .cache/fulcrum/.git/config)
+          echo "$configs"
+          if grep -iE 'extraheader|AUTHORIZATION' $configs; then echo "::error::a checkout kept the job token"; exit 1; fi
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.8.17"

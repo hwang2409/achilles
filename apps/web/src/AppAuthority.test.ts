@@ -1,6 +1,8 @@
 import "./test-dom";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { act, createElement } from "react";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, sep } from "node:path";
 import type { RenderResult } from "@testing-library/react";
 
 import { isMac } from "./keyboard";
@@ -9,6 +11,7 @@ import { getSettings, SETTINGS_KEY, updateSettings } from "./settings";
 import { READ_ONLY_REASON, WRITE_SURFACES, type WriteSurfaceId } from "./writeSurfaces";
 import { controlledRetry } from "./zeta/session";
 import { forgetRowWrites } from "./zeta/rowState";
+import { createPendingReviews, PendingReviewsProvider, reviewKey } from "./surface/pendingReviews";
 
 const { fireEvent, render, waitFor, within } = await import("@testing-library/react");
 // each test is a fresh tab: no chats held from an earlier test for the reload reclaim to take back
@@ -25,7 +28,8 @@ type Authority = "observer" | "controller";
 // `freed`: set it to let later controller hellos of an "observer" app through (a slot frees up after load).
 type Options = { vim?: boolean; freed?: { current: boolean }; path?: string; sockets?: EventTarget[]; slot?: boolean; roles?: string[]; browserPreference?: keyof ReturnType<typeof getSettings>; unsent?: boolean; unsentNew?: boolean; pending?: boolean; attached?: boolean; extraChat?: typeof chat; page?: Record<string, unknown>; tool?: object; chat?: object; joined?: object; rpc?: Record<string, (params: Record<string, unknown>, requests: readonly string[]) => object | Promise<object>>; http?: (path: string, method: string) => Response | undefined };
 
-async function withApp(authority: Authority, options: Options, check: (app: RenderResult, writes: string[], requests: string[], emit: (event: object) => void) => Promise<void>) {
+// `reload`: what a browser reload does to this tab: the app and everything it holds in memory start again
+async function withApp(authority: Authority, options: Options, check: (app: RenderResult, writes: string[], requests: string[], emit: (event: object) => void, reload: () => Promise<RenderResult>) => Promise<void>) {
   options.roles?.splice(0);
   // each app is a fresh tab
   forgetRowWrites();
@@ -97,7 +101,9 @@ async function withApp(authority: Authority, options: Options, check: (app: Rend
     (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(`http://fixture.invalid${options.path ?? "/"}${options.attached ? "?chat=session" : ""}`);
     updateSettings({ vim: options.vim ?? false, size: 14 });
     const { SurfaceRouter } = await import("./surface/SurfaceRouter");
-    app = render(createElement(SurfaceRouter));
+    // each tab holds its own reviews
+    const tab = () => createElement(PendingReviewsProvider, { value: tabReviews = createPendingReviews() }, createElement(SurfaceRouter));
+    app = render(tab());
     await act(async () => {});
     // an observer connects after a refused controller hello: give that fallback a few turns to land
     for (let turn = 0; turn < 20 && authority === "observer" && !app.container.querySelector(".observer-banner"); turn++) await act(async () => {});
@@ -109,7 +115,12 @@ async function withApp(authority: Authority, options: Options, check: (app: Rend
       expect(banner === null, "a controller tab showed the observer banner").toBe(true);
       expect(requests).toContain("hello");
     }
-    await check(app, writes, requests, emit);
+    await check(app, writes, requests, emit, async () => {
+      app!.unmount();
+      app = render(tab());
+      await act(async () => {});
+      return app;
+    });
     if (authority === "observer") {
       expect(writes).toEqual([]);
       const expected = { ...oldSettings, vim: false, size: 14 };
@@ -145,6 +156,8 @@ const sessionDetail = (metadata: object = {}): Options => ({
 });
 
 type Row = { kind: "visible" | "command" | "passive" | "local-only"; absent?: true; options?: Options; setup?: () => () => void; check: (app: RenderResult, authority: Authority, writes: string[], requests: string[], emit: (event: object) => void) => Promise<void> };
+// the review store of the tab rendered last
+let tabReviews = createPendingReviews();
 const tag = (id: WriteSurfaceId) => `[data-write-surface="${id}"]`;
 const disabled = (element: HTMLElement) => element.matches(":disabled") || element.getAttribute("aria-disabled") === "true";
 const didWrite = (writes: string[], prefix: string) => expect(writes.some((write) => write.startsWith(prefix)), `${prefix}; got ${JSON.stringify(writes)}`).toBe(true);
@@ -319,7 +332,7 @@ const accountFixture = (requests: { method: string; params: Record<string, unkno
 });
 
 async function proveSwitch(app: RenderResult, writes: string[]) {
-  const dialog = app.getByRole("dialog", { name: "review chat account switch" });
+  const dialog = app.getByRole("dialog", { name: "Review chat account switch" });
   const submit = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   expect(dialog.textContent).toContain("Fixture chat");
   expect(dialog.textContent).toContain(fromAccount);
@@ -389,7 +402,7 @@ test("chat account switch busy refusal permits one retry; a dropped reply is set
     await click(select(app, tag("auth.switch")));
     const submit = await proveSwitch(app, writes);
     await click(submit);
-    expect(app.getByText(/not changed. zeta is busy/)).toBeTruthy();
+    expect(app.getByText(/Not changed. Zeta is busy/)).toBeTruthy();
     expect(attempts).toBe(1);
     await click(submit);
     expect(await app.findByText(/current account confirmed as anthropic:fixture-ready/, {}, { timeout: 3_000 })).toBeTruthy();
@@ -427,12 +440,12 @@ const browserLogin = (cancel: boolean): Row => {
       await click(dialog.querySelector('input[type="checkbox"]')!);
       await click(dialog.querySelector('button[type="submit"]')!);
       didWrite(writes, "login_start");
-      expect(app.getByText("Waiting for your browser")).toBeTruthy();
+      expect(app.getByText("Waiting for you to finish signing in")).toBeTruthy();
       expect(locations).toEqual([sentinel]);
       if (cancel) {
         await click(select(app, tag("accounts.login-cancel")));
         expect(writes).toEqual(["login_start"]);
-        await click(app.getByRole("group").querySelector(".confirmation-actions .ui-button-primary")!);
+        await click(app.getByRole("group").querySelector(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
         expect(writes).toEqual(["login_start", "login_cancel"]);
         expect(app.getByText(/^Signed in at/)).toBeTruthy();
         expect(requests.filter(method => method === "account_list")).toHaveLength(2);
@@ -483,9 +496,9 @@ function mcpAdd(): Row {
     expect(document.body.innerHTML).not.toContain(mcpAddCanary);
     expect(roles).toHaveLength(start);
     expect(writes).toEqual([]);
-    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions .ui-button-primary")!;
+    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!;
     expect(confirm.disabled).toBe(true);
-    await click(app.getByRole("checkbox", { name: "i reviewed the scope for this connection" }));
+    await click(app.getByRole("checkbox", { name: "I reviewed the scope for this connection" }));
     expect(confirm.disabled).toBe(false);
     await act(async () => { fireEvent.submit(confirm.form!); });
     expect(command.value).toBe("");
@@ -499,7 +512,9 @@ function mcpAdd(): Row {
 
 
 function mcpWrite(id: "mcp.enabled" | "mcp.trusted" | "mcp.remove" | "mcp.test", method: string): Row {
-  const fixture = { name: "fixture-project", scope: "project", enabled: true, trusted: id === "mcp.test", status: id === "mcp.test" ? "configured" : "pending trust",
+  // test and the enabled toggle exist only for a trusted project row; trust and remove start from an untrusted one
+  const trusted = id === "mcp.test" || id === "mcp.enabled";
+  const fixture = { name: "fixture-project", scope: "project", enabled: true, trusted, status: trusted ? "configured" : "pending trust",
     auth: "none", tool_count: 0, config: { transport: "stdio", command: "<redacted>" } };
   const view = (items: object[] = [fixture]) => ({ revision: "a".repeat(64), data: { items } });
   const roles: string[] = [];
@@ -516,14 +531,14 @@ function mcpWrite(id: "mcp.enabled" | "mcp.trusted" | "mcp.remove" | "mcp.test",
     await click(trigger);
     expect(writes).toEqual([]);
     expect(roles).toHaveLength(requestStart);
-    if (id === "mcp.test") await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
-    else if (id !== "mcp.enabled") await change(app.getByRole("textbox", { name: "type fixture-project to confirm" }), "fixture-project");
-    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions .ui-button-primary")!;
+    if (id === "mcp.test") await click(app.getByRole("checkbox", { name: "I reviewed the scope" }));
+    else if (id !== "mcp.enabled") await change(app.getByRole("textbox", { name: "Type fixture-project to confirm" }), "fixture-project");
+    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!;
     expect(confirm.disabled).toBe(false);
     if (id === "mcp.enabled") await click(confirm);
     else await act(async () => { fireEvent.submit(confirm.form!); });
     if (authority === "observer") {
-      expect(app.getByRole("alert").textContent).toContain("too many tabs control zeta");
+      expect(app.getByRole("alert").textContent).toContain("Too many tabs control zeta");
       expect(roles.slice(requestStart)).toEqual(["controller"]);
       expect(writes).toEqual([]);
     } else {
@@ -564,9 +579,9 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
     try {
       const startReview = async () => {
         await click(select(app, tag("mcp.auth-start")));
-        const dialog = app.getByRole("dialog", { name: "review OAuth sign-in" });
+        const dialog = app.getByRole("dialog", { name: "Review OAuth sign-in" });
         expect(disabled(dialog.querySelector("button[type=submit]")!)).toBe(true);
-        await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
+        await click(app.getByRole("checkbox", { name: "I reviewed the scope" }));
         edited = changed;
         await act(async () => {
           fireEvent.submit(dialog.querySelector("form")!);
@@ -576,8 +591,8 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
       const initial = roles.length;
       if (action === "logout") {
         await click(select(app, tag("mcp.auth-logout")));
-        const dialog = app.getByRole("dialog", { name: "review saved sign-in deletion" });
-        const proof = app.getByRole("textbox", { name: `type ${name} to confirm` });
+        const dialog = app.getByRole("dialog", { name: "Review saved sign-in deletion" });
+        const proof = app.getByRole("textbox", { name: `Type ${name} to confirm` });
         await change(proof, "not-the-name");
         expect(disabled(dialog.querySelector("button[type=submit]")!)).toBe(true);
         await change(proof, name);
@@ -589,7 +604,7 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
         await startReview();
       }
       if (authority === "observer") {
-        expect(app.getByRole("alert").textContent).toContain("too many tabs control zeta");
+        expect(app.getByRole("alert").textContent).toContain("Too many tabs control zeta");
         expect(roles.slice(initial)).toEqual(["controller"]);
         expect(writes).toEqual([]);
         expect(replacements).toEqual([]);
@@ -597,7 +612,7 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
       }
       if (changed) {
         expect(writes, `${action}: stale review must not send an OAuth write`).toEqual([]);
-        expect(app.getByRole("alert").textContent).toContain("configuration changed elsewhere");
+        expect(app.getByRole("alert").textContent).toContain("Configuration changed elsewhere");
         expect(roles.slice(initial)).toEqual([]);
         expect(replacements).toEqual([]);
         if (action === "start") expect(popup.closed).toBe(true);
@@ -607,7 +622,7 @@ function mcpOAuth(action: "start" | "cancel" | "logout", changed = false): Row {
         await click(select(app, tag("mcp.auth-cancel")));
         const group = app.getByRole("group", { name: /started saving the credential/ });
         expect(writes).toEqual(["mcp_auth_start"]);
-        await click(group.querySelector(".confirmation-actions .ui-button-primary")!);
+        await click(group.querySelector(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
       }
       expect(writes).toEqual(action === "cancel" ? ["mcp_auth_start", "mcp_auth_cancel"] : [`mcp_auth_${action}`]);
       expect(roles.slice(initial)).toEqual([]);
@@ -667,7 +682,7 @@ function agentControl(id: "agents.spawn" | "agents.cancel"): Row {
       expect(app.getAllByText(READ_ONLY_REASON).length).toBeGreaterThan(0);
       // the click on the unavailable control opens no review
       await click(control);
-      expect(document.querySelector(".confirmation-actions .ui-button-primary") === null, "review opened").toBe(true);
+      expect(document.querySelector(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)") === null, "review opened").toBe(true);
       expect(writes.slice(written)).toEqual([]);
       return;
     }
@@ -680,10 +695,10 @@ function agentControl(id: "agents.spawn" | "agents.cancel"): Row {
     } else await click(await app.findByRole("button", { name: "cancel run" }));
     expect(roles).toHaveLength(before);
     expect(writes.slice(written)).toEqual([]);
-    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions .ui-button-primary")!;
+    const confirm = document.querySelector<HTMLButtonElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!;
     expect(confirm.disabled).toBe(true);
-    if (spawning) await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
-    else await change(app.getByRole("textbox", { name: /type fixture-profile · ture-run to confirm/ }), "fixture-profile · ture-run");
+    if (spawning) await click(app.getByRole("checkbox", { name: "I reviewed the scope" }));
+    else await change(app.getByRole("textbox", { name: /Type fixture-profile · ture-run to confirm/ }), "fixture-profile · ture-run");
     expect(confirm.disabled).toBe(false);
     await act(async () => { fireEvent.submit(confirm.form!); });
     expect(await app.findByText(spawning ? /spawned fixture-profile:/ : /cancellation requested\./)).toBeTruthy();
@@ -701,6 +716,245 @@ test("spawn from a chat refuses a parent that is not the chat on screen", async 
     expect(await app.findByText("this chat is not attached in this tab. reload the chat, then try again.")).toBeTruthy();
     expect(app.queryByRole("option", { name: "fixture-profile" })).toBeNull();
     expect(writes.filter((write) => write.startsWith("child_run"))).toEqual([]);
+  });
+});
+
+// U7d: a spawn or cancel review that a route takes off screen while its request is in flight. the app holds the request above
+// every route, so the chat's review shows it again, and no route lets the same write reach zeta twice.
+// [what the user sees in the review afterwards: step chip, status line], or null for no review
+type Held = [string, string] | null;
+const busyText = "zeta is busy. wait for the parent to be idle, then try again.";
+const notConfirmed = "We could not confirm this. Check the Agents list before trying again.";
+const heldStates = {
+  pending: ["Confirming…", "Finishing…"],
+  ok: null,
+  error: ["Not changed", busyText],
+  unknown: ["Result unknown", notConfirmed],
+  timeout: ["Result unknown", notConfirmed],
+} as const satisfies Record<string, Held>;
+type HeldState = keyof typeof heldStates;
+const otherChat = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+const nativeMatchMedia = window.matchMedia;
+// happy-dom answers false for a comma-separated media list; a browser matches when any part matches
+const narrowMedia = (query: string) => Object.defineProperty(nativeMatchMedia.call(window, query), "matches",
+  { value: query.split(",").some((part) => nativeMatchMedia.call(window, part.trim()).matches) });
+const happyViewport = (size: { width: number; height: number }) => (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM.setViewport(size);
+const reviewDialog = () => [...document.querySelectorAll<HTMLDialogElement>("dialog.confirmation-dialog")].find((node) => node.open) ?? null;
+const agentsDialog = () => document.querySelector<HTMLDialogElement>("dialog.chat-agents");
+const popTo = (url: string) => act(async () => { history.replaceState({}, "", url); dispatchEvent(new PopStateEvent("popstate")); });
+const loaded = (app: RenderResult, id: string) => waitFor(() => {
+  expect(new URLSearchParams(location.search).get("chat")).toBe(id);
+  expect(app.queryByText("loading chat…")).toBeNull();
+  expect(app.queryByRole("button", { name: "Agents" })).not.toBeNull();
+}, { timeout: 3000 });
+const pick = async (app: RenderResult, id: string) => { await click(await waitFor(() => select(app, `a[data-chat-id="${id}"]`))); await loaded(app, id); };
+const viaDrawer = async (app: RenderResult, id: string) => {
+  await click(app.getByRole("button", { name: "open menu" }));
+  await pick(app, id);
+  expect(app.container.querySelector(".app-shell.drawer-open")).toBeNull();
+};
+// back at the chat the user opens nothing: a review the chat still holds shows by itself, with its agents dialog under it
+const reopen = async (app: RenderResult) => { await act(async () => {}); return app; };
+// `leave` takes the review off screen (or tries to) and gives the app now shown; `back` returns to the chat.
+// `unmounts`: the route unmounts the review on 392f43e9
+type Route = { leave(app: RenderResult, reload: () => Promise<RenderResult>): Promise<RenderResult | void>; back(app: RenderResult): Promise<RenderResult>; unmounts: boolean };
+const unmountRoutes: Record<string, Route> = {
+  "Esc chain": { unmounts: false, back: async (app) => app, leave: async () => {
+    for (let press = 0; press < 5; press++) {
+      await keydown(document.activeElement ?? document.body, "Escape");
+      await act(async () => { fireEvent(reviewDialog()!, new Event("cancel", { cancelable: true })); });
+    }
+  } },
+  // chromium's close watcher on a repeated Esc: a cancel the page cannot stop on every dialog, top down, then a close
+  "nested Esc": { unmounts: false, back: async (app) => app, leave: async () => {
+    for (let press = 0; press < 5; press++) await act(async () => {
+      const group = [reviewDialog(), agentsDialog()].filter((node): node is HTMLDialogElement => !!node?.open);
+      group.forEach((node) => fireEvent(node, new Event("cancel", { cancelable: false })));
+      group.forEach((node) => node.close());
+    });
+  } },
+  "Back/Forward": { unmounts: true, leave: async (app) => { await popTo("/?chat=other"); await loaded(app, "other"); },
+    back: async (app) => { await popTo("/?chat=session"); await loaded(app, "session"); return reopen(app); } },
+  "chat switch": { unmounts: true, leave: (app) => pick(app, "other"), back: async (app) => { await pick(app, "session"); return reopen(app); } },
+  "drawer close at 390": { unmounts: true, leave: (app) => viaDrawer(app, "other"), back: async (app) => { await viaDrawer(app, "session"); return reopen(app); } },
+  // another place from the sidebar: the chat surface stays mounted under it, so this one never lost the review
+  "another place and back": { unmounts: false, leave: async (app) => {
+    await click(select(app, 'nav a[href="/agents"]'));
+    await waitFor(() => expect(location.pathname).toBe("/agents"));
+  }, back: async (app) => { await pick(app, "session"); return reopen(app); } },
+  // a reload keeps nothing in memory, so its review cannot come back: the Agents list is where to look
+  reload: { unmounts: true, leave: (_app, reload) => reload(), back: async (app) => { await loaded(app, "session"); return reopen(app); } },
+};
+// each write's review from the chat's Agents dialog, sent as far as zeta. `send` reviews and confirms it again
+const writeFlows = {
+  spawn: { method: "child_run_spawn", ok: { accepted: true, run_id: "new-fixture-run" },
+    after: [agentRun({ status: "running", accepts_follow_ups: false, current_step: "running" }), agentRun({ run_id: "new-fixture-run", description: "reviewed task", status: "running", accepts_follow_ups: false, current_step: "running" })],
+    list: ["fixture-profile fixture taskrunning", "fixture-profile reviewed taskrunning"], send: async (app: RenderResult) => {
+    if (!app.queryByRole("textbox", { name: "task" })) await click(app.getByRole("button", { name: "+ spawn agent" }));
+    await app.findByRole("option", { name: "fixture-profile" });
+    await change(app.getByRole("combobox", { name: "profile" }), "fixture-profile");
+    await change(app.getByRole("textbox", { name: "task" }), "reviewed task");
+    await act(async () => { fireEvent.submit((select(app, tag("agents.spawn")) as HTMLButtonElement).form!); });
+    await click(app.getByRole("checkbox", { name: "I reviewed the scope" }));
+    await act(async () => { fireEvent.submit(reviewDialog()!.querySelector("form")!); });
+  } },
+  cancel: { method: "child_run_cancel", ok: { accepted: true, run_id: "fixture-run", state: "cancelling" },
+    after: [agentRun({ status: "finishing", accepts_follow_ups: false, current_step: "finishing" })], list: ["fixture-profile fixture taskfinishing"], send: async (app: RenderResult) => {
+    if (!app.queryByRole("button", { name: "cancel run" })) await click(await waitFor(() => select(app, ".chat-agents-runs .agents-row")));
+    await click(await app.findByRole("button", { name: "cancel run" }));
+    await change(app.getByRole("textbox", { name: /Type fixture-profile · ture-run to confirm/ }), "fixture-profile · ture-run");
+    await act(async () => { fireEvent.submit(reviewDialog()!.querySelector("form")!); });
+  } },
+} as const;
+
+const heldTable = (Object.keys(writeFlows) as Array<keyof typeof writeFlows>).flatMap((write) => Object.keys(unmountRoutes)
+  .flatMap((route) => (Object.keys(heldStates) as HeldState[]).map((state) => [write, route, state] as const)));
+test.each(heldTable)("a %s review off screen by %s while its request ends %s: zeta gets it once, and the chat shows the outcome", async (write, routeName, state) => {
+  const route = unmountRoutes[routeName]!;
+  const flow = writeFlows[write];
+  const narrow = routeName === "drawer close at 390";
+  const viewport = { width: innerWidth, height: innerHeight };
+  const realTimeout = globalThis.setTimeout;
+  // the review's own bound (40 s for both kinds) is the only timer this row moves; every other timer runs for real
+  const bounds: Array<() => void> = [];
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => ms === 40_000 ? (bounds.push(run), 0)
+    : realTimeout(run, ms, ...rest)) as typeof setTimeout;
+  if (narrow) { happyViewport({ width: 390, height: 844 }); window.matchMedia = narrowMedia; }
+  const replies: Array<(reply: object) => void> = [];
+  // zeta's catalog after the write applied
+  let committed = false;
+  try {
+    await withApp("controller", { ...agentOptions([flow.method], "running", {
+      status: () => ({ result: { state: "idle", session: { session_id: "session", cwd: "/fixture",
+        agent_catalog: [{ name: "fixture-profile", description: "fixture profile", tools: [] }] } } }),
+      resume: (params) => ({ result: { session: { session_id: params.session_id } } }),
+      [flow.method]: () => new Promise((reply) => { replies.push(reply); }),
+      agent_run_catalog: () => ({ result: { revision: "1", data: { items: committed ? flow.after : [agentRun({ status: "running", accepts_follow_ups: false, current_step: "running" })] } } }),
+    }), extraChat: otherChat }, async (first, _writes, requests, _emit, reload) => {
+      const sent = () => requests.filter((method) => method === flow.method).length;
+      await openAgents(first);
+      await flow.send(first);
+      await waitFor(() => expect(sent()).toBe(1));
+      expect(reviewDialog()?.querySelector(".confirmation-step")?.textContent).toBe("Confirming…");
+
+      const left = await route.leave(first, reload) ?? first;
+      if (route.unmounts) expect(reviewDialog(), "the route took the review off screen").toBeNull();
+      // the request ends while the review is off screen
+      const reply = { ok: { result: { data: flow.ok } }, error: { error: { code: -32004, message: "busy" } },
+        unknown: { result: { data: { accepted: false } } } }[state as "ok" | "error" | "unknown"];
+      if (reply) await act(async () => { replies[0]!(reply); });
+      if (state === "timeout") { expect(bounds).toHaveLength(1); await act(async () => { bounds[0]!(); }); }
+      const app = await route.back(left);
+
+      const shown: Held = routeName === "reload" ? null : heldStates[state];
+      // a settled success needs nothing from the user: the chat does not reopen its agents dialog
+      if (state === "ok" && route.unmounts) expect(agentsDialog(), "no reopen after a success").toBeNull();
+      await waitFor(() => {
+        const review = reviewDialog();
+        expect(review && [review.querySelector(".confirmation-step")?.textContent, review.querySelector(".confirmation-status")?.textContent]).toEqual(shown && [...shown]);
+      });
+      // the review is the top modal, over its agents dialog, and holds focus
+      if (shown) expect([agentsDialog()?.hasAttribute("data-covered"), reviewDialog()!.hasAttribute("data-covered"), reviewDialog()!.contains(document.activeElement)],
+        "review on top with focus").toEqual([true, false, true]);
+      if (shown) expect([...reviewDialog()!.querySelectorAll<HTMLInputElement>(".confirmation-proof input")].map((input) => input.type === "checkbox" ? input.checked : input.value),
+        "the proof the user gave").toEqual([write === "spawn" ? true : "fixture-profile · ture-run"]);
+      if (state === "pending" && shown) expect(reviewDialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, "a pending review cannot be sent again").toBe(true);
+      // where focus goes when the review ends: its opener, or after a remount closed the spawn form, the form's toggle
+      const opener = write === "cancel" ? "cancel run" : route.unmounts ? "+ spawn agent" : "review spawn";
+      if (state === "pending" && shown) {
+        const reads = requests.filter((method) => method === "agent_run_catalog").length;
+        committed = true;
+        await act(async () => { replies[0]!({ result: { data: flow.ok } }); });
+        await waitFor(() => expect(reviewDialog(), "the commit closes the review").toBeNull());
+        expect(document.activeElement?.textContent, "focus after the commit").toBe(opener);
+        // the list on screen rereads once: a reader of a view the route unmounted reads nothing
+        await waitFor(() => expect([...document.querySelectorAll(".chat-agents-runs .agents-row")].map((row) => row.textContent), "the list after the commit").toEqual(flow.list));
+        expect(requests.filter((method) => method === "agent_run_catalog").length - reads, "catalog reads after the commit").toBe(1);
+      }
+      // the user sends the same write again while the first may still apply: zeta still gets one
+      if ((state === "unknown" || state === "timeout") && shown) {
+        await click(reviewDialog()!.querySelector<HTMLButtonElement>(".dialog-close")!);
+        expect(document.activeElement?.textContent, "focus after Close").toBe(opener);
+        await flow.send(app);
+        await act(async () => {});
+      }
+      expect(sent(), "requests zeta received").toBe(1);
+    });
+  } finally {
+    globalThis.setTimeout = realTimeout;
+    if (narrow) { happyViewport(viewport); window.matchMedia = nativeMatchMedia; }
+  }
+});
+
+// P-2: the header's page-code versions control said "History", which read as the chat's history
+test("the chat header opens the page's code versions as Versions", async () => {
+  await withApp("controller", { attached: true, http: (path) => path.endsWith("/versions") ? Response.json({ code: [], tools: [] }) : undefined }, async (app) => {
+    const versions = await app.findByRole("button", { name: "Versions" });
+    expect(app.queryByRole("button", { name: "History" })).toBeNull();
+    await click(versions);
+    expect(app.getByRole("dialog", { name: "Versions" })).toBeTruthy();
+  });
+});
+
+// U2c strict M1, m1: the sign-in review closed itself at the caller's 20 s login_start limit with focus on <body>, and Go back
+// lost focus too. now "Opening sign-in…" covers login_start, the review's 45 s bound is its only limit, and the review ends
+// on the owner's unknown line with focus kept in it; closing it gives focus back to the button that opened it
+test.each(["hung login_start", "go back"] as const)("sign-in review, %s: it never closes on its own, and focus comes back to its opener", async (path) => {
+  const realTimeout = globalThis.setTimeout;
+  const bounds: Array<() => void> = [];
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => ms === 45_000 ? (bounds.push(run), 0)
+    : realTimeout(run, ms, ...rest)) as typeof setTimeout;
+  const originalOpen = window.open;
+  window.open = (() => ({ opener: window, closed: false, close() {}, location: { replace() {} } })) as unknown as typeof window.open;
+  try {
+    await withApp("controller", { path: "/accounts", rpc: {
+      account_list: () => ({ result: { revision: "a".repeat(64), data: { accounts: [] } } }),
+      // zeta never answers; only the review's bound ends the wait
+      login_start: () => new Promise(() => {}),
+    } }, async (app, writes) => {
+      const opener = await app.findByRole("button", { name: "Sign in to Claude" });
+      await click(opener);
+      const dialog = app.getByRole("dialog", { name: "Review browser sign-in" });
+      if (path === "go back") {
+        await click(within(dialog).getByRole("button", { name: "Go back" }));
+        await act(async () => {});
+        expect(document.activeElement === opener, `focus: ${document.activeElement?.outerHTML.slice(0, 80)}`).toBe(true);
+        return;
+      }
+      await click(dialog.querySelector('input[type="checkbox"]')!);
+      await click(dialog.querySelector('button[type="submit"]')!);
+      await waitFor(() => expect(writes).toEqual(["login_start"]));
+      expect([dialog.querySelector(".confirmation-step")?.textContent, dialog.querySelector(".confirmation-status")?.textContent]).toEqual(["Confirming…", "Opening sign-in…"]);
+      // past the caller's old 20 s limit nothing changes: there is no other timer
+      expect(bounds).toHaveLength(1);
+      await act(async () => { bounds[0]!(); });
+      await waitFor(() => expect(dialog.querySelector(".confirmation-status")?.textContent).toBe("We could not confirm this. Check Accounts before trying again."));
+      expect(dialog.open && dialog.contains(document.activeElement), "the review stays, with focus in it").toBe(true);
+      await click(within(dialog.querySelector("footer")!).getByRole("button", { name: "Close" }));
+      await act(async () => {});
+      expect(app.queryByRole("dialog", { name: "Review browser sign-in" })).toBeNull();
+      const back = app.queryByRole("button", { name: "Sign in to Claude" });
+      expect(!!back && document.activeElement === back, `focus: ${document.activeElement?.outerHTML.slice(0, 80)}`).toBe(true);
+      expect(writes).toEqual(["login_start"]);
+    });
+  } finally { globalThis.setTimeout = realTimeout; window.open = originalOpen; }
+});
+
+// the chat shows a held spawn or cancel again only while it needs the user: a request in flight, or a result that is unknown
+// or failed. a settled success never reopens it, and it waits while the user types in a field
+test("a held agents review does not take focus from a field with typed text; it opens when the field loses focus", async () => {
+  await withApp("controller", { attached: true }, async (app) => {
+    await loaded(app, "session");
+    const field = app.getByRole("textbox", { name: "message" });
+    await change(field, "a draft in progress");
+    await act(async () => { field.focus(); });
+    const attempt = { level: 2, kind: "agentsSpawn", at: "session", title: "spawn an agent", action: "spawn agent", keep: "keep draft",
+      effect: "spawn worker", scope: "chat", current: "no child", after: "runs", undo: "no", proof: { kind: "scope" },
+      execute: () => new Promise(() => {}), checkResult: async () => ({ status: "unknown" }) } as unknown as Parameters<typeof tabReviews.send>[1];
+    await act(async () => { void tabReviews.send(reviewKey("agentsSpawn", "session"), attempt); });
+    expect([agentsDialog(), reviewDialog(), document.activeElement === field], "typing: nothing opens, focus stays").toEqual([null, null, true]);
+    await act(async () => { field.blur(); fireEvent.focusOut(field); });
+    await waitFor(() => expect(reviewDialog()?.querySelector(".confirmation-status")?.textContent).toBe("Finishing…"));
   });
 });
 
@@ -842,7 +1096,7 @@ const rows: Record<WriteSurfaceId, Row> = {
       return;
     }
     await run("/accounts");
-    expect(app.queryByRole("dialog", { name: "review chat account switch" })).toBeNull();
+    expect(app.queryByRole("dialog", { name: "Review chat account switch" })).toBeNull();
     expect(writes).not.toContain("account_switch");
     await run(`/accounts ${toAccount}`);
     await click(await proveSwitch(app, writes));
@@ -923,7 +1177,7 @@ const rows: Record<WriteSurfaceId, Row> = {
     // the edit control appears on a revealed file that zeta sent as a raw document; it takes control like "+ new".
     await click(await app.findByRole("button", { name: /fixture-skill/ }));
     await click(app.getByText("show skill text", { selector: "button", exact: true }));
-    await click(await app.findByText("edit", { selector: tag("library.edit"), exact: true }));
+    await click(await app.findByText("Edit", { selector: tag("library.edit"), exact: true }));
     if (authority === "observer") {
       expect(app.getByText(/^zeta is still full at .+\.$/)).toBeTruthy();
       expect(app.container.querySelector(".library-editor")).toBeNull();
@@ -947,9 +1201,9 @@ const rows: Record<WriteSurfaceId, Row> = {
     await click(await app.findByRole("switch", { name: "Record telemetry" }));
     const dialog = await app.findByRole("dialog", { name: "Turn on telemetry?" });
     await click(app.getByRole("checkbox", { name: "I understand this applies to every zeta on this computer." }));
-    await click(dialog.querySelector<HTMLElement>(".confirmation-actions .ui-button-primary")!);
+    await click(within(dialog).getByRole("button", { name: "Turn on telemetry" }));
     if (authority === "observer") {
-      expect((await app.findByRole("alert")).textContent).toBe("not changed. too many tabs control zeta, or another app does. close one, then try again.");
+      expect((await app.findByRole("alert")).textContent).toBe("Not changed. Too many tabs control zeta, or another app does. Close one, then try again.");
       return;
     }
     expect(await app.findByText("Saved. Restart zeta to start recording.")).toBeTruthy();
@@ -1033,7 +1287,7 @@ test.each(WRITE_SURFACES)("public authority: $id", async ({ id, visibility }) =>
 
 test.each([
   ["child", { parent_session_id: "parent" }, "This is a sub-agent's chat. Open its parent chat to continue."],
-  ["leased", { in_use: true, owner_pid: 999999 }, "this session is active in another zeta process. close it there, then try again."],
+  ["leased", { in_use: true, owner_pid: 999999 }, "This chat is open in another Zeta window. Close it there, then try again."],
   ["offline", {}, "Connect to zeta to continue this chat."],
   ["pending", {}, "Opening this chat…"],
 ] as const)("session continuation detail: %s", async (name, metadata, reason) => {
@@ -1082,8 +1336,8 @@ for (const authority of ["controller", "observer"] as const) test(`continuation 
 });
 
 test.each([
-  [-32004, "session_owned", "this session is active in another zeta process. close it there, then try again."],
-  [-32003, "session_not_found", "this session no longer exists. refresh sessions to update the list."],
+  [-32004, "session_owned", "This chat is open in another Zeta window. Close it there, then try again."],
+  [-32003, "session_not_found", "This chat no longer exists. Refresh the list of chats."],
 ] as const)("continuation attachment sanitizes %s %s", async (code, reason, copy) => {
   const resume = () => ({ error: { code, message: "fixture raw error 999999", data: { code: reason, owner: { pid: 999999, surface: "fixture surface" } } } });
   await withApp("controller", { path: "/?chat=session#continue-chat", chat, rpc: { resume } }, async (app, writes) => {
@@ -1182,6 +1436,53 @@ test("a typed create draft comes back after the socket drops and reconnects", as
   });
 });
 
+// every Tabs set switches its view in place: the page stays loaded (the socket is not opened again), focus stays on the
+// clicked tab, the address names the new view and Back has one more entry. a module page has no chat, so the switch asks
+// zeta for no chat state
+const tabProject = { project_id: "p_tabs", name: "tabs", path: "/fixture/tabs", session_count: 0, memory_count: 0, inbox: { new: 0, claimed: 0, done: 0 } };
+// keyed by the file that renders the Tabs set; the guard below fails when a file renders <Tabs and has no row here
+const tabSets: [string, Options, string][] = [
+  ["library/LibraryModule.tsx", { ...library(false), rpc: { ...library(false).rpc, agent_profile_catalog: () => ({ result: { revision: "r", data: { items: [] } } }) } }, "/agent-profiles"],
+  ["mcp/McpViews.tsx", { path: "/settings/connections", rpc: {
+    hello: (params) => ({ result: { protocol_version: "1.2", capabilities: { features: params.features, requests: ["mcp_server_list"] } } }),
+    mcp_server_list: () => ({ result: { revision: "a".repeat(64), data: { items: [] } } }),
+  } }, "/settings/connections/user"],
+  ["projects/ProjectsModule.tsx", { path: "/projects/p_tabs/memory", rpc: { state_projects: () => ({ result: { items: [tabProject], next_cursor: null, as_of_ns: 1 } }) } }, "/projects/p_tabs/inbox"],
+  ["settings/SettingsPlace.tsx", { path: "/settings" }, "/settings/accounts"],
+  ["telemetry/TelemetryModule.tsx", { path: "/settings/telemetry", rpc: { telemetry_overview: () => ({ error: { code: -32000, message: "fixture: no telemetry" } }) } },
+    "/settings/telemetry/sessions"],
+];
+test("every file that renders <Tabs has a row in the in-place tab table", () => {
+  const root = import.meta.dir;
+  const found = (readdirSync(root, { recursive: true }) as string[])
+    .filter((file) => file.endsWith(".tsx") && !/\.test\.tsx$/.test(file))
+    .flatMap((file) => readFileSync(join(root, file), "utf8").split("\n").flatMap((line, index) => /<Tabs\b/.test(line) ? [{ file: file.split(sep).join("/"), at: `${file.split(sep).join("/")}:${index + 1}` }] : []));
+  const keys = new Set(tabSets.map(([file]) => file));
+  expect({ missing: found.filter(({ file }) => !keys.has(file)).map(({ at }) => at), stale: [...keys].filter((key) => !found.some(({ file }) => file === key)) })
+    .toEqual({ missing: [], stale: [] });
+});
+test.each(tabSets)("%s tabs switch the view in place and keep focus on the clicked tab", async (_name, options, next) => {
+  await withApp("controller", options, async (app, _writes, requests) => {
+    const tab = () => app.container.querySelector<HTMLAnchorElement>(`.ui-tabs a[href="${next}"]`);
+    await waitFor(() => expect(tab()).not.toBeNull());
+    const start = requests.length;
+    const entries = history.length;
+    let navigated = true;
+    const seen = (event: Event) => { navigated = !event.defaultPrevented; };
+    document.addEventListener("click", seen);
+    try {
+      tab()!.focus();
+      await click(tab()!);
+    } finally { document.removeEventListener("click", seen); }
+    await waitFor(() => expect(tab()?.getAttribute("aria-current")).toBe("page"));
+    for (let turn = 0; turn < 5; turn++) await act(async () => {});
+    const current = [...tab()!.closest(".ui-tabs")!.querySelectorAll("a[aria-current]")].map((link) => link.getAttribute("href"));
+    expect({ navigated, path: location.pathname, added: history.length - entries, focus: document.activeElement?.getAttribute("href"), current })
+      .toEqual({ navigated: false, path: next, added: 1, focus: next, current: [next] });
+    expect(requests.slice(start).filter((method) => ["hello", "resume", "new_session", "session_history_and_subscribe", "GET /api/zeta/discovery"].includes(method))).toEqual([]);
+  });
+});
+
 const requestApprovalChange = async (app: RenderResult) => {
   await click(select(app, tag("composer.auto-approve")));
 };
@@ -1206,9 +1507,9 @@ test.each([
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe(start === "on" ? "true" : "false"));
     await click(toggle);
     if (start === "off") {
-      await app.findByRole("dialog", { name: "Turn on telemetry?" });
+      const dialog = await app.findByRole("dialog", { name: "Turn on telemetry?" });
       await click(app.getByRole("checkbox", { name: "I understand this applies to every zeta on this computer." }));
-      await click(document.querySelector<HTMLElement>("dialog .confirmation-actions .ui-button-primary")!);
+      await click(within(dialog).getByRole("button", { name: "Turn on telemetry" }));
     } else {
       await click(within(await app.findByRole("group", { name: "Turn off telemetry? Recording stops after zeta restarts. What it recorded stays." })).getByRole("button", { name: "Turn off" }));
     }
@@ -1372,7 +1673,7 @@ test.each([
     const cancel = await app.findByRole("button", { name: "cancel run" });
     expect(disabled(cancel)).toBe(true);
     await click(cancel);
-    expect(document.querySelector(".confirmation-actions .ui-button-primary") === null, "review opened").toBe(true);
+    expect(document.querySelector(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)") === null, "review opened").toBe(true);
     await change(await app.findByRole("textbox", { name: "message fixture-profile" }), "fixture follow-up");
     expect(disabled(select(app, tag("agents.send")))).toBe(true);
     expect(app.getAllByText(controlledReason).length).toBeGreaterThan(0);
@@ -1432,11 +1733,12 @@ test("try again shows it is trying, then says the chat is still held", async () 
   });
 });
 
-test("a default attach whose newest chat is held elsewhere opens a fresh chat without retrying", async () => {
+test("a default attach whose newest chat is held elsewhere shows the new-chat box without retrying and makes no chat", async () => {
   await withApp("controller", { chat, rpc: { resume: () => refusal } }, async (app, writes) => {
-    for (let turn = 0; turn < 20 && !writes.includes("new_session"); turn++) await act(async () => {});
-    // one refused resume, then the fresh chat (this fixture's new_session reuses the id, so its own resume follows)
-    expect(writes.slice(0, writes.indexOf("new_session"))).toEqual(["resume"]);
+    await waitFor(() => select(app, ".empty-chat"));
+    for (let turn = 0; turn < 20; turn++) await act(async () => {});
+    // one refused resume, and no new_session: the chat is made on the first send
+    expect(writes).toEqual(["resume"]);
     expect(app.queryByText(notice)).toBeNull();
   });
 });
@@ -1933,10 +2235,10 @@ test("at 390 the rename field takes the whole header: the crumb and actions step
   try {
     await withApp("controller", { attached: true }, async (app) => {
       const header = select(app, ".shell-header > .chat-header");
-      expect(display(header), "the crumb and actions show at rest").toEqual(["idleAgentsHistory: flex", "Home: block", "/: block"]);
+      expect(display(header), "the crumb and actions show at rest").toEqual(["idleAgentsVersions: flex", "Home: block", "/: block"]);
       await click(app.getByRole("button", { name: "Rename chat: Fixture chat" }));
       expect(getComputedStyle(select(app, ".chat-title-edit")).flexGrow).toBe("1");
-      expect(display(header), "the crumb and actions keep their room").toEqual(["idleAgentsHistory: none", "Home: none", "/: none"]);
+      expect(display(header), "the crumb and actions keep their room").toEqual(["idleAgentsVersions: none", "Home: none", "/: none"]);
     });
   } finally {
     styles.forEach((style) => style.remove());
@@ -2425,6 +2727,23 @@ test.each([
   } finally { pushes.mockRestore(); }
 });
 
+// Back or Forward to an old address takes its Settings page in place too, on the same connection
+test.each([
+  ["/accounts", "/settings/accounts", "Accounts"],
+  ["/connections/user/fixture", "/settings/connections/user/fixture", "Connections"],
+  ["/telemetry/sessions/s_fixture", "/settings/telemetry/sessions/s_fixture", "Telemetry"],
+  ["/settings#telemetry", "/settings/telemetry", "Telemetry"],
+] as const)("Back or Forward to the old address %s lands on %s", async (old, next, page) => {
+  await withApp("controller", { path: "/settings", rpc: { telemetry_overview: () => ({ error: { code: -32000, message: "fixture: no telemetry" } }) } }, async (app, _writes, requests) => {
+    await waitFor(() => expect(currentPage(app)).toEqual(["General"]));
+    const start = requests.length;
+    await act(async () => { history.replaceState({}, "", old); dispatchEvent(new PopStateEvent("popstate")); });
+    await waitFor(() => expect(currentPage(app)).toEqual([page]));
+    expect(location.pathname + location.hash).toBe(next);
+    expect(requests.slice(start).filter((method) => method === "hello")).toEqual([]);
+  });
+});
+
 test("on a Settings page the sidebar lists Settings once, current, and never Accounts, Connections or Telemetry", async () => {
   await withApp("controller", { path: "/settings/connections/user" }, async (app) => {
     const sidebar = within(select(app, "#surface-sidebar"));
@@ -2494,7 +2813,7 @@ test("the Telemetry page has one on/off: after this tab turns it on and zeta rec
     await click(toggle);
     const dialog = await app.findByRole("dialog", { name: "Turn on telemetry?" });
     await click(app.getByRole("checkbox", { name: "I understand this applies to every zeta on this computer." }));
-    await click(dialog.querySelector<HTMLElement>(".confirmation-actions .ui-button-primary")!);
+    await click(within(dialog).getByRole("button", { name: "Turn on telemetry" }));
     await app.findByText("Saved. Restart zeta to start recording.");
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     expect(app.queryByText(/Telemetry is off|Nothing is recorded\./)).toBeNull();

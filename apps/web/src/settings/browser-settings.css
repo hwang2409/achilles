@@ -5,7 +5,7 @@
 .settings-row-label p { margin: 0; color: var(--g1-muted); }
 .theme-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .theme-options button { display: flex; align-items: center; justify-content: space-between; min-width: 0; min-height: var(--g1-control-height); gap: 8px; padding: 0 8px; color: var(--g1-fg); font: inherit; text-align: left; background: transparent; border: 1px solid var(--g1-control-border); }
-.theme-options button:focus-visible, .settings-segments button:focus-visible, .settings-link:focus-visible { outline: var(--g1-focus-ring); outline-offset: -2px; }
+.theme-options button:focus-visible, .settings-segments button:focus-visible { outline: var(--g1-focus-ring); outline-offset: -2px; }
 .settings-swatch { display: grid; grid-template-columns: repeat(6, 8px); height: 16px; padding: 1px; background: var(--g1-rule); }
 .settings-swatch > span { display: block; }
 .font-options { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: center; gap: 8px 10px; }
@@ -24,11 +24,6 @@
 .settings-toggle[aria-checked="true"] span { background: var(--g1-fg); transform: translateX(14px); }
 .settings-reset { display: flex; flex-wrap: wrap; align-items: center; gap: var(--g1-space-1) var(--g1-space-4); padding-top: var(--g1-space-2); }
 .settings-reset > span { color: var(--g1-muted); }
-.settings-link { padding: 0; color: var(--g1-fg); font: inherit; text-align: start; text-decoration: underline; background: transparent; border: 0; }
-.settings-link:is(:disabled, [aria-disabled="true"]) { color: var(--g1-muted); text-decoration: none; cursor: default; }
-/* a 44px-tall hit area around the link, whatever its own height */
-.settings-link { position: relative; }
-.settings-link::before { position: absolute; inset: calc(50% - 22px) 0; content: ""; }
 @media (max-width: 680px) {
   .settings-row { grid-template-columns: 1fr; gap: 10px; }
   .theme-options { grid-template-columns: 1fr; }
@@ -39,7 +34,7 @@
 .settings-auto-approve { display: grid; gap: 8px; }
 
 @media (max-width: 760px), (max-height: 500px), (pointer: coarse) {
-  .theme-options button, .settings-segments button, .settings-link { min-width: 44px; min-height: 44px; }
+  .theme-options button, .settings-segments button { min-width: 44px; min-height: 44px; }
   .settings-toggle { flex-basis: 44px; width: 44px; min-width: 44px; max-width: 44px; height: 44px; padding: 0; border: 0; background: transparent; }
   .settings-toggle::before { content: none; }
   .settings-toggle span { width: 38px; height: 24px; padding: 4px; border: 1px solid var(--g1-control-border); border-radius: var(--g1-radius-container); background: var(--g1-surface); transform: none; }
