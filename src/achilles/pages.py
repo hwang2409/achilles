@@ -1795,7 +1795,7 @@ class PageStore:
             CREATE_PAGE_SCHEMA,
         )
         bundles = [
-            validate_bundle(bundle, f"/tools/{index}", on_write=True)
+            validate_bundle(bundle, f"/tools/{index}", reject_conflicting_output=True)
             for index, bundle in enumerate(bundles)
         ]
         with self._connect() as db:
@@ -1959,7 +1959,7 @@ class PageStore:
 
         target must be page_id itself or a page page_id created (created_by_page_id).
         """
-        bundle = validate_bundle(bundle, validation_prefix, on_write=True)
+        bundle = validate_bundle(bundle, validation_prefix, reject_conflicting_output=True)
         encoded = canonical_bundle(bundle)
         digest = bundle_digest(bundle)
         stamp = now()

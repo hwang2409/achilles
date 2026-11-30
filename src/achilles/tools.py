@@ -157,11 +157,13 @@ def _normalize_schema(schema: Any) -> Any:
     return normalized
 
 
-def validate_bundle(bundle: Any, prefix: str = "", *, on_write: bool = False) -> dict[str, Any]:
-    """on_write adds the rules for new versions; stored versions stay readable."""
+def validate_bundle(
+    bundle: Any, prefix: str = "", *, reject_conflicting_output: bool = False
+) -> dict[str, Any]:
+    """reject_conflicting_output adds the rules for new versions; stored ones stay readable."""
     validate_schema(bundle, TOOL_BUNDLE_SCHEMA, prefix)
     _validate_json_schema(bundle["input_schema"], f"{prefix}/input_schema")
-    if on_write and _TOP_LEVEL_COMBINATORS & bundle["input_schema"].keys():
+    if reject_conflicting_output and _TOP_LEVEL_COMBINATORS & bundle["input_schema"].keys():
         # Anthropic rejects the whole request when any tool's input schema has one.
         raise ValidationError(
             f"{prefix}/input_schema",
@@ -190,7 +192,7 @@ def validate_bundle(bundle: Any, prefix: str = "", *, on_write: bool = False) ->
                 ),
             )
     output_schema, _ = derived_output_schema(bundle)
-    if on_write and _normalize_schema(
+    if reject_conflicting_output and _normalize_schema(
         bundle.get("output_schema", output_schema)
     ) != _normalize_schema(output_schema):
         operation = bundle["implementation"]["operation"]
