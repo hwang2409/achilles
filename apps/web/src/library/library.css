@@ -10,7 +10,6 @@
 .library-snapshot { font-size: inherit; }
 .library-snapshot span { color: var(--fulcrum-warn); }
 .library-snapshot button[aria-disabled="true"] { cursor: default; }
-.library :is(a, button, input):focus-visible { outline: var(--g1-focus-ring); outline-offset: -2px; }
 .library-layout { flex: 1; display: grid; grid-template-columns: minmax(245px, 37%) minmax(0, 1fr); }
 .library-list { border-right: 1px solid var(--fulcrum-border); min-width: 0; }
 .library-filter { padding: 12px var(--g1-page-gutter); border-bottom: 1px solid var(--g1-rule); }

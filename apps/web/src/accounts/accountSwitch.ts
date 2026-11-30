@@ -58,7 +58,7 @@ export function createAccountSwitch(connection: Pick<Connection, "client" | "sta
     };
     const withController = async (run: (client: ZetaClient) => Promise<SwitchResult>): Promise<SwitchResult> => {
       const client = live();
-      if (!client) return { status: "failed", reason: "refused", final: true, message: reviewText("not changed. this tab does not control zeta.") };
+      if (!client) return { status: "failed", reason: "refused", final: true, message: reviewText("Not changed. This tab does not control zeta.") };
       try { return await run(client); }
       finally { if (catalog) { onCatalog?.(catalog); catalog = null; } }
     };
@@ -82,7 +82,7 @@ export function createAccountSwitch(connection: Pick<Connection, "client" | "sta
             const code = (error as { code?: unknown } | null)?.code;
             if (code === -32004) {
               sent = false;
-              return { status: "failed", reason: "not-applied", message: reviewText("not changed. zeta is busy. try again when the chats finish.") };
+              return { status: "failed", reason: "not-applied", message: reviewText("Not changed. Zeta is busy. Try again when the chats finish.") };
             }
             if (code === -32003 || code === -32602 || code === -32601) return CHANGED;
             if (code === -32008) return { status: "failed", reason: "denied", final: true };

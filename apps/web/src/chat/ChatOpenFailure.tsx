@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { ButtonLink } from "../surface/Button";
+import { Button, ButtonLink } from "../surface/Button";
 import { ModuleState } from "../surface/ModuleState";
 import { chatsRoute, surfaceHref } from "../surface/routes";
 import { explainsItself, type ActiveChatState } from "../useActiveChat";
@@ -101,11 +101,11 @@ export function ChatOpenFailure({ failure, canWrite, trying, onRetry, onNewChat,
   const raw = failure.kind === "error" || failure.kind === "create" ? failure.error : null;
   const create = failure.kind === "create";
   const button = (label: string, run: () => void, surface: string) =>
-    <button type="button" className="ui-button" data-write-surface={surface} onClick={run} disabled={!canWrite}>{label}</button>;
+    <Button data-write-surface={surface} onClick={run} disabled={!canWrite}>{label}</Button>;
   // aria-disabled, not disabled: a disabled button drops keyboard focus to the page body
   const ways: Ways = {
-    retry: <button type="button" className="ui-button" data-write-surface={create ? WRITE_SURFACE.createRetry : undefined} autoFocus={create}
-      aria-disabled={trying || (create && !canWrite) || undefined} onClick={() => { if (!trying && (!create || canWrite)) onRetry(); }}>{trying ? "Trying…" : "Try again"}</button>,
+    retry: <Button data-write-surface={create ? WRITE_SURFACE.createRetry : undefined} autoFocus={create}
+      aria-disabled={trying || (create && !canWrite) || undefined} onClick={() => { if (!trying && (!create || canWrite)) onRetry(); }}>{trying ? "Trying…" : "Try again"}</Button>,
     newChat: button("New chat", onNewChat, WRITE_SURFACE.missingNewChat),
     discard: button("Start over", onDiscard, WRITE_SURFACE.createDiscard),
   };

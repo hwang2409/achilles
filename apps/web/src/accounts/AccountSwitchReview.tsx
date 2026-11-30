@@ -26,9 +26,9 @@ export function AccountSwitchProvider({ connection, children }: { connection: Co
     <Activity.Provider value={setActivity}>{children}</Activity.Provider>
     {review && chat && to && <Confirmation key={review.key} level={2} kind="accountSwitch" surface={review.surface} activity={activity ?? undefined}
       external={{ opener: () => review.opener?.isConnected && !review.opener.matches(":disabled") ? review.opener : activity?.parentElement?.querySelector<HTMLElement>("textarea, h2[tabindex]") ?? null }}
-      title={reviewText("review chat account switch")} action={reviewText("switch chat account")} keep={reviewText("keep current account")}
+      title={reviewText("Review chat account switch")} action={reviewText("Switch chat account")} keep={reviewText("Keep current account")}
       scope={`chat: ${chat.title}` as ReviewText} current={(from ?? "no selected account for this provider") as ReviewText} after={to as ReviewText}
-      fields={[{ label: reviewText("provider"), value: to.startsWith("anthropic:") ? reviewText("anthropic") : reviewText("codex") }]}
+      fields={[{ label: reviewText("Provider"), value: to.startsWith("anthropic:") ? reviewText("anthropic") : reviewText("codex") }]}
       effect={`future model calls to this provider in this chat use ${to}; the failed request is not retried.` as ReviewText}
       undo={reviewText("switch back with another review if the old account is available")}
       proof={{ kind: "name", name: to as ReviewText }} {...review.operation} />}

@@ -42,3 +42,4 @@
 
 /* The page title takes focus on arrival as a landmark, not a control; it is never in the Tab order. */
 .module-frame:has(.accounts-place) h1[tabindex="-1"]:focus { outline: none; }
+.account-details { grid-column: 1 / -1; }

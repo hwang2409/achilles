@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
-import { ModuleFrame, ModuleState } from "../surface/ModuleState";
+import { ModuleFrame, ModuleState, ZetaOffline } from "../surface/ModuleState";
 import { ACCOUNT_LIST_IDLE_FEATURE, AccountReadError, accountStatus, OBSERVER_READ_REASON, readAccounts, supportsFeature, type Account, type Connection } from "../zeta";
 import { Confirmation, reviewText, type ReviewText } from "../surface/Confirmation";
 import { WRITE_SURFACE } from "../writeSurfaces";
@@ -20,7 +20,16 @@ type Props = {
 const resetTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: "h23" });
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-const windowLabel = (minutes: number) => minutes % 1440 === 0 ? `${minutes / 1440}d` : minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
+// a usage window in plain words: "This week", not "7d window"
+const windowLabel = (minutes: number) => minutes === 10_080 ? "This week" : minutes === 1440 ? "Today"
+  : minutes % 1440 === 0 ? `Last ${minutes / 1440} days` : minutes % 60 === 0 ? `Last ${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` : `Last ${minutes} minutes`;
+// an account's plain name: the service a person signs in to, then zeta's name for it ("Claude · default"). the raw id is in Details
+const SERVICES: Record<string, string> = { anthropic: "Claude", codex: "Codex", openai: "Codex" };
+export const accountName = (account: string) => {
+  const split = account.indexOf(":");
+  const service = split > 0 ? SERVICES[account.slice(0, split)] : undefined;
+  return service ? `${service} · ${account.slice(split + 1)}` : account;
+};
 // Returning to the tab re-reads accounts at most this often.
 export const WAKE_READ_MS = 30_000;
 
@@ -42,31 +51,34 @@ function staleBanner(stale: number, total: number) {
 
 function AccountRows({ accounts, now, stale, signIn }: { accounts: Account[]; now: number; stale: boolean; signIn?: (target: LoginTarget, opener: HTMLButtonElement) => void }) {
   const rows = accounts.map(account => ({ ...account, status: accountStatus(account, now) }));
-  const banner = staleBanner(rows.filter(({ status }) => status.windows.some(window => window.stale)).length, rows.length);
+  // count only the rows that show usage: a signed-out row shows its status and the sign-in action, no number
+  const shown = rows.filter(({ status }) => !status.signIn);
+  const banner = staleBanner(shown.filter(({ status }) => status.windows.some(window => window.stale)).length, shown.length);
   return <>{banner && <p className="account-stale">{banner}</p>}<ul className="account-rows" aria-label={stale ? "Last loaded accounts" : "Model accounts"} data-stale={stale}>
     {rows.map(({ account, label, current, default: isDefault, usage, status }) => <li key={account} data-tone={status.tone}>
       <div className="account-identity">
-        <h3>{account}</h3>
+        <h3>{accountName(account)}</h3>
         <p>{label !== account.slice(account.indexOf(":") + 1) && <span>{label}</span>}
           <span className="account-availability">{status.label}</span>
           {isDefault && <span className="account-default">Default</span>}
           {current && <span>In use</span>}
         </p>
         {status.signIn && signIn && <Button className="account-action" data-write-surface={WRITE_SURFACE.accountLogin}
-          aria-label={`Sign in again to ${account}`} onClick={event => signIn({ provider: account.startsWith("anthropic:") ? "claude" : "codex", account }, event.currentTarget)}>Sign in again</Button>}
+          aria-label={`Sign in again to ${accountName(account)}`} onClick={event => signIn({ provider: account.startsWith("anthropic:") ? "claude" : "codex", account }, event.currentTarget)}>Sign in again</Button>}
       </div>
       {/* signed out, zeta knows no usage: the row is its status and the action, no number */}
       {!status.signIn && <div className="account-usage">
         {!usage && <p>Usage unavailable</p>}
         {usage?.capturedAt != null && status.windows.map(({ kind, minutes, usedPercent, resetsAt, passed, stale }, index) =>
           <div className="account-window" key={`${kind}-${index}`} data-stale={stale}>
-            <div><span>{windowLabel(minutes)} window</span><span>{passed && "Was "}{percent.format(usedPercent / 100)} used</span></div>
-            <meter high={stale ? undefined : 95} optimum={0} aria-label={`${account} ${windowLabel(minutes)} usage`} min={0} max={100} value={usedPercent} />
+            <div><span>{windowLabel(minutes)}</span><span>{passed && "Was "}{percent.format(usedPercent / 100)} used</span></div>
+            <meter high={stale ? undefined : 95} optimum={0} aria-label={`${accountName(account)} usage, ${windowLabel(minutes).toLowerCase()}`} min={0} max={100} value={usedPercent} />
             <p>{passed ? "Reset passed" : <>Resets <time dateTime={new Date(resetsAt).toISOString()}>{resetTime.format(resetsAt)}</time></>}
               {" · last read "}<Time at={usage.capturedAt}>{ago(usage.capturedAt, now)}</Time></p>
           </div>)}
         {status.refreshError && <p className="account-refresh-failed">Usage refresh failed: {status.refreshError}</p>}
       </div>}
+      <details className="ui-details account-details"><summary>Details</summary><p>Zeta's name for this account: <code>{account}</code>. Use it with <code>/accounts</code> in a chat.</p></details>
     </li>)}
   </ul></>;
 }
@@ -91,7 +103,8 @@ export function AccountsModule({ client, connecting, connection, login }: Props)
     title.tabIndex = -1;
     title.focus();
   };
-  useEffect(focusTitle, []);
+  // on arrival only: a Settings tab switched in place keeps focus on the tab
+  useEffect(() => { if (!document.activeElement || document.activeElement === document.body) focusTitle(); }, []);
   const [now, setNow] = useState(Date.now);
   const supported = client && supportsFeature(client, ACCOUNT_LIST_IDLE_FEATURE);
   // an observer tab (zeta was full) waits for the banner's take control, then reads as controller
@@ -162,7 +175,7 @@ export function AccountsModule({ client, connecting, connection, login }: Props)
     <div className="accounts-place" ref={place}>
       {active ? null : loading ? <ModuleState kind="loading" title="Loading accounts…" />
         : !client ? (connecting ? <ModuleState kind="loading" title="Connecting to zeta…" />
-          : <ModuleState kind="offline" title="Could not connect to zeta" detail="Retrying automatically" action={{ label: "Retry now", run: () => connection.retryNow() }} />)
+          : <ZetaOffline retry={() => connection.retryNow()} />)
         : !supported ? <ModuleState kind="unsupported" title="Update zeta to manage accounts here" detail="On this version, use /accounts inside an active chat." />
         : observer && !failure ? <ModuleState kind="observer" title={OBSERVER_READ_REASON} />
         : failure ? <ModuleState kind="failed" title="Could not load accounts" detail={failure} action={showAction} />
@@ -181,7 +194,7 @@ export function AccountsModule({ client, connecting, connection, login }: Props)
       {review && <Confirmation level={2} kind="accountLogin" external={{ opener: () => review.opener, onKeep: () => setReview(null) }}
         action={review.target.account ? reviewText("Sign in again") : reviewText("Sign in")} keep={reviewText("Go back")}
         title={reviewText("Review browser sign-in")}
-        effect={`start browser sign-in for ${loginIdentity(review.target)}` as ReviewText}
+        effect={`Start browser sign-in for ${accountName(loginIdentity(review.target))}` as ReviewText}
         scope={reviewText("zeta account store on this computer")}
         current={rows.find(row => row.account === review.target.account)?.available ? reviewText("signed in, but zeta reports authentication failed") : reviewText("not available")} after={reviewText("credentials may be saved and the account becomes available")}
         undo={reviewText("cancel while pending; after credentials save, sign-out is not available from this page on this zeta")}

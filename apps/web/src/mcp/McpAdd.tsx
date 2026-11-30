@@ -74,17 +74,17 @@ const scopeLabel = (scope: Scope) => scope === "project" ? reviewText("zeta’s 
 const countText = (count: number) => `${count}${count ? " provided · redacted" : ""}` as ReviewText;
 function reviewFields(config: McpRow["config"], enabled: boolean, clientId: boolean) {
   return [
-    { label: reviewText("transport"), value: config.transport === "stdio" ? reviewText("local command") : reviewText("remote HTTP") },
-    { label: config.commandProvided ? reviewText("command") : reviewText("URL"), value: reviewText("provided · redacted") },
-    config.commandProvided ? { label: reviewText("arguments"), value: countText(config.args) }
-      : { label: reviewText("headers"), value: countText(config.headers) },
-    { label: reviewText("environment"), value: countText(config.env) },
+    { label: reviewText("Transport"), value: config.transport === "stdio" ? reviewText("local command") : reviewText("remote HTTP") },
+    { label: config.commandProvided ? reviewText("Command") : reviewText("URL"), value: reviewText("provided · redacted") },
+    config.commandProvided ? { label: reviewText("Arguments"), value: countText(config.args) }
+      : { label: reviewText("Headers"), value: countText(config.headers) },
+    { label: reviewText("Environment"), value: countText(config.env) },
     ...(config.urlProvided ? [
       { label: reviewText("OAuth"), value: config.oauth ? reviewText("oauth configured · sign-in state not checked") : reviewText("not configured") },
-      { label: reviewText("client ID"), value: { provided: clientId } },
-      { label: reviewText("client secret"), value: { provided: config.oauth?.secretProvided === true } },
+      { label: reviewText("Client ID"), value: { provided: clientId } },
+      { label: reviewText("Client secret"), value: { provided: config.oauth?.secretProvided === true } },
     ] : []),
-    { label: reviewText("configuration"), value: enabled ? reviewText("enabled") : reviewText("disabled") },
+    { label: reviewText("Configuration"), value: enabled ? reviewText("enabled") : reviewText("disabled") },
   ];
 }
 
@@ -178,9 +178,9 @@ export function McpAdd({ owner, snapshot, defaultScope, online, reviewTrust, clo
     <div ref={setActivity} />
     {trustName && <Button disabled={!online} onClick={() => { clear(); close(); reviewTrust(trustName); }}>open connection to review trust</Button>}
     {attempt && review && <Confirmation key={review.id} level={2} kind="mcpAdd" external={{ opener: () => opener.current, onKeep: clear }} activity={activity ?? undefined}
-      title={reviewText("review new connection")} action={reviewText("add connection")} keep={reviewText("back to fields")}
+      title={reviewText("Review new connection")} action={reviewText("Add connection")} keep={reviewText("Back to fields")}
       scope={scopeLabel(attempt.scope)} current={attempt.existed ? reviewText("name already configured") : reviewText("no definition for this name")}
-      after={reviewText("new definition on disk")} proof={{ kind: "scope", label: reviewText("i reviewed the scope for this connection") }}
+      after={reviewText("new definition on disk")} proof={{ kind: "scope", label: reviewText("I reviewed the scope for this connection") }}
       fields={reviewFields(attempt.config, attempt.enabled, review.clientId)}
       effect={needsTrust ? reviewText("A separate trust review is required before new sessions can use this connection. Nothing runs now.")
         : attempt.config.commandProvided ? reviewText("new sessions can start this local process when enabled. nothing runs now.")

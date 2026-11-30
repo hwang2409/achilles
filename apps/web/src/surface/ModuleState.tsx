@@ -33,3 +33,7 @@ export function ModuleState({ kind, title, detail, action, children }: StateProp
     {children}
   </div>;
 }
+
+/** No zeta to talk to, in plain words with the next step. Settings pages use it; other places keep their own copy until their slice. */
+export const ZetaOffline = ({ retry }: { retry: () => void }) =>
+  <ModuleState kind="offline" title="Can't reach zeta right now" detail="Achilles keeps trying by itself. If this stays, restart zeta, then come back here." action={{ label: "Try now", run: retry }} />;

@@ -154,6 +154,7 @@ else if (row.method === "new_session") result = { session: { session_id: "queued
 else if (row.method === "send") { deliveries.set(row.params.delivery_id, "queued"); result = { status: "queued" }; }
 else if (row.method === "delivery_status") { result = { delivery_id: row.params.delivery_id, status: deliveries.get(row.params.delivery_id) }; await Bun.write(evidence, JSON.stringify({ method: row.method, ...result })); }
 else if (row.method === "session_history") result = { messages: [], next_offset: null };
+else if (row.method === "state_projects") result = { items: [{ name: "achilles pages", path: process.cwd() }] };
 else if (row.method === "abort") result = {};
 socket.send(JSON.stringify({ jsonrpc: "2.0", id: row.id, result })); }, close() {} } });
 const home = process.env.ZETA_HOME; await mkdir(join(home, "run"), { recursive: true }); await Bun.write(join(home, "run/serve.ws.json"), JSON.stringify({ port: server.port, pid: process.pid, controller_token: "synthetic-controller", observer_token: "synthetic-observer", origins: [origin] }));

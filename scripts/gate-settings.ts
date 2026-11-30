@@ -54,8 +54,8 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   await openSettings(page, gateWait);
   const unnamedControls = await page.locator(".settings-place").locator("button, input, select, textarea").evaluateAll((controls) => controls.filter((control) => !(control.getAttribute("aria-label") || control.getAttribute("aria-labelledby") || control.textContent?.trim())).map((control) => control.outerHTML));
   if (unnamedControls.length) throw new Error(`settings controls have no accessible name: ${unnamedControls.join(", ")}`);
-  await gateWait.playwright(page.getByRole("switch", { name: "vim mode" }), "waitFor");
-  await gateWait.playwright(page.getByRole("switch", { name: "auto-approve default" }), "waitFor");
+  await gateWait.playwright(page.getByRole("switch", { name: "Vim keys in the message box" }), "waitFor");
+  await gateWait.playwright(page.getByRole("switch", { name: "Ask before running tools" }), "waitFor");
   const switchSizes = await page.locator(".settings-content").getByRole("switch").evaluateAll((switches) => switches.map((control) => ({ width: control.getBoundingClientRect().width, height: control.getBoundingClientRect().height })));
   if (switchSizes.some(({ width, height }) => width !== 38 || height < 24)) throw new Error(`settings switches have the wrong target size: ${JSON.stringify(switchSizes)}`);
   if (screenshots) await page.screenshot({ path: `${screenshots}/04-settings-general.png` });
@@ -95,21 +95,22 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
   await openSettings(page, gateWait);
   // reset keeps auto-approve as it is: off stays off, on stays on
   const settingsPlace = page.locator(".settings-place");
-  await gateWait.playwright(settingsPlace.getByText("auto-approve is not reset."), "waitFor");
+  await gateWait.playwright(settingsPlace.getByText("“Ask before running tools” stays as it is."), "waitFor");
   const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? document.activeElement?.tagName);
   const resetKeeps = async (autoApproveDefault: boolean) => {
-    await page.getByRole("button", { name: "reset to defaults" }).click();
+    await page.getByRole("button", { name: "Reset to defaults" }).click();
     if (await theme(page) !== null) throw new Error("reset did not restore the automatic theme");
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("achilles-settings") ?? "null"));
     if (saved?.theme !== "auto" || saved.uiFont !== "geist" || saved.codeFont !== "system-mono" || saved.size !== 15 || saved.autoApproveDefault !== autoApproveDefault) throw new Error(`reset saved the wrong defaults: ${JSON.stringify(saved)}`);
-    if (await focused() !== "reset to defaults") throw new Error(`reset dropped focus to ${await focused()}`);
+    if (await focused() !== "Reset to defaults") throw new Error(`reset dropped focus to ${await focused()}`);
   };
-  await page.getByRole("switch", { name: "auto-approve default" }).click();
-  if (await focused() !== "auto-approve default") throw new Error(`turning auto-approve off dropped focus to ${await focused()}`);
+  // "ask" is the inverse of the stored auto-approve setting: turning it on is direct
+  await page.getByRole("switch", { name: "Ask before running tools" }).click();
+  if (await focused() !== "Ask before running tools") throw new Error(`turning ask on dropped focus to ${await focused()}`);
   await resetKeeps(false);
-  await page.getByRole("switch", { name: "auto-approve default" }).click();
-  await settingsPlace.getByRole("group").getByRole("button", { name: "allow without asking" }).click();
-  if (await focused() !== "auto-approve default") throw new Error(`confirming auto-approve dropped focus to ${await focused()}`);
+  await page.getByRole("switch", { name: "Ask before running tools" }).click();
+  await settingsPlace.getByRole("group").getByRole("button", { name: "Run without asking" }).click();
+  if (await focused() !== "Ask before running tools") throw new Error(`confirming run without asking dropped focus to ${await focused()}`);
   await page.getByRole("radio", { name: "Light", exact: true }).click();
   await resetKeeps(true);
   // on its own General page the shortcut stays put: no dialog, no second history entry
@@ -140,6 +141,9 @@ export async function gateSettings(page: Page, origin: string, gateWait: GateWai
     throw new Error(`the narrow settings pages are not one row of 44px links: ${JSON.stringify(rows)}`);
   const narrowTargets = await page.locator(".settings-content button").evaluateAll((controls) => controls.map((control) => ({ width: control.getBoundingClientRect().width, height: control.getBoundingClientRect().height })));
   if (narrowTargets.some(({ width, height }) => width < 44 || height < 44)) throw new Error(`narrow settings target is smaller than 44px: ${JSON.stringify(narrowTargets)}`);
+  // a phone says where it is: the page title reads "Settings / General", and the tab says "Settings · General"
+  const crumb = await page.locator(".settings-place h1").evaluate((node) => getComputedStyle(node, "::before").content);
+  if (!crumb.startsWith('"Settings / "') || await page.title() !== "Settings · General") throw new Error(`the narrow settings page does not say Settings: ${crumb}, title ${await page.title()}`);
   if (screenshots) await page.screenshot({ path: `${screenshots}/settings-narrow-390x844.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/allow`);
@@ -210,8 +214,8 @@ export async function gateCreationApprovalDefaults(page: Page, frames: () => Fra
   await gateWait.playwright(page.locator('[data-write-surface="composer.auto-approve"][aria-checked="true"]'), "waitFor", { state: "visible" });
 
   await openSettings(page, gateWait);
-  const approvalDefault = page.getByRole("switch", { name: "auto-approve default" });
-  if (await approvalDefault.getAttribute("aria-checked") !== "true") throw new Error("auto-approve default was not on after reset");
+  const approvalDefault = page.getByRole("switch", { name: "Ask before running tools" });
+  if (await approvalDefault.getAttribute("aria-checked") !== "false") throw new Error("ask before running tools was not off (auto-approve on) after reset");
   await approvalDefault.click();
   await leaveSettings(page, gateWait);
 
@@ -224,10 +228,10 @@ export async function gateCreationApprovalDefaults(page: Page, frames: () => Fra
   if (await page.locator('[data-write-surface="composer.auto-approve"][aria-checked="true"]').count()) throw new Error("default-off new chat showed the auto-approve marker");
 
   await openSettings(page, gateWait);
-  // turning the default on goes through a confirm
-  await page.getByRole("switch", { name: "auto-approve default" }).click();
-  await page.locator(".settings-place").getByRole("group").getByRole("button", { name: "allow without asking" }).click();
-  await gateWait.playwright(page.locator('[role="switch"][aria-label="auto-approve default"][aria-checked="true"]'), "waitFor");
+  // turning ask off (auto-approve on) goes through a confirm
+  await page.getByRole("switch", { name: "Ask before running tools" }).click();
+  await page.locator(".settings-place").getByRole("group").getByRole("button", { name: "Run without asking" }).click();
+  await gateWait.playwright(page.locator('[role="switch"][aria-label="Ask before running tools"][aria-checked="false"]'), "waitFor");
   await leaveSettings(page, gateWait);
   const writesBeforeReopen = settingsWrites(frames(), askId);
   await page.reload();
