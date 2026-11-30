@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
@@ -103,6 +103,19 @@ test("run() keeps its exit code, output, and deadline while bun's event loop is 
     expect(await late).toMatch(/timed out after 2s/);
   } finally {
     if (sleeper) { try { process.kill(sleeper, "SIGKILL"); } catch {} }
+    await stack.close(); await rm(marker, { recursive: true, force: true });
+  }
+}, 240_000);
+
+test("the eval stack starts zeta serve exactly at the registered achilles pages root", async () => {
+  if (!Bun.which("uv")) return; // The web job reruns eval tests after installing uv.
+  const marker = await mkdtemp(join("/tmp", "achilles-eval-pages-root-"));
+  const stack = await startEvalStack({ model: "ollama/qwen3:4b", accountHome: marker });
+  try {
+    const discovery = JSON.parse(await Bun.file(join(stack.root, "zeta-home/run/serve.ws.json")).text());
+    const { assertServeAtPagesRoot } = await import("./serveRoot");
+    expect(await assertServeAtPagesRoot(discovery)).toBe(await realpath(join(stack.root, "achilles-home/pages")));
+  } finally {
     await stack.close(); await rm(marker, { recursive: true, force: true });
   }
 }, 240_000);
