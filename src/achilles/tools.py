@@ -33,6 +33,7 @@ _RESERVED_NAMES = (
     "inspect_page_job",
     "list_page_jobs",
     "cancel_page_job",
+    "list_page_schedules",
 )
 
 _JSON_SCHEMA = {

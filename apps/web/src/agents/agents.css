@@ -3,7 +3,7 @@
 .agents-head > span, .agents-elapsed { color: var(--fulcrum-muted); font-variant-numeric: tabular-nums; font-size: inherit; }
 .agents-split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); flex: 1; min-height: 0; }
 .agents-catalog, .agents-detail { min-width: 0; overflow: auto; scrollbar-width: thin; }
-.agents-catalog { border-inline-end: 1px solid var(--fulcrum-border); }
+.agents-catalog:where(:not(:last-child)) { border-inline-end: 1px solid var(--fulcrum-border); }
 .agents-filters { padding: 12px var(--g1-page-gutter); }
 .agents-filters > div { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .agents-filters label { color: var(--fulcrum-muted); flex: 0 1 auto; min-width: 0; font-size: inherit; }

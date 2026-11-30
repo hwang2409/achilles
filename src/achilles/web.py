@@ -140,9 +140,12 @@ def _start_command(request, attached: str | None, origin: str) -> str | None:
     if Path(attached).resolve() == (_home() / "run/serve.json").resolve():
         port = request.url.port
         return "make dev" if port in (None, 5191) else f"make dev PORT={port}"
+    # zeta selects its launch project at startup, before the browser can register it.
+    pages = shlex.quote(str((_home() / "pages").resolve()))
     return (
+        f'zeta project init {pages} --name "achilles pages" --scope directory && '
         f"zeta serve --ws 0 --ws-discovery {shlex.quote(attached)}"
-        f" --ws-origin {shlex.quote(origin)}"
+        f" --ws-origin {shlex.quote(origin)} --cwd {pages}"
     )
 
 
@@ -417,6 +420,9 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             raise HTTPException(404, "page not found") from exc
         timeline["jobs"] = await asyncio.to_thread(
             jobs.list, request.path_params["id"], health=True
+        )
+        timeline["schedules"] = await asyncio.to_thread(
+            jobs.list_schedules, request.path_params["id"]
         )
         return JSONResponse(timeline, headers={"cache-control": "no-store"})
 

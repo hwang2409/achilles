@@ -11,7 +11,7 @@ test("a connected zeta whose hello did not grant telemetry_read_v1 shows the upd
   let requests = 0;
   const client = { features: ["delivery_id", "served_turn_end"], request: async () => { requests++; return {}; } } as unknown as ZetaClient;
   const view = render(createElement(TelemetryModule, { client, pathname: "/settings/telemetry" }));
-  expect(view.container.querySelector(".telemetry-notice [role=status]")?.textContent).toBe("telemetry · needs a newer zeta");
+  expect(view.container.querySelector(".telemetry-notice [role=status]")?.textContent).toBe("Needs a newer zeta");
   expect(view.queryByText(/connecting/i)).toBeNull();
   expect(requests).toBe(0);
 });
@@ -29,9 +29,12 @@ test.each([
     request: async () => ({ status, totals: { ...point, ...totals }, series: [], active_models: 0, active_tools: 0, next_cursor: null }),
   } as unknown as ZetaClient;
   const view = render(createElement(TelemetryModule, { client, pathname: "/settings/telemetry" }));
-  await view.findByRole("heading", { name: "telemetry overview" });
+  await view.findByRole("heading", { name: "Telemetry overview" });
   expect(view.container.querySelector(".tm-m-errors .tm-metric-detail")?.firstChild?.textContent).toBe(rate);
-  expect(view.container.querySelector(".tm-m-errors .tm-metric-suffix")?.textContent).toBe(" errored spans / all spans");
+  expect(view.container.querySelector(".tm-m-errors .tm-metric-suffix")?.textContent).toBe(" of all steps");
+  // a failed span is a failed step, not an "error" the user saw; no internal roadmap on the page
+  expect(view.container.querySelector(".tm-m-errors .tm-metric-label")?.textContent).toBe("▲ Failed steps");
+  expect(view.queryByText(/coming next|slice/i)).toBeNull();
 });
 
 const failedTools = { ...point, spans: 12, errors: 9, tool_calls: 9, model_calls: 1 };
@@ -42,8 +45,8 @@ const modelBucket = { ...point, spans: 1, model_calls: 1 };
 const currentHour = Math.floor(Date.now() / 3.6e6) * 3.6e12;
 
 test.each([
-  { name: "overview metric", path: "", heading: "telemetry overview", selector: ".tm-m-errors .tm-metric-detail", expected: "75% errored spans / all spans" },
-  { name: "overview chart", path: "", heading: "telemetry overview", selector: ".tm-bar-error", style: "height", expected: null },
+  { name: "overview metric", path: "", heading: "Telemetry overview", selector: ".tm-m-errors .tm-metric-detail", expected: "75% of all steps" },
+  { name: "overview chart", path: "", heading: "Telemetry overview", selector: ".tm-bar-error", style: "height", expected: null },
   { name: "models row", path: "/models", heading: "models", selector: "[data-selected] [role=cell]:nth-child(4)", expected: "errors 9 · 100%" },
   { name: "tools row", path: "/tools", heading: "tools", selector: ".tm-ag-failure-rate", expected: "100%" },
   { name: "tools meter uses bounded shares on both sides of its scale", path: "/tools", heading: "tools", selector: "[role=row]:last-child .tm-ag-meter i", style: "width", expected: "50%" },
@@ -145,4 +148,25 @@ test("the telemetry tabs and session links point under /settings/telemetry", asy
     ["Overview", "/settings/telemetry", null], ["Sessions", "/settings/telemetry/sessions", "page"], ["Models", "/settings/telemetry/models", null],
     ["Tools", "/settings/telemetry/tools", null], ["Errors", "/settings/telemetry/errors", null]]);
   await waitFor(() => expect(view.container.querySelector('a[href^="/settings/telemetry/sessions/"]')?.getAttribute("href")).toBe("/settings/telemetry/sessions/0123456789abcdef0123456789abcdef"));
+});
+
+// clarity audit: a switch that read "Off" sat next to a green "Collecting", because a ready receiver was called
+// collecting; it says "saving" only after data landed
+test.each([
+  ["ready", "ok", "Saving new data"],
+  ["ready", null, "No new data yet"],
+  ["ready", "error", "Not saving new data"],
+  ["starting", null, "Starting"],
+  ["stopped", "ok", "Stopped"],
+  ["error", null, "Not working"],
+] as const)("receiver %s, last export %s reads %s in the header and the overview", async (receiver, last_export, text) => {
+  const client = {
+    features: ["telemetry_read_v1"],
+    request: async () => ({ status: { ...status, receiver, last_export }, totals: point, series: [], active_models: 0, active_tools: 0, next_cursor: null }),
+  } as unknown as ZetaClient;
+  const view = render(createElement(TelemetryModule, { client, pathname: "/settings/telemetry" }));
+  await waitFor(() => expect(view.container.querySelector(".tm-strip li b")).not.toBeNull());
+  const shown = [view.container.querySelector(".tm-receiver .tm-receiver-text"), view.container.querySelector(".tm-strip li b")].map((node) => node?.textContent);
+  expect(shown).toEqual([text, text]);
+  expect(view.queryByText(/collecting/i)).toBeNull();
 });

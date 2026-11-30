@@ -10,10 +10,12 @@ import sqlite3
 import time
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from .page_activation import ActivationError
 from .page_routes import _redact
 from .page_runtime import _BODY, PageRuntimeError, _json
+from .page_schedule import next_run
 from .pages import append_page_event, page_manifest
 
 ATTEMPT_SECONDS = 15 * 60
@@ -22,6 +24,10 @@ RENEW_SECONDS = 30
 POLL_SECONDS = 0.25
 DELIVERY = "at-least-once; enqueue keys do not deduplicate effects"
 _LOG = logging.getLogger(__name__)
+
+
+def _utc(stamp):
+    return datetime.fromtimestamp(stamp, UTC).isoformat().replace("+00:00", "Z")
 
 
 def _event(db, row, state, summary, redact):
@@ -253,6 +259,66 @@ class PageJobs:
                 return {"results": result}
             return self.store.data.execute(call, operations)
 
+    def list_schedules(self, page):
+        with closing(self.store._connect()) as db:
+            rows = db.execute(
+                "SELECT name,job,interval_seconds,cron,timezone,enabled,last_run_at,next_run_at,"
+                "error FROM page_schedule WHERE page_id=? ORDER BY enabled DESC,name",
+                (page,),
+            ).fetchall()
+            redact = self.store.secrets.redactor(db, page).redact
+        return [
+            redact(dict(row))
+            | {
+                "enabled": bool(row["enabled"]),
+                "last_run_at": _utc(row["last_run_at"]) if row["last_run_at"] is not None else None,
+                "next_run_at": _utc(row["next_run_at"]) if row["enabled"] else None,
+            }
+            for row in rows
+        ]
+
+    def tick_schedules(self):
+        due = (
+            "FROM page_schedule s JOIN page p ON p.id=s.page_id "
+            "WHERE s.enabled=1 AND s.next_run_at<=? AND p.archived_at IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM activation_intent i WHERE i.page_id=s.page_id) "
+            "ORDER BY s.next_run_at,s.page_id,s.name"
+        )
+        stamp = self.store.clock()
+        with closing(self.store._connect()) as db:
+            if db.execute(f"SELECT 1 {due} LIMIT 1", (stamp,)).fetchone() is None:
+                return
+        with self.store.transaction() as db:
+            for row in db.execute(
+                f"SELECT s.*,p.active_code_revision {due} LIMIT 64", (stamp,)
+            ).fetchall():
+                occurrence = row["next_run_at"]
+                key = f"schedule:{row['name']}:{_utc(occurrence)}"
+                future = next_run(row, stamp, anchor=occurrence)
+                error, receipt = None, None
+                try:
+                    receipt = self._enqueue(
+                        db, row["page_id"], {"name": row["job"], "idempotency_key": key}
+                    )
+                except PageRuntimeError as exc:
+                    error = exc.code
+                redact = self.store.secrets.redactor(db, row["page_id"]).redact
+                db.execute(
+                    "UPDATE page_schedule SET last_run_at=?,next_run_at=?,error=? "
+                    "WHERE page_id=? AND name=?",
+                    (occurrence, future, error, row["page_id"], row["name"]),
+                )
+                append_page_event(
+                    db,
+                    row["page_id"],
+                    row["active_code_revision"],
+                    kind="schedule",
+                    state="error" if error else "ok",
+                    summary=redact(f"{row['name']}: {error or 'queued ' + row['job']}"),
+                    detail=redact(key),
+                    trace_id=receipt["trace_id"] if receipt else None,
+                )
+
     def _ready(self):
         with closing(self.store._connect()) as db:
             return db.execute(
@@ -345,23 +411,42 @@ class PageJobs:
 
     async def _run(self):
         recovered = False
-        while True:
-            try:
-                if not recovered:
-                    # Don't start Docker on homes that have never used jobs.
-                    with_jobs = await asyncio.to_thread(self._has_work)
-                    if with_jobs:
-                        await self.runtime._ensure_started()
-                        await asyncio.to_thread(self._recover)
-                        recovered = True
-                if recovered:
-                    for row in await asyncio.to_thread(self._ready):
-                        if await self._attempt(row):
-                            break
-            except (PageRuntimeError, sqlite3.Error) as exc:
-                _LOG.warning("page jobs unavailable: %s", type(exc).__name__)
-                await asyncio.sleep(2)
-            await asyncio.sleep(POLL_SECONDS)
+        attempt = None
+        tick = None
+        try:
+            while True:
+                try:
+                    tick = asyncio.create_task(asyncio.to_thread(self.tick_schedules))
+                    await asyncio.shield(tick)
+                    if not recovered:
+                        # Don't start Docker on homes that have never used jobs.
+                        if await asyncio.to_thread(self._has_work):
+                            await self.runtime._ensure_started()
+                            await asyncio.to_thread(self._recover)
+                            recovered = True
+                    if attempt is not None and attempt.done():
+                        finished, attempt = attempt, None
+                        finished.result()
+                    if recovered and attempt is None:
+                        attempt = asyncio.create_task(self._run_ready())
+                except (PageRuntimeError, sqlite3.Error) as exc:
+                    _LOG.warning("page jobs unavailable: %s", type(exc).__name__)
+                    await asyncio.sleep(2)
+                await asyncio.sleep(POLL_SECONDS)
+        finally:
+            if attempt is not None:
+                attempt.cancel()
+                with suppress(asyncio.CancelledError, PageRuntimeError, sqlite3.Error):
+                    await attempt
+            if tick is not None:
+                # Keep the home lock until any in-flight schedule write commits or rolls back.
+                with suppress(sqlite3.Error):
+                    await tick
+
+    async def _run_ready(self):
+        for row in await asyncio.to_thread(self._ready):
+            if await self._attempt(row):
+                break
 
     def _has_work(self):
         with closing(self.store._connect()) as db:

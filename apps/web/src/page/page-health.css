@@ -3,6 +3,7 @@
 .health-link { color: inherit; text-decoration: underline; text-underline-offset: .18em; }
 .health-events { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--g1-border); }
 .health-events li { border-bottom: 1px solid var(--g1-border); }
+.health-schedule { padding: var(--g1-space-2); overflow-wrap: anywhere; }
 .health-events summary { cursor: pointer; padding: var(--g1-space-2); }
 @media (hover: hover) and (pointer: fine) {
   .health-link:hover { color: var(--fulcrum-accent); }

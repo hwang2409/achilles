@@ -1,5 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useRef, useState } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { Confirmation, reviewText, type ReviewText, type Result } from "../surface/Confirmation";
 import { countNotes, createMemoryWriter, memoryWriteAccess, noteNoun, type MemoryAction, type MemoryAttempt, type MemoryOutcome, type MemoryReceipt } from "./memoryWrites";
@@ -104,12 +103,8 @@ function MemoryReview({ sent, keep, execute, checkResult }: Operations & { sent:
   const ids: [string, string][] = [["Project id", sent.projectId], ["Revision", sent.revision.slice(0, 12)],
     ...undo && sent.prior ? [["Version id", sent.prior.versionId] as [string, string], ...sent.prior.ids.map((id): [string, string] => ["Note id", id])]
       : sent.rows.flatMap((row): [string, string][] => [["Note id", row.id], ["From chat", isMemoryId(row.sourceSession) ? row.sourceSession : "unknown"]])];
-  // Confirmation has no slot for this, so the Details joins its scrolling body; the newest review is the last one in the page
-  const [body, setBody] = useState<Element | null>(null);
-  useLayoutEffect(() => setBody([...document.querySelectorAll(".confirmation-dialog .confirmation-body")].at(-1) ?? null), []);
   const label = accept ? reviewText("Accept") : undo ? reviewText("Undo") : display(`Resolve ${count}`);
-  return <>
-    <Confirmation level={2} kind="memory" external={{ onKeep: keep }} action={label} keep={reviewText("Keep as is")}
+  return <Confirmation level={2} kind="memory" external={{ onKeep: keep }} action={label} keep={reviewText("Keep as is")}
       title={accept ? display(`Accept this ${noun}?`) : undo ? reviewText("Undo this change?") : display(`Resolve ${count}?`)}
       effect={accept ? display(`Accept this ${noun}`) : undo ? reviewText("Undo the last change") : label}
       scope={display(sent.projectName, 160)}
@@ -118,10 +113,8 @@ function MemoryReview({ sent, keep, execute, checkResult }: Operations & { sent:
         : one ? reviewText("Done: new prompts no longer include it") : reviewText("Done: new prompts no longer include them")}
       undo={undo ? reviewText("Achilles offers one undo. Zeta keeps the older history.") : reviewText("You can undo this right after.")}
       fields={fields} proof={{ kind: "scope", label: undo ? reviewText("I checked this change") : display(`I checked ${one ? "this" : "these"} ${noun}`) }}
-      execute={execute} checkResult={checkResult} />
-    {/* the margins match the dialog's own list above */}
-    {body && createPortal(<details style={{ marginBottom: 12 }}><summary>Details</summary>
-      <dl style={{ margin: "4px 0 0" }}>{ids.map(([name, value], index) => <div key={index}><dt>{name}</dt><dd><code>{display(value)}</code></dd></div>)}</dl>
-    </details>, body)}
-  </>;
+      execute={execute} checkResult={checkResult}
+      details={/* the margins match the dialog's own list above */ <details style={{ marginBottom: 12 }}><summary>Details</summary>
+        <dl style={{ margin: "4px 0 0" }}>{ids.map(([name, value], index) => <div key={index}><dt>{name}</dt><dd><code>{display(value)}</code></dd></div>)}</dl>
+      </details>} />;
 }

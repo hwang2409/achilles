@@ -146,13 +146,13 @@ def test_secrets_migration_backs_up_before_create(tmp_path):
     _declare(store)
     with store.transaction() as db:
         db.execute("DROP TABLE page_secret")
-        db.execute("PRAGMA user_version = 9")
-    backup = tmp_path / "achilles.sqlite3.pre-page-secrets-v9.backup"
+        db.execute("PRAGMA user_version = 10")
+    backup = tmp_path / "achilles.sqlite3.pre-page-secrets-v10.backup"
     assert not backup.exists()
     migrated = PageStore(tmp_path)
     assert migrated.page_secret_status("home")[0]["status"] == "missing"
     with sqlite3.connect(backup) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (9,)
+        assert db.execute("PRAGMA user_version").fetchone() == (10,)
         assert db.execute("SELECT COUNT(*) FROM code_revision").fetchone() == (1,)
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='page_secret'").fetchone()
     original = backup.read_bytes()
@@ -373,6 +373,54 @@ export function followup(input) { return input; }
         finally:
             attempt.cancel()
             await asyncio.wait_for(asyncio.gather(attempt, return_exceptions=True), 10)
+            await runtime.aclose()
+
+    asyncio.run(exercise())
+
+
+def test_job_attempt_uses_its_pinned_revision_secrets(docker, docker_homes):  # noqa: F811
+    from achilles.page_jobs import PageJobs
+
+    code = docker_homes / "keys.mjs"
+    code.write_text("export function keys(input, ctx) { return Object.keys(ctx.secrets); }\n")
+    store = PageStore(docker_homes)
+
+    def publish(revision, names):
+        _seed(store, "home", code, revision)
+        files = _package(names)
+        manifest = json.loads(files["page.json"])
+        manifest["jobs"] = [{"name": "keys", "export": "keys"}]
+        files["page.json"] = json.dumps(manifest)
+        with store.transaction() as db:
+            db.execute(
+                "UPDATE code_revision SET files=? WHERE page_id='home' AND version=?",
+                (json.dumps(files), revision),
+            )
+
+    publish(1, ("API_KEY",))
+    store.change_page_secret("home", "API_KEY", value=f"test:{secrets.token_hex(8)}")
+
+    async def exercise():
+        runtime = PageRuntime(store, "127.0.0.1")
+        jobs = PageJobs(runtime)
+        try:
+            # Declared on the pinned revision 1, though the active revision 2 does not declare it.
+            pinned_old = jobs.enqueue("home", {"name": "keys"})
+            publish(2, ())
+            pinned_new = jobs.enqueue("home", {"name": "keys"})
+            for _ in range(2):
+                assert await asyncio.wait_for(jobs._attempt(jobs._ready()[0]), 40)
+            old, new = (
+                jobs.inspect("home", pinned_old["id"]),
+                jobs.inspect("home", pinned_new["id"]),
+            )
+            assert (old["pinned_revision"], old["status"], old["output"]) == (
+                1,
+                "succeeded",
+                ["API_KEY"],
+            )
+            assert (new["pinned_revision"], new["status"], new["output"]) == (2, "succeeded", [])
+        finally:
             await runtime.aclose()
 
     asyncio.run(exercise())
