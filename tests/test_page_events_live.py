@@ -43,7 +43,7 @@ def append(store, start, stop):
                 append_page_event(db, page, 1, kind="job", state="info", summary=f"{page}:{n}")
 
 
-def test_live_events_require_matching_origin_bearer_revision_and_cursor(stream):
+def test_live_events_require_matching_origin_bearer_and_revision(stream):
     store, get = stream
     append(store, 0, 1)
     other = {"authorization": f"Bearer {store.ensure_credential('other')}"}
@@ -52,10 +52,13 @@ def test_live_events_require_matching_origin_bearer_revision_and_cursor(stream):
     assert get(headers=other).status_code == 403
     assert get(headers=home | {"origin": "null"}).status_code == 403
     assert get(revision=2).status_code == 409
-    cursor = get("other").json()["cursor"]
-    assert get(after=cursor).status_code == 400
-    assert get(after="1").status_code == 400
+    for bad in ("0", "1.f", "9" * 20):
+        assert get(after=bad).status_code == 400
     assert [event["page_id"] for event in get().json()["events"]] == ["home"]
+    # A cursor is a plain id, and the query stays scoped to the bearer's page.
+    foreign = get("other").json()["cursor"]
+    append(store, 1, 2)
+    assert [event["summary"] for event in get(after=foreign).json()["events"]] == ["home:1"]
 
 
 def test_live_replay_is_ordered_bounded_and_resets_after_retention_gap(stream):
@@ -115,3 +118,30 @@ def test_job_progress_and_logs_stream_redacted_with_one_trace(stream, monkeypatc
     ]
     assert {event["trace_id"] for event in job} == {receipt["trace_id"]}
     assert job[-1]["detail"].endswith("key=[redacted]")
+
+
+def test_chatty_progress_keeps_page_history_and_live_cursor(stream, monkeypatch):
+    store, get = stream
+    monkeypatch.setattr(store.activation, "registered", lambda page, task: True)
+    manifest = {"jobs": [{"name": "build", "export": "build"}]}
+    with store.transaction() as db:
+        db.execute(
+            "INSERT INTO code_revision(page_id,version,source,dependencies,files,created_at) "
+            "VALUES('home',1,'','{}',?,'then')",
+            (json.dumps({"page.json": json.dumps(manifest)}),),
+        )
+    append(store, 0, 1)
+    jobs = PageJobs(PageRuntime(store, "127.0.0.1"))
+    jobs.enqueue("home", {"name": "build"})
+    lease = _Lease(jobs, jobs._ready()[0])
+    assert lease._claim()
+    call = SimpleNamespace(job=lease, stopped=lambda: False, page="home", task=None, redactor=None)
+    jobs.capability(call, {"job_progress": 0})
+    cursor = get().json()["cursor"]
+    for percent in range(1, 101):
+        jobs.capability(call, {"job_progress": percent})
+    history = [event["summary"] for event in store.page_events("home")["events"]]
+    assert history == ["build: progress 100%", "build: running", "build: queued", "home:0"]
+    assert [event["summary"] for event in get(after=cursor).json()["events"]] == [
+        "build: progress 100%"
+    ]

@@ -30,8 +30,12 @@ def _utc(stamp):
     return datetime.fromtimestamp(stamp, UTC).isoformat().replace("+00:00", "Z")
 
 
+def _attempt(row):
+    return f"{row['id']} · attempt {row['attempt']}/{row['max_attempts']}"
+
+
 def _event(db, row, state, summary, redact, logs=""):
-    attempt = f"{row['id']} · attempt {row['attempt']}/{row['max_attempts']}"
+    attempt = _attempt(row)
     append_page_event(
         db,
         row["page_id"],
@@ -260,6 +264,13 @@ class PageJobs:
                     raise PageRuntimeError("invalid_job_progress")
                 extra = call.redactor.values if call.redactor else ()
                 redact = self.store.secrets.redactor(db, call.page, extra).redact
+                # Keep only the latest progress row per attempt, so a chatty job cannot push
+                # the page's other events out of its bounded history.
+                db.execute(
+                    "DELETE FROM page_event WHERE page_id=? AND kind='job' AND detail=? "
+                    "AND summary GLOB '*: progress [0-9]*%'",
+                    (call.page, redact(_attempt(lease.row))),
+                )
                 _event(db, lease.row, "info", f"progress {percent}%", redact)
                 return {"results": None}
             if is_enqueue:

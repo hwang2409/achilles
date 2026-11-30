@@ -1319,10 +1319,12 @@ class PageStore:
                 raise PermissionError
             if page[0] != revision:
                 raise ValueError("stale revision")
+            # Retention prunes oldest first, so a kept row at or before the cursor proves no gap.
+            # Coalesced progress rows can vanish after the cursor without causing a reset.
             reset = (
                 after is not None
                 and db.execute(
-                    "SELECT 1 FROM page_event WHERE page_id=? AND id=?", (page_id, after)
+                    "SELECT 1 FROM page_event WHERE page_id=? AND id<=? LIMIT 1", (page_id, after)
                 ).fetchone()
                 is None
             )

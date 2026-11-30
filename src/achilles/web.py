@@ -4,7 +4,6 @@ import asyncio
 import base64
 import binascii
 import hashlib
-import hmac
 import json
 import os
 import re
@@ -869,22 +868,14 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         revision = request.query_params.get("revision", "")
         if not re.fullmatch(r"[1-9][0-9]{0,17}", revision):
             raise HTTPException(400, "invalid revision")
-        token = request.headers["authorization"][7:].encode()
-        credential_hash = hashlib.sha256(token).hexdigest()
-
-        def cursor(event_id):
-            mac = hmac.digest(token, f"page-events:{page_id}:{event_id}".encode(), "sha256")
-            return f"{event_id}.{mac.hex()}"
-
+        credential_hash = hashlib.sha256(request.headers["authorization"][7:].encode()).hexdigest()
+        # The batch query is scoped to this page, so a cursor is a plain event id.
         after = request.headers.get("x-achilles-event-cursor")
         event_id = None
         if after is not None:
-            match = re.fullmatch(r"([1-9][0-9]{0,18})\.[a-f0-9]{64}", after)
-            if not match or not hmac.compare_digest(after, cursor(match[1])):
+            if not re.fullmatch(r"[1-9][0-9]{0,18}", after) or int(after) > 2**63 - 1:
                 raise HTTPException(400, "invalid cursor")
-            event_id = int(match[1])
-            if event_id > 2**63 - 1:
-                raise HTTPException(400, "invalid cursor")
+            event_id = int(after)
 
         deadline = asyncio.get_running_loop().time() + 4
         while True:
@@ -915,7 +906,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         return JSONResponse(
             {
                 "events": events,
-                "cursor": cursor(rows[-1]["id"]) if rows else None if reset else after,
+                "cursor": str(rows[-1]["id"]) if rows else None if reset else after,
             },
             headers={"cache-control": "no-store"},
         )
