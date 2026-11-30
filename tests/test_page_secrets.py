@@ -82,6 +82,11 @@ def test_grant_and_revision_intersection(tmp_path):
         "granted": ["API_KEY"],
         "missing": [],
     }
+    _declare(store, revision=2, names=("api_key",))
+    with pytest.raises(SecretUnavailable):
+        store.invocation_secrets("home", 2, "hello")
+    with pytest.raises(InvalidSecret):
+        store.change_page_secret("home", "api_key", value=value)
     _declare(store, revision=2, names=())
     assert store.invocation_secrets("home", 2, "hello") == {}
     store.change_page_secret("home", "API_KEY", revoke=True)

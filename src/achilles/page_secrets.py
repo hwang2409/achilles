@@ -42,21 +42,20 @@ class PageSecrets:
 
     def status(self, db, page_id, declared):
         rows = {
-            row["name"].lower(): row
+            row["name"]: row
             for row in db.execute("SELECT * FROM page_secret WHERE page_id=?", (page_id,))
         }
-        names = {key: row["name"] for key, row in rows.items()}
-        names.update((name.lower(), name) for name in declared)
+        names = sorted(rows.keys() | set(declared))
         return [
             {
                 "name": name,
                 "declared": name in declared,
-                "status": ("granted" if rows[key]["granted"] else "revoked")
-                if key in rows
+                "status": ("granted" if rows[name]["granted"] else "revoked")
+                if name in rows
                 else "missing",
-                "last_used_at": rows[key]["last_used_at"] if key in rows else None,
+                "last_used_at": rows[name]["last_used_at"] if name in rows else None,
             }
-            for key, name in sorted(names.items())
+            for name in names
         ]
 
     def change(self, db, page_id, declared, name, *, value=None, revoke=False):
@@ -64,10 +63,10 @@ class PageSecrets:
             raise InvalidSecret
         directory = self._directory(page_id)
         existing = db.execute(
-            "SELECT name FROM page_secret WHERE page_id=? AND name=?", (page_id, name)
+            "SELECT name, granted FROM page_secret WHERE page_id=? AND name=?", (page_id, name)
         ).fetchone()
         if revoke:
-            if not existing:
+            if not existing or existing["name"] != name:
                 raise InvalidSecret
             (directory / existing["name"]).unlink(missing_ok=True)
             db.execute(
@@ -82,13 +81,18 @@ class PageSecrets:
             raise InvalidSecret from None
         if not 1 <= len(content) <= MAX_SECRET_BYTES:
             raise InvalidSecret
+        # Case-insensitive filesystems cannot store both names. A differently-cased
+        # declaration does not inherit a grant; revoke the original name first.
+        if existing and existing["name"] != name and existing["granted"]:
+            raise InvalidSecret
         for folder in (self.root, directory):
             folder.mkdir(mode=0o700, exist_ok=True)
             folder.chmod(0o700)
-        atomic_private_write(directory / (existing["name"] if existing else name), content)
+        atomic_private_write(directory / name, content)
         db.execute(
             "INSERT INTO page_secret(page_id,name,granted) VALUES (?,?,1) "
-            "ON CONFLICT(page_id,name) DO UPDATE SET granted=1, last_used_at=NULL",
+            "ON CONFLICT(page_id,name) DO UPDATE SET name=excluded.name, "
+            "granted=1, last_used_at=NULL",
             (page_id, name),
         )
         return {"name": name, "status": "granted"}
@@ -101,7 +105,7 @@ class PageSecrets:
                 "SELECT name FROM page_secret WHERE page_id=? AND name=? AND granted=1",
                 (page_id, name),
             ).fetchone()
-            if row is None:
+            if row is None or row["name"] != name:
                 raise SecretUnavailable
             values[name] = self._read(directory / row["name"])
         stamp = datetime.now(UTC).isoformat()
