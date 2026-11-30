@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import secrets
+import sqlite3
 import stat
 import subprocess
 import tempfile
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .page_build import _BUILD_IMAGE
-from .pages import PageStore
+from .pages import PageStore, append_page_event
 
 _BODY = 1024 * 1024
 _FRAME = 2 * _BODY
@@ -74,7 +75,7 @@ def _checked(*args: str, timeout: float = 15) -> None:
 
 
 _FIREWALL_DOCKERFILE = f"""FROM {_BUILD_IMAGE}
-RUN apt-get update && apt-get install -y --no-install-recommends nftables=1.0.6-2+deb12u2 \
+RUN apt-get update && apt-get install -y --no-install-recommends nftables=1.1.3-1 \
     && rm -rf /var/lib/apt/lists/*
 """.encode()
 _FIREWALL_LABEL = "achilles.page-firewall-image"
@@ -350,7 +351,7 @@ class _Runner:
             async with asyncio.timeout(_START_DEADLINE):
                 if await _read_frame(self.app.stdout) != {"v": 1, "kind": "ready"}:
                     raise PageRuntimeError("runner_unavailable")
-            await self.runtime._event(self.page, "runner_started")
+            await self.runtime._event(self.page, "runner_started", revision=self.revision)
             self.ready.set()
             deadline = time.monotonic() + _HEARTBEAT_DEADLINE
             while not self.stopping:
@@ -391,7 +392,7 @@ class _Runner:
             if directory is not None:
                 await asyncio.to_thread(directory.cleanup)
             if self.error is not None:
-                await self.runtime._event(self.page, "runner_crashed", self.error)
+                await self.runtime._event(self.page, "runner_crashed", self.error, self.revision)
             self.ready.set()
             if self.invocation is not None and not self.invocation.result.done():
                 self.invocation.result.set_result(("runner_unavailable", None))
@@ -403,7 +404,9 @@ class _Runner:
             try:
                 await asyncio.to_thread(self._cleanup)
             except (PageRuntimeError, OSError, subprocess.TimeoutExpired):
-                await self.runtime._event(self.page, "runner_cleanup_failed")
+                await self.runtime._event(
+                    self.page, "runner_cleanup_failed", revision=self.revision
+                )
                 return
             self.cleaned = True
             _WARM.release()
@@ -486,8 +489,27 @@ class PageRuntime:
         self.admitted: set[str] = set()
         self.closed = False
 
-    async def _event(self, page: str, kind: str, code: str | None = None) -> None:
-        _LOG.info("page runtime: %s page=%s code=%s", kind, page, code)
+    async def _event(
+        self, page: str, summary: str, code: str | None = None, revision: int | None = None
+    ) -> None:
+        def append() -> None:
+            with self.store.transaction() as db:
+                if db.execute("SELECT 1 FROM page WHERE id=?", (page,)).fetchone():
+                    append_page_event(
+                        db,
+                        page,
+                        revision,
+                        kind="runner",
+                        state="ok" if summary == "runner_started" else "error",
+                        summary=summary,
+                        detail=code or "",
+                    )
+
+        _LOG.info("page runtime: %s page=%s code=%s", summary, page, code)
+        try:
+            await asyncio.to_thread(append)
+        except sqlite3.Error:
+            _LOG.warning("could not persist page runtime event")
 
     async def invoke(
         self,

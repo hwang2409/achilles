@@ -7,12 +7,14 @@ import os
 import shutil
 import socket
 import subprocess
-from contextlib import asynccontextmanager
+import time
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 
 import pytest
 import uvicorn
 from starlette.responses import PlainTextResponse
+from starlette.routing import Route
 
 from achilles import cli
 from achilles import page_runtime as runtime
@@ -31,6 +33,12 @@ def test_unsafe_bind_refuses_before_docker(host, monkeypatch, caplog):
     with pytest.raises(PageRuntimeError, match="^runtime_bind_unsafe$"):
         asyncio.run(app.state.page_runtime.invoke("home", "run", None))
     assert "runner_refused" in caplog.text
+    event = app.state.store.page_events("home")["events"][0]
+    assert (event["kind"], event["summary"], event["detail"]) == (
+        "runner",
+        "runner_refused",
+        "runtime_bind_unsafe",
+    )
 
 
 def test_cli_passes_same_bind_to_app_and_uvicorn(monkeypatch):
@@ -126,9 +134,7 @@ async def _serve(bind_host: str):
         assert port != 5191
         server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning"))
         # Isolate the synthetic app from any signals handled by the test process.
-        import contextlib
-
-        server.capture_signals = contextlib.nullcontext
+        server.capture_signals = nullcontext
         task = asyncio.create_task(server.serve(sockets=[sock]))
         try:
             async with asyncio.timeout(10):
@@ -195,10 +201,8 @@ def test_docker_runner_isolation(docker, monkeypatch, tmp_path):
     async def check_removed(name):
         for kind in ("container", "network"):
             result = await asyncio.to_thread(docker, kind, "inspect", name)
-            assert (
-                result.returncode != 0
-                and b"not found" in result.stderr
-                or b"No such" in result.stderr
+            assert result.returncode != 0 and (
+                b"not found" in result.stderr or b"No such" in result.stderr
             )
 
     async def exercise():
@@ -215,8 +219,6 @@ def test_docker_runner_isolation(docker, monkeypatch, tmp_path):
                     await self.inner(scope, receive, send)
 
             # Record even rejected discovery requests, not just credential disclosures.
-            from starlette.routing import Route
-
             async def sentinel(_request):
                 return PlainTextResponse("loopback-fixture")
 
@@ -241,6 +243,11 @@ def test_docker_runner_isolation(docker, monkeypatch, tmp_path):
             secret.touch(mode=0o600)
             _seed(store, "home", _BUNDLE)
             _seed(store, "peer", _BUNDLE)
+            with monkeypatch.context() as rules:
+                rules.setattr(runtime, "_firewall_rules", lambda _gateway: b"invalid nft syntax\n")
+                with pytest.raises(PageRuntimeError, match="^runner_firewall_unavailable$"):
+                    await service.invoke("home", "identity", None)
+            assert not service.runners
             first = await service.invoke("home", "identity", {"ok": 1})
             name = service.runners["home"].name
             ident = await dc("container", "inspect", "--format", "{{.Id}}", name)
@@ -290,7 +297,15 @@ def test_docker_runner_isolation(docker, monkeypatch, tmp_path):
                     "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
                     peer,
                 )
-                peer_listener = asyncio.create_task(service.invoke("peer", "listener", None))
+                claimed = []
+
+                async def claim():
+                    claimed.append(True)
+                    return True
+
+                peer_listener = asyncio.create_task(
+                    service.invoke("peer", "listener", None, claim_job=claim)
+                )
                 try:
                     local_probe = [
                         "bun",
@@ -303,6 +318,10 @@ def test_docker_runner_isolation(docker, monkeypatch, tmp_path):
                             await asyncio.to_thread(docker, "exec", peer, *local_probe)
                         ).returncode != 0:
                             await asyncio.sleep(0.05)
+                    assert claimed == [True]
+                    with pytest.raises(PageRuntimeError, match="^runtime_busy$"):
+                        await service.invoke("home", "identity", None, claim_job=claim)
+                    assert claimed == [True], "the second job must not acquire a lease"
                     result = await service.invoke(
                         "home",
                         "isolation",
@@ -314,7 +333,10 @@ def test_docker_runner_isolation(docker, monkeypatch, tmp_path):
                             "paths": [str(secret), str(zeta_sentinel), str(tmp_path), str(_BUNDLE)],
                         },
                     )
-                    assert result["positive"] == "outbound-fixture"
+                    assert result["positive"] == "reachable:200"
+                    assert len(result["caps"]) == 5
+                    assert all(int(cap.split()[1], 16) == 0 for cap in result["caps"])
+                    assert result["noNewPrivs"]
                     assert {k: v for k, v in result["network"].items() if v != "unreachable"} == {}
                     assert not any(result["files"].values()), result
                     assert not reached, (
@@ -339,15 +361,52 @@ def test_docker_runner_isolation(docker, monkeypatch, tmp_path):
                     )
                 assert await dc("container", "inspect", "--format", "{{.Id}}", name) == ident
 
+            assert await service.invoke("peer", "identity", None)
+            peer_id = await dc("container", "inspect", "--format", "{{.Id}}", peer)
             for export in ("killSupervisor", "oom", "orphan"):
+                since = str(int(time.time()) - 1)
                 with pytest.raises(PageRuntimeError, match="^runner_unavailable$"):
                     await service.invoke("home", export, None, timeout=12)
                 await check_removed(name)
+                assert await dc("container", "inspect", "--format", "{{.Id}}", peer) == peer_id
+                if export == "oom":
+                    events = await dc(
+                        "events",
+                        "--since",
+                        since,
+                        "--until",
+                        str(time.time()),
+                        "--filter",
+                        f"container={ident}",
+                        "--filter",
+                        "event=oom",
+                        "--format",
+                        "{{.Action}}",
+                    )
+                    assert "oom" in events.splitlines(), "Docker did not report cgroup OOM"
                 assert await service.invoke("home", "identity", None)
                 new_id = await dc("container", "inspect", "--format", "{{.Id}}", name)
                 assert new_id != ident
                 ident = new_id
-        await check_removed(name)
+
+            for raw in (b"invalid frame\n", b"x" * (runtime._FRAME + 1)):
+                runner = service.runners["home"]
+                runner.app.stdin.write(raw)
+                await asyncio.wait_for(runner.task, 10)
+                assert runner.error == "runner_unavailable"
+                await check_removed(name)
+                assert await service.invoke("home", "identity", None)
+
+            for page in ("three", "four", "five"):
+                _seed(store, page, _BUNDLE)
+                assert await service.invoke(page, "identity", None)
+            assert set(service.runners) == {"home", "three", "four", "five"}
+            await check_removed(peer)
+            names = [runner.name for runner in service.runners.values()]
+            summaries = {e["summary"] for e in store.page_events("home")["events"]}
+            assert {"runner_started", "runner_crashed"} <= summaries
+        for owned in names:
+            await check_removed(owned)
         assert not service.runners
 
     asyncio.run(asyncio.wait_for(exercise(), 180))

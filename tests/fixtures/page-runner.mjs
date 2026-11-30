@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { lookup } from 'node:dns/promises';
 
 export const identity = input => ({ pid: process.pid, ppid: process.ppid, input });
 export const stall = () => Bun.sleep(60_000);
@@ -36,16 +37,21 @@ export async function isolation({ port, origin, peer, fixture, paths }) {
   const gateway = Buffer.from(hex, 'hex').reverse().join('.');
   const headers = { host: `127.0.0.1:${port}`, origin, 'sec-fetch-site': 'same-origin',
     'sec-fetch-dest': 'script', 'x-achilles-shell': 'synthetic-guess' };
-  const hosts = ['127.0.0.1', 'host.docker.internal', 'host.lima.internal', gateway];
+  const lima = await lookup('host.lima.internal', { all: true }).catch(() => []);
+  const hosts = ['127.0.0.1', 'host.docker.internal', 'host.lima.internal', gateway,
+    ...lima.filter(a => a.family === 4).map(a => a.address)];
   const probes = hosts.flatMap(host => [
     [`${host}/sentinel`, `http://${host}:${port}/test-loopback`],
     [`${host}/discovery`, `http://${host}:${port}/api/zeta/discovery`, headers],
   ]);
-  probes.push(['peer', peer]);
+  probes.push(['peer', peer], ['vm-published', fixture]);
   const network = Object.fromEntries(await Promise.all(probes.map(async ([key, url, headers]) =>
     [key, await request(url, headers)])));
   const files = Object.fromEntries([...paths, '/var/run/docker.sock', '/run/docker.sock',
     `/proc/${process.ppid}/fd/0`, `/proc/${process.ppid}/fd/1`,
   ].map(path => [path, existsSync(path)]));
-  return { positive: await (await fetch(fixture, { signal: AbortSignal.timeout(2000) })).text(), network, files };
+  const status = readFileSync('/proc/self/status', 'utf8');
+  return { positive: await request('https://example.com/'), network, files,
+    caps: status.match(/^Cap(?:Inh|Prm|Eff|Bnd|Amb):\s+([a-f0-9]+)$/gm),
+    noNewPrivs: /^NoNewPrivs:\s+1$/m.test(status) };
 }
