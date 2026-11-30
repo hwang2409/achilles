@@ -1,0 +1,101 @@
+"""The versioned source document accepted from page authors."""
+
+import json
+import re
+import secrets
+
+from .validation import ValidationError
+
+FILE_PATH = (
+    r"^(?:page\.json|package\.json|(?:src|server)/(?:[A-Za-z0-9_-]+/)*"
+    r"[A-Za-z0-9_-]+\.(?:tsx?|jsx?))$"
+)
+EXPORT = r"[A-Za-z_$][\w$]{0,127}"
+METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+ROUTE_PATH = r"/(?:[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)?"
+
+
+def canonical(value):
+    return json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n"
+
+
+def _object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return result
+
+
+def validate_files(files):
+    trace = secrets.token_hex(16)
+
+    def invalid(path, hint, code="invalid_manifest"):
+        raise ValidationError(path, hint, code, hint, {"trace_id": trace})
+
+    if not isinstance(files, dict) or not 2 <= len(files) <= 64:
+        invalid("/files", "2 to 64 package files")
+    for path, text in files.items():
+        if not isinstance(path, str) or len(path) > 200 or not re.fullmatch(FILE_PATH, path):
+            invalid("/files", "a listed package path under src/ or server/", "invalid_path")
+        try:
+            valid_text = isinstance(text, str) and len(text.encode()) <= 1024 * 1024
+        except UnicodeError:
+            valid_text = False
+        if not valid_text:
+            invalid("/files", "UTF-8 text up to 1 MiB per file")
+    if sum(len(text.encode()) for text in files.values()) > 2 * 1024 * 1024:
+        invalid("/files", "a package up to 2 MiB")
+    try:
+        manifest = json.loads(files["page.json"], object_pairs_hook=_object)
+        package = json.loads(files["package.json"], object_pairs_hook=_object)
+    except (KeyError, ValueError, RecursionError):
+        invalid("/files", "valid page.json and package.json without duplicate keys")
+    if (
+        not isinstance(manifest, dict)
+        or set(manifest) - {"format_version", "client", "server", "routes"}
+        or type(manifest.get("format_version")) is not int
+        or manifest["format_version"] != 1
+    ):
+        invalid("/files/page.json", "format_version 1 with client, optional server and routes")
+    for key, prefix in (("client", "src/"), ("server", "server/")):
+        if key == "server" and key not in manifest:
+            continue
+        entry = manifest.get(key)
+        if not isinstance(entry, str) or not entry.startswith(prefix) or entry not in files:
+            invalid(f"/files/page.json/{key}", f"a listed file under {prefix}", "invalid_path")
+    routes = manifest.get("routes", [])
+    if not isinstance(routes, list) or len(routes) > 64 or (routes and "server" not in manifest):
+        invalid("/files/page.json/routes", "up to 64 routes with a server entry")
+    names, addresses = set(), set()
+    for route in routes:
+        if (
+            not isinstance(route, dict)
+            or set(route) != {"name", "method", "path", "export"}
+            or not all(isinstance(value, str) for value in route.values())
+            or not re.fullmatch(r"[A-Za-z][\w-]{0,63}", route["name"], re.ASCII)
+            or route["method"] not in METHODS
+            or len(route["path"]) > 200
+            or not re.fullmatch(ROUTE_PATH, route["path"])
+        ):
+            invalid("/files/page.json/routes", "unique named routes with exact method and path")
+        if not re.fullmatch(EXPORT, route["export"], re.ASCII):
+            invalid(
+                "/files/page.json/routes/export", "a JavaScript export identifier", "invalid_export"
+            )
+        address = route["method"], route["path"]
+        if route["name"] in names or address in addresses:
+            invalid("/files/page.json/routes", "unique names and method/path pairs")
+        names.add(route["name"])
+        addresses.add(address)
+    if (
+        not isinstance(package, dict)
+        or set(package) != {"dependencies"}
+        or not isinstance(package["dependencies"], dict)
+        or not all(isinstance(value, str) for value in package["dependencies"].values())
+    ):
+        invalid("/files/package.json", "package.json with only a dependencies string map")
+    return (
+        manifest,
+        {**files, "page.json": canonical(manifest), "package.json": canonical(package)},
+        package["dependencies"],
+    )

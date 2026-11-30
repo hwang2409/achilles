@@ -47,6 +47,7 @@ def _run_container(
     step: str,
     stdout_limit: int | None = None,
     timeout: float | None = None,
+    readonly: bool = False,
 ):
     stdout_limit = _MAX_RESULT_BYTES if stdout_limit is None else stdout_limit
     timeout = _STEP_TIMEOUT_SECONDS if timeout is None else timeout
@@ -74,7 +75,10 @@ def _run_container(
             if len(stderr) > _MAX_DIAGNOSTIC_BYTES:
                 del stderr[:-_MAX_DIAGNOSTIC_BYTES]
 
-    mounts = ["--mount", f"type=bind,src={workspace},dst=/workspace"]
+    mounts = [
+        "--mount",
+        f"type=bind,src={workspace},dst=/workspace" + (",readonly" if readonly else ""),
+    ]
     cache_env: list[str] = []
     if cache is not None:
         mounts += ["--mount", f"type=bind,src={cache},dst=/cache"]
@@ -227,7 +231,7 @@ def _install(
     }
 
 
-def _bundle(docker: str, workspace: Path) -> list[str]:
+def _bundle(docker: str, workspace: Path, client: str) -> list[str]:
     result = _run_container(
         docker,
         workspace,
@@ -237,19 +241,62 @@ def _bundle(docker: str, workspace: Path) -> list[str]:
             "-c",
             'trust=$(bun pm trust --all 2>&1) || { echo "$trust"; '
             "echo \"$trust\" | grep -q '0 scripts ran' || exit 1; }; "
-            "bun build src/Page.tsx --outfile page.js --target=browser --format=esm --minify",
+            f"bun build {client} --outfile page.js --target=browser --format=esm --minify",
         ],
         network="none",
         step="page bundle",
     )
-    _check_step(result, "src/Page.tsx")
+    _check_step(result, client)
     return _warnings(result.stdout, result.stderr)
 
 
-def _collect(docker: str, workspace: Path) -> bytes:
+def _bundle_server(docker: str, workspace: Path, manifest: dict) -> list[str]:
+    entry = manifest["server"]
+    result = _run_container(
+        docker,
+        workspace,
+        None,
+        ["bun", "build", entry, "--outfile", "server.mjs", "--target=bun", "--format=esm"],
+        network="none",
+        step="server bundle",
+    )
+    _check_step(result, entry)
+    exports = sorted({route["export"] for route in manifest.get("routes", [])})
+    verifier = """
+        const wanted = JSON.parse(process.argv[1]);
+        const source = await Bun.file('server.mjs').text();
+        const {exports} = new Bun.Transpiler({loader:'js'}).scan(source);
+        if (!wanted.every(name => exports.includes(name))) process.exit(1);
+        const handlers = await import('./server.mjs');
+        if (!wanted.every(name => typeof handlers[name] === 'function')) process.exit(1);
+        console.log('verified');
+    """
+    verified = _run_container(
+        docker,
+        workspace,
+        None,
+        ["bun", "-e", verifier, json.dumps(exports)],
+        network="none",
+        step="server export verification",
+        timeout=10,
+        stdout_limit=4096,
+        readonly=True,
+    )
+    if verified.returncode == 125:
+        _check_step(verified, entry)
+    if verified.returncode or verified.stdout.splitlines()[-1:] != ["verified"]:
+        raise PageBuildError(
+            f"{entry}: expected callable exports: {', '.join(exports)}", "invalid_export"
+        )
+    return _warnings(result.stdout, result.stderr)
+
+
+def _collect(docker: str, workspace: Path, server: bool) -> dict[str, bytes]:
     script = (
-        "const artifact=require('node:fs').readFileSync('page.js').toString('base64');"
-        "console.log(JSON.stringify({artifact}))"
+        "const read=name=>require('node:fs').readFileSync(name).toString('base64');"
+        "console.log(JSON.stringify({artifact:read('page.js')"
+        + (",server:read('server.mjs')" if server else "")
+        + "}))"
     )
     result = _run_container(
         docker,
@@ -261,7 +308,9 @@ def _collect(docker: str, workspace: Path) -> bytes:
     )
     _check_step(result, "page build result")
     try:
-        return base64.b64decode(json.loads(result.stdout)["artifact"], validate=True)
+        fields = json.loads(result.stdout)
+        keys = ("artifact", "server") if server else ("artifact",)
+        return {key: base64.b64decode(fields[key], validate=True) for key in keys}
     except (KeyError, TypeError, ValueError) as exc:
         raise PageBuildError("page build returned an invalid result") from exc
 
@@ -297,6 +346,7 @@ def build_page(
     lockfile: str | None = None,
     *,
     wait: bool = True,
+    files: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Bundle a browser page in a disposable container with only source and package cache.
 
@@ -329,7 +379,7 @@ def build_page(
         "dependencies": effective_dependencies(dependencies),
     }
     key = hashlib.sha256(
-        json.dumps([source, package["dependencies"], lockfile], sort_keys=True).encode()
+        json.dumps([files or source, package["dependencies"], lockfile], sort_keys=True).encode()
     ).hexdigest()
     entry = build_cache / f"{key}.json"
     with _key_lock(build_cache / f"{key}.lock", wait):
@@ -338,8 +388,10 @@ def build_page(
         except FileNotFoundError:  # never built, or pruned
             cached = None
         if cached and (root / "bundles" / f"{cached['digest']}.js").is_file():
-            return cached
-        result = _build(docker, root, source, package, lockfile)
+            server = cached.get("server_digest")
+            if not server or (root / "bundles" / f"{server}.mjs").is_file():
+                return cached
+        result = _build(docker, root, files or {"src/Page.tsx": source}, package, lockfile)
         atomic_private_write(entry, json.dumps(result, sort_keys=True).encode())
     _prune_cache(build_cache)
     return result
@@ -382,15 +434,18 @@ def _prune_cache(build_cache: Path) -> None:
 
 
 def _build(
-    docker: str, root: Path, source: str, package: dict[str, Any], lockfile: str | None
+    docker: str, root: Path, files: dict[str, str], package: dict[str, Any], lockfile: str | None
 ) -> dict[str, Any]:
     workspace = Path(tempfile.mkdtemp(prefix="page-build-", dir=root / "build-cache")).resolve()
     # bun trusts cached packages on reuse, so a cache one page could write is never shared
     package_cache = Path(f"{workspace}-cache")
     try:
         package_cache.mkdir(mode=0o700)
-        (workspace / "src").mkdir()
-        (workspace / "src/Page.tsx").write_text(source, encoding="utf-8")
+        manifest = json.loads(files.get("page.json", '{"client":"src/Page.tsx"}'))
+        for path, text in files.items():
+            target = workspace / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
         (workspace / "package.json").write_text(
             json.dumps(package, sort_keys=True), encoding="utf-8"
         )
@@ -403,8 +458,15 @@ def _build(
             list(package["dependencies"]),
             frozen=lockfile is not None,
         )
-        warnings = installed.pop("warnings") + _bundle(docker, workspace)
-        artifact = _collect(docker, workspace)
+        warnings = installed.pop("warnings") + _bundle(docker, workspace, manifest["client"])
+        if "server" in manifest:
+            warnings += _bundle_server(docker, workspace, manifest)
+        outputs = _collect(docker, workspace, "server" in manifest)
+        artifact = outputs["artifact"]
+        server = outputs.get("server")
+        server_digest = hashlib.sha256(server).hexdigest() if server is not None else None
+        if server_digest:
+            atomic_private_write(root / "bundles" / f"{server_digest}.mjs", server)
         digest = hashlib.sha256(artifact).hexdigest()
         destination = root / "bundles" / f"{digest}.js"
         if not destination.is_file():
@@ -412,6 +474,7 @@ def _build(
         return {
             "digest": digest,
             "size": len(artifact),
+            "server_digest": server_digest,
             "dependencies": package["dependencies"],
             **installed,
             "warnings": warnings[:20],

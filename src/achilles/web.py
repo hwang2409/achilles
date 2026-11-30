@@ -21,6 +21,7 @@ from starlette.routing import Mount, Route
 
 from .mcp_server import build_mcp
 from .page_build import PageBuildError
+from .page_routes import call_page_route, route_error
 from .page_runtime import PageRuntime
 from .pages import (
     CHAT_PURPOSES,
@@ -226,6 +227,10 @@ class PageAuthMiddleware(BaseHTTPMiddleware):
         if request.url.path.startswith("/api") and not _loopback(
             f"http://{request.headers.get('host', '')}"
         ):
+            if re.fullmatch(r"/api/pages/[^/]+/route", request.url.path):
+                return JSONResponse(
+                    route_error("forbidden", secrets.token_hex(16)), status_code=403
+                )
             return JSONResponse({"error": "loopback host required"}, status_code=403)
         if request.url.path.startswith("/mcp"):
             if not request.client or not _loopback(f"http://{request.client.host}"):
@@ -330,11 +335,13 @@ def create_app(bind_host: str | None = None) -> Starlette:
         identity = json.dumps({"pageId": row["id"], "revision": code["version"]})
         script = f"""const identity={identity};
 const pending=new Map();let request=0;
-function call(method,collection,document,id){{return new Promise((resolve,reject)=>{{
+function bridge(message){{return new Promise((resolve,reject)=>{{
  const requestId=String(++request);pending.set(requestId,{{resolve,reject}});
- parent.postMessage({{...identity,requestId,method,collection,document,id}},'*');
+ parent.postMessage({{...identity,requestId,...message}},'*');
 }})}}
-window.achilles={{records:{{list:(collection)=>call('list',collection),insert:(collection,document)=>call('insert',collection,document),
+const call=(method,collection,document,id)=>bridge({{method,collection,document,id}});
+window.achilles={{server:{{request:(path,{{method="GET",query,headers,body}}={{}})=>
+ bridge({{serverRequest:{{path,method,query,headers,body}}}})}},records:{{list:(collection)=>call('list',collection),insert:(collection,document)=>call('insert',collection,document),
  update:(collection,id,document)=>call('update',collection,document,String(id)),delete:(collection,id)=>call('delete',collection,undefined,String(id))}}}};
 addEventListener('message',event=>{{if(event.source!==parent||event.origin===\"null\")return;
  const item=pending.get(event.data?.requestId);if(!item)return;pending.delete(event.data.requestId);
@@ -685,7 +692,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         if not token.startswith("Bearer "):
             raise HTTPException(401, "missing bearer")
         principal = await anyio.to_thread.run_sync(store.authenticate, token[7:])
-        if principal is None or principal["id"] != page_id:
+        if principal is None or principal["id"] != page_id or principal["archived_at"] is not None:
             raise HTTPException(403, "forbidden")
         return page_id
 
@@ -702,6 +709,58 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             if len(raw) > MAX_JSON_BODY:
                 raise HTTPException(413, f"body must be at most {MAX_JSON_BODY} bytes")
         return json.loads(raw)
+
+    async def page_route(request):
+        trace_id = secrets.token_hex(16)
+
+        def fail(code, status):
+            return JSONResponse(route_error(code, trace_id), status_code=status)
+
+        if request.method != "POST":
+            return fail("method_not_allowed", 405)
+        if not request.headers.get("origin"):
+            return fail("forbidden", 403)
+        try:
+            page_id = await require_page_bearer(request)
+        except HTTPException as exc:
+            return fail("unauthorized" if exc.status_code == 401 else "forbidden", exc.status_code)
+        if request.headers.get("content-type") != "application/json":
+            return fail("invalid_request_headers", 400)
+        try:
+            body = await capped_json(request)
+        except HTTPException:
+            return fail("request_too_large", 413)
+        except (ValueError, RecursionError):
+            return fail("invalid_request", 400)
+        if (
+            not isinstance(body, dict)
+            or set(body) != {"revision", "request"}
+            or type(body["revision"]) is not int
+            or body["revision"] < 1
+        ):
+            return fail("invalid_request", 400)
+        result = await call_page_route(
+            runtime, page_id, body["request"], revision=body["revision"], trace_id=trace_id
+        )
+        result.pop("logs", None)
+        code = result.get("error")
+        status = {
+            "stale_revision": 409,
+            "activation_in_progress": 409,
+            "activation_cancelled": 409,
+            "route_not_found": 404,
+            "page_not_found": 404,
+            "method_not_allowed": 405,
+            "request_too_large": 413,
+            "handler_timeout": 504,
+            "runtime_busy": 503,
+            "runtime_bind_unsafe": 503,
+            "route_unavailable": 503,
+            "invalid_request": 400,
+            "invalid_path": 400,
+            "invalid_request_headers": 400,
+        }.get(code, 502 if code else 200)
+        return JSONResponse(result, status_code=status, headers={"cache-control": "no-store"})
 
     async def json_object(request) -> dict:
         try:
@@ -849,7 +908,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             }
         )
 
-    mcp, mcp_lifespan, notify_tools_changed = build_mcp(store)
+    mcp, mcp_lifespan, notify_tools_changed = build_mcp(store, runtime)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -874,6 +933,11 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             Route("/api/pages/{id}/events", page_events),
             Route("/api/pages/{id}/runtime-error", runtime_error, methods=["POST"]),
             Route("/api/pages/{id}/frame", page_frame),
+            Route(
+                "/api/pages/{id}/route",
+                page_route,
+                methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            ),
             Route("/api/pages/{id}/frame-bootstrap.js", frame_bootstrap),
             Route("/api/pages/{id}/artifact/{digest}", page_artifact),
             Route("/api/pages/{id}/create-mode", create_mode, methods=["POST"]),

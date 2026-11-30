@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .page_activation import ActivationError
 from .page_build import _BUILD_IMAGE
 from .pages import PageStore
 
@@ -122,7 +123,7 @@ add rule inet achilles output oifname lo ip daddr 127.0.0.11 udp dport 53 accept
 add rule inet achilles output oifname lo ip daddr 127.0.0.11 tcp dport 53 accept
 add rule inet achilles output oifname lo ip daddr 127.0.0.1 accept
 add rule inet achilles output ip daddr {gateway} drop
-add rule inet achilles output ip daddr {{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 }} drop
+add rule inet achilles output ip daddr {{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 }} drop
 add rule inet achilles output ip6 daddr {{ ::/128, ::1/128, fc00::/7, fe80::/10, ff00::/8 }} drop
 add chain inet achilles input {{ type filter hook input priority 0; policy drop; }}
 add rule inet achilles input iifname lo accept
@@ -191,14 +192,23 @@ def _supervisor() -> Path:
 
 
 def _stage(store: PageStore, page: str, revision: int, destination: Path) -> None:
-    # Stage only the active bundle, not a page-controlled directory or symlink target.
+    # Stage only the selected bundle, not a page-controlled directory or symlink target.
+    code = store.page_code(page)
+    digest = code["server_digest"] if code and code["version"] == revision else None
+    if digest is not None and not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise PageRuntimeError("artifact_unavailable")
+    parts, filename = (
+        (("bundles",), f"{digest}.mjs")
+        if digest
+        else (("pages", page, "runtime"), f"{revision}.mjs")
+    )
     with ExitStack() as stack:
         parent = os.open(store.root, os.O_RDONLY | os.O_DIRECTORY)
         stack.callback(os.close, parent)
-        for part in ("pages", page, "runtime"):
+        for part in parts:
             parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
             stack.callback(os.close, parent)
-        fd = os.open(f"{revision}.mjs", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         source = stack.enter_context(os.fdopen(fd, "rb"))
         st = os.fstat(fd)
         if (
@@ -210,7 +220,7 @@ def _stage(store: PageStore, page: str, revision: int, destination: Path) -> Non
         ):
             raise PageRuntimeError("artifact_unavailable")
         bundle = source.read(_ARTIFACT + 1)
-        if len(bundle) > _ARTIFACT:
+        if len(bundle) > _ARTIFACT or (digest and hashlib.sha256(bundle).hexdigest() != digest):
             raise PageRuntimeError("artifact_unavailable")
     for path, data in (("supervisor.ts", _supervisor().read_bytes()), ("server.mjs", bundle)):
         with os.fdopen(
@@ -245,6 +255,7 @@ class _Invocation:
     token: str
     deadline: float
     result: asyncio.Future
+    logs: Callable[[str], None] | None = None
 
     def accept(self, frame: dict, now: float) -> None:
         token = frame.get("token")
@@ -258,9 +269,15 @@ class _Invocation:
             or not isinstance(token, str)
             or not re.fullmatch(r"[a-f0-9]{64}", token)
             or not hmac.compare_digest(token, self.token)
-            or len(frame) != 7
+            or len(frame) != (8 if self.logs is not None else 7)
+            or (
+                self.logs is not None
+                and (not isinstance(frame.get("logs"), str) or len(frame["logs"]) > 4000)
+            )
         ):
             raise PageRuntimeError("runner_unavailable")
+        if self.logs is not None:
+            self.logs(frame["logs"])
         if "value" in frame and len(_json(frame["value"])) <= _BODY:
             self.result.set_result((None, frame["value"]))
         elif isinstance(frame.get("error"), str) and frame["error"] in _CHILD_ERRORS:
@@ -477,7 +494,14 @@ class _Runner:
         if not self.cleaned:
             await self._dispose()
 
-    async def invoke(self, name: str, payload: bytes, timeout: float) -> Any:
+    async def invoke(
+        self,
+        name: str,
+        payload: bytes,
+        timeout: float,
+        trace_id: str | None,
+        logs: Callable[[str], None] | None,
+    ) -> Any:
         await self.ready.wait()
         if self.stopping:
             raise PageRuntimeError(self.error or "runner_unavailable")
@@ -490,6 +514,7 @@ class _Runner:
             secrets.token_hex(32),
             time.monotonic() + timeout + 2,
             result,
+            logs,
         )
         self.invocation = call
         try:
@@ -503,6 +528,7 @@ class _Runner:
                     "id": call.id,
                     "token": call.token,
                     "timeout_ms": round(timeout * 1000),
+                    **({"trace": trace_id} if trace_id else {}),
                 }
             )
             async with asyncio.timeout_at(call.deadline):
@@ -512,6 +538,8 @@ class _Runner:
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             self.error = "runner_unavailable"
             await self.close()
+            if not self.cleaned:
+                self.runtime.store.activation.block(self.page)
             raise PageRuntimeError("runner_unavailable") from None
         finally:
             self.invocation = None
@@ -635,6 +663,28 @@ class PageRuntime:
         claim_job: Callable[[], Awaitable[bool]] | None = None,
     ) -> Any:
         """Invoke the active export. A job is claimed only after securing dispatch capacity."""
+        try:
+            return await self.store.activation.run(
+                page_id,
+                lambda: self.invoke_admitted(
+                    page_id, export, payload, timeout=timeout, claim_job=claim_job
+                ),
+            )
+        except ActivationError as exc:
+            raise PageRuntimeError(str(exc)) from None
+
+    async def invoke_admitted(
+        self,
+        page_id: str,
+        export: str,
+        payload: Any,
+        *,
+        timeout: float = 30,
+        claim_job: Callable[[], Awaitable[bool]] | None = None,
+        trace_id: str | None = None,
+        logs: Callable[[str], None] | None = None,
+    ) -> Any:
+        """Dispatch inside the gate's registered task (also used for route resolution)."""
         if not re.fullmatch(r"[a-z0-9_-]{1,64}", page_id):
             raise PageRuntimeError("page_not_found")
         if not self.enabled:
@@ -663,10 +713,12 @@ class PageRuntime:
                     raise PageRuntimeError(runner.error or "runner_unavailable")
                 if not await claim_job():
                     raise PageRuntimeError("job_not_claimed")
-            return await runner.invoke(export, wire, timeout)
+            return await runner.invoke(export, wire, timeout, trace_id, logs)
         except asyncio.CancelledError:
             if runner is not None:
                 await runner.close()
+                if not runner.cleaned:
+                    self.store.activation.block(page_id)
             raise
         finally:
             if runner is not None:
