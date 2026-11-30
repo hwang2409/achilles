@@ -22,6 +22,12 @@ a page's own chat can edit that page without create mode; create mode is needed 
 
 pages are React/TypeScript packages compiled by achilles. `create_page` accepts source and npm dependencies, or creates a minimal React shell when the package is omitted. `write_page` appends a compiled revision, and `restore_version` restores code or a data tool by appending another revision so history is never rewritten.
 
+### page secrets
+
+list names, not values, in `page.json`, for example `"secrets": ["API_KEY"]`. a route or job export receives the declared and granted values as strings in its second argument, `ctx.secrets` (for example `ctx.secrets.API_KEY`). ask the user to set values in **Page health → Secrets**; `inspect_page` only shows declared, granted, and missing names. a missing or revoked grant stops the next invocation with `secret_unavailable`; an invocation already running keeps its snapshot.
+
+a grant lets the page use and transmit the value. achilles redacts exact values from collected server output and logs, not split, encoded, or transformed values. a page can deliberately write a granted value to its own SQL database; `query_page_db` redacts currently stored secret values, not values deleted or replaced after the write.
+
 ## eval harness
 
 see [EVALS.md](EVALS.md) for how to run one task or the suite, read the report, and add a task.

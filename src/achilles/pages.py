@@ -931,6 +931,10 @@ class PageStore:
             )
             return result
 
+    def page_secret_redactor(self, page_id):
+        with self.transaction() as db:
+            return self.secrets.redactor(db, page_id)
+
     def invocation_secrets(self, page_id, revision, export):
         with self.transaction() as db:
             manifest = self._secret_manifest(db, page_id, revision)
@@ -2046,16 +2050,18 @@ class PageStore:
         error: str,
         line: int | None = None,
         column: int | None = None,
-    ) -> None:
-        # sqlite cannot store lone surrogates from a browser error report.
-        error = error.encode("utf-8", "ignore").decode()
-        detail = f"Bundle line {line}, column {column}\n{error}" if line and column else error
-        # keep the first error: it is the cause, and an error loop then writes nothing more
+    ) -> str:
+        # Keep the first error: it is the cause, and an error loop writes nothing more.
         with self.transaction() as db:
+            error = self.secrets.redactor(db, page_id).redact(error)
+            # SQLite cannot store lone surrogates from a browser error report.
+            error = error.encode("utf-8", "ignore").decode()
+            detail = f"Bundle line {line}, column {column}\n{error}" if line and column else error
+            error = error[:PAGE_EVENT_DETAIL_CHARS]
             changed = db.execute(
                 "UPDATE code_revision SET runtime_error=? "
                 "WHERE page_id=? AND version=? AND runtime_error IS NULL",
-                (error[:PAGE_EVENT_DETAIL_CHARS], page_id, revision),
+                (error, page_id, revision),
             ).rowcount
             if changed:
                 append_page_event(
@@ -2067,6 +2073,7 @@ class PageStore:
                     summary="Frame error",
                     detail=detail,
                 )
+            return error
 
     def tool_bundle(self, page_id: str, name: str) -> dict[str, Any] | None:
         with self._connect() as db:

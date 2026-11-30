@@ -137,6 +137,16 @@ def test_secret_api_requires_shell_and_only_returns_metadata(tmp_path, monkeypat
         assert client.get(url, headers=shell).json() == [
             {"name": "API_KEY", "declared": True, "status": "granted", "last_used_at": None}
         ]
+        prefix = "x" * 1999
+        report = client.post(
+            "/api/pages/home/runtime-error",
+            headers=bearer,
+            json={"revision": 1, "error": prefix + value},
+        )
+        assert report.json()["error"].startswith(prefix + "[")
+        assert value not in report.text
+        assert value not in json.dumps(store.page_events("home"))
+        assert value not in store.page_code("home")["runtime_error"]
         assert client.delete(f"{url}/API_KEY", headers=shell).json() == {
             "name": "API_KEY",
             "status": "revoked",

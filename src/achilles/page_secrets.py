@@ -103,20 +103,36 @@ class PageSecrets:
             ).fetchone()
             if row is None:
                 raise SecretUnavailable
-            try:
-                with (directory / row["name"]).open("rb") as file:
-                    raw = file.read(MAX_SECRET_BYTES + 1)
-                if not 1 <= len(raw) <= MAX_SECRET_BYTES:
-                    raise SecretUnavailable
-                values[name] = raw.decode("utf-8")
-            except (OSError, UnicodeError):
-                raise SecretUnavailable from None
+            values[name] = self._read(directory / row["name"])
         stamp = datetime.now(UTC).isoformat()
         db.executemany(
             "UPDATE page_secret SET last_used_at=? WHERE page_id=? AND name=?",
             [(stamp, page_id, name) for name in values],
         )
         return values
+
+    @staticmethod
+    def _read(path):
+        try:
+            with path.open("rb") as file:
+                raw = file.read(MAX_SECRET_BYTES + 1)
+            if not 1 <= len(raw) <= MAX_SECRET_BYTES:
+                raise SecretUnavailable
+            return raw.decode("utf-8")
+        except (OSError, UnicodeError):
+            raise SecretUnavailable from None
+
+    def redactor(self, db, page_id):
+        directory = self._directory(page_id)
+        values = []
+        for row in db.execute(
+            "SELECT name FROM page_secret WHERE page_id=? AND granted=1", (page_id,)
+        ):
+            try:
+                values.append(self._read(directory / row["name"]))
+            except SecretUnavailable:
+                continue  # a missing file has no stored value to redact
+        return SecretRedactor(values)
 
 
 class SecretRedactor:

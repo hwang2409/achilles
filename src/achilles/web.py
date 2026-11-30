@@ -457,7 +457,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         error = str(body.get("error", "runtime error")).replace(
             request.headers["authorization"][7:], "[redacted]"
         )
-        await anyio.to_thread.run_sync(
+        error = await anyio.to_thread.run_sync(
             store.set_runtime_error,
             page_id,
             revision,
@@ -465,7 +465,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             coordinate("line"),
             coordinate("column"),
         )
-        return JSONResponse({"ok": True})
+        return JSONResponse({"ok": True, "error": error})
 
     async def credential(request):
         if not _shell_authorized(request):
