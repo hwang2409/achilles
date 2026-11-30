@@ -63,19 +63,11 @@
 /* one message with its two actions: the text takes the row, the actions wrap under it together when it does not fit */
 .build-receipt { display: flex; flex-wrap: wrap; align-items: center; gap: var(--g1-space-2); padding: var(--g1-space-2) var(--g1-space-3); border: var(--g1-border-width) solid var(--g1-border); border-radius: var(--g1-radius-container); background: var(--g1-panel); }
 .build-receipt > span { flex: 1 1 20em; min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
-/* open page is surface/Button's primary look, dismiss its secondary look (.ui-button-primary and .ui-button in style.css);
-   the markup has no ui-button classes, so these copy the same tokens */
-.build-receipt .build-open { display: inline-flex; align-items: center; justify-content: center; min-height: var(--g1-control-height); padding-inline: var(--g1-space-3); border: var(--g1-border-width) solid var(--g1-primary); border-radius: var(--g1-radius-control); background: var(--g1-primary); color: var(--g1-primary-text); text-decoration: none; white-space: nowrap; transition-property: scale; transition-duration: var(--g1-dur-press); transition-timing-function: var(--g1-ease-out); }
-.build-receipt .build-open:active { scale: var(--g1-press-scale); }
-.build-receipt button { border-color: var(--g1-control-border); padding-inline: var(--g1-space-3); white-space: nowrap; }
-@media (hover: hover) and (pointer: fine) {
-  .build-receipt .build-open:hover { background-color: color-mix(in srgb, var(--g1-primary) 88%, var(--g1-primary-text)); }
-}
 @media (max-width: 760px), (max-height: 500px) {
   .build-dock { padding-inline: var(--g1-space-4); }
 }
 
 @media (max-width: 760px), (max-height: 500px), (pointer: coarse) {
-  .create-landing button, .build-receipt :is(.build-open, button), .build-status a { min-width: 44px; min-height: 44px; }
+  .create-landing button, .build-status a { min-width: 44px; min-height: 44px; }
 }
 .create-build-status a { text-decoration: underline; }

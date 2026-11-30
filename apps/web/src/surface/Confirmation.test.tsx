@@ -70,7 +70,7 @@ test("inline pending locks only its row; success uses the returned value and tim
   await click(within(ui.getByRole("group")).getByRole("button", { name: "turn off" }));
   expect(opener.hasAttribute("disabled")).toBe(true);
   expect(ui.getByRole("button", { name: "other row" }).hasAttribute("disabled")).toBe(false);
-  expect(ui.getByText("saving…")).toBeTruthy();
+  expect(ui.getByText("Saving…")).toBeTruthy();
   expect(ui.getByText("on")).toBeTruthy();
   await settle("deliver inline receipt", () => { pending.resolve({ status: "committed", value: text("off for new sessions"), receipt: text("github turned off") }); });
   expect(document.activeElement).toBe(opener);
@@ -92,11 +92,11 @@ test("inline known failure keeps the old value and announces a safe failure", as
 test("name proof is exact, including case and whitespace; Escape before submit returns focus", () => {
   const execute = mock(async () => ({ status: "unknown" as const }));
   const { opener, modal, dialog } = review(execute);
-  const name = dialog.getByRole("textbox", { name: "type paper to confirm" });
+  const name = dialog.getByRole("textbox", { name: "Type paper to confirm" });
   const submit = dialog.getByRole("button", { name: "cancel run" });
   expect(document.activeElement).toBe(name);
   expect(dialog.getByText("provided")).toBeTruthy();
-  expect(dialog.getByText("now → after")).toBeTruthy();
+  expect(dialog.getByText("Now → after")).toBeTruthy();
   expect(dialog.getByText("running → cancelled")).toBeTruthy();
   expect(dialog.getByText("Review", { selector: "header span" })).toBeTruthy();
   for (const value of ["", "Paper", "paper "]) {
@@ -108,6 +108,46 @@ test("name proof is exact, including case and whitespace; Escape before submit r
   cancel(modal);
   expect(modal.isConnected).toBe(false);
   expect(document.activeElement).toBe(opener);
+});
+
+// every control of a review is the Button primitive. danger follows what the kind does, not the proof it asks for:
+// a destructive kind commits with the danger Button even behind a checkbox, and the inline row's trigger is a secondary Button
+const variantOf = (button: HTMLElement) => [button.textContent, button.className.split(" ").filter((name) => name.startsWith("ui-button")).join(" ")];
+test("a review's controls are Buttons: a destructive kind commits with danger under any proof, another kind with primary", () => {
+  const named = review(async () => ({ status: "unknown" as const }));
+  expect(named.dialog.getAllByRole("button").filter((button) => button.closest("footer")).map(variantOf))
+    .toEqual([["keep current", "ui-button"], ["cancel run", "ui-button ui-button-danger"]]);
+  cleanup();
+  const scoped = review(async () => ({ status: "unknown" as const }), { proof: { kind: "scope" } });
+  expect(variantOf(scoped.dialog.getAllByRole("button").find((button) => button.closest("footer") && button.textContent === "cancel run")!)).toEqual(["cancel run", "ui-button ui-button-danger"]);
+  cleanup();
+  const spawn = review(async () => ({ status: "unknown" as const }), { kind: "agentsSpawn" });
+  expect(variantOf(spawn.dialog.getAllByRole("button").find((button) => button.closest("footer") && button.textContent === "cancel run")!)).toEqual(["cancel run", "ui-button ui-button-primary"]);
+  cleanup();
+  const row = render(<Row execute={async () => ({ status: "unknown" as const })} />);
+  expect(variantOf(row.getByRole("button", { name: "turn off" }))).toEqual(["turn off", "ui-button"]);
+});
+
+// the kinds whose action deletes, discards or cancels something. a new kind named for a loss must carry the mark too
+const destructiveKinds = ["accountLoginCancel", "agentsCancel", "mcpAuthCancel", "mcpAuthLogout", "mcpRemove"];
+const lossWord = /cancel|remove|delete|discard|logout|signout|revoke|clear|reset|wipe|archive|stop|kill|disconnect/i;
+test("every kind that deletes, discards or cancels is marked destructive, and only those are", () => {
+  const marked = Object.entries(REVIEW_KINDS).filter(([, kind]) => "destructive" in kind && kind.destructive).map(([name]) => name).sort();
+  expect(marked).toEqual(destructiveKinds);
+  const named = Object.keys(REVIEW_KINDS).filter((name) => lossWord.test(name));
+  expect(named.filter((name) => !marked.includes(name)), "a kind named for a loss without destructive: true").toEqual([]);
+});
+
+test.each(Object.keys(REVIEW_KINDS))("%s commits with the danger Button exactly when it is marked destructive", (kind: string) => {
+  const entry = REVIEW_KINDS[kind as keyof typeof REVIEW_KINDS];
+  const props = { ...common, execute: async () => ({ status: "unknown" as const }), checkResult: async () => ({ status: "unknown" as const }), kind: kind as never };
+  const ui = render(entry.level === 1
+    ? <Confirmation {...props} level={1} label={text("row")} value={text("on")} onCommitted={() => {}} />
+    : <Confirmation {...props} level={2} title={text("review")} scope={text("scope")} current={text("on")} after={text("off")} undo={text("undo")} proof={{ kind: "scope" }} />);
+  fireEvent.click(ui.getByRole("button", { name: "turn off" }));
+  const surface = entry.level === 2 ? document.querySelector<HTMLElement>("dialog")! : ui.container.querySelector<HTMLElement>(".confirmation-bar")!;
+  const commit = within(surface).getAllByRole("button", { name: "turn off" }).at(-1)!;
+  expect(variantOf(commit)).toEqual(["turn off", destructiveKinds.includes(kind) ? "ui-button ui-button-danger" : "ui-button ui-button-primary"]);
 });
 
 test("review invokes execute before confirm dispatch returns and maps a synchronous throw to unknown", async () => {
@@ -135,7 +175,7 @@ test("pending locks dismissal and duplicate submit; unknown sends nothing again;
   await settle("submit the review twice", () => { fireEvent.submit(form); fireEvent.submit(form); });
   expect(execute).toHaveBeenCalledTimes(1);
   cancel(modal);
-  expect(dialog.getByText("finishing…")).toBeTruthy();
+  expect(dialog.getByText("Finishing…")).toBeTruthy();
   expect(activity.queryByText(/paper cancelled/)).toBeNull();
   await settle("deliver unknown result", () => { pending.reject(new Error("private transport body")); });
   const check = dialog.getByRole("button", { name: "Check now" });
@@ -150,21 +190,21 @@ test("pending locks dismissal and duplicate submit; unknown sends nothing again;
   expect(modal.isConnected).toBe(false);
   expect(document.activeElement).toBe(opener);
   expect(activity.getByText(/paper cancelled at/).querySelector("time")).toBeTruthy();
-  fireEvent.click(activity.getByRole("button", { name: "dismiss receipt" }));
+  fireEvent.click(activity.getByRole("button", { name: "Dismiss receipt" }));
   expect(activity.queryByText(/paper cancelled/)).toBeNull();
 });
 
 test("scope proof gates submit; a known failure leaves a recoverable dialog open", async () => {
   const execute = mock(async () => ({ status: "failed" as const, reason: "not-applied" as const }));
   const { modal, dialog, activity } = review(execute, { proof: { kind: "scope" } });
-  const scope = dialog.getByRole("checkbox", { name: "i reviewed the scope" });
+  const scope = dialog.getByRole("checkbox", { name: "I reviewed the scope" });
   const submit = dialog.getByRole("button", { name: "cancel run" });
   expect(document.activeElement).toBe(scope);
   expect(dialog.queryByRole("textbox")).toBeNull();
   expect(submit.hasAttribute("disabled")).toBe(true);
-  expect(dialog.getByText("check the box to continue.").id).toBe(submit.getAttribute("aria-describedby"));
+  expect(dialog.getByText("Check the box to continue.").id).toBe(submit.getAttribute("aria-describedby"));
   fireEvent.click(scope);
-  expect(dialog.queryByText("check the box to continue.")).toBeNull();
+  expect(dialog.queryByText("Check the box to continue.")).toBeNull();
   await click(submit);
   expect(execute).toHaveBeenCalledTimes(1);
   expect(modal.isConnected).toBe(true);
@@ -175,15 +215,15 @@ test("scope proof gates submit; a known failure leaves a recoverable dialog open
 });
 
 test("a refused failure says zeta is full, keeps the dialog open, and a message replaces the fixed copy", async () => {
-  const results = [{ status: "failed" as const, reason: "refused" as const }, { status: "failed" as const, reason: "not-applied" as const, message: text("not changed. zeta refused this change: fixture") }];
+  const results = [{ status: "failed" as const, reason: "refused" as const }, { status: "failed" as const, reason: "not-applied" as const, message: text("Not changed. Zeta refused this change: fixture") }];
   const execute = mock(async () => results.shift()!);
   const { modal, dialog } = review(execute, { proof: { kind: "scope", label: text("i understand the scope") } });
   fireEvent.click(dialog.getByRole("checkbox", { name: "i understand the scope" }));
   await click(dialog.getByRole("button", { name: "cancel run" }));
   expect(modal.isConnected).toBe(true);
-  expect(dialog.getByRole("alert").textContent).toBe("not changed. too many tabs control zeta, or another app does. close one, then try again.");
+  expect(dialog.getByRole("alert").textContent).toBe("Not changed. Too many tabs control zeta, or another app does. Close one, then try again.");
   await click(dialog.getByRole("button", { name: "cancel run" }));
-  expect(dialog.getByRole("alert").textContent).toBe("not changed. zeta refused this change: fixture");
+  expect(dialog.getByRole("alert").textContent).toBe("Not changed. Zeta refused this change: fixture");
   expect(execute).toHaveBeenCalledTimes(2);
 });
 
@@ -227,24 +267,26 @@ test.each(focusCases)("level $level focus: $path", async ({ level, path }: (type
 // [kind, level, where, wait in ms, text while the request is in flight]
 const kinds = [
   ["accountLogin", 2, "Accounts", 45_000, "Opening sign-in…"],
-  ["accountLoginCancel", 1, "Accounts", 45_000, "saving…"],
-  ["accountSwitch", 2, "the account shown in this chat", 55_000, "finishing…"],
-  ["agentsCancel", 2, "the Agents list", 40_000, "finishing…"],
-  ["agentsSpawn", 2, "the Agents list", 40_000, "finishing…"],
+  ["accountLoginCancel", 1, "Accounts", 45_000, "Saving…"],
+  ["accountSwitch", 2, "the account shown in this chat", 55_000, "Finishing…"],
+  ["agentsCancel", 2, "the Agents list", 40_000, "Finishing…"],
+  ["agentsSpawn", 2, "the Agents list", 40_000, "Finishing…"],
   ["authLogin", 2, "Accounts", 45_000, "Opening sign-in…"],
-  ["mcpAdd", 2, "Connections", 55_000, "finishing…"],
-  ["mcpAuth", 2, "Connections", 75_000, "finishing…"],
-  ["mcpAuthCancel", 1, "Connections", 65_000, "saving…"],
-  ["mcpChange", 2, "Connections", 55_000, "finishing…"],
-  ["mcpEnabled", 1, "Connections", 55_000, "saving…"],
-  ["mcpTest", 2, "Connections", 330_000, "finishing…"],
-  ["memory", 2, "the project's memory", 55_000, "finishing…"],
-  ["telemetryOff", 1, "Settings", 30_000, "saving…"],
-  ["telemetryOn", 2, "Settings", 30_000, "finishing…"],
+  ["mcpAdd", 2, "Connections", 55_000, "Finishing…"],
+  ["mcpAuth", 2, "Connections", 75_000, "Finishing…"],
+  ["mcpAuthLogout", 2, "Connections", 75_000, "Finishing…"],
+  ["mcpAuthCancel", 1, "Connections", 65_000, "Saving…"],
+  ["mcpChange", 2, "Connections", 55_000, "Finishing…"],
+  ["mcpRemove", 2, "Connections", 55_000, "Finishing…"],
+  ["mcpEnabled", 1, "Connections", 55_000, "Saving…"],
+  ["mcpTest", 2, "Connections", 330_000, "Finishing…"],
+  ["memory", 2, "the project's memory", 55_000, "Finishing…"],
+  ["telemetryOff", 1, "Settings", 30_000, "Saving…"],
+  ["telemetryOn", 2, "Settings", 30_000, "Finishing…"],
 ] as const;
 type Ending = "reply ok" | "reply error" | "timeout" | "unknown";
 const endings: Ending[] = ["reply ok", "reply error", "timeout", "unknown"];
-const denied = "not changed. check your access before trying again.";
+const denied = "Not changed. Check your access before trying again.";
 // [open, locked, message, Close leaves it, requests sent, result checks]
 type Seen = [boolean, boolean, string, boolean, number, number];
 function expected(level: 1 | 2, where: string, ending: Ending): Seen {
@@ -332,7 +374,7 @@ test("every locked review kind x reply ok, reply error, timeout, unknown: the re
   ])));
   // the table covers every kind the owner knows, with its level, place and wait
   expect(Object.entries(REVIEW_KINDS).map(([kind, entry]) => [kind, entry.level, entry.where, entry.waitMs, "waiting" in entry ? entry.waiting : undefined]).sort())
-    .toEqual(kinds.map(([kind, level, where, wait, waiting]) => [kind, level, where, wait, waiting === "saving…" || waiting === "finishing…" ? undefined : waiting]).sort());
+    .toEqual(kinds.map(([kind, level, where, wait, waiting]) => [kind, level, where, wait, waiting === "Saving…" || waiting === "Finishing…" ? undefined : waiting]).sort());
 });
 
 // U2c minor 3: "check now" after the bound, while the first request has still not answered, read the result through the
@@ -364,8 +406,8 @@ const enders: Record<keyof typeof REVIEW_KINDS, "owner" | number> = {
   agentsSpawn: "owner", agentsCancel: "owner", accountLogin: "owner", authLogin: "owner",
   accountLoginCancel: 20_000, // todo U7f: login_cancel 20 s
   accountSwitch: 5_000, // todo U7f: account reads 5 s
-  mcpAdd: 5_000, mcpChange: 5_000, mcpEnabled: 5_000, // todo U7f: each mcp write 5 s
-  mcpAuth: 20_000, mcpAuthCancel: 20_000, // todo U7f: auth start / cancel 20 s
+  mcpAdd: 5_000, mcpRemove: 5_000, mcpChange: 5_000, mcpEnabled: 5_000, // todo U7f: each mcp write 5 s
+  mcpAuth: 20_000, mcpAuthLogout: 20_000, mcpAuthCancel: 20_000, // todo U7f: auth start / cancel 20 s
   mcpTest: 300_000, // todo U7f: the test request's own signal; zeta's 300 s deadline
   memory: 10_000, // todo U7f: each memory write 10 s
   telemetryOff: 30_000, telemetryOn: 30_000, // todo U7f: no caller limit, so the bound ends it, but the signal is unused
@@ -398,4 +440,22 @@ test.each(kinds.map(([kind, level, where, wait]) => [kind, level, where, wait, e
       document.body.replaceChildren();
     }
   }
+});
+
+// the frame labels are sentence case, in this order
+test("a review lists What, Where, Now → after and Undo, exactly", () => {
+  const { modal } = review(async () => ({ status: "unknown" }));
+  expect([...modal.querySelectorAll(".confirmation-body > dl > div > dt")].map((label) => label.textContent))
+    .toEqual(["What", "Where", "Now → after", "credential", "Undo"]);
+});
+
+// `details` is a slot of the review itself: with two reviews stacked, each shows its own, inside its own scrolling body
+test("the details of two stacked reviews each render inside their own review", () => {
+  const stacked = (name: string) => <Confirmation {...common} level={2} kind="memory" external={{}} title={text(`review ${name}`)}
+    scope={text("fixture project")} current={text("in use")} after={text("done")} undo={text("you can undo this right after.")}
+    proof={{ kind: "scope" }} details={<details><summary>Details</summary><code>{name}-id</code></details>}
+    execute={async () => ({ status: "unknown" })} checkResult={async () => ({ status: "unknown" })} />;
+  const ui = render(<>{stacked("first")}{stacked("second")}</>);
+  const shown = (name: string) => [...ui.getByRole("dialog", { name: `review ${name}`, hidden: true }).querySelectorAll(".confirmation-body details code")].map((code) => code.textContent);
+  expect({ first: shown("first"), second: shown("second") }).toEqual({ first: ["first-id"], second: ["second-id"] });
 });

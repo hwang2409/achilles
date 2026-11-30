@@ -6,7 +6,7 @@
 /* a flex column down to the transcript, so its virtual timeline gets a definite height; the top rows keep their size */
 .sessions-detail { display: flex; flex-direction: column; min-height: 0; }
 .sessions-detail > :not(.sessions-history, .sessions-attention) { flex: none; }
-.sessions-catalog { border-right: 1px solid var(--fulcrum-border); }
+.sessions-catalog:where(:not(:last-child)) { border-right: 1px solid var(--fulcrum-border); }
 .sessions-filters { padding: 14px var(--g1-page-gutter) 12px; }
 .sessions-filters input { width: 100%; min-height: var(--g1-control-height); padding: 0 var(--g1-space-2); border: 1px solid var(--g1-control-border); background: var(--g1-bg); }
 .sessions-filters input::placeholder { color: var(--g1-fg-3); opacity: 1; }

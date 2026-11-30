@@ -76,7 +76,7 @@ export async function gateNotifications(browser: Browser, origin: string, waitFo
     await setVisibility(a, "visible");
 
     // turning it on asks the browser once; off and on again does not ask again (the switch is on the Settings place's General page)
-    const toggle = a.getByRole("switch", { name: "notifications" });
+    const toggle = a.getByRole("switch", { name: "Notifications" });
     await a.goto(`${origin}/settings`);
     if (await toggle.getAttribute("aria-checked") !== "false") throw new Error("the notifications switch is not off by default");
     await toggle.click();

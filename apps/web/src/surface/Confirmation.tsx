@@ -1,5 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { reviewKey, usePendingReviews, type Held } from "./pendingReviews";
 import { kindOf, type ReviewKind } from "./reviewKinds";
@@ -13,10 +14,10 @@ export function reviewText(text: string): ReviewText { return text as ReviewText
 
 export type Failure = "changed" | "denied" | "not-applied" | "refused";
 const failureCopy: Record<Failure, string> = {
-  changed: "not changed. the state changed elsewhere; keep the current state and refresh before trying again.",
-  denied: "not changed. check your access before trying again.",
-  "not-applied": "not changed. the request did not apply; you can try again.",
-  refused: "not changed. too many tabs control zeta, or another app does. close one, then try again.",
+  changed: "Not changed. The state changed elsewhere; keep the current state and refresh before trying again.",
+  denied: "Not changed. Check your access before trying again.",
+  "not-applied": "Not changed. The request did not apply; you can try again.",
+  refused: "Not changed. Too many tabs control zeta, or another app does. Close one, then try again.",
 };
 
 // `message` replaces the fixed copy; build it with a display-safe projection in the adapter.
@@ -36,15 +37,16 @@ export type Committed = { status: "committed"; receipt: ReviewText };
 // `at`: the review's place (a chat, a run). a review with a place outlives its view: the app holds its request there, so the
 // same review mounted again at that place shows it, and a second send waits for the first. without one, the review is this view's
 type Common = { action: ReviewText; keep: ReviewText; effect: ReviewText; surface?: string; at?: string };
+// An external trigger mounts the review already open. A supplied opener is resolved after close.
+type External = { onKeep?(): void; opener?(): HTMLElement | null };
 type Inline = Common & Operation<Committed & { value: ReviewText }> & {
   level: 1;
   kind: ReviewKind<1>;
   disabled?: boolean;
-  label: ReviewText;
-  value: ReviewText;
   onCommitted(value: ReviewText): void;
   proof?: never;
-};
+  // its own row (label, value, trigger), or an external trigger (a switch) that owns the row
+} & ({ label: ReviewText; value: ReviewText; external?: never } | { external: External; label?: never; value?: never });
 type Review = Common & Operation<Committed> & {
   level: 2;
   kind: ReviewKind<2>;
@@ -54,9 +56,10 @@ type Review = Common & Operation<Committed> & {
   after: ReviewText;
   undo: ReviewText;
   fields?: readonly { label: ReviewText; value: ReviewText | { provided: boolean } }[];
+  // more the reader may open (ids, revisions), after the list in the scrolling body
+  details?: ReactNode;
   proof: { kind: "name"; name: ReviewText } | { kind: "scope"; name?: never; label?: ReviewText };
-  // An external trigger mounts the review already open. A supplied opener is resolved after close.
-  external?: { onKeep?(): void; opener?(): HTMLElement | null };
+  external?: External;
   activity?: HTMLElement;
 };
 export type ConfirmationProps = Inline | Review;
@@ -82,7 +85,7 @@ function useHeldAttempt(props: ConfirmationProps) {
   const [own] = useState(() => `#${++mounts}`);
   const key = props.at === undefined ? own : reviewKey(props.kind, props.at);
   const held = useSyncExternalStore(reviews.subscribe, () => reviews.get(key));
-  const [view, setView] = useState<"idle" | "review">(() => props.level === 2 && props.external ? "review" : "idle");
+  const [view, setView] = useState<"idle" | "review">(() => props.external ? "review" : "idle");
   const viewRef = useRef(view);
   const [local, setAttempt] = useState<ConfirmationProps>(props);
   const attempt = held?.attempt ?? local;
@@ -100,7 +103,7 @@ const focusStatus = (status: HTMLElement | null, block: ScrollLogicalPosition) =
 // focus goes to this view's opener: a review mounted again at its place has a new one
 function returnFocus(request: { outcome: Outcome; cause: Cause }, props: ConfirmationProps, attempt: ConfirmationProps,
   opener: HTMLElement | null, status: HTMLElement | null) {
-  const external = props.level === 2 ? props.external : undefined;
+  const external = props.external;
   const mode = attempt.level === 1 ? "inline" : external && !external.opener ? "external-dialog" : "dialog";
   const target = focusDestination(mode, request.outcome, request.cause);
   if (target === "opener") (external?.opener?.() ?? opener)?.focus();
@@ -108,8 +111,8 @@ function returnFocus(request: { outcome: Outcome; cause: Cause }, props: Confirm
 }
 
 const statusLine = (phase: Phase, attempt: ConfirmationProps, held: Held | undefined) =>
-  phase === "pending" ? kindOf(attempt.kind).waiting ?? (attempt.level === 1 ? "saving…" : "finishing…")
-  : phase === "checking" ? held?.waitingFirst ? "Your first request is still running. Waiting for its answer…" : "checking result…"
+  phase === "pending" ? kindOf(attempt.kind).waiting ?? (attempt.level === 1 ? "Saving…" : "Finishing…")
+  : phase === "checking" ? held?.waitingFirst ? "Your first request is still running. Waiting for its answer…" : "Checking result…"
   : phase === "unknown" ? `We could not confirm this. Check ${kindOf(attempt.kind).where} before trying again.`
   : held?.failure ? held.failure.message ?? failureCopy[held.failure.reason] : null;
 
@@ -161,7 +164,7 @@ export function Confirmation(props: ConfirmationProps) {
     nextFocus.current = { outcome: now === "unknown" ? "unknown" : reviews.get(key)?.failure ? "refusal" : "none", cause };
     reviews.clear(key);
     show("idle");
-    if (props.level === 2) props.external?.onKeep?.();
+    props.external?.onKeep?.();
   };
   const run = async (check: boolean) => {
     if (check ? current() !== "unknown" : current() !== "review" || !proved || reviews.get(key)?.failure?.final) return;
@@ -179,33 +182,34 @@ export function Confirmation(props: ConfirmationProps) {
   const feedback = <p ref={status} tabIndex={-1} className="confirmation-status" data-phase={phase} role={failure ? "alert" : "status"}>
       {statusLine(phase, attempt, held)}
     </p>;
-  const checkButton = phase === "unknown" && <button type="button" onClick={() => void run(true)}>Check now</button>;
+  const checkButton = phase === "unknown" && <Button onClick={() => void run(true)}>Check now</Button>;
   const proofHint = attempt.level === 2 && phase === "review" && !proved ? `${id}-proof-hint` : undefined;
-  const confirmButton = <button ref={node => { if (attempt.level === 1) initial.current = node; }} type={attempt.level === 1 ? "button" : "submit"} onClick={attempt.level === 1 ? () => void run(false) : undefined}
-    className="ui-button ui-button-primary" aria-describedby={proofHint} disabled={phase !== "review" || !proved || failure?.final}>{attempt.action}</button>;
+  // a kind that deletes, discards or cancels commits with the danger Button, whatever proof it asks for
+  const confirmButton = <Button ref={node => { if (attempt.level === 1) initial.current = node; }} type={attempt.level === 1 ? "button" : "submit"} onClick={attempt.level === 1 ? () => void run(false) : undefined}
+    variant={kindOf(attempt.kind).destructive ? "danger" : "primary"} aria-describedby={proofHint} disabled={phase !== "review" || !proved || failure?.final}>{attempt.action}</Button>;
   const notice = <div className="confirmation-activity">
     <div role="status">{receipt && <p>{receipt.text} at <time dateTime={receipt.at.toISOString()}>
       {receipt.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></p>}</div>
-    {receipt && props.level === 2 && <button type="button" onClick={() => { nextFocus.current = { outcome: "success", cause: "keep" }; setReceipt(null); }}>dismiss receipt</button>}
+    {receipt && props.level === 2 && <Button onClick={() => { nextFocus.current = { outcome: "success", cause: "keep" }; setReceipt(null); }}>Dismiss receipt</Button>}
   </div>;
 
-  if (props.level === 1 && attempt.level === 1) return <section className="confirmation-inline" aria-labelledby={`${id}-label`}>
-    <div className="confirmation-row">
+  if (props.level === 1 && attempt.level === 1) return <section className="confirmation-inline" aria-labelledby={props.external ? `${id}-effect` : `${id}-label`}>
+    {!props.external && <div className="confirmation-row">
       <span id={`${id}-label`}>{props.label}</span>
       <span className="confirmation-current">{props.value}</span>
-      <button ref={opener} type="button" data-write-surface={props.surface} disabled={open || props.disabled} onClick={start}>{props.action}</button>
-    </div>
+      <Button ref={opener} data-write-surface={props.surface} disabled={open || props.disabled} onClick={start}>{props.action}</Button>
+    </div>}
     {open && <div role="group" className="confirmation-bar" aria-labelledby={`${id}-effect`}
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); keep("Escape"); } }}>
       <p id={`${id}-effect`}>{attempt.effect}</p>
       {phase === "review" && <div className="confirmation-actions">
         {confirmButton}
-        <button type="button" onClick={() => keep("keep")}>{attempt.keep}</button>
+        <Button onClick={() => keep("keep")}>{attempt.keep}</Button>
       </div>}
       {feedback}
       {phase === "unknown" && <div className="confirmation-actions">
         {checkButton}
-        <button type="button" onClick={() => keep("keep")}>Close</button>
+        <Button onClick={() => keep("keep")}>Close</Button>
       </div>}
     </div>}
     {!open && feedback}
@@ -216,7 +220,7 @@ export function Confirmation(props: ConfirmationProps) {
   const step = phase === "pending" ? "Confirming…" : phase === "checking" ? "Checking…"
     : phase === "unknown" ? "Result unknown" : failure ? "Not changed" : "Review";
   return <>
-    {!props.external && <button ref={opener} className="confirmation-trigger" type="button" data-write-surface={props.surface} onClick={start}>{props.action}</button>}
+    {!props.external && <Button ref={opener} className="confirmation-trigger" data-write-surface={props.surface} onClick={start}>{props.action}</Button>}
     {open && createPortal(<Dialog className="confirmation-dialog" data-proof={attempt.proof.kind} describedBy={`${id}-effect ${id}-undo`}
       // an owner that unmounts this review on close (Go back) gets focus back on its opener after the modal is gone
       opener={props.external?.opener && { get current() { return props.external?.opener?.() ?? null; } }}
@@ -229,31 +233,32 @@ export function Confirmation(props: ConfirmationProps) {
       <form onSubmit={event => { event.preventDefault(); event.stopPropagation(); void run(false); }}>
         <div className="confirmation-body">
           <dl>
-            <div><dt>what</dt><dd id={`${id}-effect`}>{attempt.effect}</dd></div>
-            <div><dt>where</dt><dd>{attempt.scope}</dd></div>
-            <div><dt>now → after</dt><dd>{attempt.current} → {attempt.after}</dd></div>
+            <div><dt>What</dt><dd id={`${id}-effect`}>{attempt.effect}</dd></div>
+            <div><dt>Where</dt><dd>{attempt.scope}</dd></div>
+            <div><dt>Now → after</dt><dd>{attempt.current} → {attempt.after}</dd></div>
             {attempt.fields?.map(({ label, value }, index) => <div key={index}><dt>{label}</dt>
               <dd>{typeof value === "string" ? value : value.provided ? "provided" : "not provided"}</dd></div>)}
-            <div><dt>undo</dt><dd id={`${id}-undo`}>{attempt.undo}</dd></div>
+            <div><dt>Undo</dt><dd id={`${id}-undo`}>{attempt.undo}</dd></div>
           </dl>
+          {attempt.details}
         </div>
         <div className="confirmation-proof">
           {attempt.proof.kind === "name" ? <label className="confirmation-name">
-            <span>type <strong>{attempt.proof.name}</strong> to confirm</span>
+            <span>Type <strong>{attempt.proof.name}</strong> to confirm</span>
             <input ref={node => { initial.current = node; }} type="text" value={proof} onChange={event => setProof(event.currentTarget.value)}
               autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={phase !== "review"} />
           </label> : <label className="confirmation-scope">
             <input ref={node => { initial.current = node; }} type="checkbox" checked={proof === "checked"}
               onChange={event => setProof(event.currentTarget.checked ? "checked" : "")} disabled={phase !== "review"} />
-            {attempt.proof.label ?? "i reviewed the scope"}
+            {attempt.proof.label ?? "I reviewed the scope"}
           </label>}
-          {proofHint && <p id={proofHint}>{attempt.proof.kind === "scope" ? "check the box to continue." : "type the name exactly to continue."}</p>}
+          {proofHint && <p id={proofHint}>{attempt.proof.kind === "scope" ? "Check the box to continue." : "Type the name exactly to continue."}</p>}
         </div>
         {feedback}
         <footer className="confirmation-actions">
           {/* unknown: the way on is a check or Close; the action cannot be sent again from here, so it is not shown */}
-          {phase === "unknown" ? <>{checkButton}<button type="button" onClick={() => keep("keep")}>Close</button></>
-            : <>{!locked && <button type="button" onClick={() => keep("keep")}>{attempt.keep}</button>}{confirmButton}</>}
+          {phase === "unknown" ? <>{checkButton}<Button onClick={() => keep("keep")}>Close</Button></>
+            : <>{!locked && <Button onClick={() => keep("keep")}>{attempt.keep}</Button>}{confirmButton}</>}
         </footer>
       </form>
     </Dialog>, document.body)}

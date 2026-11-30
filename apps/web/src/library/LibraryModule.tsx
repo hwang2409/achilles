@@ -12,7 +12,8 @@ import "./library.css";
 import { Button } from "../surface/Button";
 import { Tabs } from "../surface/Tabs";
 
-const tabs = surfaceRoutes.filter(({ id }) => id === "skills" || id === "agent-profiles");
+// sentence case on screen: the route labels are lower-case source strings
+const tabs = surfaceRoutes.filter(({ id }) => id === "skills" || id === "agent-profiles").map((tab) => ({ ...tab, label: tab.label[0]!.toUpperCase() + tab.label.slice(1) }));
 const narrow = "(max-width: 760px), (max-height: 500px)";
 const yesNo = (value: boolean) => value ? "yes" : "no";
 const PAGE = { scope: "effective", limit: 100 } as const;
@@ -236,7 +237,7 @@ export function LibraryModule({ client, kind, reads, write = null }: { client: Z
   if (!catalog) content = <ModuleState kind="loading" title={reads.catalog ? "reading catalog…" : "reading session snapshot…"} />;
   else if (catalog.state === "failed" && catalog.problem.observer) content = <ModuleState kind="observer" title={catalog.problem.message} />;
   else if (catalog.state === "failed") content = <ModuleState kind="failed" title={`could not read ${title}: ${catalog.problem.message}`}
-    action={catalog.problem.retry ? { label: "retry", run: refresh } : undefined} />;
+    action={catalog.problem.retry ? { label: "Retry", run: refresh } : undefined} />;
   else if (catalog.state === "invalid") content = <ModuleState kind="failed" title="could not read the catalog" detail="refresh to try the active session snapshot again." />;
   else if (catalog.state === "empty") content = reads.catalog
     ? <div className="library-empty">
@@ -285,7 +286,7 @@ export function LibraryModule({ client, kind, reads, write = null }: { client: Z
       </> : <p className="library-description">select {kind === "skills" ? "a skill" : "an agent profile"} to see its metadata.</p>}
     </section>
   </div>;
-  return <ModuleFrame title={`library / ${title}`}>
+  return <ModuleFrame title={`Library / ${tabs.find((tab) => tab.id === kind)!.label}`}>
     <div className="library">
       <div className="library-bar">
         <Tabs label="library catalogs" tabs={tabs.map((tab) => ({ path: tab.path, label: tab.label, current: tab.id === kind }))} />
@@ -294,7 +295,7 @@ export function LibraryModule({ client, kind, reads, write = null }: { client: Z
           <Button aria-disabled={!catalog} onClick={refresh}>Refresh</Button>
           {write && !creating && !editing && <Button variant="ghost" className="library-new" data-write-surface="library.create" aria-disabled={taking || !write.allowed || !write.controller}
             ref={newButton}
-            aria-describedby={controlDescription(write.allowed, controlFeedback)} onClick={() => withControl(openCreate)}>{taking ? "taking control…" : `+ new ${noun}`}</Button>}
+            aria-describedby={controlDescription(write.allowed, controlFeedback)} onClick={() => withControl(openCreate)}>{taking ? "Taking control…" : `+ New ${noun}`}</Button>}
         </div>
         {!creating && !editing && write && !write.allowed && <p id="library-control-feedback" role="status" className="library-control">{REFUSED_NOTICE}</p>}
       </div>
@@ -451,8 +452,8 @@ function LibraryText({ client, method, row, noun, edit, onGone }: { client: Zeta
       {reveal.state === "loading" && <p role="status">Reading {noun} text…</p>}
       {reveal.state === "failed" && <div ref={region} tabIndex={-1} className="library-text-region">
         <p role="alert" className="library-error">could not show the text: {reveal.problem.message}</p>
-        {reveal.problem.retry && <Button onClick={() => void show()}>retry</Button>}
-        {gone && <Button onClick={onGone}>refresh list</Button>}
+        {reveal.problem.retry && <Button onClick={() => void show()}>Retry</Button>}
+        {gone && <Button onClick={onGone}>Refresh list</Button>}
       </div>}
       {reveal.state === "data" && <div ref={region} tabIndex={-1} role="region" aria-label={`${row.name} ${noun} text`} className="library-text-region">
         {reveal.body.redacted && <p className="library-flag">this file has text that looks like a secret; it is shown masked here and is still in the file</p>}
@@ -474,7 +475,7 @@ function EditEntry({ edit, row, body }: { edit: EditControl; row: CatalogRow; bo
   const opened = body.editable;
   return <div className="library-text-actions">
     <Button data-write-surface="library.edit" aria-disabled={edit.taking || !edit.allowed || !edit.controller}
-      aria-describedby={controlDescription(edit.allowed, edit.feedback)} onClick={() => edit.start(opened)}>{edit.taking ? "taking control…" : "edit"}</Button>
+      aria-describedby={controlDescription(edit.allowed, edit.feedback)} onClick={() => edit.start(opened)}>{edit.taking ? "Taking control…" : "Edit"}</Button>
   </div>;
 }
 

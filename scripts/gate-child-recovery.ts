@@ -59,7 +59,7 @@ export async function gateChildRecovery(browser: Browser, origin: string, discov
     await agents.getByRole("textbox", { name: "task" }).fill(task);
     await agents.locator('[data-write-surface="agents.spawn"]').click();
     const review = main.locator("dialog.confirmation-dialog");
-    await review.getByRole("checkbox", { name: "i reviewed the scope" }).check();
+    await review.getByRole("checkbox", { name: "I reviewed the scope" }).check();
     await review.getByRole("button", { name: "spawn agent" }).click();
     await main.getByText(/spawned run:/).waitFor();
     // the dialog rereads when the paused notice lands; refresh covers a notice that came before the dialog read
