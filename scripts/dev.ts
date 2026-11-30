@@ -143,7 +143,7 @@ const AGENT_SERVE_BUSY = "zeta is still doing work in a chat, so make dev kept t
 const SERVE_WORK_READS = 50;
 /**
  * True when stopping the serve behind `document` would cut work: a chat with a running turn or a pending approval,
- * or a running background agent or task of an idle chat (zeta does not resume background tasks after a restart).
+ * or a live child agent or running background task of an idle chat (zeta does not resume background tasks after a restart).
  * Throws when zeta does not answer, or when there is more to read than `SERVE_WORK_READS` requests.
  */
 export async function serveHoldsWork(document: Discovery, timeoutMs = 5_000): Promise<boolean> {
@@ -173,7 +173,10 @@ export async function serveHoldsWork(document: Discovery, timeoutMs = 5_000): Pr
     } while (cursor);
   }
   const anyRunning = async (sessionId: string, collection: string) => {
-    for await (const row of items("state_session", { session_id: sessionId, collection })) if (row.status === "running" || row.status === "waiting") return true;
+    for await (const row of items("state_session", { session_id: sessionId, collection })) {
+      // An explicit-finish child stays live while idle and waiting for follow-up.
+      if (row.status === "running" || row.status === "waiting" || (collection === "agents" && row.status === "idle")) return true;
+    }
     return false;
   };
   let timer: ReturnType<typeof setTimeout> | undefined;

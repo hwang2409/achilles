@@ -328,7 +328,8 @@ if (args[0] === "serve") {
   const started = Bun.spawnSync(["ps", "-p", String(process.pid), "-o", "lstart="]).stdout.toString().trim();
   const command = Bun.spawnSync(["ps", "-o", "args=", "-p", String(process.pid)]).stdout.toString().trim();
   // answers the observer reads make dev uses to ask whether zeta holds work; FAKE_ZETA_RUNNING holds the work kind:
-  // turn, approval, task (a background task runs), agent (a child agent runs), finishing (a child agent finishes), endless (sessions never end); absent = none
+  // turn, approval, task (a background task runs), agent (a child agent runs), finishing (a child agent finishes),
+  // idle-child (a child agent waits for follow-up), endless (sessions never end); absent = none
   Bun.serve({ port: ws, hostname: "127.0.0.1", fetch(request, server) {
     if (!request.headers.get("sec-websocket-protocol")?.includes("zeta.bearer.observer-test-token")) return new Response("", { status: 401 });
     return server.upgrade(request) ? undefined : new Response("", { status: 400 });
@@ -338,7 +339,7 @@ if (args[0] === "serve") {
     const chat = { session_id: "s1", status: work === "turn" ? "running" : work === "approval" ? "approval" : "idle", child_count: 1, background_count: 1 };
     const result = call.method === "hello" ? { capabilities: { features: ["serve_observers", "state_read_v1"] } }
       : call.method === "state_sessions" ? (work === "endless" ? { items: [], next_cursor: "more" } : { items: [chat].filter((row) => !call.params.status || row.status === call.params.status), next_cursor: null })
-      : call.params.collection === "agents" ? { items: [{ run_id: "r1", status: work === "agent" ? "running" : work === "finishing" ? "waiting" : "finished" }], next_cursor: null }
+      : call.params.collection === "agents" ? { items: [{ run_id: "r1", status: work === "agent" ? "running" : work === "finishing" ? "waiting" : work === "idle-child" ? "idle" : "finished" }], next_cursor: null }
       : { items: [{ task_id: "t1", status: work === "task" ? "running" : "cancelled" }], next_cursor: null };
     socket.send(JSON.stringify({ jsonrpc: "2.0", id: call.id, result }));
   } } });
@@ -520,7 +521,7 @@ exec /usr/bin/git "$@"
     await writeFile(resolve(devCache, "zeta-serve.json"), JSON.stringify(agentServe));
 
     // stopping the serve would cut this work, so make dev keeps the serve and says so
-    for (const work of ["turn", "approval", "task", "agent", "finishing"]) {
+    for (const work of ["turn", "approval", "task", "agent", "finishing", "idle-child"]) {
       await writeFile(resolve(temp, "turn-running"), work);
       const busyRun = await runDev(userEnv);
       expect(busyRun.exitCode, busyRun.stderr).toBe(0);
