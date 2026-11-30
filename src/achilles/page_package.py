@@ -15,6 +15,7 @@ FILE_PATH = (
 )
 EXPORT = r"[A-Za-z_$][\w$]{0,127}"
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+JOB_NAME = r"[A-Za-z][\w-]{0,63}"
 ROUTE_PATH = r"/(?:[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)?"
 
 
@@ -69,6 +70,7 @@ def validate_files(files):
             "migrations",
             "jobs",
             "schedules",
+            "webhooks",
         }
         or type(manifest.get("format_version")) is not int
         or manifest["format_version"] != 1
@@ -131,7 +133,7 @@ def validate_files(files):
             not isinstance(job, dict)
             or set(job) - {"name", "export", "max_attempts"}
             or not isinstance(job.get("name"), str)
-            or not re.fullmatch(r"[A-Za-z][\w-]{0,63}", job["name"], re.ASCII)
+            or not re.fullmatch(JOB_NAME, job["name"], re.ASCII)
             or job["name"] in names
             or not isinstance(job.get("export"), str)
             or not re.fullmatch(EXPORT, job["export"], re.ASCII)
@@ -151,7 +153,7 @@ def validate_files(files):
         if (
             not isinstance(schedule, dict)
             or not isinstance(schedule.get("name"), str)
-            or not re.fullmatch(r"[A-Za-z][\w-]{0,63}", schedule["name"], re.ASCII)
+            or not re.fullmatch(JOB_NAME, schedule["name"], re.ASCII)
             or schedule["name"] in schedule_names
             or not isinstance(schedule.get("job"), str)
             or schedule["job"] not in names
@@ -173,6 +175,38 @@ def validate_files(files):
                 invalid(path, "possible five-field numeric cron and an IANA timezone")
         else:
             invalid(path, "either interval_seconds or cron and timezone")
+    hooks = manifest.get("webhooks", {})
+    if not isinstance(hooks, dict) or len(hooks) > 64:
+        invalid("/files/page.json/webhooks", "up to 64 named webhooks")
+    for name, hook in hooks.items():
+        path = "/files/page.json/webhooks"
+        if (
+            not re.fullmatch(JOB_NAME, name, re.ASCII)
+            or not isinstance(hook, dict)
+            or set(hook) - {"job", "delivery_id_header"}
+            or not isinstance(hook.get("job"), str)
+            or hook["job"] not in names
+        ):
+            invalid(path, "named webhooks mapping to declared jobs")
+        if "delivery_id_header" in hook:
+            header = hook["delivery_id_header"]
+            if (
+                not isinstance(header, str)
+                or not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}", header)
+                or header.lower()
+                in {
+                    "authorization",
+                    "proxy-authorization",
+                    "cookie",
+                    "x-achilles-shell",
+                    "content-type",
+                    "content-length",
+                    "host",
+                    "transfer-encoding",
+                }
+            ):
+                invalid(path, "a delivery ID header, not a credential or transport header")
+            hook["delivery_id_header"] = header.lower()
     if (
         not isinstance(package, dict)
         or set(package) != {"dependencies"}

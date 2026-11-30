@@ -34,6 +34,7 @@ _RESERVED_NAMES = (
     "list_page_jobs",
     "cancel_page_job",
     "list_page_schedules",
+    "configure_page_webhook",
 )
 
 _JSON_SCHEMA = {

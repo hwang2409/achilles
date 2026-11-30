@@ -46,6 +46,14 @@ list every `migrations/NNNN_name.sql` file in `page.json` in strictly increasing
 
 `query_page_db({sql, parameters?})` is the page-bound MCP tool for one read-only statement. it returns the same result object (`changes: 0`) or `{error, statement_index?}`. it does not take a page or path selector and does not create a missing database.
 
+### inbound webhooks
+
+map a named webhook to a declared job in `page.json`: `"webhooks": {"incoming": {"job": "refresh", "delivery_id_header": "X-Delivery-ID"}}`. the hook starts disabled. issue a bearer in page health, or call `configure_page_webhook({name: "incoming", action: "rotate"})` from that page's MCP session. save the new bearer when it appears; it is not shown again. use `revoke` to disable the hook. rotating or revoking does not cancel jobs already queued.
+
+send JSON by `POST` to the returned `/api/hooks/<public-id>` path with `Authorization: Bearer <bearer>`. the job gets `{body, headers}`; only a normalized JSON content type is forwarded. a declared delivery ID header is required on every request, and retries with the same ID get the original `202` receipt. without that declaration each request queues a new job. requests have a 1 MiB limit, including the stored input envelope.
+
+achilles serves webhooks on loopback. for external delivery, keep achilles on loopback and configure a reverse proxy with TLS that exposes only `/api/hooks/*` and sends a loopback `Host` upstream. do not expose the shell, discovery, MCP or page runtime routes.
+
 ## eval harness
 
 see [EVALS.md](EVALS.md) for how to run one task or the suite, read the report, and add a task.

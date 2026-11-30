@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import shlex
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ import anyio
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import ClientDisconnect
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 
@@ -25,6 +27,7 @@ from .page_build import PageBuildError
 from .page_jobs import PageJobs
 from .page_routes import call_page_route, route_error
 from .page_runtime import PageRuntime, PageRuntimeError
+from .page_webhooks import TOKEN_PREFIX, PageWebhooks
 from .pages import (
     CHAT_PURPOSES,
     INSTRUCTIONS_MAX_BYTES,
@@ -233,9 +236,10 @@ async def _project_readme(request):
 
 
 class PageAuthMiddleware(BaseHTTPMiddleware):
-    def __init__(self, app, store: PageStore):
+    def __init__(self, app, store: PageStore, webhooks: PageWebhooks):
         super().__init__(app)
         self.store = store
+        self.webhooks = webhooks
 
     async def dispatch(self, request, call_next):
         # dns rebinding: another site's name resolved to 127.0.0.1 sends its own Host
@@ -247,7 +251,14 @@ class PageAuthMiddleware(BaseHTTPMiddleware):
                     route_error("forbidden", secrets.token_hex(16)), status_code=403
                 )
             return JSONResponse({"error": "loopback host required"}, status_code=403)
-        if request.url.path.startswith("/mcp"):
+        path = request.url.path
+        authorization = request.headers.get("authorization", "")
+        # Own the entire ingress namespace; no paths or methods fall through to the shell.
+        if path == "/api/hooks" or path.startswith("/api/hooks/"):
+            return await self.webhook_ingress(request, path.removeprefix("/api/hooks/"))
+        if authorization.startswith("Bearer " + TOKEN_PREFIX):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        if path.startswith("/mcp"):
             if not request.client or not _loopback(f"http://{request.client.host}"):
                 return JSONResponse({"error": "loopback required"}, status_code=403)
             value = request.headers.get("authorization", "")
@@ -260,11 +271,52 @@ class PageAuthMiddleware(BaseHTTPMiddleware):
             request.scope["state"]["token"] = value[7:]
         return await call_next(request)
 
+    async def webhook_ingress(self, request, public_id):
+        def fail(code, status, **headers):
+            return JSONResponse(
+                {"error": code},
+                status_code=status,
+                headers={"Cache-Control": "no-store", **headers},
+            )
+
+        if not self.webhooks.jobs.runtime.enabled:
+            return fail("webhook_unavailable", 404)
+        if request.method != "POST":
+            return fail("method_not_allowed", 405, Allow="POST")
+        auth = request.headers.getlist("authorization")
+        authorization = auth[0] if len(auth) == 1 else ""
+        try:
+            await asyncio.to_thread(self.webhooks.authenticate, public_id, authorization)
+            raw = bytearray()
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > MAX_JSON_BODY:
+                    return fail("request_too_large", 413)
+                raw.extend(chunk)
+            receipt = await asyncio.to_thread(
+                self.webhooks.deliver, public_id, authorization, request.headers, raw
+            )
+        except PageRuntimeError as exc:
+            if exc.code == "webhook_unauthorized":
+                return fail(exc.code, 401, **{"WWW-Authenticate": "Bearer"})
+            if exc.code in {"invalid_webhook_body", "invalid_delivery_id"}:
+                return fail(exc.code, 400)
+            if exc.code == "request_too_large":
+                return fail(exc.code, 413)
+            return fail("webhook_unavailable", 503)
+        except ClientDisconnect:
+            return fail("invalid_webhook_body", 400)
+        except sqlite3.Error:
+            return fail("webhook_unavailable", 503)
+        return JSONResponse(
+            {"receipt_id": receipt}, status_code=202, headers={"cache-control": "no-store"}
+        )
+
 
 def create_app(bind_host: str | None = None) -> Starlette:
     store = PageStore(_home())
     runtime = PageRuntime(store, bind_host)
     jobs = PageJobs(runtime)
+    webhooks = PageWebhooks(jobs)
     shell_token = secrets.token_urlsafe(32)
 
     async def page(request):
@@ -419,7 +471,24 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         timeline["schedules"] = await asyncio.to_thread(
             jobs.list_schedules, request.path_params["id"]
         )
+        timeline["webhooks"] = await asyncio.to_thread(webhooks.list, request.path_params["id"])
         return JSONResponse(timeline, headers={"cache-control": "no-store"})
+
+    async def configure_webhook(request):
+        if not _shell_authorized(request):
+            raise HTTPException(403, "shell request required")
+        params = request.path_params
+        if params["action"] not in {"rotate", "revoke"}:
+            raise HTTPException(404, "webhook action not found")
+        try:
+            result = await asyncio.to_thread(
+                webhooks.configure, params["id"], params["name"], params["action"]
+            )
+        except PageRuntimeError as exc:
+            raise HTTPException(404, exc.code) from None
+        except sqlite3.Error:
+            raise HTTPException(503, "webhook_unavailable") from None
+        return JSONResponse(result, headers={"cache-control": "no-store"})
 
     async def runtime_error(request):
         page_id = await require_page_bearer(request)
@@ -949,7 +1018,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             }
         )
 
-    mcp, mcp_lifespan, notify_tools_changed = build_mcp(store, runtime, jobs)
+    mcp, mcp_lifespan, notify_tools_changed = build_mcp(store, runtime, jobs, webhooks)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -979,6 +1048,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             Route("/api/pages/{id}/session", session, methods=["PUT"]),
             Route("/api/pages/{id}/credential", credential),
             Route("/api/pages/{id}/events", page_events),
+            Route("/api/pages/{id}/webhooks/{name}/{action}", configure_webhook, methods=["POST"]),
             Route("/api/pages/{id}/runtime-error", runtime_error, methods=["POST"]),
             Route("/api/pages/{id}/frame", page_frame),
             Route(
@@ -1014,7 +1084,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
     app.state.store = store
     app.state.page_runtime = runtime
     app.state.migration_failed = {}
-    return PageAuthMiddleware(app, store)
+    return PageAuthMiddleware(app, store, webhooks)
 
 
 def _static_root() -> Path:

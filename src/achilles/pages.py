@@ -560,7 +560,7 @@ class PageStore:
         self.block_model_backup = block_model_backup(self._database)
         db = self._connect()
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
+        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11):
             db.close()
             raise RuntimeError(f"unsupported Achilles database version: {version}")
         if version in (1, 2, 3):
@@ -578,6 +578,8 @@ class PageStore:
             _backup_once(db, Path(str(self._database) + ".pre-page-jobs-v8.backup"))
         if version == 9:
             _backup_once(db, Path(str(self._database) + ".pre-page-schedules-v9.backup"))
+        if version == 10:
+            _backup_once(db, Path(str(self._database) + ".pre-page-webhooks-v10.backup"))
         db.executescript("""
         CREATE TABLE IF NOT EXISTS activation_intent (
           page_id TEXT PRIMARY KEY REFERENCES page(id), old_revision INTEGER,
@@ -605,6 +607,17 @@ class PageStore:
           PRIMARY KEY(page_id,name)
         );
         CREATE INDEX IF NOT EXISTS page_schedule_due ON page_schedule(next_run_at) WHERE enabled=1;
+        CREATE TABLE IF NOT EXISTS page_webhook (
+          page_id TEXT NOT NULL REFERENCES page(id), name TEXT NOT NULL, job TEXT NOT NULL,
+          public_id TEXT NOT NULL UNIQUE, delivery_id_header TEXT, token_hash BLOB,
+          last_received_at TEXT, last_receipt_id TEXT,
+          PRIMARY KEY(page_id,name)
+        );
+        CREATE TABLE IF NOT EXISTS page_webhook_delivery (
+          public_id TEXT NOT NULL REFERENCES page_webhook(public_id) ON DELETE CASCADE,
+          delivery_hash BLOB NOT NULL, receipt_id TEXT NOT NULL REFERENCES page_job(id),
+          PRIMARY KEY(public_id,delivery_hash)
+        );
         CREATE TABLE IF NOT EXISTS page (
           id TEXT PRIMARY KEY, route TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
           zeta_session_id TEXT, active_code_revision INTEGER,
@@ -693,7 +706,7 @@ class PageStore:
         db.execute(
             "INSERT OR IGNORE INTO chat(session_id,page_id,created_at,updated_at) SELECT zeta_session_id,id,created_at,updated_at FROM page WHERE zeta_session_id IS NOT NULL"  # noqa: E501
         )
-        db.execute("PRAGMA user_version = 10")
+        db.execute("PRAGMA user_version = 11")
         db.commit()
         db.close()
         self._chmod_db()
@@ -726,7 +739,8 @@ class PageStore:
             for row in db.execute("SELECT * FROM page_schedule WHERE page_id=?", (page_id,))
         }
         stamp = self.clock()
-        for declaration in page_manifest(code).get("schedules", []):
+        manifest = page_manifest(code)
+        for declaration in manifest.get("schedules", []):
             name = declaration["name"]
             previous = existing.pop(name, None)
             cadence = {
@@ -753,6 +767,26 @@ class PageStore:
             "UPDATE page_schedule SET enabled=0 WHERE page_id=? AND name=? AND enabled=1",
             ((page_id, name) for name in existing),
         )
+        self._sync_webhooks(db, page_id, manifest.get("webhooks", {}))
+
+    def _sync_webhooks(self, db, page_id, declarations):
+        for row in db.execute(
+            "SELECT name,job,delivery_id_header FROM page_webhook WHERE page_id=?", (page_id,)
+        ).fetchall():
+            hook = declarations.get(row["name"])
+            if hook is None or (hook["job"], hook.get("delivery_id_header")) != (
+                row["job"],
+                row["delivery_id_header"],
+            ):
+                db.execute(
+                    "DELETE FROM page_webhook WHERE page_id=? AND name=?", (page_id, row["name"])
+                )
+        for name, hook in declarations.items():
+            db.execute(
+                "INSERT INTO page_webhook (page_id,name,job,public_id,delivery_id_header) "
+                "VALUES (?,?,?,?,?) ON CONFLICT(page_id,name) DO NOTHING",
+                (page_id, name, hook["job"], secrets.token_hex(16), hook.get("delivery_id_header")),
+            )
 
     def _prepare_activation(self, page_id, old, candidate, migrations):
         snapshot = secrets.token_hex(16)
@@ -800,7 +834,6 @@ class PageStore:
             if current != intent or active != old:
                 raise PageDataError("activation_intent_changed")
             if outcome == "activation_promoted":
-                # Future schedule/webhook declarations must be replaced in this same transaction.
                 self._promote(db, page_id, old, candidate)
             else:
                 db.execute(
