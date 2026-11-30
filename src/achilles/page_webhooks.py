@@ -48,7 +48,8 @@ class PageWebhooks:
         result = dict(row)
         result["path"] = f"/api/hooks/{result.pop('public_id')}"
         result["enabled"] = bool(result["enabled"])
-        return redact(result)
+        # Only page-authored fields; a short secret must not mangle generated ids or paths.
+        return result | {key: redact(result[key]) for key in ("name", "job", "delivery_id_header")}
 
     def list(self, page):
         with closing(self.store._connect()) as db:
