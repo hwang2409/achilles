@@ -1,7 +1,13 @@
+import json
+import secrets
+from types import SimpleNamespace
+
 import homes
 import pytest
 from starlette.testclient import TestClient
 
+from achilles.page_jobs import PageJobs, _Lease
+from achilles.page_runtime import PageRuntime, PageRuntimeError
 from achilles.pages import PAGE_EVENT_LIMIT, PageStore, append_page_event
 
 
@@ -74,3 +80,38 @@ def test_live_replay_is_ordered_bounded_and_resets_after_retention_gap(stream):
     assert reset == {"type": "reset", "page_id": "home", "oldest_id": rows[0]["id"]}
     assert len(rows) == 16 and rows[0]["summary"] == "home:42"
     assert get(after=batch["cursor"]).json()["events"][0]["summary"] == "home:58"
+
+
+def test_job_progress_and_logs_stream_redacted_with_one_trace(stream, monkeypatch):
+    store, get = stream
+    monkeypatch.setattr(store.activation, "registered", lambda page, task: True)
+    manifest = {"jobs": [{"name": "build", "export": "build"}], "secrets": ["API_KEY"]}
+    with store.transaction() as db:
+        db.execute(
+            "INSERT INTO code_revision(page_id,version,source,dependencies,files,created_at) "
+            "VALUES('home',1,'','{}',?,'then')",
+            (json.dumps({"page.json": json.dumps(manifest)}),),
+        )
+    value = f"test:{secrets.token_hex(8)}"
+    store.change_page_secret("home", "API_KEY", value=value)
+    jobs = PageJobs(PageRuntime(store, "127.0.0.1"))
+    receipt = jobs.enqueue("home", {"name": "build"})
+    lease = _Lease(jobs, jobs._ready()[0])
+    assert lease._claim()
+    call = SimpleNamespace(job=lease, stopped=lambda: False, page="home", task=None, redactor=None)
+    with pytest.raises(PageRuntimeError, match="^invalid_job_progress$"):
+        jobs.capability(call, {"job_progress": 101})
+    assert jobs.capability(call, {"job_progress": 60}) == {"results": None}
+    lease.logs.append(f"key={value}")  # host-collected text that reached the store unmasked
+    lease.finish(None, "done")
+    body = get().text
+    assert value not in body
+    job = [event for event in json.loads(body)["events"] if event["kind"] == "job"]
+    assert [event["summary"] for event in job] == [
+        "build: queued",
+        "build: running",
+        "build: progress 60%",
+        "build: succeeded",
+    ]
+    assert {event["trace_id"] for event in job} == {receipt["trace_id"]}
+    assert job[-1]["detail"].endswith("key=[redacted]")

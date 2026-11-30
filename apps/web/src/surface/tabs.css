@@ -1,12 +1,12 @@
-/* view tabs: quiet links; the current one takes the selected fill. `a[href]` out-ranks module link rules (`.projects a`, `.library :is(a, button):hover`),
+/* view tabs: quiet links; the current one takes the selected fill and mark. `a[href]` out-ranks module link rules (`.projects a`, `.library :is(a, button):hover`),
    so a tab looks the same in every module */
 :where(.ui-tabs) { display: flex; flex-wrap: wrap; gap: var(--g1-space-1); }
 .ui-tabs a[href] { min-height: var(--g1-control-height); display: inline-flex; align-items: center; gap: var(--g1-space-1); padding-inline: var(--g1-space-2); color: var(--g1-muted); text-decoration: none; border-radius: var(--g1-radius-control); }
-.ui-tabs a[href][aria-current="page"] { background: var(--g1-selected); color: var(--g1-fg); }
+.ui-tabs a[href][aria-current="page"] { background: var(--g1-selected); box-shadow: var(--g1-selected-mark); color: var(--g1-fg); }
 @media (hover: hover) and (pointer: fine) { .ui-tabs a[href]:not([aria-current="page"]):hover { background: var(--g1-hover); color: var(--g1-fg); } }
-/* option groups: each option is a bordered control; the chosen one takes the same selected fill */
+/* option groups: each option is a bordered control; the chosen one takes the same selected fill and mark */
 :where(.ui-segmented) { display: flex; flex-wrap: wrap; gap: var(--g1-space-1); }
 .ui-segmented [role="radio"] { min-height: var(--g1-control-height); padding-inline: var(--g1-space-3); border: var(--g1-border-width) solid var(--g1-control-border); color: var(--g1-muted); }
-.ui-segmented [role="radio"][aria-checked="true"] { background: var(--g1-selected); color: var(--g1-fg); }
+.ui-segmented [role="radio"][aria-checked="true"] { background: var(--g1-selected); box-shadow: var(--g1-selected-mark); color: var(--g1-fg); }
 @media (hover: hover) and (pointer: fine) { .ui-segmented [role="radio"][aria-checked="false"]:hover { background: var(--g1-hover); color: var(--g1-fg); } }
 @media (max-width: 760px), (pointer: coarse) { :is(.ui-tabs a[href], .ui-segmented [role="radio"]) { min-height: var(--g1-touch-height); } }

@@ -27,7 +27,6 @@ a.mcp-row:hover { background: var(--g1-hover); }
 .mcp-detail :is(dt, dd) { padding-block: 6px; margin: 0; }
 .mcp-detail dt { padding-inline-end: 12px; color: var(--fulcrum-muted); }
 .mcp-back { display: none; }
-.mcp-place :is(a, button):focus-visible { outline-offset: -2px; }
 .mcp-offline { margin: 0; padding: 12px var(--g1-page-gutter); color: var(--fulcrum-warn); border-bottom: 1px solid var(--fulcrum-border); }
 .mcp-grid[data-retained="true"] :is(.mcp-row strong, .mcp-detail h2, .mcp-detail dd) { color: var(--fulcrum-muted); }
 
@@ -65,7 +64,6 @@ a.mcp-row:hover { background: var(--g1-hover); }
 .mcp-detail-head > :empty { display: none; }
 .mcp-actions { display: flex; flex-wrap: wrap; gap: var(--g1-space-2); align-items: start; }
 .mcp-actions .confirmation-row { padding: 0; border: 0; }
-.mcp-actions .confirmation-row button { min-height: var(--g1-control-height); padding-inline: var(--g1-space-2); border: var(--g1-border-width) solid var(--g1-control-border); border-radius: var(--g1-radius-control); }
 .mcp-review-actions { margin-block-start: 0; }
 .mcp-detail .module-state { padding-inline: 0; }
 
@@ -82,5 +80,5 @@ a.mcp-row:hover { background: var(--g1-hover); }
 
 /* desktop controls share the one control height; touch keeps 44px targets */
 @media (max-width: 760px), (max-height: 500px), (pointer: coarse) {
-  .mcp-add-field :is(input, select), .mcp-actions .confirmation-row button, .mcp-test button, .mcp-auth button, .mcp-auth-global button { min-height: 44px; }
+  .mcp-add-field :is(input, select), .mcp-test button, .mcp-auth button, .mcp-auth-global button { min-height: 44px; }
 }

@@ -7,6 +7,7 @@ import shutil
 import signal
 import socket
 import sqlite3
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -568,7 +569,7 @@ def test_session_mapping_is_atomic_and_private(monkeypatch, tmp_path: Path) -> N
     assert home.stat().st_mode & 0o777 == 0o700
     assert (home / "achilles.sqlite3").stat().st_mode & 0o777 == 0o600
     with sqlite3.connect(home / "achilles.sqlite3") as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 11
     for sidecar in (home / "achilles.sqlite3-wal", home / "achilles.sqlite3-shm"):
         if sidecar.exists():
             assert sidecar.stat().st_mode & 0o777 == 0o600
@@ -1712,11 +1713,6 @@ def test_discovery_rejects_invalid_port(monkeypatch, tmp_path: Path, port: objec
         (None, 5191, None),
         ("home", 5191, "make dev"),
         ("home", 5297, "make dev PORT=5297"),
-        (
-            "attached",
-            5190,
-            "zeta serve --ws 0 --ws-discovery {path} --ws-origin http://127.0.0.1:5190",
-        ),
     ],
 )
 def test_stopped_zeta_names_the_command_for_this_achilles(
@@ -1724,9 +1720,8 @@ def test_stopped_zeta_names_the_command_for_this_achilles(
 ) -> None:
     monkeypatch.setenv("ACHILLES_HOME", str(tmp_path / "achilles"))
     monkeypatch.setenv("ZETA_HOME", str(tmp_path / "zeta"))
-    path = tmp_path / "achilles/run/serve.json" if discovery == "home" else tmp_path / "serve.json"
     if discovery:
-        monkeypatch.setenv("ACHILLES_ZETA_DISCOVERY", str(path))
+        monkeypatch.setenv("ACHILLES_ZETA_DISCOVERY", str(tmp_path / "achilles/run/serve.json"))
     else:
         monkeypatch.delenv("ACHILLES_ZETA_DISCOVERY", raising=False)
     origin = f"http://127.0.0.1:{port}"
@@ -1734,7 +1729,66 @@ def test_stopped_zeta_names_the_command_for_this_achilles(
         "/api/zeta/discovery", headers={"origin": origin, "host": f"127.0.0.1:{port}"}
     )
     assert response.status_code == 503
-    assert response.json()["start"] == (start and start.format(path=path))
+    assert response.json()["start"] == start
+
+
+def test_attached_zeta_recovery_launches_in_the_registered_pages_project(
+    monkeypatch, tmp_path: Path
+) -> None:
+    achilles = tmp_path / "achilles's home"
+    discovery = tmp_path / "attached serve.json"
+    zeta_home = tmp_path / "zeta"
+    monkeypatch.setenv("ACHILLES_HOME", str(achilles))
+    monkeypatch.setenv("ACHILLES_ZETA_DISCOVERY", str(discovery))
+    with TestClient(homes.app(), base_url="http://127.0.0.1:5190") as client:
+        response = client.get("/api/zeta/discovery")
+    assert response.status_code == 503
+
+    # Like the pinned zeta, the fake serve selects its project once, at launch.
+    zeta = tmp_path / "zeta-cli" / "zeta"
+    zeta.parent.mkdir()
+    zeta.write_text(
+        """#!/bin/sh
+set -eu
+registration="$ZETA_HOME/pages-project"
+case "$1" in
+    project)
+        [ "$2" = init ] && [ -d "$3" ] && [ "$4" = --name ] && [ "$5" = 'achilles pages' ] &&
+            [ "$6" = --scope ] && [ "$7" = directory ] || exit 2
+        /bin/mkdir -p "$ZETA_HOME"
+        printf '%s\\n' "$3" > "$registration"
+        ;;
+    serve)
+        [ "$2" = --ws ] && [ "$3" = 0 ] && [ "$4" = --ws-discovery ] &&
+            [ "$5" = "$DISCOVERY" ] && [ "$6" = --ws-origin ] &&
+            [ "$7" = 'http://127.0.0.1:5190' ] && [ "$8" = --cwd ] &&
+            [ "$9" = "$PAGES_ROOT" ] || exit 2
+        if [ -f "$registration" ] &&
+            IFS= read -r project_root < "$registration" && [ "$project_root" = "$9" ]; then
+            printf '%s\\n' 'achilles pages'
+        fi
+        ;;
+    *) exit 2 ;;
+esac
+"""
+    )
+    zeta.chmod(0o700)
+    result = subprocess.run(
+        ["/bin/sh", "-c", response.json()["start"]],
+        cwd=tmp_path,
+        env={
+            "HOME": str(tmp_path),
+            "ZETA_HOME": str(zeta_home),
+            "PATH": str(zeta.parent),
+            "DISCOVERY": str(discovery),
+            "PAGES_ROOT": str((achilles / "pages").resolve()),
+        },
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+    )
+    assert result.stdout.strip() == "achilles pages"
 
 
 def test_chat_list_includes_a_chat_only_after_its_first_message(tmp_path: Path) -> None:
@@ -1853,7 +1907,7 @@ def test_chats_from_a_database_without_the_sent_marker_stay_listed(tmp_path: Pat
         "untitled": (True, None, None),
     }
     with sqlite3.connect(home / "achilles.sqlite3") as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 11
 
 
 def test_versions_lists_tool_versions_with_the_active_one(tmp_path: Path) -> None:
@@ -2141,6 +2195,36 @@ def _mcp(client, token: str):
         return client.post("/mcp/", headers=headers, json=body).json()["result"]
 
     return rpc
+
+
+def test_query_page_db_redacts_current_secret_before_result_limit(tmp_path, monkeypatch):
+    from test_page_secrets import _declare
+
+    from achilles import page_data
+
+    value = "x" * 256
+    store = PageStore(tmp_path / "achilles")
+    _declare(store)
+    store.change_page_secret("home", "API_KEY", value=value)
+    with sqlite3.connect(store.root / "pages" / "home" / "data.sqlite3") as db:
+        db.execute("CREATE TABLE test_values(value TEXT)")
+        db.execute("INSERT INTO test_values VALUES (?)", (value,))
+    token = store.ensure_credential("home")
+    with TestClient(homes.app(), client=("127.0.0.1", 1234)) as client:
+        rpc = _mcp(client, token)
+        query = {
+            "name": "query_page_db",
+            "arguments": {"sql": f'SELECT value AS "{value}" FROM test_values'},
+        }
+
+        def result():
+            return json.loads(rpc("tools/call", query)["content"][0]["text"])
+
+        with monkeypatch.context() as limits:
+            limits.setattr(page_data, "_RESULT_LIMIT", 64)
+            assert result() == {"columns": ["[redacted]"], "rows": [["[redacted]"]], "changes": 0}
+        store.change_page_secret("home", "API_KEY", revoke=True)
+        assert result() == {"columns": [value], "rows": [[value]], "changes": 0}
 
 
 def test_render_page_follows_the_edit_gate_and_own_page_rule(tmp_path: Path) -> None:

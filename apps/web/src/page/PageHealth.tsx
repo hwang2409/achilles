@@ -3,6 +3,7 @@ import { shellHeaders } from "../shell";
 import { Button } from "../surface/Button";
 import { ModuleFrame, ModuleState } from "../surface/ModuleState";
 import { pagesRoute, surfaceHref } from "../surface/routes";
+import { PageSecrets } from "./PageSecrets";
 import "./page-health.css";
 
 type PageEvent = {
@@ -15,7 +16,9 @@ type PageEvent = {
   detail: string;
 };
 type Job = { id: string; name: string; status: string; attempt: number; max_attempts: number; trace_id: string; error: string | null; logs: string; output_preview: string | null };
+type Schedule = { name: string; job: string; enabled: boolean; last_run_at: string | null; next_run_at: string | null; error: string | null };
 type Timeline = {
+  schedules: Schedule[];
   jobs: Job[];
   title: string;
   route: string;
@@ -47,6 +50,18 @@ export function PageHealth({ pageId, revision, render }: { pageId: string; revis
   else if (revision) content = <RevisionDetails code={timeline.revision} />;
   else if (render) content = <RenderResult pageId={pageId} event={timeline.events.find((item) => item.kind === "render" && String(item.id) === render)} />;
   else content = <>
+    <PageSecrets key={pageId} pageId={pageId} />
+    {!!timeline.schedules?.length && <section aria-label="Schedules">
+      <h2>Schedules</h2>
+      <ul className="health-events">
+        {timeline.schedules.map((schedule) => <li className="health-schedule" key={schedule.name}>
+          <strong>{schedule.name}</strong> · {schedule.job}{!schedule.enabled && " · disabled"}
+          <br />Last: {schedule.last_run_at ? time(schedule.last_run_at) : "—"}
+          {" · Next: "}{schedule.next_run_at ? time(schedule.next_run_at) : "—"}
+          {schedule.error && <div>Failed to enqueue: {schedule.error}</div>}
+        </li>)}
+      </ul>
+    </section>}
     {!!timeline.jobs?.length && <section aria-label="Recent jobs">
       <h2>Recent jobs</h2>
       <ol className="health-events">

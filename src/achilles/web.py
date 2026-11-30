@@ -27,12 +27,14 @@ from .page_build import PageBuildError
 from .page_jobs import PageJobs
 from .page_routes import call_page_route, route_error
 from .page_runtime import PageRuntime, PageRuntimeError
+from .page_secrets import InvalidSecret
 from .pages import (
     CHAT_PURPOSES,
     INSTRUCTIONS_MAX_BYTES,
     ChatChanged,
     InstructionsRefused,
     PageStore,
+    PageStoreError,
     RecordExists,
 )
 from .project_migration import RUN_CAP, SESSION_ID, MigrationRefused, prepare
@@ -140,9 +142,12 @@ def _start_command(request, attached: str | None, origin: str) -> str | None:
     if Path(attached).resolve() == (_home() / "run/serve.json").resolve():
         port = request.url.port
         return "make dev" if port in (None, 5191) else f"make dev PORT={port}"
+    # zeta selects its launch project at startup, before the browser can register it.
+    pages = shlex.quote(str((_home() / "pages").resolve()))
     return (
+        f'zeta project init {pages} --name "achilles pages" --scope directory && '
         f"zeta serve --ws 0 --ws-discovery {shlex.quote(attached)}"
-        f" --ws-origin {shlex.quote(origin)}"
+        f" --ws-origin {shlex.quote(origin)} --cwd {pages}"
     )
 
 
@@ -453,7 +458,39 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         timeline["jobs"] = await asyncio.to_thread(
             jobs.list, request.path_params["id"], health=True
         )
+        timeline["schedules"] = await asyncio.to_thread(
+            jobs.list_schedules, request.path_params["id"]
+        )
         return JSONResponse(timeline, headers={"cache-control": "no-store"})
+
+    async def page_secrets(request):
+        if not _shell_authorized(request):
+            raise HTTPException(403, "shell request required")
+        page_id = request.path_params["id"]
+        try:
+            if request.method in ("GET", "HEAD"):
+                result = await anyio.to_thread.run_sync(store.page_secret_status, page_id)
+            else:
+                name = request.path_params["name"]
+                revoke = request.method == "DELETE"
+                value = None
+                if not revoke:
+                    body = await json_object(request)
+                    if set(body) != {"value"}:
+                        raise InvalidSecret
+                    value = body["value"]
+                result = await anyio.to_thread.run_sync(
+                    lambda: store.change_page_secret(page_id, name, value=value, revoke=revoke)
+                )
+        except KeyError:
+            raise HTTPException(404, "page not found") from None
+        except InvalidSecret:
+            raise HTTPException(
+                400, "use a declared uppercase name and a value up to 4096 UTF-8 bytes"
+            ) from None
+        except (PageStoreError, OSError):
+            raise HTTPException(503, "could not update page secrets") from None
+        return JSONResponse(result, headers={"cache-control": "no-store"})
 
     async def runtime_error(request):
         page_id = await require_page_bearer(request)
@@ -470,7 +507,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         error = str(body.get("error", "runtime error")).replace(
             request.headers["authorization"][7:], "[redacted]"
         )
-        await anyio.to_thread.run_sync(
+        error = await anyio.to_thread.run_sync(
             store.set_runtime_error,
             page_id,
             revision,
@@ -478,7 +515,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             coordinate("line"),
             coordinate("column"),
         )
-        return JSONResponse({"ok": True})
+        return JSONResponse({"ok": True, "error": error})
 
     async def credential(request):
         if not _shell_authorized(request):
@@ -887,6 +924,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             "runtime_busy": 503,
             "runtime_bind_unsafe": 503,
             "route_unavailable": 503,
+            "secret_unavailable": 503,
             "invalid_request": 400,
             "invalid_path": 400,
             "invalid_request_headers": 400,
@@ -1070,6 +1108,8 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             Route("/api/pages/{id}/credential", credential),
             Route("/api/pages/{id}/events", page_events),
             Route("/api/pages/{id}/events/live", page_events_live),
+            Route("/api/pages/{id}/secrets", page_secrets),
+            Route("/api/pages/{id}/secrets/{name}", page_secrets, methods=["PUT", "DELETE"]),
             Route("/api/pages/{id}/runtime-error", runtime_error, methods=["POST"]),
             Route("/api/pages/{id}/frame", page_frame),
             Route(

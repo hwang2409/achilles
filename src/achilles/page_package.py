@@ -3,8 +3,11 @@
 import json
 import re
 import secrets
+from zoneinfo import ZoneInfoNotFoundError
 
 from .page_data import MIGRATION_PATH
+from .page_schedule import next_cron
+from .page_secrets import MAX_SECRETS, SECRET_NAME
 from .validation import ValidationError
 
 FILE_PATH = (
@@ -58,7 +61,17 @@ def validate_files(files):
     if (
         not isinstance(manifest, dict)
         or set(manifest)
-        - {"format_version", "client", "server", "routes", "capabilities", "migrations", "jobs"}
+        - {
+            "format_version",
+            "client",
+            "server",
+            "routes",
+            "capabilities",
+            "migrations",
+            "jobs",
+            "schedules",
+            "secrets",
+        }
         or type(manifest.get("format_version")) is not int
         or manifest["format_version"] != 1
     ):
@@ -86,6 +99,17 @@ def validate_files(files):
         invalid(
             "/files/page.json/migrations",
             "all migration files in increasing order with sql granted",
+        )
+    declared = manifest.get("secrets", [])
+    if (
+        not isinstance(declared, list)
+        or len(declared) > MAX_SECRETS
+        or (declared and "server" not in manifest)
+        or not all(isinstance(name, str) and re.fullmatch(SECRET_NAME, name) for name in declared)
+        or len(set(declared)) != len(declared)
+    ):
+        invalid(
+            "/files/page.json/secrets", "up to 32 unique uppercase secret names with a server entry"
         )
     routes = manifest.get("routes", [])
     if not isinstance(routes, list) or len(routes) > 64 or (routes and "server" not in manifest):
@@ -131,6 +155,37 @@ def validate_files(files):
                 "/files/page.json/jobs", "unique named jobs with an export and max_attempts 1–10"
             )
         names.add(job["name"])
+    schedules = manifest.get("schedules", [])
+    if not isinstance(schedules, list) or len(schedules) > 64:
+        invalid("/files/page.json/schedules", "up to 64 schedules")
+    schedule_names = set()
+    for index, schedule in enumerate(schedules):
+        path = f"/files/page.json/schedules/{index}"
+        if (
+            not isinstance(schedule, dict)
+            or not isinstance(schedule.get("name"), str)
+            or not re.fullmatch(r"[A-Za-z][\w-]{0,63}", schedule["name"], re.ASCII)
+            or schedule["name"] in schedule_names
+            or not isinstance(schedule.get("job"), str)
+            or schedule["job"] not in names
+        ):
+            invalid(path, "a unique schedule name and a declared job name")
+        schedule_names.add(schedule["name"])
+        fields = set(schedule) - {"name", "job"}
+        if fields == {"interval_seconds"}:
+            interval = schedule["interval_seconds"]
+            if type(interval) is not int or not 1 <= interval <= 2**31 - 1:
+                invalid(path, "interval_seconds: an integer between 1 and 2147483647")
+        elif fields == {"cron", "timezone"}:
+            cron, timezone = schedule["cron"], schedule["timezone"]
+            if not isinstance(cron, str) or not isinstance(timezone, str) or len(timezone) > 128:
+                invalid(path, "five-field numeric cron and an IANA timezone")
+            try:
+                next_cron(cron, timezone, 946684800)  # A fixed reference date for validation.
+            except (ValueError, ZoneInfoNotFoundError, OSError, UnicodeError):
+                invalid(path, "possible five-field numeric cron and an IANA timezone")
+        else:
+            invalid(path, "either interval_seconds or cron and timezone")
     if (
         not isinstance(package, dict)
         or set(package) != {"dependencies"}

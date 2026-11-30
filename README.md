@@ -55,6 +55,12 @@ list every `migrations/NNNN_name.sql` file in `page.json` in strictly increasing
 
 jobs can call `await ctx.job.progress(percent)` with an integer from 0 through 100. it writes a `kind: "job"` entry with a `progress N%` summary, subject to the same host call budget as SQL and enqueue. it does not change the job's status. queued, running, progress, and terminal events share the `trace_id` in the enqueue receipt. use the trace to match events to a job; use durable job or app state, not the bounded timeline, to decide what work is complete.
 
+### page secrets
+
+list names, not values, in `page.json`, for example `"secrets": ["API_KEY"]`. names start with `A`–`Z` and contain only uppercase letters, digits, and underscores (up to 64 characters). a route or job export receives the declared and granted values as strings in its second argument, `ctx.secrets` (for example `ctx.secrets.API_KEY`). ask the user to set values in **Page health → Secrets**; `inspect_page` only shows declared, granted, and missing names. a missing or revoked grant stops the next route or job attempt with `secret_unavailable`; an invocation already running keeps its snapshot. jobs receive secrets through `ctx.secrets`, not through durable input: if input contains a granted value, achilles accepts the job but masks the exact value before storing or delivering that input.
+
+a grant lets the page use and transmit the value. achilles redacts exact values from collected server output and logs, not split, encoded, or transformed values. a page can deliberately write a granted value to its own SQL database; `query_page_db` redacts currently stored secret values, not values deleted or replaced after the write.
+
 ## eval harness
 
 see [EVALS.md](EVALS.md) for how to run one task or the suite, read the report, and add a task.

@@ -95,6 +95,14 @@ INSPECT_PAGE_OUTPUT_SCHEMA = {
         "create_mode": {"type": "boolean"},
         "code": {"type": ["object", "null"]},
         "candidate": {"type": ["object", "null"]},
+        "secrets": {
+            "type": "object",
+            "properties": {
+                name: {"type": "array", "items": {"type": "string"}}
+                for name in ("declared", "granted", "missing")
+            },
+            "additionalProperties": False,
+        },
         "events": {"type": "array", "items": {"type": "object"}},
         "tools": {"type": "array", "items": {"type": "object"}},
         "collections": {
@@ -253,6 +261,13 @@ _JOB_TOOLS = (
         "Does not roll back effects already made.",
         inputSchema=_JOB_ID_SCHEMA,
     ),
+    Tool(
+        name="list_page_schedules",
+        description="List this page's schedules, including disabled declarations, "
+        "last and next UTC occurrence, and the last enqueue error.",
+        inputSchema={"type": "object", "additionalProperties": False},
+        annotations=ToolAnnotations(readOnlyHint=True),
+    ),
 )
 
 
@@ -290,7 +305,9 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs):
                 name="write_page",
                 description="write and compile React/TypeScript that mounts into #root; writes are immediate and audited. "  # noqa: E501
                 "Pass files as a path-to-text map: page.json (format_version: 1, client, "
-                "optional server, routes, capabilities and migrations), "
+                "optional server, routes, capabilities, migrations, jobs and schedules), "
+                "Each schedule has name, job, and either interval_seconds or numeric five-field "
+                "cron and an IANA timezone. "
                 "package.json (dependencies), "
                 "and listed files under src/, server/, or migrations/. "
                 "Each route has name, method, path and export. "
@@ -411,6 +428,8 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs):
                     + "Inspect the active React package (file sizes, dependency versions), a "
                     "newer failed build as candidate with its diagnostics, code revision "
                     "history, record counts, tools, and pages created by this page. "
+                    "Secrets lists declared, granted, and missing names only. Declare names in "
+                    "page.json and ask the user to set values in Page health, never in chat. "
                     "Set events to true to include the latest page health events."
                 ),
                 inputSchema=INSPECT_PAGE_SCHEMA,
@@ -686,6 +705,8 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs):
                     result = await asyncio.to_thread(jobs.enqueue, page_id, args)
                 elif params.name == "list_page_jobs":
                     result = {"jobs": await asyncio.to_thread(jobs.list, page_id)}
+                elif params.name == "list_page_schedules":
+                    result = {"schedules": await asyncio.to_thread(jobs.list_schedules, page_id)}
                 else:
                     operation = jobs.cancel if params.name == "cancel_page_job" else jobs.inspect
                     result = await asyncio.to_thread(operation, page_id, args["id"])
@@ -701,8 +722,12 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs):
             )
         if params.name == "query_page_db" and page["archived_at"] is None:
 
+            def read_page_db():
+                redactor = store.page_secret_redactor(page["id"])
+                return store.data.query(page["id"], args, redact=redactor.redact)
+
             async def query():
-                worker = asyncio.create_task(asyncio.to_thread(store.data.query, page["id"], args))
+                worker = asyncio.create_task(asyncio.to_thread(read_page_db))
                 try:
                     return (await asyncio.shield(worker))["results"][0]
                 except asyncio.CancelledError:

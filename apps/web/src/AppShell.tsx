@@ -11,6 +11,7 @@ import { BuildStatus, NavIcon, SurfaceNav } from "./surface/SurfaceNav";
 import { SidebarResizer, useSidebarWidth } from "./surface/SidebarResizer";
 import type { CreateModeOwner } from "./create/createMode";
 import { settingsHref, settingsRoute, surfaceHref, type SurfaceRoute } from "./surface/routes";
+import { Button, ButtonLink } from "./surface/Button";
 
 type WorkspaceActions = {
   createMode?: CreateModeOwner;
@@ -169,13 +170,13 @@ export function AppShell({ activity, current, nav, workspace, newChat, connectio
     {status}
     {receipt && <aside className="build-receipt" aria-label="build receipt">
       <span><strong title={titleOf(receipt.chat)}>{titleOf(receipt.chat)}</strong> finished{" ·\u00a0"}{receipt.route} is ready</span>
-      <a className="build-open" href={receiptHref} onClick={(event) => {
+      <ButtonLink variant="primary" className="build-open" href={receiptHref} onClick={(event) => {
         // a new-tab or new-window click is the browser's: no acknowledgement
         if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         openReceipt();
-      }} onKeyDown={(event) => { if (event.key === " ") { event.preventDefault(); openReceipt(); } }}>open page</a>
-      <button type="button" onClick={() => { activity.dismissReceipt(); document.querySelector<HTMLElement>(".main-pane")?.focus(); }}>dismiss</button>
+      }} onKeyDown={(event) => { if (event.key === " ") { event.preventDefault(); openReceipt(); } }}>Open page</ButtonLink>
+      <Button onClick={() => { activity.dismissReceipt(); document.querySelector<HTMLElement>(".main-pane")?.focus(); }}>Dismiss</Button>
     </aside>}
   </div> : null;
   return <div className={`app-shell ${drawer ? "drawer-open" : ""} ${loading ? "shell-loading" : ""}`} style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
