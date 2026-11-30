@@ -21,6 +21,7 @@ from starlette.routing import Route
 
 from achilles import cli
 from achilles import page_runtime as runtime
+from achilles.page_build import atomic_private_write
 from achilles.page_runtime import PageRuntimeError
 
 
@@ -109,22 +110,23 @@ def docker():
 
 
 def _seed(store, page, source: Path, revision=1):
-    with store._connect() as db:
+    bundle = source.read_bytes()
+    digest = hashlib.sha256(bundle).hexdigest()
+    atomic_private_write(store.root / "bundles" / f"{digest}.mjs", bundle)
+    with store.transaction() as db:
         if page != "home":
             db.execute(
                 "INSERT OR IGNORE INTO page (id, route, title, created_at, updated_at) "
                 "VALUES (?, ?, ?, 'test', 'test')",
                 (page, f"/{page}", page),
             )
+        db.execute(
+            "INSERT INTO code_revision "
+            "(page_id,version,source,dependencies,server_digest,created_at) "
+            "VALUES(?,?,'','{}',?,'test')",
+            (page, revision, digest),
+        )
         db.execute("UPDATE page SET active_code_revision=? WHERE id=?", (revision, page))
-    parent = store.root / "pages" / page
-    parent.mkdir(mode=0o700, exist_ok=True)
-    directory = parent / "runtime"
-    directory.mkdir(mode=0o700, exist_ok=True)
-    with os.fdopen(
-        os.open(directory / f"{revision}.mjs", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb"
-    ) as f:
-        f.write(source.read_bytes())
 
 
 @asynccontextmanager

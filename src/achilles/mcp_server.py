@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -140,6 +141,8 @@ def _safe_error(exc: ValidationError) -> CallToolResult:
 
 def _write_error(exc: ValidationError) -> CallToolResult:
     document = {"error": exc.code, "diagnostics": exc.hint, **(exc.current or {})}
+    if "trace_id" not in document:
+        document["trace_id"] = secrets.token_hex(16)
     text = json.dumps(document)
     return CallToolResult(isError=True, content=[TextContent(type="text", text=text)])
 
@@ -242,7 +245,9 @@ def build_mcp(store: PageStore, runtime: PageRuntime):
                 "optional server and routes), package.json (dependencies), and listed source "
                 "files under src/ or server/. Each route has name, method, path and export. "
                 "The client calls window.achilles.server.request(path, "
-                "{method, query, headers, body}). "
+                "{method, query, headers, body}). An exported handler receives "
+                "{method,path,query,headers,body} and {pageId,revision,traceId,log}, "
+                "and returns {status,headers,body} with a JSON body. "
                 "For a small change use edit_page. " + RENDER_AFTER_BUILD + PAGE_RECORDS_API,
                 inputSchema={
                     "type": "object",
@@ -295,7 +300,8 @@ def build_mcp(store: PageStore, runtime: PageRuntime):
                     "open this page's compiled code in headless chromium at 1440 x 900 and "
                     "return a screenshot plus the visible text, console errors, page errors, "
                     "failed requests, and bridge rejections. The page reads its real records; "
-                    "writes are blocked during the render, so nothing is saved."
+                    "writes and server handlers are blocked during the render. "
+                    "Use call_page_route to execute a real handler."
                     + (
                         " In create mode, pass route or page_id to render a page this chat created."
                         if page["create_mode"]
@@ -452,7 +458,9 @@ def build_mcp(store: PageStore, runtime: PageRuntime):
             )
         except ValidationError as exc:
             # a build failure reads like write_page's; a bad edit or stale revision is a plain error
-            return _write_error(exc) if exc.path == "/source" else _safe_error(exc)
+            if exc.path == "/source" or (exc.current and "trace_id" in exc.current):
+                return _write_error(exc)
+            return _safe_error(exc)
         return _text(result)
 
     async def render(context, page, args) -> CallToolResult:

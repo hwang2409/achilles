@@ -195,20 +195,14 @@ def _stage(store: PageStore, page: str, revision: int, destination: Path) -> Non
     # Stage only the selected bundle, not a page-controlled directory or symlink target.
     code = store.page_code(page)
     digest = code["server_digest"] if code and code["version"] == revision else None
-    if digest is not None and not re.fullmatch(r"[a-f0-9]{64}", digest):
+    if not digest or not re.fullmatch(r"[a-f0-9]{64}", digest):
         raise PageRuntimeError("artifact_unavailable")
-    parts, filename = (
-        (("bundles",), f"{digest}.mjs")
-        if digest
-        else (("pages", page, "runtime"), f"{revision}.mjs")
-    )
     with ExitStack() as stack:
-        parent = os.open(store.root, os.O_RDONLY | os.O_DIRECTORY)
+        root = os.open(store.root, os.O_RDONLY | os.O_DIRECTORY)
+        stack.callback(os.close, root)
+        parent = os.open("bundles", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
         stack.callback(os.close, parent)
-        for part in parts:
-            parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-            stack.callback(os.close, parent)
-        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        fd = os.open(f"{digest}.mjs", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         source = stack.enter_context(os.fdopen(fd, "rb"))
         st = os.fstat(fd)
         if (
@@ -220,7 +214,7 @@ def _stage(store: PageStore, page: str, revision: int, destination: Path) -> Non
         ):
             raise PageRuntimeError("artifact_unavailable")
         bundle = source.read(_ARTIFACT + 1)
-        if len(bundle) > _ARTIFACT or (digest and hashlib.sha256(bundle).hexdigest() != digest):
+        if len(bundle) > _ARTIFACT or hashlib.sha256(bundle).hexdigest() != digest:
             raise PageRuntimeError("artifact_unavailable")
     for path, data in (("supervisor.ts", _supervisor().read_bytes()), ("server.mjs", bundle)):
         with os.fdopen(

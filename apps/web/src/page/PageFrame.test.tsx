@@ -22,6 +22,10 @@ test("accepts only this opaque frame and declared record methods", () => {
   expect(acceptsBridgeMessage(event({ ...valid, method: "delete", id: "r1" }), source, "home", 3)).toBeTrue();
   expect(acceptsBridgeMessage(event({ ...valid, method: "delete" }), source, "home", 3)).toBeFalse();
   expect(acceptsBridgeMessage(event({ ...valid, method: "drop", id: "r1" }), source, "home", 3)).toBeFalse();
+  const route = { pageId: "home", revision: 3, requestId: "2", serverRequest: { path: "/sample", method: "GET" } };
+  expect(acceptsBridgeMessage(event(route), source, "home", 3)).toBeTrue();
+  expect(acceptsBridgeMessage(event(route, "null", {} as Window), source, "home", 3)).toBeFalse();
+  expect(acceptsBridgeMessage(event(route), source, "home", 4)).toBeFalse();
 });
 
 test("a page that moves to a new revision while open reloads its frame, so records calls still answer", async () => {

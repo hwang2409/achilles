@@ -2,7 +2,7 @@
 
 import asyncio
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 
 class ActivationError(Exception):
@@ -26,19 +26,29 @@ class ActivationGate:
                 raise ActivationError("activation_in_progress")
             task = asyncio.create_task(invoke())
             self._calls.setdefault(page_id, set()).add(task)
+            task.add_done_callback(lambda done: self._finished(page_id, done))
         try:
-            return await task
+            return await asyncio.shield(task)
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
+                self._cancel(task)
+                with suppress(asyncio.CancelledError):
+                    await asyncio.shield(task)
                 raise
             raise ActivationError("activation_cancelled") from None
-        finally:
-            with self._condition:
-                calls = self._calls[page_id]
-                calls.remove(task)
-                if not calls:
-                    del self._calls[page_id]
-                    self._condition.notify_all()
+
+    @staticmethod
+    def _cancel(task):
+        if not task.done() and not task.cancelling():
+            task.cancel()
+
+    def _finished(self, page_id, task):
+        with self._condition:
+            calls = self._calls[page_id]
+            calls.remove(task)
+            if not calls:
+                del self._calls[page_id]
+                self._condition.notify_all()
 
     @contextmanager
     def activate(self, page_id):
@@ -57,7 +67,7 @@ class ActivationGate:
 
                 if not self._condition.wait_for(empty, self.grace):
                     for task in self._calls[page_id]:
-                        task.get_loop().call_soon_threadsafe(task.cancel)
+                        task.get_loop().call_soon_threadsafe(self._cancel, task)
                     if not self._condition.wait_for(empty, self.cancel_timeout):
                         raise ActivationError("activation_drain_timeout")
                 if page_id in self._blocked:
