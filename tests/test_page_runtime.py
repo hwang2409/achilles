@@ -24,6 +24,7 @@ from achilles import cli
 from achilles import page_runtime as runtime
 from achilles.page_build import atomic_private_write
 from achilles.page_runtime import PageRuntimeError
+from achilles.pages import PageStore
 
 
 @pytest.mark.parametrize("host", [None, "", "0.0.0.0", "::", "example.invalid", "192.0.2.1"])
@@ -237,6 +238,52 @@ def test_docker_startup_sweeps_only_its_home(docker, docker_homes):
                     await asyncio.to_thread(runtime._remove_owned, kind, name, owner)
 
     asyncio.run(asyncio.wait_for(exercise(), 180))
+
+
+_KILLED_HOST = """
+import asyncio, sys
+from pathlib import Path
+from achilles.page_runtime import PageRuntime
+from achilles.pages import PageStore
+
+async def main():
+    service = PageRuntime(PageStore(Path(sys.argv[1])), "127.0.0.1")
+    await service.invoke("home", "identity", None)
+    print(service.owner, flush=True)
+    await asyncio.Event().wait()
+
+asyncio.run(main())
+"""
+
+
+def test_docker_runner_does_not_outlive_a_killed_host(docker, docker_homes):
+    home = Path(os.environ["ACHILLES_HOME"])
+    _seed(PageStore(home), "home", _BUNDLE)
+    host = subprocess.Popen(
+        [sys.executable, "-c", _KILLED_HOST, str(home)], stdout=subprocess.PIPE, text=True
+    )
+
+    def owned(owner):
+        return [
+            docker(kind, "ls", *extra, "-q", "--filter", f"label={runtime._OWNER}={owner}")
+            .stdout.decode()
+            .split()
+            for kind, extra in (("container", ["-a"]), ("network", []))
+        ]
+
+    try:
+        owner = host.stdout.readline().strip()
+        assert all(owned(owner)), "the host started no runner"
+        host.kill()
+        host.wait(10)
+        deadline = time.monotonic() + 60
+        while any(owned(owner)) and time.monotonic() < deadline:
+            time.sleep(0.5)
+        assert owned(owner) == [[], []], "runner container or network outlived a killed host"
+    finally:
+        host.kill()
+        host.wait(10)
+        runtime._sweep(hashlib.sha256(os.fsencode(home.resolve())).hexdigest())
 
 
 def test_docker_runner_isolation(docker, monkeypatch, docker_homes):
