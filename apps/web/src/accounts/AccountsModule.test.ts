@@ -4,9 +4,14 @@ import { createElement } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { ACCOUNT_LIST_IDLE_FEATURE, type Connection } from "../zeta";
 import { createAccountLogin } from "./accountLogin";
+import { withReviews } from "../surface/testReviews";
+
+// the review's bound; these tests never reach it
+const live = new AbortController().signal;
 
 // after test-dom: React must see the registered DOM.
-const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
+const { cleanup, fireEvent, render: bare, screen, waitFor, within } = await import("@testing-library/react");
+const render = withReviews(bare);
 const { AccountsModule } = await import("./AccountsModule");
 
 // The page reads the clock through Date.now; each test pins it and restores the real clock after.
@@ -210,7 +215,7 @@ test("after a sign-in, the row reads Signed in only once zeta's account list dro
   const { login } = mount(accounts);
   await expectSignInExpired(await row("orchard", "codex"));
   accounts[0] = account("orchard", 0, "2026-12-09T10:59:00Z", { provider: "codex", read: "2026-11-09T15:59:00Z" });
-  await login.start({ provider: "codex", account: "codex:orchard" });
+  await login.start({ provider: "codex", account: "codex:orchard" }, live);
   await waitFor(() => expect(screen.getByText(/^signed in at/i)).toBeTruthy(), { timeout: 500 });
   const list = within(screen.getByRole("list", { name: "Model accounts" }));
   const after = within(list.getByRole("heading", { name: "codex:orchard" }).closest("li")!);
@@ -222,7 +227,7 @@ test("after a sign-in, the row reads Signed in only once zeta's account list dro
 test("a succeeded sign-in does not override zeta: while its account list keeps the auth error, the row reads Sign-in expired", async () => {
   const { login } = mount([orchardRow()]);
   await row("orchard", "codex");
-  await login.start({ provider: "codex", account: "codex:orchard" });
+  await login.start({ provider: "codex", account: "codex:orchard" }, live);
   await waitFor(() => expect(screen.getByText(/^signed in at/i)).toBeTruthy(), { timeout: 500 });
   const list = within(await screen.findByRole("list", { name: "Model accounts" }));
   await expectSignInExpired(within(list.getByRole("heading", { name: "codex:orchard" }).closest("li")!));

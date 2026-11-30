@@ -2,10 +2,12 @@ import "../test-dom";
 // @ts-expect-error Bun supplies this module at test time; the web project does not install Bun types.
 import { afterEach, expect, mock, test } from "bun:test";
 import { useState } from "react";
-import * as owner from "./Confirmation";
-import { Confirmation, REVIEW_KINDS, reviewText as text, type ConfirmationProps } from "./Confirmation";
+import { REVIEW_KINDS } from "./reviewKinds";
+import { Confirmation, reviewText as text, type ConfirmationProps } from "./Confirmation";
+import { withReviews } from "./testReviews";
 // bun links CommonJS react-dom before this file's imports run, so it loads only after the DOM above exists.
-const { act, cleanup, fireEvent, render, within } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render: bare, within } = await import("@testing-library/react");
+const render = withReviews(bare);
 
 afterEach(() => { clock?.restore(); clock = null; cleanup(); document.body.replaceChildren(); });
 
@@ -264,12 +266,12 @@ test.each(focusCases)("level $level focus: $path", async ({ level, path }: (type
 // that names where to check, and a Close that leaves. nothing is sent again and nothing is checked on its own.
 // [kind, level, where, wait in ms, text while the request is in flight]
 const kinds = [
-  ["accountLogin", 2, "Accounts", 300_000, "Waiting for you to finish signing in"],
+  ["accountLogin", 2, "Accounts", 45_000, "Opening sign-in…"],
   ["accountLoginCancel", 1, "Accounts", 45_000, "Saving…"],
   ["accountSwitch", 2, "the account shown in this chat", 55_000, "Finishing…"],
   ["agentsCancel", 2, "the Agents list", 40_000, "Finishing…"],
   ["agentsSpawn", 2, "the Agents list", 40_000, "Finishing…"],
-  ["authLogin", 2, "Accounts", 300_000, "Waiting for you to finish signing in"],
+  ["authLogin", 2, "Accounts", 45_000, "Opening sign-in…"],
   ["mcpAdd", 2, "Connections", 55_000, "Finishing…"],
   ["mcpAuth", 2, "Connections", 75_000, "Finishing…"],
   ["mcpAuthLogout", 2, "Connections", 75_000, "Finishing…"],
@@ -371,8 +373,73 @@ test("every locked review kind x reply ok, reply error, timeout, unknown: the re
     [kind, ending, ...expected(level, where, ending)],
   ])));
   // the table covers every kind the owner knows, with its level, place and wait
-  expect(Object.entries(owner.REVIEW_KINDS).map(([kind, entry]) => [kind, entry.level, entry.where, entry.waitMs, "waiting" in entry ? entry.waiting : undefined]).sort())
-    .toEqual(kinds.map(([kind, level, where, wait, waiting]) => [kind, level, where, wait, waiting.endsWith("…") ? undefined : waiting]).sort());
+  expect(Object.entries(REVIEW_KINDS).map(([kind, entry]) => [kind, entry.level, entry.where, entry.waitMs, "waiting" in entry ? entry.waiting : undefined]).sort())
+    .toEqual(kinds.map(([kind, level, where, wait, waiting]) => [kind, level, where, wait, waiting === "Saving…" || waiting === "Finishing…" ? undefined : waiting]).sort());
+});
+
+// U2c minor 3: "check now" after the bound, while the first request has still not answered, read the result through the
+// caller's check; the memory writer then refused it as "another memory action is in progress. nothing was sent", which is
+// false for the first write. the owner knows that request is in flight, so the check waits for its own answer and says so
+test("check now while the first request is still in flight waits for that request's answer, says so, and runs no check", async () => {
+  const time = fakeClock();
+  const first = deferred<{ status: "committed"; receipt: ReturnType<typeof text> }>();
+  const checkResult = mock(async () => ({ status: "failed" as const, reason: "not-applied" as const, message: text("nothing was sent.") }));
+  const ui = review(() => first.promise, { checkResult, external: undefined });
+  fireEvent.change(ui.dialog.getByRole("textbox"), { target: { value: "paper" } });
+  await act(async () => { fireEvent.submit(ui.modal.querySelector("form")!); });
+  await act(async () => { time.advance(40_000); });
+  expect(message()).toBe("We could not confirm this. Check the Agents list before trying again.");
+  await act(async () => { fireEvent.click(ui.dialog.getByRole("button", { name: "Check now" })); });
+  expect(message()).toBe("Your first request is still running. Waiting for its answer…");
+  expect(checkResult).not.toHaveBeenCalled();
+  await act(async () => { first.resolve({ status: "committed", receipt: text("run cancelled") }); });
+  expect(document.querySelector("dialog[open]")).toBeNull();
+  expect(ui.activity.getByText(/run cancelled/)).toBeTruthy();
+  expect(checkResult).not.toHaveBeenCalled();
+});
+
+// U7d: the owner's bound is the one timer on a review's write. [kind, who ends a hung request today]. "owner": the caller runs
+// on the review's signal and has no limit of its own, so the bound ends it. a number: todo, U7f moves that caller onto the
+// signal; today its own first limit (ms) ends the request first, as a rejection, which must still be the owner's unknown
+// result with focus in the review, never a silent close
+const enders: Record<keyof typeof REVIEW_KINDS, "owner" | number> = {
+  agentsSpawn: "owner", agentsCancel: "owner", accountLogin: "owner", authLogin: "owner",
+  accountLoginCancel: 20_000, // todo U7f: login_cancel 20 s
+  accountSwitch: 5_000, // todo U7f: account reads 5 s
+  mcpAdd: 5_000, mcpRemove: 5_000, mcpChange: 5_000, mcpEnabled: 5_000, // todo U7f: each mcp write 5 s
+  mcpAuth: 20_000, mcpAuthLogout: 20_000, mcpAuthCancel: 20_000, // todo U7f: auth start / cancel 20 s
+  mcpTest: 300_000, // todo U7f: the test request's own signal; zeta's 300 s deadline
+  memory: 10_000, // todo U7f: each memory write 10 s
+  telemetryOff: 30_000, telemetryOn: 30_000, // todo U7f: no caller limit, so the bound ends it, but the signal is unused
+};
+test.each(kinds.map(([kind, level, where, wait]) => [kind, level, where, wait, enders[kind]] as const))("%s: a hung request ends unknown at exactly the owner's bound, which aborts its signal; a caller rejection is unknown with focus in the review", async (kind: keyof typeof REVIEW_KINDS, level: 1 | 2, where: string, wait: number, ender: "owner" | number) => {
+  const unknownLine = `We could not confirm this. Check ${where} before trying again.`;
+  for (const ending of ["hung", "rejects"] as const) {
+    const time = fakeClock();
+    try {
+      const run = await end(kind, level, "timeout");
+      const signal = (run.execute.mock.calls[0] as unknown as [AbortSignal | undefined])[0];
+      const aborted = () => signal?.aborted ?? "no signal";
+      if (ending === "hung") {
+        await act(async () => { time.advance(wait - 1); });
+        expect([aborted(), !!run.leave()], "1 ms before the bound").toEqual([false, false]);
+        await act(async () => { time.advance(1); });
+        expect([aborted(), message()], "at the bound").toEqual([true, unknownLine]);
+      } else {
+        // the caller gives up first: at its own limit today, at once for a caller on the owner's signal
+        await act(async () => { time.advance(ender === "owner" ? 0 : Math.min(ender, wait - 1)); });
+        await act(async () => { run.reply.reject(new Error("caller limit")); });
+        expect([!!run.surface(), message()], "after the caller's rejection").toEqual([true, unknownLine]);
+        expect(run.surface()!.contains(document.activeElement), "focus stays in the review").toBe(true);
+      }
+      expect([run.execute.mock.calls.length, run.checkResult.mock.calls.length]).toEqual([1, 0]);
+    } finally {
+      time.restore();
+      clock = null;
+      cleanup();
+      document.body.replaceChildren();
+    }
+  }
 });
 
 // the frame labels are sentence case, in this order

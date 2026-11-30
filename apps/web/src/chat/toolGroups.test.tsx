@@ -65,9 +65,9 @@ describe("adjacent tool calls read as one line", () => {
     read(store, "c");
     const { container, restore } = await mount(store);
     try {
-      expect(shown(container)).toEqual(["Read 3 files", "Read missing.ts"]);
+      expect(shown(container)).toEqual(["Read 3 files", "Couldn't read missing.ts"]);
       const error = [...container.querySelectorAll(".compact-tool-error")].filter((element) => !element.closest("[hidden]"));
-      expect(error.map((element) => element.textContent)).toEqual(["failed: could not open path: /repo/src/missing.ts"]);
+      expect(error.map((element) => element.textContent)).toEqual(["Could not open path: /repo/src/missing.ts"]);
     } finally { restore(); }
   });
 
@@ -92,7 +92,7 @@ describe("adjacent tool calls read as one line", () => {
       const before = new Map(renders);
       let fifth!: ReturnType<typeof call>;
       await act(async () => { fifth = start(store, "e", "read", { path: "/repo/src/e.ts" }); });
-      expect(shown(container)).toEqual(["Read 5 files"]);
+      expect(shown(container), "a running group says so in its verb").toEqual(["Reading 5 files"]);
       expect(container.querySelector('[data-group="head"] > summary [data-status="running"]'), "the running mark is on the group line").not.toBeNull();
       const again = ["a", "b", "c", "d"].map((id) => `tool:${id}`).filter((id) => renders.get(id) !== before.get(id));
       expect(again, "only the head re-renders for a new call").toEqual(["tool:a"]);
@@ -129,14 +129,17 @@ describe("toolGroupLabel", () => {
   });
 });
 
-test("an assistant turn that shows nothing does not split calls; one with text or reasoning does", async () => {
+test("an assistant turn that shows nothing does not split calls; one with text, reasoning, or still streaming does", async () => {
   const { findToolGroups } = await import("./toolGroups");
   const items = new Map<string, unknown>([
     ["empty", { type: "message", active: false, message: { role: "assistant", content: [] } }],
     ["blank", { type: "message", active: false, message: { role: "assistant", content: [{ type: "text", text: "" }, { type: "reasoning", text: "", signature: "enc" }] } }],
     ["reasoning", { type: "message", active: false, message: { role: "assistant", content: [{ type: "reasoning", text: "hm" }] } }],
+    // replay drops a redacted thinking block, so live hides it too (it has no text)
     ["redacted", { type: "message", active: false, message: { role: "assistant", content: [{ type: "reasoning", text: "", redacted: true }] } }],
+    ["space", { type: "message", active: false, message: { role: "assistant", content: [{ type: "text", text: " \n\t" }] } }],
+    ["streaming", { type: "message", active: true, message: { role: "assistant", content: [] } }],
   ]);
-  const outline = ["t1", "empty", "t2", "blank", "t3", "reasoning", "t4", "t5", "redacted", "t6", "t7"].map((id) => ({ id, kind: /^t\d$/.test(id) ? "tool" as const : "message" as const }));
-  expect(findToolGroups(outline, (id) => items.get(id) as never)).toEqual([["t1", "t2", "t3"], ["t4", "t5"], ["t6", "t7"]]);
+  const outline = ["t1", "empty", "t2", "blank", "t3", "reasoning", "t4", "t5", "redacted", "t6", "space", "t7", "streaming", "t8", "t9"].map((id) => ({ id, kind: /^t\d$/.test(id) ? "tool" as const : "message" as const }));
+  expect(findToolGroups(outline, (id) => items.get(id) as never)).toEqual([["t1", "t2", "t3"], ["t4", "t5", "t6", "t7"], ["t8", "t9"]]);
 });

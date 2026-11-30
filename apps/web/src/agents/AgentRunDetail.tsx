@@ -10,7 +10,7 @@ import { elapsed, isTerminal, nowSample, stateWord, subscribeNow, ticking, type 
 import { ChildComposer } from "./ChildComposer";
 import { childHistorySupported, createChildRunsController, newerHistory } from "./childRuns";
 import type { ChildSendOwner } from "./childSend";
-import { doingLine, retryText, span, taskText } from "./doing";
+import { doingLine, held, retryText, span, taskText } from "./doing";
 import { readRunOutcome, type AgentRun, type Retry } from "./reads";
 
 // loaded on demand: a static import here puts the transcript's CSS ahead of the chat's own in the one bundle, and
@@ -25,7 +25,7 @@ const still = () => () => {};
 export const useNow = (live: boolean) => useSyncExternalStore(live ? subscribeNow : still, nowSample);
 // a paused run does not count on: zeta's number for it is wall time since its start, pause included. a provider pause
 // knows when it began, so the count stops there; another pause has no start time to stop at, so it shows none
-const paused = (row: AgentRun) => row.status === "suspended" || !!row.retry;
+const paused = (row: AgentRun) => row.status === "suspended" || !!row.retry || held(row);
 const workTime = (row: AgentRun, mono: number) => !paused(row) ? elapsed(row, mono)
   : row.retry && row.startedAt !== undefined ? elapsed({ ...row, status: "completed", elapsedSeconds: Math.max(0, (row.retry.startedAt - row.startedAt) / 1000) }, mono) : undefined;
 export function Elapsed({ row }: { row: AgentRun }) {
@@ -35,7 +35,7 @@ export function Elapsed({ row }: { row: AgentRun }) {
 export { retryText };
 export function RetryLine({ retry }: { retry: Retry }) {
   const words = retryText(retry, useNow(retry.nextAt !== undefined).wall);
-  return <>provider unavailable · {retry.nextAt === undefined ? words
+  return <>Provider unavailable · {retry.nextAt === undefined ? words
     : <time dateTime={new Date(retry.nextAt).toISOString()} title={new Date(retry.nextAt).toLocaleString()}>{words}</time>}</>;
 }
 const sessionHref = (id: string) => surfaceHref(`/sessions/${encodeURIComponent(id)}`);
@@ -68,6 +68,11 @@ export function AgentRunDetail({ chosen, parent, title, id, invalid, missing, ba
 }) {
   // Details stays open or closed as the user moves between runs
   const [details, setDetails] = useState(false);
+  // a run that leaves the chat's read in the middle of its own cancel keeps its detail, so the cancel review stays
+  const last = useRef<{ id?: string; row?: AgentRun }>({});
+  if (chosen) last.current = { id, row: chosen };
+  else if (last.current.id !== id || !controls) last.current = {};
+  chosen ??= last.current.row;
   return <section className="agents-detail" aria-label="agent detail">
     <div className="agents-detail-scroll">
       {back && (id || invalid) && <a className="agents-back" ref={back} href={surfaceHref("/agents")} data-back="true" onClick={follow}>‹ All agents</a>}
@@ -105,8 +110,8 @@ function RunDetail({ client, row, parent, rootTitle, details, setDetails, action
   const outcome = useOutcome(client, row);
   const now = useNow(!!row.retry || (ticking(row) && !paused(row)));
   const worked = workTime(row, now.mono);
-  const meta = [row.agentType, row.startedAt !== undefined && <>started <time dateTime={new Date(row.startedAt).toISOString()} title={new Date(row.startedAt).toLocaleString()}>{clock(row.startedAt)}</time></>,
-    worked && <span className="agents-elapsed">{worked}</span>, row.retry && `paused for ${span(now.wall - row.retry.startedAt)}`].filter(Boolean);
+  const meta = [row.agentType !== "general" && row.agentType, row.startedAt !== undefined && <>started <time dateTime={new Date(row.startedAt).toISOString()} title={new Date(row.startedAt).toLocaleString()}>{clock(row.startedAt)}</time></>,
+    row.status !== "completed" && worked && <span className="agents-elapsed">{worked}</span>, row.retry && `paused for ${span(now.wall - row.retry.startedAt)}`].filter(Boolean);
   // zeta's outcome text: a reply when it finished, the error the chat card shows when it failed
   const error = row.status === "failed" ? outcome : undefined;
   const fields: [string, ReactNode][] = [

@@ -22,7 +22,7 @@ const tsxFiles = (dir: string): string[] => readdirSync(dir, { withFileTypes: tr
 const baseline: Record<string, number> = {
   "App.tsx": 23,
   "AppShell.tsx": 3,
-  "PageChatHeader.tsx": 6,
+  "PageChatHeader.tsx": 2,
   "agents/AgentControlViews.tsx": 3,
   "agents/ChatAgents.tsx": 2,
   "agents/ChildComposer.tsx": 2,
@@ -35,7 +35,7 @@ const baseline: Record<string, number> = {
   "composer/PlainComposer.tsx": 3,
   "composer/QueuedMessages.tsx": 4,
   "composer/VimComposer.tsx": 2,
-  "create/CreateLanding.tsx": 4,
+  "create/CreateLanding.tsx": 2,
   "library/LibraryModule.tsx": 3,
   "page/EnumListbox.tsx": 1,
   "page/HistoryDialog.tsx": 3,

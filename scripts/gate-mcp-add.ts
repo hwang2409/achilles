@@ -127,7 +127,7 @@ export async function gateMcpAdd(browser: Browser, origin: string, home: string,
     await assertCleared(tab);
     await button(tab, "open connection to review trust").click(opts);
     await tab.getByRole("heading", { name: "fixture-add-project" }).waitFor(opts);
-    await tab.getByRole("region", { name: "connection detail" }).getByText("needs trust").waitFor(opts);
+    await tab.getByRole("region", { name: "connection detail" }).getByText("Needs trust", { exact: true }).waitFor(opts);
     await button(tab, "Trust").waitFor(opts);
     if (await Bun.file(trustFile).exists()) throw new Error("add unexpectedly created trust state");
     await tab.setViewportSize({ width: 1440, height: 900 });

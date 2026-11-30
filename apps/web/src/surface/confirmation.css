@@ -117,6 +117,10 @@
     border-radius: 0;
   }
   .confirmation-dialog[data-proof="name"] .confirmation-body { flex-grow: 1; }
+  /* the sheet scrolls as one area, so no row (undo) hides in an inner scroll; the footer stays in reach at the bottom */
+  .confirmation-dialog form { flex: 1 0 auto; }
+  .confirmation-body, .confirmation-proof { overflow-y: visible; }
+  .confirmation-dialog footer { position: sticky; bottom: 0; }
   .confirmation-body dl > div { grid-template-columns: minmax(0, 1fr); }
   .confirmation-name input { font-size: max(1rem, 1em); }
   .confirmation-dialog footer { padding-bottom: max(10px, env(safe-area-inset-bottom)); }

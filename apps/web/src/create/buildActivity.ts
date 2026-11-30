@@ -10,7 +10,8 @@ export type BuildState = "building" | "needs you" | "done" | "unfinished" | "fai
 export type BuildReason = "zeta offline" | "not the current session" | "checking zeta";
 // `turn` is the turn end that made a build done; `done` orders completions in this tab: a counter taken when this tab first saw that turn end.
 // `at`: the chat's turn key (turnKey) when a terminal state was proven; the state holds until a new turn moves it.
-type Observation = { state: BuildState; routes: string[]; turn?: string; done?: number; at?: string };
+// `why`: a failed build's reason in plain words. `request`: the build's whole first message, when a read held it.
+type Observation = { state: BuildState; routes: string[]; turn?: string; done?: number; at?: string; why?: string; request?: string };
 // `unproven`: the turn ended with no route in view, but the page does not hold the whole history (Q2: no evidence, no claim).
 type Seen = Observation & { tools: string[]; unproven?: boolean };
 type Live = { current: string | null; observed?: Seen; reason: BuildReason | null };
@@ -23,21 +24,47 @@ const object = (value: unknown): Record<string, unknown> | undefined => value !=
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const isRoute = (route: unknown): route is string => typeof route === "string" && /^\/(?!\/)[^?#\\\s]+$/.test(route);
 
-type Collected = { routes: string[]; openCalls: string[]; calledCreate: boolean; lastCreateFailed: boolean; latestEnd?: Record<string, unknown> };
+type Collected = { routes: string[]; openCalls: string[]; calledCreate: boolean; lastCreateFailed: boolean; failure?: string; latestEnd?: Record<string, unknown>; firstUser?: string };
 // Q2: a call that never ran is not a failure: the user denied it, zeta canceled it, or zeta asks again after a restart.
 const notRun = ["tool execution denied", "tool execution canceled", "tool changed after approval"];
 const notFailure = (content: unknown) => typeof content === "string" && notRun.some((prefix) => content.startsWith(prefix));
+
+// Codes whose hint is not a sentence for people (compile_error's hint is compiler output; conflict has none).
+const codeReasons: Record<string, string> = { compile_error: "The page code did not compile", conflict: "That page address is already used" };
+const fallbackReason = "The page could not be built";
+// A failed create_page result in plain words: the first clause of its hint, never a code or JSON.
+export function plainReason(content: unknown) {
+  let text = typeof content === "string" ? content : "";
+  try {
+    const document = object(JSON.parse(text));
+    if (document) {
+      // the route hint is an instruction to the model; the user did not choose the address
+      if (document.code === "invalid_input" && document.path === "/route") return "That page address is not allowed";
+      const reason = typeof document.code === "string" ? codeReasons[document.code] : undefined;
+      if (reason) return reason;
+      text = typeof document.hint === "string" ? document.hint.split(/[:;]|\.(?:\s|$)/)[0]! : "";
+    }
+  } catch {
+    // zeta cuts a long tool result (a big compile error), so its JSON does not parse: name its code, never show the JSON
+    if (text.trimStart().startsWith("{")) return codeReasons[/"code":\s*"([a-z_]+)"/.exec(text)?.[1] ?? ""] ?? fallbackReason;
+  }
+  const line = text.split("\n")[0]!.trim().replace(/\.$/, "");
+  return line ? (line[0]!.toUpperCase() + line.slice(1)).slice(0, 160) : fallbackReason;
+}
 
 // Successful create_page routes, in result order, from one history page. Unknown shapes are not pages.
 function collectCreateRoutes(messages: readonly unknown[]): Collected {
   const calls = new Map<string, string>();
   const routes = new Set<string>();
   let lastCreateFailed = false;
+  let failure: string | undefined;
   let calledCreate = false;
   let latestEnd: Record<string, unknown> | undefined;
+  let firstUser: string | undefined;
   for (const raw of messages) {
     const row = object(raw);
     if (row?.role === "user") latestEnd = undefined;
+    if (row?.role === "user" && firstUser === undefined) firstUser = array(row.content).map(object).map((block) => block?.type === "text" && typeof block.text === "string" ? block.text : "").join("");
     if (row?.role === "system" && row.event === "served_turn_end") latestEnd = object(row.data);
     if (row?.role === "assistant") {
       for (const block of array(row.content).map(object)) {
@@ -53,9 +80,12 @@ function collectCreateRoutes(messages: readonly unknown[]): Collected {
     if (name !== "achilles__create_page") continue;
     const route = result.is_error === false ? createdRoute(result.content) : undefined;
     if (route) routes.add(route);
-    if (route || (result.is_error === true && !notFailure(result.content))) lastCreateFailed = !route;
+    if (route || (result.is_error === true && !notFailure(result.content))) {
+      lastCreateFailed = !route;
+      failure = route ? undefined : plainReason(result.content);
+    }
   }
-  return { routes: [...routes], openCalls: [...calls.values()], calledCreate, lastCreateFailed, latestEnd };
+  return { routes: [...routes], openCalls: [...calls.values()], calledCreate, lastCreateFailed, failure, latestEnd, firstUser };
 }
 
 function createdRoute(content: unknown) {
@@ -87,7 +117,19 @@ function fromHistory(status: Record<string, unknown> | null, history: unknown, m
   const unproven = state === "unfinished" && !collected.calledCreate && page![more] !== null;
   const pendingTools = array(status?.pending_approvals).map((raw) => object(object(raw)?.tool_call)?.name).filter((name): name is string => typeof name === "string");
   const turn = active(state) ? undefined : collected.latestEnd!.turn_id as string;
-  return { state, routes: collected.routes, turn, unproven, tools: active(state) ? [...new Set([...pendingTools, ...collected.openCalls])] : [] };
+  const why = state !== "failed" ? undefined : collected.lastCreateFailed ? collected.failure : "The build chat stopped with an error";
+  const request = page![more] === null ? wholeRequest(collected.firstUser) : undefined;
+  return { state, routes: collected.routes, turn, unproven, why, request, tools: active(state) ? [...new Set([...pendingTools, ...collected.openCalls])] : [] };
+}
+
+// zeta's history keeps the first 8,000 UTF-8 bytes of each text block and appends this marker (zeta protocol.py `bounded`)
+const HISTORY_TEXT_BYTES = 8000;
+const truncated = /\.\.\. \[truncated: \d+ bytes\]/;
+// The first user message of a history page that starts at the chat's start, when zeta did not cut it, else undefined.
+function wholeRequest(first: string | undefined) {
+  const text = first?.trim();
+  if (!text || truncated.test(text) || new TextEncoder().encode(text).length > HISTORY_TEXT_BYTES) return undefined;
+  return text;
 }
 
 type Store = Pick<Storage, "getItem" | "setItem">;
@@ -108,7 +150,9 @@ function buildMemory(storage: () => Store) {
       const done = typeof value?.done === "number" ? value.done : undefined;
       const turn = typeof value?.turn === "string" ? value.turn : undefined;
       const at = typeof value?.at === "string" ? value.at : undefined;
-      if (states.includes(value?.state as BuildState) && routes.every(isRoute)) return { state: value!.state as BuildState, routes: routes as string[], turn, done, at };
+      const why = typeof value?.why === "string" ? value.why : undefined;
+      const request = typeof value?.request === "string" ? value.request : undefined;
+      if (states.includes(value?.state as BuildState) && routes.every(isRoute)) return { state: value!.state as BuildState, routes: routes as string[], turn, done, at, why, request };
     } catch { /* an unknown row is no observation */ }
     return undefined;
   };
@@ -135,7 +179,7 @@ function buildMemory(storage: () => Store) {
       const state = live.state === "unfinished" && routes.length ? "done" : live.state;
       const turn = state === "done" ? live.turn : undefined;
       const done = state !== "done" ? undefined : before?.state === "done" && before.turn === turn && before.done !== undefined ? before.done : quiet ? 0 : nextDone();
-      const next = { state, routes, turn, done, at: active(state) ? undefined : at };
+      const next = { state, routes, turn, done, at: active(state) ? undefined : at, why: state === "failed" ? live.why : undefined, request: live.request ?? before?.request };
       write(observationKey(id), JSON.stringify(next));
       return next;
     },
@@ -399,7 +443,8 @@ function createBuildReader(memory: Memory, publish: (live: Live) => void, reload
 }
 
 // `checking`: no state yet, and a read of this build is queued or in flight.
-export type BuildRow = { chat: Chat; state: BuildState | null; reason: BuildReason | null; results: string[]; tools: string[]; checking?: boolean };
+// `why`: a failed build's reason in plain words.
+export type BuildRow = { chat: Chat; state: BuildState | null; reason: BuildReason | null; results: string[]; tools: string[]; checking?: boolean; why?: string; request?: string };
 // A reason marks a remembered state that is not live now; it is never counted. A remembered building or needs-you
 // may have ended elsewhere, so it shows no badge.
 export const buildLabel = ({ state, reason, checking }: Pick<BuildRow, "state" | "reason" | "checking">) => state === null || (reason && active(state)) ? checking ? "checking" : null : reason ? `last known ${state} · ${reason}` : state;
@@ -418,17 +463,38 @@ function projectBuilds(chats: readonly Chat[], live: Live, memory: Memory, pendi
       rows.push({ chat, state: null, reason: null, results: [], tools, checking: !isLive && pending(chat.session_id) });
       continue;
     }
-    const { state, turn, done, routes: results } = known;
+    const { state, turn, done, routes: results, why, request } = known;
     const reason = !isLive && active(state) ? live.reason ?? "not the current session" : null;
     // Q1: the newest completion this tab saw and has not acknowledged; Q3: its first result names the receipt.
     if (state === "done" && turn !== undefined && done !== undefined && results.length && !memory.seen(done) && done > (latestReceipt?.done ?? 0)) latestReceipt = { chat, route: results[0]!, turn, done };
-    rows.push({ chat, state, reason, results, tools });
+    rows.push({ chat, state, reason, results, tools, why, request });
   }
   const count = (state: BuildState) => rows.filter((row) => row.state === state && !row.reason).length;
   // Until the chat list loads, the receipt this tab last showed stands in, so it renders at once and nothing shifts.
   const kept = !latestReceipt && !chats.length ? memory.receipt() : undefined;
   if (kept && !memory.seen(kept.done)) latestReceipt = kept;
   return { rows, latestReceipt, building: count("building"), needsYou: count("needs you") };
+}
+
+// The text a build chat was started with: its whole first message when a read held it, else its title, which is `cut`.
+// The title is the first message cut at 200 characters (cutTitle) with no marker, then stripped by the server, so a cut
+// that lands in a run of spaces leaves a title of any length: no title is proof of the whole request.
+export function buildRequest({ chat, request }: Pick<BuildRow, "chat" | "request">) {
+  const text = request ?? chat.first_title?.trim();
+  return text ? { text, cut: request === undefined } : null;
+}
+// One row per request, newest first: older failed builds of the same text fold into it as tries. A done or open build
+// keeps its own row, and a cut request is not a key (two different long requests can share their first 200 characters).
+export function groupTries(rows: readonly BuildRow[]) {
+  const groups = new Map<string, BuildRow & { tries: number }>();
+  for (const row of rows) {
+    const request = buildRequest(row);
+    const key = request && !request.cut ? request.text : undefined;
+    const group = key === undefined ? undefined : groups.get(key);
+    if (group && row.state === "failed") group.tries += 1;
+    else groups.set(key === undefined || group ? row.chat.session_id : key, { ...row, tries: 1 });
+  }
+  return [...groups.values()];
 }
 
 export function useBuildActivity({ client, chats, pages, reloadPages }: {

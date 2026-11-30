@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { canAcceptMemory, projectInbox, projectKindText, projectMemory, projectMemoryEntry, projectMemoryRevision, projectMessage, projectProjects } from "./reads";
+import { canAcceptMemory, projectChats, projectInbox, projectKindText, projectMemory, projectMemoryEntry, projectMemoryRevision, projectMessage, projectProjects } from "./reads";
 
 // Synthetic zeta replies with extra fields the projection must drop.
 const project = { project_id: "p_fixture", name: "cards", path: "/fixture/cards", session_count: 2, memory_count: 3, inbox: { new: 1, claimed: 0, done: 4, extra: 1 }, updated_ns: 1, extra: "x" };
@@ -41,6 +41,12 @@ const rows = [
       { key: "brief", rendered: "# Brief", rendered_truncated: false }, { key: "decisions", rendered: "# Decisions\n", rendered_truncated: true, active_count: 1 }] } }, "decision"),
     expected: { text: "# Decisions\n", truncated: true, digest: "d".repeat(64) } },
   { label: "kind text missing from the reply", read: () => projectKindText({ memory: { digest: "d", kinds: [] } }, "brief"), expected: null },
+  { label: "chats keep id, title and time", read: () => projectChats(page([{ session_id: "s_1", project_id: "p_fixture", title: "fixture chat", updated_ns: 2e6, status: "idle", bytes: 9 },
+      { session_id: "s_2", project_id: "p_fixture", title: null, updated_ns: 1e6 }]), "p_fixture"),
+    expected: { rows: [{ id: "s_1", title: "fixture chat", updated: 2 }, { id: "s_2", title: null, updated: 1 }], nextCursor: null } },
+  { label: "chat with a non-string title", read: () => projectChats(page([{ session_id: "s_1", project_id: "p_fixture", title: 3, updated_ns: 1 }]), "p_fixture"), expected: null },
+  { label: "chat of another project", read: () => projectChats(page([{ session_id: "s_1", project_id: "p_other", title: null, updated_ns: 1 }]), "p_fixture"), expected: null },
+  { label: "chat without a time", read: () => projectChats(page([{ session_id: "s_1", project_id: "p_fixture", title: null }]), "p_fixture"), expected: null },
   { label: "message body", read: () => projectMessage({ message, body: "Please sort.", truncated: false, extra: 1 }, "a1"), expected: { text: "Please sort.", truncated: false } },
   { label: "message body for another id", read: () => projectMessage({ message, body: "Please sort.", truncated: false }, "b2"), expected: null },
 ];

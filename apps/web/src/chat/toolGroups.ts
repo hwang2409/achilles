@@ -1,5 +1,6 @@
 import type { OutlineItem, RunItem } from "@fulcrum/core";
-import { toolBaseName } from "./toolPhrase";
+import { toolBaseName, verbForm, type Verb } from "./toolPhrase";
+import { showsNothing } from "./toolRowState";
 
 /** A tool row's place in a run of adjacent tool calls. Only the first row (the head) carries the member ids. */
 export type ToolGroupRow = { head: string; members?: readonly string[]; open: boolean };
@@ -9,13 +10,6 @@ type Source = {
   subscribeOutline(listener: () => void): () => void;
   getItem(id: string): RunItem | undefined;
 };
-
-// zeta commits an assistant turn that only called tools as a message with no content, or with blank text or reasoning
-// (codex sends encrypted reasoning with no summary as empty text, and replay drops such blocks); it shows nothing, so it
-// does not split the calls around it. any readable text or reasoning, redacted reasoning, or attachment does.
-const showsNothing = (item: RunItem | undefined) => item?.type === "message" && !item.active && !item.text?.trim()
-  && item.message.content.every((block) => (block.type === "text" || (block.type === "reasoning" && !block.redacted))
-    && !String(block.text ?? "").trim());
 
 /** Runs of two or more tool calls with nothing shown between them, in outline order. */
 export function findToolGroups(outline: readonly OutlineItem[], getItem: Source["getItem"]): string[][] {
@@ -30,24 +24,24 @@ export function findToolGroups(outline: readonly OutlineItem[], getItem: Source[
   return groups;
 }
 
-type Kind = { verb: string; noun: string; plural: string };
+type Kind = { verb: Verb; rest?: string; noun: string; plural: string };
 const FILE = { noun: "file", plural: "files" };
 const KINDS: Record<string, Kind> = {
   read: { verb: "read", ...FILE },
   read_page_file: { verb: "read", ...FILE },
-  edit: { verb: "edited", ...FILE },
-  write: { verb: "wrote", ...FILE },
-  bash: { verb: "ran", noun: "command", plural: "commands" },
-  websearch: { verb: "searched the web", noun: "time", plural: "times" },
-  fetch: { verb: "fetched", noun: "URL", plural: "URLs" },
+  edit: { verb: "edit", ...FILE },
+  write: { verb: "write", ...FILE },
+  bash: { verb: "run", noun: "command", plural: "commands" },
+  websearch: { verb: "search", rest: " the web", noun: "time", plural: "times" },
+  fetch: { verb: "fetch", noun: "URL", plural: "URLs" },
 };
-const OTHER: Kind = { verb: "used", noun: "tool", plural: "tools" };
-const REST: Kind = { verb: "used", noun: "other tool", plural: "other tools" };
+const OTHER: Kind = { verb: "use", noun: "tool", plural: "tools" };
+const REST: Kind = { verb: "use", noun: "other tool", plural: "other tools" };
 const MOST_PARTS = 3;
 
 /** "Read 4 files", "Ran 3 commands", "Read 2 files, edited 1, ran 1 command"; past three kinds the two largest stay,
- *  "Read 14 files, ran 4 commands, used 3 other tools". */
-export function toolGroupLabel(names: readonly string[]): string {
+ *  "Read 14 files, ran 4 commands, used 3 other tools". While a call runs the verbs say so: "Reading 4 files". */
+export function toolGroupLabel(names: readonly string[], running = false): string {
   const counts = new Map<Kind, number>();
   for (const name of names) {
     const { server, tool } = toolBaseName(name);
@@ -63,7 +57,7 @@ export function toolGroupLabel(names: readonly string[]): string {
   // the noun is said once while it stays the same: "read 2 files, edited 1"
   const text = parts.map(([kind, count], index) => {
     const same = index > 0 && parts[index - 1]![0].noun === kind.noun;
-    return `${kind.verb} ${count}${same ? "" : ` ${count === 1 ? kind.noun : kind.plural}`}`;
+    return `${verbForm(kind.verb, running ? "running" : "done").toLowerCase()}${kind.rest ?? ""} ${count}${same ? "" : ` ${count === 1 ? kind.noun : kind.plural}`}`;
   }).join(", ");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

@@ -175,7 +175,7 @@ export async function gateMcpTest(browser: Browser, origin: string, home: string
     await reaped("broken");
     await broken.close();
     const untrusted = await open("untrusted", desktop, "project");
-    await untrusted.getByText("trust this project connection before testing it.").waitFor(opts);
+    await untrusted.getByText("Trust this project connection before testing it.").waitFor(opts);
     if (await trigger(untrusted).count()) throw new Error("untrusted project connection offered a test action");
     await untrusted.close();
     const dropped = await open("slow");

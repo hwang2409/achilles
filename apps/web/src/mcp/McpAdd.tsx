@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Confirmation, reviewText, type Result, type ReviewText } from "../surface/Confirmation";
 import { WRITE_SURFACE } from "../writeSurfaces";
 import { mcpFailure, mcpReceipt } from "./McpActions";
-import { projectAdd, type McpAddAttempt, type McpAddMutation, type McpOutcome, type McpOwner } from "./mcpOwner";
+import { projectAdd, trustApplies, type McpAddAttempt, type McpAddMutation, type McpOutcome, type McpOwner } from "./mcpOwner";
 import { isMcpName, type McpReads, type McpRow } from "./mcpReads";
 import { Button } from "../surface/Button";
 
@@ -138,11 +138,11 @@ export function McpAdd({ owner, snapshot, defaultScope, online, reviewTrust, clo
     }
     const result = outcome as McpOutcome;
     if (result.status !== "committed") return mcpFailure(result);
-    if (attempt.scope === "project" && attempt.config.commandProvided) setTrustName(attempt.name);
+    if (trustApplies(attempt.scope)) setTrustName(attempt.name);
     return { status: "committed", receipt: mcpReceipt(result) };
   }
   const attempt = review?.attempt;
-  const projectCommand = attempt?.scope === "project" && attempt.config.commandProvided;
+  const needsTrust = attempt && trustApplies(attempt.scope);
   return <>
     <form ref={form} className="mcp-add-form" autoComplete="off" onSubmit={begin} noValidate>
       <h2>add connection</h2>
@@ -182,7 +182,7 @@ export function McpAdd({ owner, snapshot, defaultScope, online, reviewTrust, clo
       scope={scopeLabel(attempt.scope)} current={attempt.existed ? reviewText("name already configured") : reviewText("no definition for this name")}
       after={reviewText("new definition on disk")} proof={{ kind: "scope", label: reviewText("I reviewed the scope for this connection") }}
       fields={reviewFields(attempt.config, attempt.enabled, review.clientId)}
-      effect={projectCommand ? reviewText("a separate trust review is required before new sessions can run this local process. nothing runs now.")
+      effect={needsTrust ? reviewText("A separate trust review is required before new sessions can use this connection. Nothing runs now.")
         : attempt.config.commandProvided ? reviewText("new sessions can start this local process when enabled. nothing runs now.")
         : reviewText("new sessions can contact this remote server when enabled. no network request is made now.")}
       undo={reviewText("remove the definition to undo this change. running sessions are unchanged.")}

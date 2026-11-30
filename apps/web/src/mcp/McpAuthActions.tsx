@@ -3,7 +3,7 @@ import { Confirmation, reviewText, type Result } from "../surface/Confirmation";
 import { WRITE_SURFACE } from "../writeSurfaces";
 import { mcpFailure } from "./McpActions";
 import type { AuthAttempt, AuthOutcome } from "./mcpAuth";
-import type { McpOwner } from "./mcpOwner";
+import { needsProjectTrust, type McpOwner } from "./mcpOwner";
 import type { McpRow } from "./mcpReads";
 import { Button } from "../surface/Button";
 
@@ -75,7 +75,8 @@ export function McpAuth({ owner, row, revision, online, heading }: {
   return <section className="mcp-auth" aria-label="OAuth sign-in">
     <p role="status" data-auth-state={state ?? "idle"}>{!online && ownPending ? "connection lost · sign-in result unknown until zeta reconnects" : captions[state ?? "idle"]}</p>
     <div className="mcp-auth-buttons">
-      {trigger("start", !online || tracking, WRITE_SURFACE.mcpAuthStart)}
+      {needsProjectTrust(row) ? <p>Trust this project connection before signing in.</p>
+        : trigger("start", !online || tracking, WRITE_SURFACE.mcpAuthStart)}
       {trigger("logout", !online || (tracking && !ownPending && name === row.name), WRITE_SURFACE.mcpAuthLogout)}
       {ownPending && <Button disabled={!online} onClick={() => void owner.auth.checkNow()}>Check now</Button>}
     </div>

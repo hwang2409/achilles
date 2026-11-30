@@ -1,5 +1,5 @@
-// A memory entry is usually one long paragraph. Its list title is the first sentence as plain text, at most 90 characters.
-const MAX = 90;
+// A memory entry is usually one long paragraph. Its list title is the first sentence as plain text, at most 160 characters.
+const MAX = 160;
 // a sentence end this early is likely an abbreviation or a "Yes.", not the end of the title
 const MIN_SENTENCE = 24;
 // whole characters: an emoji sequence is one. A browser with no Intl.Segmenter (Firefox before 125) counts code points.
@@ -24,7 +24,11 @@ export function memoryTitle(summary: string) {
   if (!text) return "(empty)";
   const end = text.slice(MIN_SENTENCE).search(/\. |; | — /);
   const sentence = end < 0 ? text : text.slice(0, MIN_SENTENCE + end + (text[MIN_SENTENCE + end] === "." ? 1 : 0));
-  // count and cut whole characters, so an emoji or an accent is never split
+  // count and cut whole characters, so an emoji or an accent is never split; cut at the last word edge when there is one
   const chars = graphemes(sentence);
-  return chars.length <= MAX ? sentence : `${chars.slice(0, MAX - 1).join("").trimEnd()}…`;
+  if (chars.length <= MAX) return sentence;
+  const cut = chars.slice(0, MAX - 1).join("");
+  const edge = /\s/.test(chars[MAX - 1]!) ? cut.length : cut.search(/\s\S*$/);
+  // a word edge that drops more than half the title ("a <long token>" -> "a…") loses to a cut by characters
+  return `${(edge >= cut.length / 2 ? cut.slice(0, edge) : cut).trimEnd()}…`;
 }
