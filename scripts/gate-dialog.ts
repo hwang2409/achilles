@@ -6,8 +6,8 @@ import type { Page } from "../apps/web/node_modules/playwright";
 export async function gateDialog(page: Page, origin: string, chatId: string) {
   const viewport = page.viewportSize();
   const field = page.getByRole("textbox", { name: "message", exact: true });
-  // the sample mouse-style dialog: the chat's page History
-  const history = page.getByRole("dialog", { name: "History" });
+  // the sample mouse-style dialog: the chat's page Versions
+  const history = page.getByRole("dialog", { name: "Versions" });
   const palette = page.getByRole("dialog", { name: "command palette" });
   const shortcuts = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   // every open dialog's ::backdrop colour, bottom first, once no scrim fade still runs
@@ -33,7 +33,7 @@ export async function gateDialog(page: Page, origin: string, chatId: string) {
     document.body.focus();
     const mod = navigator.platform.includes("Mac") ? { metaKey: true } : { ctrlKey: true };
     if (key) window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...mod }));
-    else [...document.querySelectorAll<HTMLButtonElement>(".chat-actions button")].find((button) => button.textContent === "History")!.click();
+    else [...document.querySelectorAll<HTMLButtonElement>(".chat-actions button")].find((button) => button.textContent === "Versions")!.click();
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const dialog = [...document.querySelectorAll("dialog")].find((node) => node.open);
     if (!dialog) return null;
@@ -54,7 +54,7 @@ export async function gateDialog(page: Page, origin: string, chatId: string) {
       await page.goto(`${origin}/?chat=${chatId}&theme=${theme}`);
       await field.waitFor({ timeout: 20_000 });
       const without = await corner();
-      await page.getByRole("button", { name: "History", exact: true }).click();
+      await page.getByRole("button", { name: "Versions", exact: true }).click();
       await history.waitFor({ timeout: 10_000 });
       // read the scrim once it is fully drawn: its fade ends at opacity 1, and no transition in the dialog still runs
       await history.evaluate((d) => Promise.all(d.getAnimations({ subtree: true }).map((animation) => animation.finished)));
@@ -63,7 +63,7 @@ export async function gateDialog(page: Page, origin: string, chatId: string) {
       const expected = without * (1 - alpha);
       if (Math.abs(behind - expected) > 2) failed.push(`${theme}: the scrim is not ${alpha * 100}% black (luminance ${without.toFixed(1)} without a dialog, ${behind.toFixed(1)} behind one, expected ${expected.toFixed(1)})`);
       console.log(`dialog scrim ${theme}: luminance ${without.toFixed(1)} -> ${behind.toFixed(1)}`);
-      // the shortcuts sheet over History: History hands its scrim to the sheet, so the page stays at the one-modal value
+      // the shortcuts sheet over Versions: Versions hands its scrim to the sheet, so the page stays at the one-modal value
       await history.getByRole("button", { name: /^Close/ }).focus();
       await page.keyboard.press("?");
       await shortcuts.waitFor({ timeout: 10_000 });
@@ -73,7 +73,7 @@ export async function gateDialog(page: Page, origin: string, chatId: string) {
         failed.push(`${theme}: only the top modal may draw a scrim, got ::backdrop ${JSON.stringify(stackedBackdrops)} bottom first`);
       if (Math.abs(stacked - expected) > 2) failed.push(`${theme}: two stacked modals dim the page to luminance ${stacked.toFixed(1)}, expected the one-modal ${expected.toFixed(1)}`);
       await close(shortcuts);
-      // History takes its scrim back once the sheet closes
+      // Versions takes its scrim back once the sheet closes
       const [historyBackdrop] = await backdrops();
       const back = await corner();
       if (historyBackdrop === "rgba(0, 0, 0, 0)" || Math.abs(back - expected) > 2) failed.push(`${theme}: after the top modal closed the one below has no scrim (${historyBackdrop}, luminance ${back.toFixed(1)})`);

@@ -1,8 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { GenericBody, ToolResultBlocks, useItem, useItemSelector, useRunStore, type ToolBodyProps } from "@fulcrum/react";
-import { ToolSummaryBody, toolArgumentSummary, toolErrorLine, toolPrimaryArgument } from "./ToolSummary";
-import { toolPhraseParts } from "./toolPhrase";
-import { toolState } from "./toolRowState";
+import { ToolSummaryBody, toolArgumentSummary, toolPrimaryArgument } from "./ToolSummary";
+import { toolRow, toolState } from "./toolRowState";
 import { createToolGroups, toolGroupLabel, type ToolGroupRow, type ToolGroups } from "./toolGroups";
 
 const OpenTools = createContext<Set<string> | null>(null);
@@ -51,7 +50,7 @@ function readText(source: ToolBodyProps["output"]): string {
 
 // fulcrum makes every virtual row a tab stop (arrow keys move between rows); a tool row's summary is already one, so
 // its row keeps only the arrow-key focus. fulcrum sets tabindex again when a row it kept for focus comes back: watch it.
-function useOneTabStop<T extends HTMLElement>(shown: boolean) {
+export function useOneTabStop<T extends HTMLElement>(shown: boolean) {
   const ref = useRef<T>(null);
   useLayoutEffect(() => {
     const row = ref.current?.closest<HTMLElement>("[data-virtual-id]");
@@ -71,13 +70,13 @@ function useOneTabStop<T extends HTMLElement>(shown: boolean) {
 export function CompactTool({ id }: { id: string }) {
   const groups = useToolGroups();
   const group: ToolGroupRow | undefined = useSyncExternalStore(groups?.subscribe ?? noGroups, () => groups?.row(id));
-  const failed = useItemSelector(id, (item) => item?.type === "tool" && toolState(item) === "error");
+  const failed = useItemSelector(id, (item) => item?.type === "tool" && toolState(item) === "failed");
   const hidden = !!group && !group.open && !failed;
   const ref = useOneTabStop<HTMLDivElement>(hidden && !group.members);
   if (!group) return <ToolLine id={id} />;
   const line = hidden ? null : <ToolLine id={id} grouped />;
   if (group.members) return <><ToolGroupHead head={id} members={group.members} open={group.open} toggle={() => groups!.toggle(id)} />{line}</>;
-  return line ?? <div ref={ref} data-part="tool-group-hidden" hidden />;
+  return line ?? <div ref={ref} data-part="row-empty" hidden />;
 }
 
 function ToolGroupHead({ head, members, open, toggle }: { head: string; members: readonly string[]; open: boolean; toggle(): void }) {
@@ -94,11 +93,11 @@ function ToolGroupHead({ head, members, open, toggle }: { head: string; members:
   }).join("\n"));
   const running = useSyncExternalStore(subscribe, () => members.some((id) => {
     const item = store.getItem(id);
-    return item?.type === "tool" && toolState(item) === "streaming";
+    return item?.type === "tool" && toolState(item) === "running";
   }));
-  return <details ref={ref} className="compact-tool" open={open} data-part="tool" data-kind="tool-group" data-id={head} data-group="head" data-state={running ? "streaming" : "done"}>
+  return <details ref={ref} className="compact-tool" open={open} data-part="tool" data-kind="tool-group" data-id={head} data-group="head" data-state={running ? "running" : "done"}>
     <summary data-part="tool-header" onClick={(event) => { event.preventDefault(); toggle(); }}>
-      <span data-part="tool-phrase">{toolGroupLabel(names.split("\n"))}</span>
+      <span data-part="tool-phrase">{toolGroupLabel(names.split("\n"), running)}</span>
       {running && <span data-part="tool-status" data-status="running" role="img" aria-label="Running" />}
     </summary>
   </details>;
@@ -112,18 +111,15 @@ function ToolLine({ id, grouped = false }: { id: string; grouped?: boolean }) {
   const [open, setOpen] = useState(() => choices?.has(id) ?? false);
   const [opened, setOpened] = useState(open);
   if (item?.type !== "tool") return null;
-  const state = toolState(item);
-  const approval = item.approval?.type === "approval_end" ? item.approval.decision : undefined;
-  // a finished call is quiet: no mark, no word. a decision (denied, canceled) is a word; running and failed are a mark.
-  const status = approval === "deny" ? "Denied" : state === "canceled" ? "Canceled" : undefined;
+  const row = toolRow(item, cwd);
+  const { phrase, bodyState: state } = row;
   const name = item.tool_call.name.trim().slice(0, 260) || "unnamed tool";
-  const phrase = toolPhraseParts(name, item.tool_call.arguments);
   const summary = toolArgumentSummary(item, cwd);
   const primary = toolPrimaryArgument(item);
   // fulcrum's shell body prints a command itself once it is too long for a header (72 characters or a line break)
   const detail = item.view?.kind === "shell" && primary && (primary.length > 72 || primary.includes("\n")) ? undefined : primary;
   const duration = item.view?.durationMs;
-  return <details ref={ref} className="compact-tool" open={open} data-part="tool" data-kind="tool" data-id={id} data-group={grouped ? "member" : undefined} data-tool={name} data-tool-view={item.view?.kind} data-state={state}>
+  return <details ref={ref} className="compact-tool" open={open} data-part="tool" data-kind="tool" data-id={id} data-group={grouped ? "member" : undefined} data-tool={name} data-tool-view={item.view?.kind} data-state={row.state}>
       <summary data-part="tool-header" title={summary || undefined} onClick={(event) => {
         event.preventDefault();
         if (open) choices?.delete(id); else choices?.add(id);
@@ -131,10 +127,10 @@ function ToolLine({ id, grouped = false }: { id: string; grouped?: boolean }) {
         setOpen(!open);
       }}>
         <span data-part="tool-phrase">{phrase.verb}{phrase.object && <> <span data-part="tool-object" data-code={phrase.code ? "" : undefined}>{phrase.object}</span></>}</span>
-        {state === "streaming" && approval !== "deny" ? <span data-part="tool-status" data-status="running" role="img" aria-label="Running" />
-          : state === "error" && approval !== "deny" ? <span data-part="tool-status" data-status="failed" role="img" aria-label="Failed"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5.25" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M6 3.25v3.5M6 8.25v.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></span>
-          : status && <span data-part="tool-status" data-status={status.toLowerCase()}>{status}</span>}
-        {state === "error" && !open && <span className="compact-tool-error">{toolErrorLine(item.output)}</span>}
+        {row.mark === "running" ? <span data-part="tool-status" data-status="running" role="img" aria-label="Running" />
+          : row.mark === "failed" ? <span data-part="tool-status" data-status="failed" role="img" aria-label="Failed"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5.25" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M6 3.25v3.5M6 8.25v.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></span>
+          : row.word && <span data-part="tool-status" data-status={row.state}>{row.word}</span>}
+        {row.error && !open && <span className="compact-tool-error">{row.error}</span>}
       </summary>
       {opened && <div data-part="tool-body">
           {(detail || duration !== undefined) && <p data-part="tool-detail">

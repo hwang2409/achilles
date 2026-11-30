@@ -19,11 +19,13 @@ import { childRecoveryArtifacts, gateChildRecovery } from "./gate-child-recovery
 import { gateParkedChats, parkArtifacts } from "./gate-park";
 import { awaitOldChatMoved, gatePagesProject, seedOldChat } from "./gate-pages-project";
 import { attentionArtifacts, gateAttention } from "./gate-attention";
+import { gateNoEmptyChat } from "./gate-no-empty-chat";
 import { gateNotifications } from "./gate-notify";
 import { gateGraceContinue, graceArtifacts } from "./gate-grace";
 import { gateMcpAdd, mcpAddArtifacts } from "./gate-mcp-add";
 import { gateMcpWrites, mcpWriteArtifacts } from "./gate-mcp-writes";
 import { gateMcpTest, mcpTestArtifacts } from "./gate-mcp-test";
+import { ensureDockerImage, dockerEnv } from "./dockerEnv";
 import { gateMcpOAuth, mcpOAuthArtifacts, oauthFixture, mcpOAuthBesideRunningChat } from "./gate-mcp-oauth";
 
 import { writeSurfaceIds as registryWriteSurfaceIds } from "../apps/web/src/writeSurfaces";
@@ -87,9 +89,7 @@ if (!protocolMutationMethods.size) throw new Error(`pinned zeta ${zetaRef} has n
 // pull the page build image up front: the first create_page build then measures the build, not a cold pull, and missing docker fails here by name
 const buildImage = (await readFile(join(root, "src/achilles/page_build.py"), "utf8")).match(/^_BUILD_IMAGE = "([^"]+)"$/m)?.[1];
 if (!buildImage) throw new Error("src/achilles/page_build.py has no _BUILD_IMAGE");
-if ((await Bun.spawn(["docker", "image", "inspect", buildImage], { stdout: "ignore", stderr: "ignore" }).exited) !== 0 &&
-  (await Bun.spawn(["docker", "pull", "--quiet", buildImage], { stdout: "ignore", stderr: "inherit" }).exited) !== 0)
-  throw new Error(`docker pull ${buildImage} failed: page builds need docker`);
+await ensureDockerImage(buildImage, process.env);
 const temp = await mkdtemp(join(tmpdir(), "achilles-v3-"));
 const zetaHome = join(temp, "zeta-home");
 const achillesHome = join(temp, "achilles-home");
@@ -221,7 +221,8 @@ try {
   await mkdir(join(achillesHome, "run"), { recursive: true, mode: 0o700 });
   await Bun.write(join(cwd, "fixture.txt"), "synthetic fixture\n");
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    // achilles serve runs page builds in docker on the same daemon as the pull above
+    ...dockerEnv(process.env),
     ZETA_TOOL_SUBPROCESS: undefined,
     PYTHONPATH: zeta,
     ZETA_HOME: zetaHome,
@@ -949,8 +950,6 @@ with _database() as db:
     page.locator("[data-session-id]").getAttribute("data-session-id", { timeout: 20_000 }).catch(async (error) => {
       throw new Error(`${error}\nhome session id missing at ${page.url()}: ${redact(await page.locator("body").innerText({ timeout: 10_000 }))}`);
     });
-  const first = await homeSessionId();
-  if (!first) throw new Error("home session id missing");
   const requests = () =>
     frames
       .map((frame) => {
@@ -974,7 +973,15 @@ with _database() as db:
     ).length !== 2
   )
     throw new Error("stale session was not resumed once before and once after setup recovery");
-  if (requests().filter((frame) => frame.method === "new_session").length !== 1)
+  // a lost home chat shows the new-chat box: the page load makes no chat, the first send makes its replacement
+  if (zetaSessionCount() !== 0) throw new Error(`loading home with a lost home chat made ${zetaSessionCount()} zeta sessions before any send`);
+  await gateWait.playwright(page.locator(".empty-chat"), "waitFor", { timeout: 20_000 });
+  await field.fill("first home send");
+  await field.press("Enter");
+  await gateWait.playwright(page.getByText("first home ready", { exact: true }), "waitFor", { timeout: 20_000 });
+  const first = await homeSessionId();
+  if (!first) throw new Error("home session id missing");
+  if (zetaSessionCount() !== 1)
     throw new Error("stale session did not fall back to exactly one replacement");
   await assertServerAskWins(page, first, requests, awaitApprovalMode);
   await expectBrowserErrors(page, [{ method: "GET", url: expectedNotFoundUrl, status: 404 }], async () => {
@@ -1608,7 +1615,9 @@ with _database() as db:
     const readingUrl = page.url();
     const oneChat = async (tab: Page, name: string) => {
       await setupMobileSheet(tab, 844, "button");
-      await gateWait.playwright(dockHead(tab).getByRole("button", { name: /, 1 chat$/ }), "waitFor");
+      // the page's only chat is the open one: nothing earlier, so "New chat" stands alone
+      await gateWait.playwright(dockHead(tab).locator('[data-write-surface="page-chat.new"]'), "waitFor");
+      if (await dockHead(tab).locator('[aria-haspopup="listbox"]').count()) throw new Error("a page with one chat offered earlier chats");
       await tab.screenshot({ path: join(screenshotDir, `s2-header-one-chat-${name}-390.png`), animations: "disabled" });
     };
     await oneChat(page, "controller");
@@ -2380,7 +2389,7 @@ with _database() as db:
   await page.goto(`${origin}/reading`);
   await gateWait.playwright(allowField, "waitFor", { timeout: 20_000 });
   const readingChatBeforeReload = await homeSessionId();
-  await dockHead(page).getByRole("button", { name: "new page chat" }).click();
+  await dockHead(page).locator('[data-write-surface="page-chat.new"]').click();
   await waitFor(async () => {
     const current = await homeSessionId();
     return Boolean(current && current !== readingChatBeforeReload);
@@ -2459,7 +2468,7 @@ with _database() as db:
   }, "running tool output shown before the reload");
   await page.reload();
   await waitFor(async () => await page.locator(".run-state, .page-chat-readouts").filter({ hasText: /^running$/ }).first().isVisible(), "reloaded page shows the running tool's turn");
-  const runningTool = page.locator('[data-part="tool"][data-state="streaming"]').filter({ hasText: "tool-line before-reload" });
+  const runningTool = page.locator('[data-part="tool"][data-state="running"]').filter({ hasText: "tool-line before-reload" });
   await waitFor(async () => {
     await revealReloadTool();
     return (await runningTool.count()) === 1;
@@ -2703,22 +2712,25 @@ with _database() as db:
     await gateWait.playwright(modeSwitch(page, name, checked), "waitFor");
   };
   const headerGeometry = async () => {
+    // "Earlier chats" appears once the page's chat list loads (the header loads it again after each chat switch)
+    await gateWait.playwright(dockHead(page).locator('[aria-haspopup="listbox"]'), "waitFor");
     const dimensions = await dockHead(page).evaluate((head) => {
       const title = head.querySelector("strong")!;
-      const row = head.querySelector(".page-chat-title-row")!;
-      const rowBox = row.getBoundingClientRect();
-      const controls = [...row.querySelectorAll("button")];
+      // row 1: the title (and close in the sheet); row 2: "Earlier chats" and "New chat" side by side
+      const rows = [...head.querySelectorAll(".page-chat-title-row, .page-chat-actions")];
+      const controls = rows.flatMap((row) => [...row.querySelectorAll(":scope > button")].map((button) => ({ button, rowBox: row.getBoundingClientRect() })));
       return {
         height: head.getBoundingClientRect().height,
         overflow: head.scrollWidth > head.clientWidth,
         ellipsized: title.scrollWidth > title.clientWidth && title.clientHeight < 30 && getComputedStyle(title).textOverflow === "ellipsis",
-        oneBaseline: controls.every((button) => Math.abs(button.getBoundingClientRect().top + button.clientHeight / 2 + button.clientTop - (rowBox.top + rowBox.height / 2)) <= 1),
+        oneBaseline: controls.every(({ button, rowBox }) => Math.abs(button.getBoundingClientRect().top + button.clientHeight / 2 + button.clientTop - (rowBox.top + rowBox.height / 2)) <= 1),
         // desktop controls share the 32 px control height; narrow screens keep 44 px touch targets
         target: innerWidth <= 760 ? 44 : 32,
-        touchTargets: controls.length === (innerWidth <= 760 ? 3 : 2) && controls.every((button) => button.getBoundingClientRect().width >= (innerWidth <= 760 ? 44 : 32) && button.getBoundingClientRect().height === (innerWidth <= 760 ? 44 : 32)),
+        touchTargets: controls.length === (innerWidth <= 760 ? 3 : 2) && controls.every(({ button }) => button.getBoundingClientRect().width >= (innerWidth <= 760 ? 44 : 32) && button.getBoundingClientRect().height === (innerWidth <= 760 ? 44 : 32)),
       };
     });
-    if (dimensions.height !== dimensions.target + 9 || dimensions.overflow || !dimensions.ellipsized || !dimensions.oneBaseline || !dimensions.touchTargets) throw new Error(`page chat header geometry: ${JSON.stringify(dimensions)}`);
+    // two control rows, the actions row padded 4 px above and below, plus the head's 8 px padding and 1 px rule
+    if (dimensions.height !== 2 * dimensions.target + 17 || dimensions.overflow || !dimensions.ellipsized || !dimensions.oneBaseline || !dimensions.touchTargets) throw new Error(`page chat header geometry: ${JSON.stringify(dimensions)}`);
   };
   const popupBounds = async () => {
     if (!await dockHead(page).locator(".page-chat-popup").evaluate((node) => {
@@ -2803,15 +2815,15 @@ with _database() as db:
   await gateWait.playwright(page.locator(".page-chat-bar[aria-expanded=false]"), "waitFor");
   await setupMobileSheet(page, 844, "button");
   if (keyboardTitle === longTitle || await dockHead(page).locator("strong").textContent() !== keyboardTitle) throw new Error("mobile arrow/Enter did not select the other chat");
-  await dockHead(page).getByRole("button", { name: "new page chat" }).click();
+  await dockHead(page).locator('[data-write-surface="page-chat.new"]').click();
   await gateWait.playwright(page, "waitForURL", (url) => url.pathname === "/reading" && Boolean(url.searchParams.get("chat") && url.searchParams.get("chat") !== controllerChat && url.searchParams.get("chat") !== alternateId));
   await setupMobileSheet(page, 844, "button");
-  if (!(await dockHead(page).getByRole("button", { name: "new page chat" }).isDisabled())) throw new Error("new unsent chat did not disable +");
+  if (!(await dockHead(page).locator('[data-write-surface="page-chat.new"]').isDisabled())) throw new Error("new unsent chat did not disable New chat");
   await gateWait.playwright(dockHead(page).locator('[data-write-surface="page-chat.new"][title="already in a new chat"]:disabled'), "waitFor");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${origin}/reading?chat=${controllerChat}&theme=${encodeURIComponent(theme)}`);
   await waitForIdleTurn(page, waitFor);
-  await dockHead(page).getByRole("button", { name: "new page chat" }).click();
+  await dockHead(page).locator('[data-write-surface="page-chat.new"]').click();
   await gateWait.playwright(page, "waitForURL", (url) => url.pathname === "/reading" && Boolean(url.searchParams.get("chat") && url.searchParams.get("chat") !== controllerChat));
   await gateWait.playwright(dockHead(page).locator('[data-write-surface="page-chat.new"]:disabled'), "waitFor");
   await page.goto(`${origin}/reading?chat=${controllerChat}&theme=${encodeURIComponent(theme)}`);
@@ -3196,6 +3208,22 @@ with _database() as db:
     await writeFile(join(screenshotDir, "run-proof.md"), `# observer fallback evidence\n\n- exact head: ${(await Bun.$`git rev-parse HEAD`.text()).trim()}\n- zeta pin: ${zetaRef}\n- final captures: observer-active-chat-390x760.png, observer-active-chat-1440x900.png, observer-controller-restored-1440x900.png, observer-refused-390x844.png, observer-refused-1440x900.png, observer-settings-1440x900.png, observer-takeover-no-reload-1440x900.png\n- registry: ${registryWriteSurfaceIds.length} ids\n- rendered ids observed: ${renderedWriteSurfaceIds.size}\n- websocket roles: ${observerSockets.filter((row) => row.direction === "sent" && row.method === "hello").map((row) => row.role).join(" → ")}\n- observer and rejected-controller mutation checks: passed\n- controller restoration send and reversible settings mutation: passed\n`);
   }
   await gateCreatePlace(observerPage, origin, gateWait);
+  // last: its first send moves home's chat mapping to a chat of its own zeta
+  const emptyHome = join(temp, "empty-zeta");
+  const emptyCwd = join(temp, "empty-cwd");
+  const emptyDiscovery = join(emptyHome, "ws.json");
+  await mkdir(emptyHome, { mode: 0o700 });
+  await mkdir(emptyCwd, { mode: 0o700 });
+  await Bun.write(join(emptyHome, "mcp.json"), JSON.stringify({ servers: { achilles: { transport: "streamable-http", url: `${origin}/mcp/` } } }));
+  const seedQuestions = start("uv", ["run", "python", "-c", "from achilles.web import _database; db=_database(); db.execute(\"INSERT INTO page(id,route,title,created_at,updated_at) VALUES('questions','/questions','questions',datetime('now'),datetime('now'))\"); db.commit(); db.close()"], env);
+  if (!(await waitForExit(seedQuestions, 10_000)) || seedQuestions.exitCode !== 0) throw new Error(`questions page seed exited ${seedQuestions.exitCode}`);
+  const emptyServer = start("uv", ["run", "--project", zeta, "python", join(root, "scripts/no-empty-chat-server.py")], {
+    ...env, ZETA_HOME: emptyHome, ZETA_ACCOUNT_HOME: emptyHome, ZETA_PROOF_DISCOVERY: emptyDiscovery, ZETA_PROOF_CWD: emptyCwd,
+  });
+  await waitFor(async () => await Bun.file(emptyDiscovery).exists(), "no-empty-chat zeta discovery");
+  const emptyZeta = await readDiscovery(emptyDiscovery);
+  await gateNoEmptyChat(browser, origin, { ...emptyZeta, url: `ws://127.0.0.1:${emptyZeta.port}` }, emptyHome, "/gate-page-1");
+  await stop(emptyServer);
   if (process.env.SCREENSHOT_PATH) await observerPage.screenshot({ path: process.env.SCREENSHOT_PATH, fullPage: true });
   passed = true;
   console.log(`real-zeta gate passed: session ${first}, created /reading with tools, late call rejected`);

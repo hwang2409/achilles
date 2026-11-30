@@ -3,6 +3,7 @@ import { constants, existsSync } from "node:fs";
 import { chmod, mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
+import { dockerEnv } from "./dockerEnv";
 
 export const root = resolve(process.env.ACHILLES_ROOT ?? new URL("..", import.meta.url).pathname);
 export const port = Number(process.env.PORT ?? 5191);
@@ -236,7 +237,8 @@ async function startAchilles(appOrigin: string, stamp: string) {
   if (decision.kind === "restart") await stopAchilles(decision.saved);
   await mkdir(cache, { recursive: true }); const logPath = resolve(cache, "achilles.log"); const log = Bun.file(logPath);
   const args = ["uv", "run", "achilles", "serve", "--host", "127.0.0.1", "--port", String(port)];
-  const child = Bun.spawn(args, { stdout: log, stderr: log, env: process.env, detached: true });
+  // page builds run docker: use the explicit endpoint, not the current docker context
+  const child = Bun.spawn(args, { stdout: log, stderr: log, env: dockerEnv(process.env), detached: true });
   let ready = false;
   for (let i = 0; i < 150; i++) {
     const outcome = await Promise.race([fetch(`${appOrigin}/`).then(() => "ready" as const).catch(() => "wait" as const), child.exited.then(() => "exited" as const)]);

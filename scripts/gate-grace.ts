@@ -64,9 +64,9 @@ export async function gateGraceContinue(browser: Browser, origin: string, serve:
   try {
     await tab.goto(`${origin}/sessions/${id}`);
     // serve's fact, not the button: an idle stored session also has "continue in chat" enabled. the page lists on load and
-    // every 30 s, so press "refresh now" about once a second until a list_sessions row marks the session in use and resident.
+    // every 30 s, so press "Refresh now" about once a second until a list_sessions row marks the session in use and resident.
     const rows = () => seen.flatMap(({ at, frame }) => ((frame.result?.sessions as Record<string, unknown>[] | undefined) ?? []).filter((item) => item.session_id === id).map((row) => ({ at, row })));
-    const refresh = tab.getByRole("button", { name: "refresh now", exact: true });
+    const refresh = tab.getByRole("button", { name: "Refresh now", exact: true });
     let asked = 0;
     const resident = await until(async () => {
       if (rows().some(({ row }) => row.in_use === true && row.resident === true)) return true;

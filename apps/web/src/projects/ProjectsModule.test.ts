@@ -1,5 +1,5 @@
 import "../test-dom";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createElement } from "react";
 import { ZetaError, type ZetaClient } from "@fulcrum/zeta";
 
@@ -9,6 +9,21 @@ import type { MemoryActions } from "./MemoryActions";
 const { ProjectsModule } = await import("./ProjectsModule");
 
 afterEach(cleanup);
+// achilles' own README route: `readme` answers each request, `readmeAsked` records the requested URLs
+let readme: (url: string) => Response | Promise<Response> = () => Response.json({ readme: null });
+const readmeAsked: string[] = [];
+const realFetch = globalThis.fetch;
+beforeEach(() => {
+  readme = () => Response.json({ readme: null });
+  readmeAsked.length = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (!url.startsWith("/api/project-readme?")) return realFetch(input);
+    readmeAsked.push(url);
+    return readme(url);
+  }) as typeof fetch;
+});
+afterEach(() => { globalThis.fetch = realFetch; });
 
 // Synthetic home: the selected project is on page 2 of the project list, so its name needs a lookup.
 const project = (id: string, name: string) => ({ project_id: id, name, path: `/fixture/${name}`, session_count: 0, memory_count: 1, inbox: { new: 0, claimed: 0, done: 0 } });
@@ -146,7 +161,7 @@ test("an open memory entry follows refresh and closes when removed", async () =>
 
   rows = [];
   view.rerender(element(2));
-  await view.findByText("No notes yet");
+  await view.findByText("No notes yet. Zeta adds notes as you chat in this project.");
   expect(detail()).toBeNull();
 
   rows = [accepted];
@@ -343,7 +358,10 @@ test("about offers one review control for its suggestions instead of one accept 
   fireEvent.click(detail.getByRole("button", { name: "Review and accept" }));
   expect(started).toEqual([{ action: "accept", ids: ["m_s5"] }]);
   expect(list.getAllByRole("button", { name: "Review and accept" })).toHaveLength(1);
-  fireEvent.click(list.getByRole("button", { name: "Done" }));
+  // "Done" at the top of the list and at its foot
+  const dones = list.getAllByRole("button", { name: "Done" });
+  expect(dones).toHaveLength(2);
+  fireEvent.click(dones[0]!);
   expect(within(await aboutOf(view)).getByRole("button", { name: "Review 6 suggestions" })).toBeTruthy();
 });
 
@@ -367,7 +385,7 @@ test("with no reviewed entry, about shows the newest suggestion, tagged, and a r
 });
 
 test("an empty project still says what it is: name, folder and its newest chats", async () => {
-  const chats = () => page([{ session_id: "s_one", title: "fixture chat", updated_ns: JAN_15 }, { session_id: "s_two", title: null, updated_ns: JAN_15 - DAY }]);
+  const chats = () => page([{ session_id: "s_one", project_id: "p_target", title: "fixture chat", updated_ns: JAN_15 }, { session_id: "s_two", project_id: "p_target", title: null, updated_ns: JAN_15 - DAY }]);
   const { view, asked } = aboutPage([], { chats });
   const about = within(await aboutOf(view));
   await waitFor(() => expect(about.getAllByRole("link", { name: /chat/ }).length).toBeGreaterThanOrEqual(2));
@@ -380,7 +398,7 @@ test("an empty project still says what it is: name, folder and its newest chats"
   expect(about.getByRole("link", { name: `Untitled chat · ${day(JAN_15 - DAY)}` }).getAttribute("href")).toContain("/sessions/s_two");
   expect(about.getByRole("link", { name: "See all chats" }).getAttribute("href")).toContain("/sessions");
   expect(about.getByText("No About yet.")).toBeTruthy();
-  expect(view.getByText("No notes yet")).toBeTruthy();
+  expect(view.getByText("No notes yet. Zeta adds notes as you chat in this project.")).toBeTruthy();
 });
 
 test("a failed chat read leaves the summary in place with one quiet line", async () => {
@@ -390,6 +408,44 @@ test("a failed chat read leaves the summary in place with one quiet line", async
   expect(within(about).getByText("target")).toBeTruthy();
   expect(about.textContent).toContain("fixture/target");
   expect(view.queryAllByRole("alert")).toHaveLength(0);
+});
+
+test("an empty project shows its folder README's first paragraph, tagged, from one read", async () => {
+  readme = () => Response.json({ readme: "A synthetic tool for notes." });
+  const { view } = aboutPage([]);
+  const about = within(await aboutOf(view));
+  expect((await about.findByText("A synthetic tool for notes.")).closest("figure")?.textContent).toContain("From the folder's README");
+  expect(readmeAsked).toEqual([`/api/project-readme?path=${encodeURIComponent("/fixture/target")}`]);
+  // the chats read and the README answer each re-render About; the README stays one read
+  await act(async () => {});
+  expect(readmeAsked).toHaveLength(1);
+});
+
+test("with no README line, about shows nothing for it", async () => {
+  for (const answer of [() => Response.json({ readme: null }), () => new Response("refused", { status: 403 }), () => Promise.reject(new Error("synthetic"))]) {
+    readme = answer;
+    readmeAsked.length = 0;
+    const { view } = aboutPage([]);
+    const about = await aboutOf(view);
+    await waitFor(() => expect(readmeAsked).toHaveLength(1));
+    await act(async () => {});
+    expect(about.textContent).not.toContain("README");
+    expect(view.queryAllByRole("alert")).toHaveLength(0);
+    cleanup();
+  }
+});
+
+test("a project with an About reads no README", async () => {
+  const { view } = aboutPage([dated("m_brief", "brief", 0)]);
+  await waitFor(async () => expect((await aboutOf(view)).textContent).toContain("synthetic m_brief"));
+  expect(readmeAsked).toHaveLength(0);
+});
+
+test("an automatic About from a zeta that sends no accepted flag is a tagged suggestion, not the user's About", async () => {
+  const { view } = aboutPage([{ ...dated("m_old", "brief", 0), automatic: true }]);
+  const about = await aboutOf(view);
+  await waitFor(() => expect(about.querySelector(".projects-about")?.textContent).toContain("synthetic m_old"));
+  expect(within(about).getByText("Suggested by zeta")).toBeTruthy();
 });
 
 test("the raw kind text sits behind one closed toggle per section, and nothing reads it unasked", async () => {
@@ -450,7 +506,7 @@ test("the list and the detail page say chats, notes and messages", async () => {
   cleanup();
 
   const none = aboutPage([]).view;
-  await none.findByText("No notes yet");
+  await none.findByText("No notes yet. Zeta adds notes as you chat in this project.");
   expect(text(none)).not.toMatch(jargon);
 });
 

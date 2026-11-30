@@ -36,9 +36,9 @@ type TestAttempt = { action: "test"; target: ReviewedMcpTarget };
 type TestReply = { status: "tested"; result: McpTestResult };
 export type McpTestOutcome = TestReply | McpOutcome;
 
-export function needsMcpTestTrust({ scope, trusted }: ReviewedMcpTarget) {
-  return scope === "project" && !trusted;
-}
+/** zeta #1667: a project definition of any transport needs trust before sessions mount, test, or sign in to it; user scope never does. */
+export const trustApplies = (scope: McpRow["scope"]) => scope === "project";
+export const needsProjectTrust = ({ scope, trusted }: Pick<McpRow, "scope" | "trusted">) => trustApplies(scope) && !trusted;
 
 function projectTest(value: unknown): TestReply | null {
   const data = (value as { data?: { status?: unknown; tool_count?: unknown } } | null)?.data;
@@ -145,7 +145,7 @@ export function createMcpOwner({ live, acquire, supports = supportsRequest, canR
   }
   async function send(client: ZetaClient, attempt: Attempt, signal: AbortSignal, take?: TakeMutation): Promise<McpOutcome> {
     const { action, scope, revision } = attempt;
-    if (action === "trusted" && scope !== "project") return { status: "invalid" };
+    if (action === "trusted" && !trustApplies(scope)) return { status: "invalid" };
     const method = mcpMethods[action];
     if (!supports(client, method)) return { status: "unsupported" };
     const mutation = mutationFor(attempt, take);
@@ -209,7 +209,7 @@ export function createMcpOwner({ live, acquire, supports = supportsRequest, canR
     }
   }
   const test = (form: string, target: ReviewedMcpTarget) => run(form, "mcp", JSON.stringify(target), { action: "test", target }, async (signal) => {
-    if (needsMcpTestTrust(target)) return { status: "tested", result: { status: "untrusted", toolCount: 0 } };
+    if (needsProjectTrust(target)) return { status: "tested", result: { status: "untrusted", toolCount: 0 } };
     const outcome = await withAcquiredControl(signal, (client) => confirmTest(client, target, signal));
     if (outcome.status === "stale") await refresh(signal);
     return outcome;

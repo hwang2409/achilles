@@ -1,4 +1,4 @@
-import { Confirmation, reviewText } from "../surface/Confirmation";
+import { Confirmation, reviewText, type Result, type ReviewText } from "../surface/Confirmation";
 import { WRITE_SURFACE } from "../writeSurfaces";
 import { loginIdentity, type createAccountLogin, type LoginTarget } from "./accountLogin";
 import { Button } from "../surface/Button";
@@ -6,6 +6,21 @@ import { Button } from "../surface/Button";
 type Login = ReturnType<typeof createAccountLogin>;
 const resetTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const cancelledReview = { status: "committed", value: reviewText("checked"), receipt: reviewText("sign-in result checked") } as const;
+
+const signInStarted = { status: "committed", receipt: reviewText("sign-in attempt checked") } as const;
+/** A sign-in review's result: open in the provider's tab, so the review closes and this status waits for the user; refused
+ * before anything opened; or unknown. A review never closes without one. */
+export function signInResult(attempt: ReturnType<Login["snapshot"]>): Result<typeof signInStarted> {
+  const failed = (message: string) => ({ status: "failed", reason: "not-applied", message: message as ReviewText }) as const;
+  switch (attempt?.state) {
+    case "pending": case "succeeded": return signInStarted;
+    case "blocked": return failed("Could not open the sign-in tab. Allow pop-ups for achilles, then try again.");
+    case "contention": return failed("A sign-in for this account is already pending.");
+    case "failed": return failed(attempt.detail);
+    case undefined: return failed("A sign-in is already in progress here.");
+    default: return { status: "unknown" };
+  }
+}
 
 export function AccountLoginStatus({ attempt, login, available, canSignIn, signIn }: {
   attempt: NonNullable<ReturnType<Login["snapshot"]>>;
@@ -19,9 +34,8 @@ export function AccountLoginStatus({ attempt, login, available, canSignIn, signI
   <div role="status">
     <h3>{loginIdentity(attempt.target)}</h3>
     <p>{attempt.state === "starting" ? "Starting browser sign-in…"
-      : attempt.state === "pending" ? "Waiting for your browser"
+      : attempt.state === "pending" ? "Waiting for you to finish signing in"
       : attempt.state === "cancelling" ? "Checking whether sign-in can be cancelled…"
-      : attempt.state === "settling" ? "Checking the account catalog…"
       : attempt.state === "succeeded" ? "Signed in"
       : attempt.state === "cancelled" ? "Sign-in cancelled"
       : attempt.state === "unknown" ? "Sign-in result unknown"

@@ -35,7 +35,7 @@ test("items wait on you or are for your information, by zeta's kind; the /decisi
 test("each item opens the achilles chat that holds the session", async () => {
   mount((list) => ({ items: lists[list], next_cursor: null, as_of_ns: 1 }), true, chat);
   await listed();
-  const links = screen.queryAllByRole("link", { name: "Open in chat" });
+  const links = screen.queryAllByRole("link", { name: "Continue in chat" });
   expect(links.map((link) => [link.closest("li")?.querySelector(".sessions-attention-title")?.textContent, link.getAttribute("href")])).toEqual([
     ["synthetic decision", "/fixture?chat=a"], ["synthetic deferred", "/fixture?chat=a"], ["synthetic answer", "/fixture?chat=a"], ["synthetic decided", "/fixture?chat=a"]]);
   expect(screen.queryByText(/\/decisions/)).toBeNull();
@@ -44,7 +44,7 @@ test("each item opens the achilles chat that holds the session", async () => {
 test("without an achilles chat, one line says where to answer", async () => {
   mount((list) => ({ items: lists[list], next_cursor: null, as_of_ns: 1 }));
   await listed();
-  expect(screen.queryByRole("link", { name: "Open in chat" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Continue in chat" })).toBeNull();
   expect(screen.queryAllByText("Answer in the Zeta terminal with /decisions.").length).toBe(1);
 });
 
@@ -60,7 +60,7 @@ test("a kind word zeta repeats at the start of a title shows once, through the k
 test.each([
   ["empty", () => ({ items: [], next_cursor: null, as_of_ns: 1 }), true, "Nothing is waiting on you."],
   ["error", () => Promise.reject({ code: -32005 }), true, "zeta could not read this data right now"],
-  ["older zeta", () => null, false, "the attention list needs a newer zeta"],
+  ["older zeta", () => null, false, "The attention list needs a newer Zeta."],
 ] as const)("%s", async (_name, answer, advertised, text) => {
   mount(answer, advertised);
   await screen.findByText(text);

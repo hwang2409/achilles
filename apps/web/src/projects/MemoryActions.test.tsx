@@ -5,8 +5,10 @@ import type { ZetaClient } from "@fulcrum/zeta";
 import * as connection from "../zeta/connection";
 import { useMemoryActions, type MemoryActions } from "./MemoryActions";
 import type { MemoryRow } from "./reads";
+import { withReviews } from "../surface/testReviews";
 // bun links CommonJS react-dom before this file's imports run, so it loads only after the DOM above exists.
-const { act, cleanup, render, within } = await import("@testing-library/react");
+const { act, cleanup, render: bare, within } = await import("@testing-library/react");
+const render = withReviews(bare);
 
 const BASE = "1be69f893d8d".padEnd(64, "a"), NEXT = "b".repeat(64), PROJECT = "p_9c8320f8c312a6805dc50622eaa96e96";
 const row = (n: number, kind: MemoryRow["kind"] = "decision"): MemoryRow => ({ id: `m_01a2259d3abaf230bdef62ddd${n}`, kind, automatic: kind === "brief",
