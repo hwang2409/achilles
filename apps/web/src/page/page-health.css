@@ -1,0 +1,18 @@
+.page-health { max-width: 72rem; padding: var(--g1-space-4) var(--g1-page-gutter); }
+.page-health .module-state { padding-inline: 0; }
+.health-link { color: inherit; text-decoration: underline; text-underline-offset: .18em; }
+.health-events { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--g1-border); }
+.health-events li { border-bottom: 1px solid var(--g1-border); }
+.health-events summary { cursor: pointer; padding: var(--g1-space-2); }
+@media (hover: hover) and (pointer: fine) {
+  .health-link:hover { color: var(--fulcrum-accent); }
+  .health-events summary:hover { background: var(--g1-hover); }
+}
+.health-row { display: inline-grid; width: calc(100% - 1.5rem); grid-template-columns: minmax(12rem, 1fr) 6rem 4rem minmax(0, 2fr); align-items: baseline; gap: var(--g1-space-2); vertical-align: top; overflow-wrap: anywhere; }
+.health-row time, .health-state, .health-result p { color: var(--g1-muted); font-variant-numeric: tabular-nums; }
+.health-state[data-state="error"] { color: var(--g1-danger); }
+.health-detail { padding: 0 var(--g1-space-3) var(--g1-space-3) var(--g1-space-4); }
+.page-health pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.health-links { display: flex; gap: var(--g1-space-3); }
+.health-revision { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--g1-space-2) var(--g1-space-3); }
+.health-revision dd { margin: 0; overflow-wrap: anywhere; }

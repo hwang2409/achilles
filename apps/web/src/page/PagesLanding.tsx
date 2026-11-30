@@ -3,6 +3,7 @@ import type { ListState } from "../pageList";
 import { timeLabel, type PageLink } from "../surface/AgentNavAdapter";
 import { ModuleFrame, ModuleState } from "../surface/ModuleState";
 import { surfaceHref } from "../surface/routes";
+import { pageHealthHref } from "./PageHealth";
 import { usePageEdit } from "./PageArchive";
 import "./pages-landing.css";
 
@@ -66,6 +67,7 @@ function PageRow({ page, onChanged }: { page: PageLink; onChanged: () => void })
         {facts}
       </a>}
     <div className="pages-row-actions" aria-busy={edit.pending || undefined}>
+      <a className="health-link" href={pageHealthHref(page.id)} aria-label={`health of ${page.title}`}>health</a>
       {!archived && <button type="button" aria-label={`rename ${page.title}`} onClick={edit.startRename}>rename</button>}
       {page.id !== "home" && (archived
         ? <button type="button" aria-label={`restore ${page.title}`} onClick={() => void edit.restore()}>restore</button>

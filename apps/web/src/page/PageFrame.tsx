@@ -24,7 +24,7 @@ function Frame({ pageId, credential, revision }: Props) {
       if (!acceptsBridgeMessage(event, frame.current?.contentWindow ?? null, pageId, revision)) return;
       const message = event.data;
       if (message.runtimeError) {
-        void fetch(`/api/pages/${encodeURIComponent(pageId)}/runtime-error`, { method: "POST", headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" }, body: JSON.stringify({ revision, error: String(message.runtimeError) }) });
+        void fetch(`/api/pages/${encodeURIComponent(pageId)}/runtime-error`, { method: "POST", headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" }, body: JSON.stringify({ revision, error: String(message.runtimeError), line: message.line, column: message.column }) });
         setError(String(message.runtimeError));
         return;
       }
