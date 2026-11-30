@@ -334,3 +334,50 @@ def test_schedule_keeps_ticking_during_live_attempt(scheduled, monkeypatch):
         assert stopped.is_set()
 
     asyncio.run(exercise())
+
+
+def test_mcp_and_health_show_only_this_pages_schedule(scheduled, monkeypatch):
+    from homes import app
+    from starlette.testclient import TestClient
+    from test_web import _mcp
+
+    application = app(bind_host="127.0.0.1")
+    store = application.app.state.store
+    _, clock = scheduled
+    store.clock = lambda: clock.now
+    store.set_create_mode("home", True)
+    peer, *_ = store.create_page("/peer", "Peer", None, "home", [])
+    store.write_page("home", files=package(INTERVAL))
+    store.write_page(peer["id"], files=package(CRON))
+    jobs = queue(store)
+
+    def unavailable(*args):
+        raise PageRuntimeError("job_not_found")
+
+    monkeypatch.setattr(jobs, "_enqueue", unavailable)
+    clock.now += 60
+    jobs.tick_schedules()
+    with TestClient(application, client=("127.0.0.1", 1234), base_url="http://127.0.0.1") as client:
+        rpc = _mcp(client, store.ensure_credential(peer["id"]))
+        assert "list_page_schedules" in {tool["name"] for tool in rpc("tools/list", {})["tools"]}
+
+        def inspect(args):
+            return rpc("tools/call", {"name": "list_page_schedules", "arguments": args})
+
+        result = inspect({})
+        assert not result.get("isError")
+        (row,) = json.loads(result["content"][0]["text"])["schedules"]
+        assert row["name"] == "calendar"
+        assert row["error"] == "job_not_found"
+        assert inspect({"page_id": "home"})["isError"]
+        events = f"/api/pages/{peer['id']}/events"
+        assert client.get(events).status_code == 403
+        authorized = client.get(
+            events, headers={"x-achilles-shell": application.app.state.shell_token}
+        )
+        assert authorized.status_code == 200
+        assert authorized.json()["schedules"] == [row]
+        assert any(
+            event["kind"] == "schedule" and event["state"] == "error"
+            for event in authorized.json()["events"]
+        )
