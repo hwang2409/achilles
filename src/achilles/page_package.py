@@ -4,11 +4,12 @@ import json
 import re
 import secrets
 
+from .page_data import MIGRATION_PATH
 from .validation import ValidationError
 
 FILE_PATH = (
     r"^(?:page\.json|package\.json|(?:src|server)/(?:[A-Za-z0-9_-]+/)*"
-    r"[A-Za-z0-9_-]+\.(?:tsx?|jsx?))$"
+    rf"[A-Za-z0-9_-]+\.(?:tsx?|jsx?)|{MIGRATION_PATH})$"
 )
 EXPORT = r"[A-Za-z_$][\w$]{0,127}"
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
@@ -36,7 +37,11 @@ def validate_files(files):
         invalid("/files", "2 to 64 package files")
     for path, text in files.items():
         if not isinstance(path, str) or len(path) > 200 or not re.fullmatch(FILE_PATH, path):
-            invalid("/files", "a listed package path under src/ or server/", "invalid_path")
+            invalid(
+                "/files",
+                "a listed package path under src/, server/, or migrations/",
+                "invalid_path",
+            )
         try:
             valid_text = isinstance(text, str) and len(text.encode()) <= 1024 * 1024
         except UnicodeError:
@@ -52,17 +57,36 @@ def validate_files(files):
         invalid("/files", "valid page.json and package.json without duplicate keys")
     if (
         not isinstance(manifest, dict)
-        or set(manifest) - {"format_version", "client", "server", "routes"}
+        or set(manifest)
+        - {"format_version", "client", "server", "routes", "capabilities", "migrations"}
         or type(manifest.get("format_version")) is not int
         or manifest["format_version"] != 1
     ):
-        invalid("/files/page.json", "format_version 1 with client, optional server and routes")
+        invalid("/files/page.json", "a page.json format_version 1 manifest")
     for key, prefix in (("client", "src/"), ("server", "server/")):
         if key == "server" and key not in manifest:
             continue
         entry = manifest.get(key)
         if not isinstance(entry, str) or not entry.startswith(prefix) or entry not in files:
             invalid(f"/files/page.json/{key}", f"a listed file under {prefix}", "invalid_path")
+    capabilities = manifest.get("capabilities", [])
+    if capabilities not in ([], ["sql"]):
+        invalid("/files/page.json/capabilities", "an array containing only the optional sql grant")
+    migrations = manifest.get("migrations", [])
+    if (
+        not isinstance(migrations, list)
+        or not all(
+            isinstance(name, str) and re.fullmatch(MIGRATION_PATH, name) for name in migrations
+        )
+        or migrations != sorted(migrations)
+        or len({name.split("_", 1)[0] for name in migrations}) != len(migrations)
+        or set(migrations) != {name for name in files if name.startswith("migrations/")}
+        or (migrations and "sql" not in capabilities)
+    ):
+        invalid(
+            "/files/page.json/migrations",
+            "all migration files in increasing order with sql granted",
+        )
     routes = manifest.get("routes", [])
     if not isinstance(routes, list) or len(routes) > 64 or (routes and "server" not in manifest):
         invalid("/files/page.json/routes", "up to 64 routes with a server entry")
