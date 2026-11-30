@@ -37,15 +37,16 @@ export type Committed = { status: "committed"; receipt: ReviewText };
 // `at`: the review's place (a chat, a run). a review with a place outlives its view: the app holds its request there, so the
 // same review mounted again at that place shows it, and a second send waits for the first. without one, the review is this view's
 type Common = { action: ReviewText; keep: ReviewText; effect: ReviewText; surface?: string; at?: string };
+// An external trigger mounts the review already open. A supplied opener is resolved after close.
+type External = { onKeep?(): void; opener?(): HTMLElement | null };
 type Inline = Common & Operation<Committed & { value: ReviewText }> & {
   level: 1;
   kind: ReviewKind<1>;
   disabled?: boolean;
-  label: ReviewText;
-  value: ReviewText;
   onCommitted(value: ReviewText): void;
   proof?: never;
-};
+  // its own row (label, value, trigger), or an external trigger (a switch) that owns the row
+} & ({ label: ReviewText; value: ReviewText; external?: never } | { external: External; label?: never; value?: never });
 type Review = Common & Operation<Committed> & {
   level: 2;
   kind: ReviewKind<2>;
@@ -58,8 +59,7 @@ type Review = Common & Operation<Committed> & {
   // more the reader may open (ids, revisions), after the list in the scrolling body
   details?: ReactNode;
   proof: { kind: "name"; name: ReviewText } | { kind: "scope"; name?: never; label?: ReviewText };
-  // An external trigger mounts the review already open. A supplied opener is resolved after close.
-  external?: { onKeep?(): void; opener?(): HTMLElement | null };
+  external?: External;
   activity?: HTMLElement;
 };
 export type ConfirmationProps = Inline | Review;
@@ -85,7 +85,7 @@ function useHeldAttempt(props: ConfirmationProps) {
   const [own] = useState(() => `#${++mounts}`);
   const key = props.at === undefined ? own : reviewKey(props.kind, props.at);
   const held = useSyncExternalStore(reviews.subscribe, () => reviews.get(key));
-  const [view, setView] = useState<"idle" | "review">(() => props.level === 2 && props.external ? "review" : "idle");
+  const [view, setView] = useState<"idle" | "review">(() => props.external ? "review" : "idle");
   const viewRef = useRef(view);
   const [local, setAttempt] = useState<ConfirmationProps>(props);
   const attempt = held?.attempt ?? local;
@@ -103,7 +103,7 @@ const focusStatus = (status: HTMLElement | null, block: ScrollLogicalPosition) =
 // focus goes to this view's opener: a review mounted again at its place has a new one
 function returnFocus(request: { outcome: Outcome; cause: Cause }, props: ConfirmationProps, attempt: ConfirmationProps,
   opener: HTMLElement | null, status: HTMLElement | null) {
-  const external = props.level === 2 ? props.external : undefined;
+  const external = props.external;
   const mode = attempt.level === 1 ? "inline" : external && !external.opener ? "external-dialog" : "dialog";
   const target = focusDestination(mode, request.outcome, request.cause);
   if (target === "opener") (external?.opener?.() ?? opener)?.focus();
@@ -164,7 +164,7 @@ export function Confirmation(props: ConfirmationProps) {
     nextFocus.current = { outcome: now === "unknown" ? "unknown" : reviews.get(key)?.failure ? "refusal" : "none", cause };
     reviews.clear(key);
     show("idle");
-    if (props.level === 2) props.external?.onKeep?.();
+    props.external?.onKeep?.();
   };
   const run = async (check: boolean) => {
     if (check ? current() !== "unknown" : current() !== "review" || !proved || reviews.get(key)?.failure?.final) return;
@@ -193,12 +193,12 @@ export function Confirmation(props: ConfirmationProps) {
     {receipt && props.level === 2 && <Button onClick={() => { nextFocus.current = { outcome: "success", cause: "keep" }; setReceipt(null); }}>Dismiss receipt</Button>}
   </div>;
 
-  if (props.level === 1 && attempt.level === 1) return <section className="confirmation-inline" aria-labelledby={`${id}-label`}>
-    <div className="confirmation-row">
+  if (props.level === 1 && attempt.level === 1) return <section className="confirmation-inline" aria-labelledby={props.external ? `${id}-effect` : `${id}-label`}>
+    {!props.external && <div className="confirmation-row">
       <span id={`${id}-label`}>{props.label}</span>
       <span className="confirmation-current">{props.value}</span>
       <Button ref={opener} data-write-surface={props.surface} disabled={open || props.disabled} onClick={start}>{props.action}</Button>
-    </div>
+    </div>}
     {open && <div role="group" className="confirmation-bar" aria-labelledby={`${id}-effect`}
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); keep("Escape"); } }}>
       <p id={`${id}-effect`}>{attempt.effect}</p>

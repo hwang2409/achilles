@@ -19,7 +19,6 @@ import { AccountSwitchProvider } from "../accounts/AccountSwitchReview";
 import { AccountsModule } from "../accounts/AccountsModule";
 import { SettingsModule } from "../settings/SettingsModule";
 import { SettingsPlace } from "../settings/SettingsPlace";
-import { HOME_SETTINGS_FEATURE } from "../settings/homeSettings";
 import { createConnection, isObserverPresentation, supportsFeature, supportsRequest, type Connection } from "../zeta";
 import { libraryMethods, type LibraryKind } from "../library/catalog";
 import { createLibraryWriter, writeAccess, type LibraryWriter } from "../library/libraryWrites";
@@ -30,7 +29,7 @@ import { subscribeRowWrites } from "../zeta/rowState";
 import { useSettings } from "../settings";
 import { notificationsSupported } from "../notify";
 import { ModuleFrame, ModuleState } from "./ModuleState";
-import { canonicalPath, chatsRoute, createRoute, matchSurfaceRoute, newChatIntent, settingsHref, settingsRoute, surfaceHref, type SurfaceRoute } from "./routes";
+import { canonicalPath, chatsRoute, createRoute, matchSurfaceRoute, newChatIntent, settingsRoute, surfaceHref, type SurfaceRoute } from "./routes";
 
 const connectionLabels: Partial<Record<Connection["state"]["phase"], string>> = { connected: "zeta connected", connecting: "connecting to zeta", not_running: "zeta is not running" };
 
@@ -129,7 +128,7 @@ export function SurfaceRouter() {
   let content: ReactNode;
   if (route.id === "telemetry" || route.id === "skills" || route.id === "agent-profiles" || route.id === "projects") {
     content = client ? (route.id === "telemetry" ? <TelemetryModule client={client} pathname={pathname}
-      openTelemetrySettings={supportsFeature(client, HOME_SETTINGS_FEATURE) ? () => location.assign(settingsHref()) : undefined} />
+      control={{ withControl: (read) => connection.withControl(read), live: liveClient }} />
       : route.id === "projects" ? <ProjectsModule client={client} actions={memoryActions} control={{ observer: !controller, withControl: (read) => connection.withControl(read), dropped: projectsDropped }} />
       : <LibraryModule key={route.id} client={client} kind={route.id} reads={libraryReads(client, route.id)}
         write={libraryWrite(client, route.id, controller, takeControl, controller ? null : controlFeedback, libraryDrafts, libraryEdits, libraryWriter)} />) : <ModuleFrame title={route.label}>
@@ -141,7 +140,7 @@ export function SurfaceRouter() {
   } else if (route.id === "connections") {
     content = <McpModule client={client} owner={mcpOwner} pathname={pathname} connecting={connecting} retryConnection={() => connection.retryNow()} controller={controller} takeControl={takeControl} />;
   } else if (route.id === "settings") {
-    content = <SettingsModule client={client} connecting={connecting} controller={controller} withControl={(read) => connection.withControl(read)} live={liveClient} />;
+    content = <SettingsModule client={client} connecting={connecting} controller={controller} />;
   } else if (route.id === "accounts") {
     content = <AccountsModule login={accountLogin} client={client} connecting={connecting} connection={connection} />;
   } else if (route.id !== "pages") {

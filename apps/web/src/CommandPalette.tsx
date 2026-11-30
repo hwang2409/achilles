@@ -32,7 +32,9 @@ export function CommandPalette({ commands, pages, searchChats, onClose }: { comm
 
   const needle = query.trim();
   const match = (entry: PaletteEntry) => entry.label.toLocaleLowerCase().includes(needle.toLocaleLowerCase());
-  const places = surfaceRoutes.map((route): PaletteEntry => ({ id: `place:${route.id}`, label: route.label, detail: route.path, run: () => location.assign(surfaceHref(route.path)) }));
+  // the Settings pages read in sentence case, as on the Settings place (D2)
+  const placeLabel = (route: (typeof surfaceRoutes)[number]) => route.id === "settings" || route.parent === "settings" ? route.label[0]!.toUpperCase() + route.label.slice(1) : route.label;
+  const places = surfaceRoutes.map((route): PaletteEntry => ({ id: `place:${route.id}`, label: placeLabel(route), detail: route.path, run: () => location.assign(surfaceHref(route.path)) }));
   const groups: Array<[string, PaletteEntry[]]> = ([["commands", commands.filter(match)], ["places", places.filter(match)], ["pages", pages.filter(match)], ["chats", chats.items ?? []]] as Array<[string, PaletteEntry[]]>).filter(([, entries]) => entries.length);
   const entries = groups.flatMap(([, rows]) => rows);
   const current = Math.min(active, Math.max(0, entries.length - 1));

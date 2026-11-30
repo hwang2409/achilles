@@ -19,7 +19,7 @@ beforeEach(() => { sessionStorage.clear(); });
 
 const chat = { session_id: "session", page_id: "page", page_route: "/", title: "Fixture chat", message_sent: true, titled_by_user: true, last_state: "idle", updated_at: "2026-01-01" };
 const page = { id: "page", route: "/", title: "Fixture page", zeta_session_id: null, workspace: "/fixture", create_mode: false };
-const reads = new Set(["hello", "status", "session_settings", "session_history_and_subscribe", "session_history", "unsubscribe", "delivery_status", "account_list", "login_status", "skill_catalog", "skill_read", "home_settings_get", "state_settings", "mcp_server_list", "mcp_auth_status", "agent_run_catalog", "list_sessions", "state_sessions", "state_session", "state_projects", "session_tree", "run_work_list"]);
+const reads = new Set(["hello", "status", "session_settings", "session_history_and_subscribe", "session_history", "unsubscribe", "delivery_status", "account_list", "login_status", "skill_catalog", "skill_read", "home_settings_get", "state_settings", "mcp_server_list", "mcp_auth_status", "agent_run_catalog", "list_sessions", "state_sessions", "state_session", "state_projects", "session_tree", "run_work_list", "telemetry_overview", "telemetry_status", "telemetry_sessions", "telemetry_models", "telemetry_tools", "telemetry_errors"]);
 const pendingRecord = JSON.stringify([{ sessionId: "session", pageId: "page", mode: "allow", stage: "created" }]);
 type Authority = "observer" | "controller";
 // `path`: the route to open (default the chats route).
@@ -180,7 +180,7 @@ const setting = (id: WriteSurfaceId, key: keyof ReturnType<typeof getSettings>, 
   if (locked) {
     expect(getSettings()[key]).toBe(before);
     expect(localStorage.getItem(SETTINGS_KEY)).toBe(storageBefore);
-    expect(app.getByText("only a tab that controls zeta can change auto-approve or reset.")).toBeTruthy();
+    expect(app.getAllByText("Only a tab that controls zeta can change this.").length).toBeGreaterThan(0);
   } else {
     expect(getSettings()[key]).not.toBe(before);
     expect(JSON.parse(localStorage.getItem(SETTINGS_KEY)!)[key]).toBe(getSettings()[key]);
@@ -276,7 +276,10 @@ const libraryFile: Options = { ...library(true), rpc: { ...library(true).rpc,
   skill_catalog: () => ({ result: { revision: "r", data: { items: [{ name: "fixture-skill", description: "synthetic skill", keywords: [], source: "home", scope: "home", editable: true, diagnostics: [] }] } } }),
   skill_read: async () => ({ result: { revision: await sha256(fixtureFile), data: { name: "fixture-skill", frontmatter: {}, body: "body\n", source: "home", editable: true, redacted: false, document: fixtureFile } } }),
 } };
-const homeSettings: Options = { path: "/settings", rpc: {
+// zeta has no telemetry database yet (nothing recorded): the Telemetry page reads report "off"
+const telemetryOff = () => ({ error: { code: -32000, message: "telemetry is off", data: { code: "telemetry_off" } } });
+const homeSettings: Options = { path: "/settings/telemetry", rpc: {
+  telemetry_overview: telemetryOff,
   hello: (params) => ({ result: { protocol_version: "1.2", capabilities: { features: params.features, requests: params.role === "controller" ? ["home_settings_get", "home_settings_update"] : ["home_settings_get"] } } }),
   // a read after the update sees it: the borrow reconnects, and each new socket reads again
   home_settings_get: (_params, requests) => ({ result: { revision: `sha256:${(requests.includes("home_settings_update") ? "b" : "a").repeat(64)}`, settings: { telemetry: requests.includes("home_settings_update") ? { enabled: true, source: "builtin", editable: true } : { enabled: false, source: "off", editable: true } }, settings_malformed: false } }),
@@ -1195,17 +1198,18 @@ const rows: Record<WriteSurfaceId, Row> = {
   "mcp.remove": mcpWrite("mcp.remove", "mcp_server_remove"),
   "settings.telemetry": { kind: "visible", options: homeSettings, check: async (app, authority, writes) => {
     // a controller tab sends the one update; a fallback observer tab (zeta full) is refused before it sends.
-    await click(await app.findByText("turn on telemetry", { selector: tag("settings.telemetry") }));
-    const dialog = await app.findByRole("dialog", { name: "turn on telemetry" });
-    await click(app.getByRole("checkbox", { name: "i understand this applies to every zeta on this computer" }));
-    await click(dialog.querySelector<HTMLElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
+    await click(await app.findByRole("switch", { name: "Record telemetry" }));
+    const dialog = await app.findByRole("dialog", { name: "Turn on telemetry?" });
+    await click(app.getByRole("checkbox", { name: "I understand this applies to every zeta on this computer." }));
+    await click(within(dialog).getByRole("button", { name: "Turn on telemetry" }));
     if (authority === "observer") {
       expect((await app.findByRole("alert")).textContent).toBe("Not changed. Too many tabs control zeta, or another app does. Close one, then try again.");
       return;
     }
-    // the time is its own element: match the receipt's whole text
-    expect(await app.findByText((_, node) => node?.tagName === "P" && /^at .+: telemetry is on\. restart zeta to start recording\. a zeta without zeta\[otel\] does not start; turn it off here\.$/.test(node.textContent ?? ""))).toBeTruthy();
-    expect(app.getByText("restart zeta serve. this list goes away when you leave this page.")).toBeTruthy();
+    expect(await app.findByText("Saved. Restart zeta to start recording.")).toBeTruthy();
+    expect(app.getByRole("switch", { name: "Record telemetry" }).getAttribute("aria-checked")).toBe("true");
+    // the restart detail sits behind Details
+    expect(app.getByText("Restart zeta serve to finish. Achilles reconnects by itself.").closest("details")).toBeTruthy();
     didWrite(writes, "home_settings_update");
   } },
   "sessions.continue": { kind: "visible", options: { ...sessionDetail(), roles: [] }, check: async (app, authority, writes, requests) => {
@@ -1487,11 +1491,10 @@ const turnedOn = { result: { revision: `sha256:${"c".repeat(64)}`, settings: { t
 const staleRevision = { error: { code: -32009, message: "settings.toml changed since the given revision", data: { code: "stale_revision" } } };
 const otelMissing = { error: { code: -32602, message: "invalid params", data: { code: "telemetry_unavailable", detail: "OpenTelemetry support is not installed; install zeta[otel]" } } };
 test.each([
-  ["a stale on", "off", staleRevision, "not changed. the state changed elsewhere; the row now shows the current state."],
-  ["a stale off", "on", staleRevision, "not changed. the state changed elsewhere; the row now shows the current state."],
-  ["an on refused for zeta[otel]", "off", otelMissing,
-    "not changed. the state changed elsewhere; the row now shows the current state. zeta cannot record telemetry on this computer: OpenTelemetry support is not installed; install zeta[otel]"],
-] as const)("%s whose reread shows it on elsewhere keeps the reason, shows no receipt, and focuses the row control", async (_name, start, reply, reason) => {
+  ["a stale on", "off", staleRevision, null],
+  ["a stale off", "on", staleRevision, null],
+  ["an on refused for zeta[otel]", "off", otelMissing, "Zeta said: OpenTelemetry support is not installed; install zeta[otel]"],
+] as const)("%s whose reread shows it on elsewhere says so, keeps zeta's reason in Details, shows no receipt, and focuses the switch", async (_name, start, reply, reason) => {
   // the file was turned on elsewhere meanwhile: the update fails, and the reread finds telemetry on at a new revision
   const off = { result: { revision: `sha256:${"a".repeat(64)}`, settings: { telemetry: { enabled: false, source: "off", editable: true } }, settings_malformed: false } };
   const before = start === "on" ? { result: { ...turnedOn.result, revision: `sha256:${"a".repeat(64)}` } } : off;
@@ -1500,22 +1503,25 @@ test.each([
     home_settings_update: () => reply,
   } };
   await withApp("controller", options, async (app, writes) => {
+    const toggle = await app.findByRole("switch", { name: "Record telemetry" });
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe(start === "on" ? "true" : "false"));
+    await click(toggle);
     if (start === "off") {
-      await click(await app.findByText("turn on telemetry", { selector: tag("settings.telemetry") }));
-      const dialog = await app.findByRole("dialog", { name: "turn on telemetry" });
-      await click(app.getByRole("checkbox", { name: "i understand this applies to every zeta on this computer" }));
-      await click(dialog.querySelector<HTMLElement>(".confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
+      const dialog = await app.findByRole("dialog", { name: "Turn on telemetry?" });
+      await click(app.getByRole("checkbox", { name: "I understand this applies to every zeta on this computer." }));
+      await click(within(dialog).getByRole("button", { name: "Turn on telemetry" }));
     } else {
-      await click(await app.findByText("turn off", { selector: tag("settings.telemetry") }));
-      await click(document.querySelector<HTMLElement>("#telemetry .confirmation-actions :is(.ui-button-primary, .ui-button-danger)")!);
+      await click(within(await app.findByRole("group", { name: "Turn off telemetry? Recording stops after zeta restarts. What it recorded stays." })).getByRole("button", { name: "Turn off" }));
     }
-    await app.findByText(reason);
-    const turnOff = app.getByText("turn off", { selector: tag("settings.telemetry") });
+    await app.findByText("Not changed. It was changed somewhere else. The switch now shows the current setting.");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
     // compare markup: a failing element diff crashes bun
-    expect(document.activeElement?.outerHTML).toBe(turnOff.outerHTML);
-    // this tab wrote nothing: no on receipt, only the warning that holds whoever turned it on
-    expect(app.queryByText(/restart zeta to start recording/)?.textContent ?? null).toBeNull();
-    expect(app.getByText("a zeta without zeta[otel] does not start; turn it off here.")).toBeTruthy();
+    expect(document.activeElement?.outerHTML).toBe(toggle.outerHTML);
+    // this tab wrote nothing: no receipt; the warning that holds whoever turned it on is in Details
+    expect(app.queryByText(/^Saved\./)?.textContent ?? null).toBeNull();
+    const details = document.querySelector(".tm-setting-details")!;
+    expect(details.textContent).toContain("Another zeta install without it will not start until you turn this off.");
+    if (reason) expect(details.textContent).toContain(reason);
     expect(app.queryByRole("dialog")).toBeNull();
     expect(writes.filter((write) => write === "home_settings_update")).toHaveLength(1);
   });
@@ -2752,11 +2758,107 @@ test("on a Settings page the sidebar lists Settings once, current, and never Acc
 
 test("General shows the display settings on the page, with no dialog and no Display settings button", async () => {
   await withApp("controller", { path: "/settings" }, async (app) => {
-    for (const name of ["theme", "UI font", "code font", "font size", "density"]) expect(app.getByRole("radiogroup", { name, hidden: true }).closest("dialog"), name).toBeNull();
-    for (const name of ["vim mode", "notifications", "auto-approve default"]) expect(app.getByRole("switch", { name, hidden: true }).closest("dialog"), name).toBeNull();
+    for (const name of ["Theme", "Text font", "Code font", "Text size", "Spacing"]) expect(app.getByRole("radiogroup", { name, hidden: true }).closest("dialog"), name).toBeNull();
+    for (const name of ["Vim keys in the message box", "Notifications", "Ask before running tools"]) expect(app.getByRole("switch", { name, hidden: true }).closest("dialog"), name).toBeNull();
     expect(app.queryByRole("button", { name: "Display settings" })).toBeNull();
     expect(document.querySelector("dialog")).toBeNull();
     expect(app.getByRole("heading", { level: 1 }).textContent).toBe("General");
+  });
+});
+
+// the text a person sees on the page: everything outside a closed Details toggle
+const visibleText = (root: Element) => {
+  const copy = root.cloneNode(true) as Element;
+  copy.querySelectorAll("details").forEach((details) => details.remove());
+  return copy.textContent ?? "";
+};
+const stateSettings = (summary: Record<string, unknown>): Options => ({ path: "/settings", rpc: {
+  state_settings: () => ({ result: { model: null, provider: null, approval_mode: null, max_depth: 3, ...summary } }),
+} });
+
+test.each([
+  ["zeta reports the default it uses", { effective: { model: "fixture-model" } }, "Default (fixture-model)"],
+  ["zeta reports no default", {}, "Zeta's default"],
+  ["settings.toml names a model", { model: "named-model", effective: { model: "fixture-model" } }, "named-model"],
+] as const)("General in plain words when %s: no file names or keys outside Details", async (_name, summary, model) => {
+  await withApp("controller", stateSettings(summary), async (app) => {
+    await waitFor(() => expect(visibleText(document.querySelector(".sp")!)).toContain(model));
+    const general = document.querySelector(".sp")!;
+    expect(visibleText(general).match(/settings\.toml|yolo|max_depth|Not set|telemetry|nesting depth/gi)).toBeNull();
+    const row = app.getByRole("heading", { name: "Default model" }).closest("section")!;
+    expect(row.querySelector(".sp-value")?.textContent).toBe(model);
+    // the nesting depth is not something a person sets here: only in Details, in words (U4a strict pass M6)
+    expect(app.queryByRole("heading", { name: /nest/i })).toBeNull();
+    expect(general.querySelector("details")?.textContent).toContain("Agents can start helpers up to 3 levels down.");
+    expect(general.querySelector("details")?.textContent).toContain("agents.max_depth = 3");
+    expect(app.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Look", "New chats", "While you work"]);
+  });
+});
+
+test("General says a server that always asks, and locks the switch on", async () => {
+  await withApp("controller", { path: "/settings", http: (path) => path === "/api/pages/home" ? Response.json({ ...page, approval_mode: "ask" }) : undefined }, async (app) => {
+    const ask = await app.findByRole("switch", { name: "Ask before running tools" });
+    await app.findByText("This server always asks before tools run.");
+    expect([ask.getAttribute("aria-checked"), (ask as HTMLButtonElement).disabled]).toEqual(["true", true]);
+  });
+});
+
+test("the Telemetry page has one on/off: after this tab turns it on and zeta records nothing yet, it says saved, never off", async () => {
+  await withApp("controller", homeSettings, async (app) => {
+    await waitFor(() => expect(app.queryAllByText(/Telemetry is off|Nothing is recorded/).length).toBeGreaterThan(0));
+    // the old page decided "off" from the receiver, not from the saved choice
+    expect(app.queryByText(/Telemetry is off/)).toBeNull();
+    const toggle = await app.findByRole("switch", { name: "Record telemetry" });
+    await app.findByText("Off. Nothing is recorded.");
+    await click(toggle);
+    const dialog = await app.findByRole("dialog", { name: "Turn on telemetry?" });
+    await click(app.getByRole("checkbox", { name: "I understand this applies to every zeta on this computer." }));
+    await click(within(dialog).getByRole("button", { name: "Turn on telemetry" }));
+    await app.findByText("Saved. Restart zeta to start recording.");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(app.queryByText(/Telemetry is off|Nothing is recorded\./)).toBeNull();
+  });
+});
+
+test("the turn-on review says what it records in one plain sentence; file, address and package names only in Details", async () => {
+  await withApp("controller", homeSettings, async (app) => {
+    await click(await waitFor(() => select(app, tag("settings.telemetry"))));
+    const dialog = await app.findByRole("dialog");
+    const what = dialog.querySelector("dd")!.textContent!;
+    expect(what.split(/(?<=\.)\s+/).length).toBe(1);
+    expect(visibleText(dialog).match(/settings\.toml|127\.0\.0\.1|zeta\[otel\]/g)).toBeNull();
+    expect(dialog.querySelector("details")?.textContent).toContain("127.0.0.1:4323");
+  });
+});
+
+// the raw names a person should not have to read; each may appear only inside a Details toggle (U4a strict pass M1)
+const RAW_TOKENS = /settings\.toml|\byolo\b|max_depth|Not set|Agent nesting depth|anthropic:|codex:|\d+[dhm] window|zeta\[otel\]|127\.0\.0\.1|4323|Could not connect to zeta|receiver|spans?\b/gi;
+const zeroPoint = { start_ns: 0, end_ns: 1, sessions: 1, traces: 1, spans: 4, errors: 1, model_calls: 1, tool_calls: 1, input_tokens: 20, output_tokens: 2, total_tokens: 22, duration_ns: 1 };
+const everySettingsPage: Options = { ...homeSettings, rpc: { ...homeSettings.rpc,
+  hello: (params) => ({ result: { protocol_version: "1.2", capabilities: { features: params.features, requests: ["home_settings_get", "home_settings_update", "account_list", "login_start", "login_status"] } } }),
+  state_settings: () => ({ result: { model: null, provider: null, approval_mode: null, max_depth: 3 } }),
+  account_list: () => ({ result: { revision: "a".repeat(64), data: { accounts: [{ account: "anthropic:default", label: "default", current: true, available: true, default: true, detail: null,
+    usage: { freshness: "now", error: null, snapshot: { version: 1, captured_at: new Date().toISOString(), source: "usage_endpoint", windows: [{ kind: "seven_day", used_percent: 5, window_minutes: 10080, resets_at: new Date(Date.now() + 86_400_000).toISOString() }] } } }] } } }),
+  telemetry_overview: () => ({ result: { status: { enabled: true, receiver: "ready", endpoint: "builtin", last_export: "ok", last_export_ns: null, raw_days: 14, rollup_days: 90, max_bytes: 1e6, used_bytes: 1e3, oldest_raw_ns: 1, oldest_rollup_ns: 1 },
+    totals: zeroPoint, series: [zeroPoint], active_models: 1, active_tools: 1, next_cursor: null } }),
+} };
+test.each([
+  ["/settings", "state_settings", "Default model", "Settings · General"],
+  ["/settings/accounts", "account_list", "Claude · default", "Settings · Accounts"],
+  ["/settings/telemetry", "telemetry_overview", "Model calls", "Settings · Telemetry"],
+] as const)("%s shows no raw file names, keys, ids or addresses outside Details", async (path, read, loaded, title) => {
+  await withApp("controller", { ...everySettingsPage, path }, async (app, _writes, requests) => {
+    // the page's read has landed and rendered, whatever words the page uses for it
+    await waitFor(() => expect(requests).toContain(read));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    const page = document.querySelector(".settings-place .module-frame")!;
+    expect(visibleText(page).match(RAW_TOKENS)).toBeNull();
+    await app.findAllByText(loaded);
+    expect(document.title).toBe(title);
+    // sentence case: every heading and button label starts with a capital (D2)
+    const lower = [...page.querySelectorAll("h1, h2, h3, button, [role=switch], summary")].filter((node) => !node.closest("details") || node.tagName === "SUMMARY")
+      .map((node) => node.getAttribute("aria-label") ?? node.textContent?.trim() ?? "").filter((text) => /^[a-z]/.test(text));
+    expect(lower).toEqual([]);
   });
 });
 
