@@ -20,6 +20,7 @@ from .page_activation import ActivationError, ActivationGate
 from .page_build import PageBuildError, atomic_private_write, build_page, effective_dependencies
 from .page_data import PageData, PageDataError
 from .page_package import FILE_PATH, validate_files
+from .page_schedule import next_run
 from .tools import TOOL_BUNDLE_SCHEMA, bundle_digest, canonical_bundle, validate_bundle
 from .validation import ValidationError, validate_schema
 
@@ -546,7 +547,8 @@ PageStoreError = sqlite3.Error
 
 
 class PageStore:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, clock=time.time):
+        self.clock = clock
         self.root = root
         self.activation = ActivationGate()
         self.data = PageData(root, self.activation)
@@ -558,7 +560,7 @@ class PageStore:
         self.block_model_backup = block_model_backup(self._database)
         db = self._connect()
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9):
+        if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
             db.close()
             raise RuntimeError(f"unsupported Achilles database version: {version}")
         if version in (1, 2, 3):
@@ -574,6 +576,8 @@ class PageStore:
             _backup_once(db, Path(str(self._database) + ".pre-page-sql-v7.backup"))
         if version == 8:
             _backup_once(db, Path(str(self._database) + ".pre-page-jobs-v8.backup"))
+        if version == 9:
+            _backup_once(db, Path(str(self._database) + ".pre-page-schedules-v9.backup"))
         db.executescript("""
         CREATE TABLE IF NOT EXISTS activation_intent (
           page_id TEXT PRIMARY KEY REFERENCES page(id), old_revision INTEGER,
@@ -594,6 +598,13 @@ class PageStore:
         );
         CREATE INDEX IF NOT EXISTS page_job_ready ON page_job(status,available_at,id);
         CREATE INDEX IF NOT EXISTS page_job_recent ON page_job(page_id,created_at DESC,id);
+        CREATE TABLE IF NOT EXISTS page_schedule (
+          page_id TEXT NOT NULL REFERENCES page(id), name TEXT NOT NULL, job TEXT NOT NULL,
+          interval_seconds INTEGER, cron TEXT, timezone TEXT,
+          enabled INTEGER NOT NULL, last_run_at REAL, next_run_at REAL, error TEXT,
+          PRIMARY KEY(page_id,name)
+        );
+        CREATE INDEX IF NOT EXISTS page_schedule_due ON page_schedule(next_run_at) WHERE enabled=1;
         CREATE TABLE IF NOT EXISTS page (
           id TEXT PRIMARY KEY, route TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
           zeta_session_id TEXT, active_code_revision INTEGER,
@@ -682,7 +693,7 @@ class PageStore:
         db.execute(
             "INSERT OR IGNORE INTO chat(session_id,page_id,created_at,updated_at) SELECT zeta_session_id,id,created_at,updated_at FROM page WHERE zeta_session_id IS NOT NULL"  # noqa: E501
         )
-        db.execute("PRAGMA user_version = 9")
+        db.execute("PRAGMA user_version = 10")
         db.commit()
         db.close()
         self._chmod_db()
@@ -699,8 +710,7 @@ class PageStore:
             else {}
         )
 
-    @staticmethod
-    def _promote(db, page_id, old, candidate):
+    def _promote(self, db, page_id, old, candidate):
         result = db.execute(
             "UPDATE page SET active_code_revision=?,updated_at=? "
             "WHERE id=? AND active_code_revision IS ?",
@@ -708,6 +718,41 @@ class PageStore:
         )
         if result.rowcount != 1:
             raise PageDataError("activation_revision_changed")
+        code = db.execute(
+            "SELECT files FROM code_revision WHERE page_id=? AND version=?", (page_id, candidate)
+        ).fetchone()
+        existing = {
+            row["name"]: row
+            for row in db.execute("SELECT * FROM page_schedule WHERE page_id=?", (page_id,))
+        }
+        stamp = self.clock()
+        for declaration in page_manifest(code).get("schedules", []):
+            name = declaration["name"]
+            previous = existing.pop(name, None)
+            cadence = {
+                key: declaration.get(key) for key in ("interval_seconds", "cron", "timezone")
+            }
+            if (
+                previous
+                and previous["enabled"]
+                and all(previous[key] == value for key, value in cadence.items())
+            ):
+                due = previous["next_run_at"]
+            else:
+                last = previous["last_run_at"] if previous else None
+                due = next_run(cadence, max(stamp, last) if last is not None else stamp)
+            db.execute(
+                "INSERT INTO page_schedule "
+                "(page_id,name,job,interval_seconds,cron,timezone,enabled,next_run_at) "
+                "VALUES (?,?,?,?,?,?,1,?) ON CONFLICT(page_id,name) DO UPDATE SET "
+                "job=excluded.job,interval_seconds=excluded.interval_seconds,cron=excluded.cron,"
+                "timezone=excluded.timezone,enabled=1,next_run_at=excluded.next_run_at",
+                (page_id, name, declaration["job"], *cadence.values(), due),
+            )
+        db.executemany(
+            "UPDATE page_schedule SET enabled=0 WHERE page_id=? AND name=? AND enabled=1",
+            ((page_id, name) for name in existing),
+        )
 
     def _prepare_activation(self, page_id, old, candidate, migrations):
         snapshot = secrets.token_hex(16)

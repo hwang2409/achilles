@@ -5,6 +5,7 @@ description = "a web application for zeta"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "cronsim==2.8",
     "mcp>=2.3,<3",
     "starlette>=0.40,<1",
     "uvicorn>=0.32,<1",
