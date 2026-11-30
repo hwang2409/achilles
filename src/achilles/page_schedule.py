@@ -35,4 +35,7 @@ def next_run(schedule, after: float, *, anchor: float | None = None) -> float:
         return next_cron(schedule["cron"], schedule["timezone"], after)
     if anchor is None:
         return after + interval
-    return anchor + (int((after - anchor) // interval) + 1) * interval
+    steps = int((after - anchor) // interval) + 1
+    future = anchor + steps * interval
+    # Across a float precision boundary, the rounded occurrence can equal `after`.
+    return future if future > after else anchor + (steps + 1) * interval

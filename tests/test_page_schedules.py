@@ -13,7 +13,7 @@ from cronsim import CronSim
 from achilles.page_jobs import PageJobs
 from achilles.page_package import validate_files
 from achilles.page_runtime import PageRuntimeError
-from achilles.page_schedule import next_cron
+from achilles.page_schedule import next_cron, next_run
 from achilles.pages import PageStore
 from achilles.validation import ValidationError
 
@@ -381,3 +381,9 @@ def test_mcp_and_health_show_only_this_pages_schedule(scheduled, monkeypatch):
             event["kind"] == "schedule" and event["state"] == "error"
             for event in authorized.json()["events"]
         )
+
+
+def test_interval_coalesces_past_exact_boundary_despite_float_rounding():
+    first_due = 2147483630.0000002
+    now = first_due + INTERVAL["interval_seconds"]
+    assert next_run(INTERVAL, now, anchor=first_due) == first_due + 120
