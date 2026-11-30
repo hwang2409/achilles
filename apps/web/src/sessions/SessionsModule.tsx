@@ -16,6 +16,7 @@ import { CHAT_MISSING_LINE, CHAT_MISSING_TITLE, CHAT_UNREADABLE_DETAIL, CHAT_UNR
 import { WRITE_SURFACE } from "../writeSurfaces";
 import { pendingApprovals } from "../zeta/approvals";
 import { toolPhraseParts } from "../chat/toolPhrase";
+import { plainTitle } from "../text/plainTitle";
 import { readablePagesProject } from "../zeta/project";
 import "./sessions.css";
 
@@ -97,10 +98,6 @@ const SHOW_OTHER_PROJECT_CHATS = true;
 /** a chat of another zeta project (made in the zeta tui): this page cannot read or continue it */
 const otherProjectChat = (row: SessionRow, readableProjectId: string | undefined) =>
   readableProjectId !== undefined && typeof row.project === "string" && row.project !== readableProjectId;
-
-// a first message often starts with markdown ("# Orchestrate", "> quote", "**bold**"); a title shows the words only.
-// "__" stays: it is more often a name (`__init__`) than bold
-export const plainTitle = (title: string) => title.replace(/^\s*(?:(?:#{1,6}|>|[-*+]|\d+[.)])\s+)+/, "").replace(/\*\*|`/g, "").trim() || title;
 
 type ProjectNames = ReadonlyMap<string, string>;
 // shortcut: reads at most 20 pages of projects; a later project shows as "Unknown project" until zeta pages faster

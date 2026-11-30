@@ -543,3 +543,21 @@ def test_create_page_schema_rejects_reserved_route_through_store(built, tmp_path
             store.create_page(route, "report")
         assert caught.value.path == "/route"
         assert caught.value.expected.startswith("pattern ")
+
+
+def test_page_chat_list_reads_the_page_index(monkeypatch, tmp_path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    statements: list[str] = []
+    connect = store._connect
+
+    def traced():
+        connection = connect()
+        connection.set_trace_callback(statements.append)
+        return connection
+
+    monkeypatch.setattr(store, "_connect", traced)
+    store.chats(20, ("2025-01-02", "x"), include="x", page="home")
+    query = next(sql for sql in statements if sql.startswith("SELECT c.session_id"))
+    with store.transaction() as db:
+        plan = " ".join(row["detail"] for row in db.execute(f"EXPLAIN QUERY PLAN {query}"))
+    assert "chat_page_updated_at" in plan, plan

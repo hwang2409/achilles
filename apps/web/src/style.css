@@ -34,7 +34,7 @@ button, input, textarea, select { border-radius: var(--g1-radius-control); }
 :is(.primary, .ui-button-primary) { background: var(--g1-primary); color: var(--g1-primary-text); }
 /* one button: .ui-button is the secondary action, -primary fills, -ghost has no edge at rest, -danger names a loss.
    a secondary edge is the control border, so it reads at 3:1 on every surface */
-:where(.ui-button:not(.ui-button-primary, .page-chat-switcher)) { border-color: var(--g1-control-border); padding-inline: var(--g1-space-3); }
+:where(.ui-button:not(.ui-button-primary)) { border-color: var(--g1-control-border); padding-inline: var(--g1-space-3); }
 :where(.ui-button.ui-button-primary) { border-color: var(--g1-primary); padding-inline: var(--g1-space-3); }
 :where(.ui-button.ui-button-ghost) { border-color: transparent; }
 :where(.ui-button.ui-button-danger) { border-color: var(--g1-danger); color: var(--g1-danger); }
