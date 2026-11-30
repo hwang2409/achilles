@@ -44,7 +44,7 @@ function owner() {
 
 // expected per the rule: needs trust exactly when scope is project and the row is not trusted.
 type Detail = { trust: "Trust" | "Untrust" | null; test: "blocked" | "offered" | "absent"; signIn: "shown" | "hidden" | "absent";
-  sessions: "Off until trusted" | "enabled" | "disabled"; toggle: "enable" | "disable" | null };
+  sessions: "Off until trusted" | "enabled" | "disabled"; toggle: "Enable" | "Disable" | null };
 const details: Array<[string, "user" | "project", Kind, boolean, boolean, Detail]> = [];
 for (const scope of ["user", "project"] as const) for (const kind of Object.keys(configs) as Kind[]) for (const trusted of [true, false]) for (const enabled of [true, false]) {
   const needs = scope === "project" && !trusted;
@@ -52,7 +52,7 @@ for (const scope of ["user", "project"] as const) for (const kind of Object.keys
     trust: scope === "project" ? trusted ? "Untrust" : "Trust" : null,
     // untrusted, no new session gets the connection whatever its stored flag, so the state never reads "enabled" and has no toggle
     sessions: needs ? "Off until trusted" : enabled ? "enabled" : "disabled",
-    toggle: needs ? null : enabled ? "disable" : "enable",
+    toggle: needs ? null : enabled ? "Disable" : "Enable",
     // McpModule renders the test block only for a known transport, so a malformed sse row has none.
     test: kind.startsWith("sse") ? "absent" : needs ? "blocked" : "offered",
     signIn: !kind.includes("oauth") ? "absent" : needs ? "hidden" : "shown",
@@ -68,21 +68,21 @@ for (const [name, scope, kind, trusted, enabled, expected] of details) test(`det
     <McpActions owner={mcp} row={row} revision={b} online heading={heading} />
   </>);
   const auth = ui.container.querySelector<HTMLElement>(".mcp-auth");
-  const signIn = auth && within(auth).queryByRole("button", { name: "sign in" });
+  const signIn = auth && within(auth).queryByRole("button", { name: "Sign in" });
   const actions = within(ui.getByRole("region", { name: "configuration actions" }));
   expect(ui.container.querySelector(".mcp-actions .confirmation-row")!.textContent).toBe(`new sessions${expected.sessions}${expected.toggle ?? ""}`);
-  expect(actions.queryByRole("button", { name: /^(enable|disable)$/ })?.textContent ?? null).toBe(expected.toggle);
+  expect(actions.queryByRole("button", { name: /^(Enable|Disable)$/ })?.textContent ?? null).toBe(expected.toggle);
   expect(auth ? signIn ? "shown" : "hidden" : "absent").toBe(expected.signIn);
   if (expected.signIn === "hidden") expect(auth!.textContent).toContain("Trust this project connection before signing in.");
   // a saved credential can still be deleted: zeta does not ask for trust to log out.
-  if (auth) expect(within(auth).getByRole("button", { name: "delete saved sign-in" })).toBeTruthy();
+  if (auth) expect(within(auth).getByRole("button", { name: "Delete saved sign-in" })).toBeTruthy();
   expect(ui.queryByRole("button", { name: /^(Trust|Untrust)$/ })?.textContent ?? null).toBe(expected.trust);
   // read after the behavior assertions above, so the unchanged base still reaches them
   const McpTest = (mcpModule as Record<string, unknown>).McpTest as typeof mcpModule.McpTest;
   if (expected.test === "absent") return;
   cleanup();
   const test = render(<McpTest owner={mcp} row={row} revision={b} online heading={heading} last={null} setLast={() => {}} />);
-  expect(test.queryByRole("button", { name: "test connection" }) ? "offered" : "blocked").toBe(expected.test);
+  expect(test.queryByRole("button", { name: "Test connection" }) ? "offered" : "blocked").toBe(expected.test);
   if (expected.test === "blocked") expect(test.container.textContent).toContain("Trust this project connection before testing it.");
 });
 
@@ -98,10 +98,10 @@ for (const scope of ["user", "project"] as const) for (const transport of ["stdi
   fireEvent.change(ui.getByLabelText("connection name"), { target: { value: "fixture" } });
   fireEvent.change(ui.getByLabelText(transport === "stdio" ? "local command" : "HTTP URL"), { target: { value: "synthetic" } });
   fireEvent.click(ui.getByRole("button", { name: "Review connection" }));
-  const dialog = within(ui.getByRole("dialog", { name: "review new connection" }));
+  const dialog = within(ui.getByRole("dialog", { name: "Review new connection" }));
   expect(dialog.getByText(scope === "project" ? effects.project : effects[transport])).toBeTruthy();
   fireEvent.click(dialog.getByRole("checkbox"));
-  await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "add connection" })); });
+  await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "Add connection" })); });
   expect(Boolean(ui.queryByRole("button", { name: "open connection to review trust" }))).toBe(scope === "project");
 });
 

@@ -64,14 +64,17 @@ type RpcError = { code?: unknown; message?: unknown; data?: unknown } | null;
 type Failed = Extract<Result<never>, { status: "failed" }>;
 const failed = (reason: Failed["reason"], message?: ReviewText): Failed => ({ status: "failed", reason, ...message ? { message } : {} });
 
-export const NOT_ALLOWED = reviewText("not changed. this zeta does not allow changing settings here.");
-export const CUSTOM = reviewText("not changed. telemetry uses a custom endpoint from settings.toml. change it there.");
-export const MALFORMED = reviewText("not changed. settings.toml has an error. zeta will not start until it is fixed.");
-export const UNSAFE = reviewText("not changed. settings.toml is a link or a shared file. zeta does not change it.");
-export const STALE = reviewText("not changed. the state changed elsewhere; the row now shows the current state.");
+export const NOT_ALLOWED = reviewText("Not changed. This zeta does not allow changing settings here.");
+export const CUSTOM = reviewText("Not changed. Telemetry was set up by hand in your zeta settings. Change it there.");
+export const MALFORMED = reviewText("Not changed. Zeta's settings file has an error. Zeta will not start until it is fixed.");
+export const UNSAFE = reviewText("Not changed. Zeta's settings file is a link or a shared file, so zeta does not change it.");
+export const STALE = reviewText("Not changed. It was changed somewhere else. The switch now shows the current setting.");
+export const UNAVAILABLE = reviewText("Not changed. Zeta cannot record telemetry on this computer.");
+// zeta's start error when its telemetry add-on is missing names the extra; the next step is the install command from zeta's docs/otel.md
+export const MISSING_ADDON = reviewText("Not changed. Zeta needs its telemetry add-on first. In your zeta folder, run uv tool install --editable '.[otel]', restart zeta, then turn this on again.");
 
 /** The update's error, mapped. `reread`: the row must read the file again. null: unknown, a read must settle it. */
-export function mapUpdateError(error: unknown): { result: Failed; reread: boolean } | null {
+export function mapUpdateError(error: unknown): { result: Failed; reread: boolean; detail?: string } | null {
   const rpc = error as RpcError;
   const data = record(rpc?.data) ? rpc.data : {};
   const message = typeof rpc?.message === "string" ? rpc.message : "";
@@ -81,10 +84,11 @@ export function mapUpdateError(error: unknown): { result: Failed; reread: boolea
       if (data.code === "telemetry_unavailable") {
         const reason = typeof data.detail === "string" && data.detail.trim() !== "" ? data.detail : message;
         // the same request cannot succeed until the install changes; the reread shows a state another tab may have changed
-        return { result: { ...failed("not-applied", plain(`not changed. zeta cannot record telemetry on this computer: ${reason}`)), final: true }, reread: true };
+        const missing = /not installed/i.test(reason) && /otel/i.test(reason);
+        return { result: { ...failed("not-applied", missing ? MISSING_ADDON : UNAVAILABLE), final: true }, reread: true, detail: plain(reason) };
       }
       if (data.code === "custom_home_setting") return { result: failed("not-applied", CUSTOM), reread: true };
-      return { result: failed("not-applied", plain(`not changed. zeta refused this change: ${message}`)), reread: false };
+      return { result: failed("not-applied", plain(`Not changed. Zeta refused this change: ${message}`)), reread: false };
     }
     case -32009:
       if (data.code === "stale_revision") return { result: failed("changed", STALE), reread: true };
@@ -100,28 +104,44 @@ export function mapUpdateError(error: unknown): { result: Failed; reread: boolea
   }
 }
 
-/** True whenever telemetry is on, whoever turned it on: only this zeta checked that it can start. */
-export const NEEDS_OTEL = reviewText("a zeta without zeta[otel] does not start; turn it off here.");
+/** What this tab saved last, as the line under the switch says it until the page reloads. */
 export const receipt = (enabled: boolean) => enabled
-  ? reviewText("telemetry is on. restart zeta to start recording. a zeta without zeta[otel] does not start; turn it off here.")
-  : reviewText("telemetry is off. restart zeta to stop recording.");
+  ? reviewText("Saved. Restart zeta to start recording.")
+  : reviewText("Saved. Zeta stops recording when it restarts.");
+
+/** The one line under the telemetry switch. `saved`: the choice in zeta's settings (the only on/off the page shows).
+ * `recording`: whether zeta records now, null when it cannot tell. `changed`: what this tab saved since the page loaded. */
+export function telemetryLine(saved: TelemetryState, recording: boolean | null, changed: boolean | null): string {
+  if (saved === "custom-on" || saved === "custom-off") return "Set up by hand in your zeta settings.";
+  if (saved === "unknown") return "Zeta reports a telemetry setting this page does not know.";
+  if (saved === "on") {
+    if (recording) return "On. Zeta records timings and token counts on this computer.";
+    if (changed === true) return receipt(true);
+    return recording === false ? "Saved, but zeta is not recording yet. Restart zeta to start." : "On. Recording starts after zeta restarts, if it has not.";
+  }
+  if (changed === false && recording !== false) return receipt(false);
+  if (recording) return "Off. Zeta keeps recording until it restarts.";
+  return "Off. Nothing is recorded.";
+}
 type Committed = { status: "committed"; receipt: ReviewText; value: ReviewText };
 type WithControl = <T>(read: (client: ZetaClient) => Promise<T>) => Promise<{ value: T } | { refused: string }>;
 
 /** One attempt to set `telemetry.enabled`, for `Confirmation`. `execute` sends at most one update, on the controller
  * client (an observer tab takes control first); `checkResult` reads once on the live client and never sends the update again.
  * `committed`: the row's new state. `reread`: the row must read the file again. */
-export function telemetryChange({ before, enabled, withControl, live, committed, reread, allowed = (client) => supportsRequest(client, "home_settings_update") }: {
+export function telemetryChange({ before, enabled, withControl, live, committed, reread, refused, allowed = (client) => supportsRequest(client, "home_settings_update") }: {
   before: HomeSettings;
   enabled: boolean;
   withControl: WithControl;
   live: () => ZetaClient | null;
   committed: (settings: HomeSettings, restart: Restart) => void;
   reread: () => void;
+  /** Zeta's own reason for a refusal, for the row's Details. */
+  refused?: (detail: string) => void;
   /** Whether the controller's hello lists the update (tests replace it: only a real hello records the list). */
   allowed?: (client: ZetaClient) => boolean;
 }) {
-  const done = (): Committed => ({ status: "committed", receipt: receipt(enabled), value: enabled ? reviewText("on") : reviewText("off") });
+  const done = (): Committed => ({ status: "committed", receipt: receipt(enabled), value: enabled ? reviewText("On") : reviewText("Off") });
   return {
     async execute(): Promise<Result<Committed>> {
       let result;
@@ -135,6 +155,7 @@ export function telemetryChange({ before, enabled, withControl, live, committed,
         const mapped = mapUpdateError(error);
         if (!mapped) return { status: "unknown" };
         if (mapped.reread) reread();
+        if (mapped.detail) refused?.(mapped.detail);
         return mapped.result;
       }
       if ("refused" in result) return failed(result.refused === TAKEOVER_FAILED ? "not-applied" : "refused");

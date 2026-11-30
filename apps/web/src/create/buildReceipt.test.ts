@@ -7,6 +7,7 @@ import { AppShell } from "../AppShell";
 import { useAgentNavAdapter, type Chat } from "../surface/AgentNavAdapter";
 import { ShellDockSlot } from "../surface/ModuleState";
 import { chatsRoute } from "../surface/routes";
+import { Button } from "../surface/Button";
 const { cleanup, render } = await import("@testing-library/react");
 
 // the app's real sheets, so these read the cascade the browser applies (happy-dom resolves media queries and var())
@@ -65,6 +66,11 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     const dismiss = style(".build-receipt button");
     expect([dismiss.borderTopWidth, dismiss.borderTopColor], "dismiss is the secondary button: one control hairline").toEqual(["1px", "rgb(10, 11, 12)"]);
     expect(px(open.minHeight), "open page is as tall as dismiss").toBe(px(dismiss.minHeight));
+    // the actions are the Button primitive: each reads exactly like a primary and a secondary <Button> under the same sheets
+    const twins = render(createElement("div", null, createElement(Button, { variant: "primary", id: "twin-primary" }, "x"), createElement(Button, { id: "twin-secondary" }, "y")));
+    const look = (value: CSSStyleDeclaration) => [value.backgroundColor, value.color, value.borderTopColor, value.borderTopWidth, value.borderTopLeftRadius, value.minHeight, value.paddingLeft];
+    expect({ open: look(open), dismiss: look(dismiss) }).toEqual({ open: look(getComputedStyle(twins.container.querySelector("#twin-primary")!)),
+      dismiss: look(getComputedStyle(twins.container.querySelector("#twin-secondary")!)) });
     // the dock stacks a running build's status (at 390) above the receipt, with a gap, off the pane edge
     const dock = style(".build-dock");
     expect(dock.display).toBe("grid");
