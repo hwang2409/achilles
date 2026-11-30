@@ -23,8 +23,9 @@ from typing import Any
 
 from .page_activation import ActivationError
 from .page_build import _BUILD_IMAGE
+from .page_data import PageDataError
 from .page_secrets import SecretRedactor, SecretUnavailable
-from .pages import PageStore
+from .pages import PageStore, page_manifest
 
 _BODY = 1024 * 1024
 _FRAME = 2 * _BODY
@@ -194,7 +195,7 @@ def _supervisor() -> Path:
     return installed if installed.is_file() else installed.parents[2] / "scripts/page-runner.ts"
 
 
-def _stage(store: PageStore, page: str, revision: int, destination: Path) -> None:
+def _stage(store: PageStore, page: str, revision: int, destination: Path) -> bool:
     # Stage only the selected bundle, not a page-controlled directory or symlink target.
     code = store.page_code(page)
     digest = code["server_digest"] if code and code["version"] == revision else None
@@ -224,6 +225,7 @@ def _stage(store: PageStore, page: str, revision: int, destination: Path) -> Non
             os.open(destination / path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
         ) as f:
             f.write(data)
+    return "sql" in page_manifest(code).get("capabilities", [])
 
 
 def _json(value: Any) -> bytes:
@@ -255,7 +257,15 @@ class _Invocation:
     logs: Callable[[str], None] | None = None
     redactor: SecretRedactor | None = None
 
-    def accept(self, frame: dict, now: float) -> None:
+    task: asyncio.Task | None = None
+    sql: bool = False
+    sql_deadline: float = 0
+    sql_calls: int = 0
+
+    def stopped(self):
+        return self.task is None or self.task.cancelling() or time.monotonic() >= self.sql_deadline
+
+    def authenticate(self, frame: dict, now: float) -> None:
         token = frame.get("token")
         if (
             self.result.done()
@@ -267,11 +277,14 @@ class _Invocation:
             or not isinstance(token, str)
             or not re.fullmatch(r"[a-f0-9]{64}", token)
             or not hmac.compare_digest(token, self.token)
-            or len(frame) != (8 if self.logs is not None else 7)
-            or (
-                self.logs is not None
-                and (not isinstance(frame.get("logs"), str) or len(frame["logs"]) > _LOG_BYTES)
-            )
+        ):
+            raise PageRuntimeError("runner_unavailable")
+
+    def accept(self, frame: dict, now: float) -> None:
+        self.authenticate(frame, now)
+        if len(frame) != (8 if self.logs is not None else 7) or (
+            self.logs is not None
+            and (not isinstance(frame.get("logs"), str) or len(frame["logs"]) > _LOG_BYTES)
         ):
             raise PageRuntimeError("runner_unavailable")
         redact = (self.redactor or SecretRedactor()).redact
@@ -298,6 +311,7 @@ class _Runner:
         self.setup_name = self.name + "-setup"
         self.app: asyncio.subprocess.Process | None = None
         self.invocation: _Invocation | None = None
+        self.sql = False
         self.busy = True
         self.stopping = False
         self.idle_since = time.monotonic()
@@ -309,7 +323,7 @@ class _Runner:
 
     def _start(self, directory: Path) -> None:
         try:
-            _stage(self.runtime.store, self.page, self.revision, directory)
+            self.sql = _stage(self.runtime.store, self.page, self.revision, directory)
         except OSError:
             raise PageRuntimeError("artifact_unavailable") from None
         firewall = _firewall_image()
@@ -434,6 +448,8 @@ class _Runner:
                 elif frame.get("kind") == "result" and self.invocation is not None:
                     self.invocation.accept(frame, time.monotonic())
                     del frame
+                elif frame.get("kind") == "capability" and self.invocation is not None:
+                    await self._dispatch_capability(self.invocation, frame)
                 else:
                     raise PageRuntimeError("runner_unavailable")
         except (
@@ -469,6 +485,31 @@ class _Runner:
             self.ready.set()
             if self.invocation is not None and not self.invocation.result.done():
                 self.invocation.result.set_result(("runner_unavailable", None))
+
+    async def _dispatch_capability(self, call, frame):
+        call.authenticate(frame, time.monotonic())
+        if (
+            set(frame) != {"v", "kind", "id", "token", "page", "revision", "seq", "operations"}
+            or type(frame["seq"]) is not int
+            or frame["seq"] != call.sql_calls + 1
+            or len(_json(frame["operations"])) > _BODY
+        ):
+            raise PageRuntimeError("runner_unavailable")
+        call.sql_calls += 1
+        try:
+            if call.sql_calls > 64:
+                raise PageDataError("sql_call_limit")
+            result = await asyncio.to_thread(
+                self.runtime.store.data.execute, call, frame["operations"]
+            )
+        except PageDataError as exc:
+            result = exc.response()
+        if not self.stopping:
+            self.app.stdin.write(
+                _json({"v": 1, "kind": "capability_result", "seq": frame["seq"], "result": result})
+                + b"\n"
+            )
+            await self.app.stdin.drain()
 
     async def _dispose(self) -> None:
         async with self.dispose_lock:
@@ -527,7 +568,10 @@ class _Runner:
             time.monotonic() + timeout + 2,
             result,
             logs,
-            SecretRedactor(values.values()),
+            redactor=SecretRedactor(values.values()),
+            task=asyncio.current_task(),
+            sql=self.sql,
+            sql_deadline=time.monotonic() + timeout,
         )
         self.invocation = call
         try:
@@ -543,6 +587,7 @@ class _Runner:
                     "timeout_ms": round(timeout * 1000),
                     **({"secrets": values} if values else {}),
                     **({"trace": trace_id} if trace_id else {}),
+                    **({"sql": True} if call.sql else {}),
                 }
             )
             values.clear()
@@ -577,7 +622,7 @@ def _try_slot(job: bool) -> bool:
 
 
 class PageRuntime:
-    """Host-only active revision invocation. One in-flight call per page; no capabilities yet."""
+    """Host-only active revision invocation. One in-flight call per page."""
 
     def __init__(self, store: PageStore, bind_host: str | None):
         self.store = store

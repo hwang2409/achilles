@@ -178,14 +178,14 @@ def test_additional_property_errors_never_echo_user_keys(tmp_path, extra_key):
     )
 
 
-def test_sqlite_is_owned_by_pages_module():
+def test_sqlite_is_owned_by_page_storage_modules():
     source_root = __import__("pathlib").Path(__file__).parents[1] / "src"
     offenders = [
         path
         for path in source_root.rglob("*.py")
-        if path.name != "pages.py" and "import sqlite3" in path.read_text()
+        if path.name not in {"pages.py", "page_data.py"} and "import sqlite3" in path.read_text()
     ]
-    assert not offenders, "keep sqlite3 ownership in src/achilles/pages.py"
+    assert not offenders, "keep sqlite3 ownership in pages.py and page_data.py"
 
 
 def test_legacy_tool_uses_derived_output_schema_at_call_time(tmp_path):

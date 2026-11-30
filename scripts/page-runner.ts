@@ -37,15 +37,38 @@ async function child() {
   const requests = lines(process.stdin);
   const { value: { name, input, context } } = await requests.next();
   await requests.return(undefined);
+  let pending: ((value: any) => void) | undefined;
+  if (context.sql) process.on('message', value => pending?.(value));
+  let queue = Promise.resolve();
+  function request(operations: object) {
+    const response = queue.then(() => new Promise<any>(resolve => {
+      pending = resolve;
+      process.send!({ operations });
+    }));
+    queue = response.then(() => {}, () => {});
+    return response.then(value => {
+      if (value.error) throw Object.assign(new Error(value.error), { code: value.error, statementIndex: value.statement_index });
+      return value.results;
+    });
+  }
+  const { sql: grant, ...identity } = context;
+  const ctx = {
+    ...identity, log: (...args: unknown[]) => console.log(...args),
+    ...(grant ? {
+      sql: async (sql: string, parameters: unknown[] = []) => (await request({ statements: [{ sql, parameters }] }))[0],
+      transaction: (statements: object[]) => request({ statements, transaction: true }),
+    } : {}),
+  };
   let result;
   try {
     const exports = await import(revisionFile);
     result = typeof exports[name] === 'function'
-      ? { value: (await exports[name](input, context && { ...context, log: (...args: unknown[]) => console.log(...args) })) ?? null }
+      ? { value: (await exports[name](input, ctx)) ?? null }
       : { error: 'export_not_found' };
   } catch {
     result = { error: 'handler_failed' };
   }
+  await queue;
   let wire;
   try {
     wire = encode(result);
@@ -91,14 +114,29 @@ async function collect(stream: ReadableStream<Uint8Array>, limit: number, overfl
   return Buffer.concat(chunks);
 }
 
-async function invoke(frame, drained: () => void) {
+async function invoke(frame, drained: () => void, capability: (operations: unknown) => Promise<any>) {
   const proc = Bun.spawn([process.execPath, import.meta.path, '--child'], {
     cwd: '/tmp', env: { HOME: '/tmp', PATH: '/usr/local/bin:/usr/bin:/bin' },
     stdin: new Blob([encode({ name: frame.name, input: frame.input, context: {
-      pageId: frame.page, revision: frame.revision, traceId: frame.trace, secrets: frame.secrets ?? {},
+      pageId: frame.page, revision: frame.revision, traceId: frame.trace, sql: frame.sql, secrets: frame.secrets ?? {},
     } }) + '\n']),
     stdout: 'pipe', stderr: 'pipe',
+    ...(frame.sql ? { serialization: 'json' as const, ipc: (message, child) => {
+      if (!message || Object.keys(message).length !== 1 || !Object.hasOwn(message, 'operations')) return stop('handler_protocol');
+      if (Buffer.byteLength(encode(message.operations)) > BODY) {
+        child.send({ error: 'sql_invalid' });
+        return;
+      }
+      if (inFlight) return stop('handler_protocol');
+      inFlight = capability(message.operations).then(result => {
+        inFlight = undefined;
+        if (!exited) child.send(result);
+      });
+      void inFlight.catch(() => process.exit(70));
+    } } : {}),
   });
+  let inFlight: Promise<void> | undefined;
+  let exited = false;
   delete frame.secrets;
   let error: string | undefined;
   function stop(code: string) {
@@ -114,7 +152,9 @@ async function invoke(frame, drained: () => void) {
   });
   try {
     const code = await proc.exited;
+    exited = true;
     drained();
+    await inFlight;
     const [data, logs] = await Promise.all([out, err]);
     const detail = frame.trace ? { logs: logOverflow ? '' : logs.toString("utf8") } : {};
     if (error) return { error, ...detail };
@@ -145,6 +185,7 @@ const digest = /^[a-f0-9]{64}$/;
 async function supervisor() {
   const drained = processGuard();
   let active = false;
+  let reply: { seq: number, resolve: (value: unknown) => void } | undefined;
   let heartbeating = false;
   await send({ kind: 'ready' });
   const heartbeat = setInterval(async () => {
@@ -155,12 +196,19 @@ async function supervisor() {
   }, 15_000);
   try {
     for await (const f of lines(process.stdin)) {
-      if (active || f?.v !== 1 || f.kind !== 'invoke' || Object.keys(f).length !== 9 + Number(Object.hasOwn(f, 'trace')) + Number(Object.hasOwn(f, 'secrets'))
+      if (active && f?.v === 1 && f.kind === 'capability_result' && reply && f.seq === reply.seq) {
+        const { resolve } = reply;
+        reply = undefined;
+        resolve(f.result);
+        continue;
+      }
+      if (active || f?.v !== 1 || f.kind !== 'invoke' || Object.keys(f).length !== 9 + Number(Object.hasOwn(f, 'trace')) + Number(Object.hasOwn(f, 'sql')) + Number(Object.hasOwn(f, 'secrets'))
+          || (Object.hasOwn(f, 'sql') && f.sql !== true)
           || (Object.hasOwn(f, 'trace') && (typeof f.trace !== 'string' || !/^[a-f0-9]{32}$/.test(f.trace)))
           || (Object.hasOwn(f, 'secrets') && (
             !f.secrets || typeof f.secrets !== 'object' || Array.isArray(f.secrets)
             || Object.keys(f.secrets).length > 32
-            || Object.entries(f.secrets).some(([name, value]) => !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name)
+            || Object.entries(f.secrets).some(([name, value]) => !/^[A-Z][A-Z0-9_]{0,63}$/.test(name)
               || typeof value !== 'string' || !value || Buffer.byteLength(value) > 4096)
           ))
           || !/^[a-z0-9_-]{1,64}$/.test(f.page)
@@ -174,7 +222,13 @@ async function supervisor() {
       }
       active = true;
       void (async () => {
-        const result = await invoke(f, drained);
+        let seq = 0;
+        const result = await invoke(f, drained, async operations => {
+          const result = new Promise(resolve => { reply = { seq: ++seq, resolve }; });
+          await send({ kind: 'capability', id: f.id, token: f.token, page: f.page,
+            revision: f.revision, seq, operations });
+          return result;
+        });
         active = false;
         await send({ kind: 'result', id: f.id, token: f.token, page: f.page,
           revision: f.revision, ...result });

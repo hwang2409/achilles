@@ -37,6 +37,10 @@ class ActivationGate:
                 raise
             raise ActivationError("activation_cancelled") from None
 
+    def registered(self, page_id, task):
+        with self._condition:
+            return page_id not in self._blocked and task in self._calls.get(page_id, ())
+
     @staticmethod
     def _cancel(task):
         if not task.done() and not task.cancelling():

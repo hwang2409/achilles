@@ -146,13 +146,13 @@ def test_secrets_migration_backs_up_before_create(tmp_path):
     _declare(store)
     with store.transaction() as db:
         db.execute("DROP TABLE page_secret")
-        db.execute("PRAGMA user_version = 7")
-    backup = tmp_path / "achilles.sqlite3.pre-page-secrets-v7.backup"
+        db.execute("PRAGMA user_version = 8")
+    backup = tmp_path / "achilles.sqlite3.pre-page-secrets-v8.backup"
     assert not backup.exists()
     migrated = PageStore(tmp_path)
     assert migrated.page_secret_status("home")[0]["status"] == "missing"
     with sqlite3.connect(backup) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (7,)
+        assert db.execute("PRAGMA user_version").fetchone() == (8,)
         assert db.execute("SELECT COUNT(*) FROM code_revision").fetchone() == (1,)
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='page_secret'").fetchone()
     original = backup.read_bytes()

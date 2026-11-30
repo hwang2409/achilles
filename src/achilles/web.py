@@ -962,11 +962,13 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
 
     @asynccontextmanager
     async def lifespan(app):
-        async with mcp_lifespan(app):
-            try:
-                yield
-            finally:
-                await runtime.aclose()
+        with store.serve_lock():
+            await anyio.to_thread.run_sync(store.recover_activations)
+            async with mcp_lifespan(app):
+                try:
+                    yield
+                finally:
+                    await runtime.aclose()
 
     app = Starlette(
         lifespan=lifespan,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 from contextlib import asynccontextmanager
@@ -17,6 +18,8 @@ from mcp.types import (
     ToolAnnotations,
 )
 
+from .page_activation import ActivationError
+from .page_data import PageDataError
 from .page_package import METHODS
 from .page_routes import call_page_route
 from .page_runtime import PageRuntime
@@ -250,12 +253,16 @@ def build_mcp(store: PageStore, runtime: PageRuntime):
                 name="write_page",
                 description="write and compile React/TypeScript that mounts into #root; writes are immediate and audited. "  # noqa: E501
                 "Pass files as a path-to-text map: page.json (format_version: 1, client, "
-                "optional server and routes), package.json (dependencies), and listed source "
-                "files under src/ or server/. Each route has name, method, path and export. "
+                "optional server, routes, capabilities and migrations), "
+                "package.json (dependencies), "
+                "and listed files under src/, server/, or migrations/. "
+                "Each route has name, method, path and export. "
                 "The client calls window.achilles.server.request(path, "
                 "{method, query, headers, body}). An exported handler receives "
                 "{method,path,query,headers,body} and {pageId,revision,traceId,log}, "
-                "and returns {status,headers,body} with a JSON body. "
+                'and returns {status,headers,body} with a JSON body. Grant capabilities:["sql"] '
+                "to use ctx.sql(sql, parameters) or ctx.transaction([{sql, parameters}]). "
+                "List migration files as migrations/NNNN_name.sql in increasing order. "
                 "For a small change use edit_page. " + RENDER_AFTER_BUILD + PAGE_RECORDS_API,
                 inputSchema={
                     "type": "object",
@@ -338,6 +345,19 @@ def build_mcp(store: PageStore, runtime: PageRuntime):
                     "required": ["method", "path"],
                     "additionalProperties": False,
                 },
+            ),
+            Tool(
+                name="query_page_db",
+                description="Run one bound, read-only SQL statement against this page's database. "
+                "Returns columns, rows and changes (zero), or a stable error. "
+                "No database selector.",
+                inputSchema={
+                    "type": "object",
+                    "properties": {"sql": {"type": "string"}, "parameters": {"type": "array"}},
+                    "required": ["sql"],
+                    "additionalProperties": False,
+                },
+                annotations=ToolAnnotations(readOnlyHint=True),
             ),
             Tool(
                 name="inspect_page",
@@ -616,6 +636,30 @@ def build_mcp(store: PageStore, runtime: PageRuntime):
             return await render(context, page, args)
         if params.name == "call_page_route" and page["archived_at"] is None:
             result = await call_page_route(runtime, page["id"], args)
+            return CallToolResult(
+                isError="error" in result,
+                content=[TextContent(type="text", text=json.dumps(result))],
+            )
+        if params.name == "query_page_db" and page["archived_at"] is None:
+
+            def read_page_db():
+                redactor = store.page_secret_redactor(page["id"])
+                return store.data.query(page["id"], args, redact=redactor.redact)
+
+            async def query():
+                worker = asyncio.create_task(asyncio.to_thread(read_page_db))
+                try:
+                    return (await asyncio.shield(worker))["results"][0]
+                except asyncio.CancelledError:
+                    await asyncio.gather(worker, return_exceptions=True)
+                    raise
+
+            try:
+                result = await store.activation.run(page["id"], query)
+            except PageDataError as exc:
+                result = exc.response()
+            except ActivationError as exc:
+                result = {"error": str(exc)}
             return CallToolResult(
                 isError="error" in result,
                 content=[TextContent(type="text", text=json.dumps(result))],
