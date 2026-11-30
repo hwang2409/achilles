@@ -36,11 +36,11 @@ export async function gateVim(page: Page, control: string, waitFor: WaitFor, whi
     try {
       // the display settings are on the Settings place's General page itself
       const place = settingsPage.locator(".settings-place");
-      await gateWait.playwright(place.getByRole("radiogroup", { name: "UI font" }), "waitFor", { timeout: 20_000 });
+      await gateWait.playwright(place.getByRole("radiogroup", { name: "Text font" }), "waitFor", { timeout: 20_000 });
       if (process.env.SCREENSHOT_DIR) await settingsPage.screenshot({ path: join(process.env.SCREENSHOT_DIR, "v5-settings-entry.png") });
-      await place.getByRole("radiogroup", { name: "UI font" }).getByRole("radio", { name: "IBM Plex Sans" }).click();
-      await place.getByRole("radiogroup", { name: "code font" }).getByRole("radio", { name: "IBM Plex Mono" }).click();
-      await place.getByRole("radiogroup", { name: "font size" }).getByRole("radio", { name: "16" }).click();
+      await place.getByRole("radiogroup", { name: "Text font" }).getByRole("radio", { name: "IBM Plex Sans" }).click();
+      await place.getByRole("radiogroup", { name: "Code font" }).getByRole("radio", { name: "IBM Plex Mono" }).click();
+      await place.getByRole("radiogroup", { name: "Text size" }).getByRole("radio", { name: "16" }).click();
       await place.getByRole("radio", { name: "Dark", exact: true }).click();
     } finally {
       await settingsPage.close();

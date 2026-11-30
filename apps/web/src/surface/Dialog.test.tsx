@@ -494,3 +494,9 @@ test("stacked modals: only the top one draws the scrim, and the one below takes 
     ["var(--g1-scrim)"],
   ]);
 });
+
+test("the palette names the Settings pages in sentence case", () => {
+  const palette = render(<CommandPalette commands={[]} pages={[]} searchChats={noSearch} onClose={() => {}} />);
+  const labels = within(palette.baseElement).getAllByRole("option").map((option) => option.querySelector("span")?.textContent);
+  expect(labels.filter((label) => /^(settings|accounts|connections|telemetry)$/i.test(label ?? ""))).toEqual(["Settings", "Accounts", "Connections", "Telemetry"]);
+});

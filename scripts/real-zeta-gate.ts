@@ -18,6 +18,8 @@ import { gateAgentControls, agentControlArtifacts } from "./gate-agent-controls"
 import { childRecoveryArtifacts, gateChildRecovery } from "./gate-child-recovery";
 import { gateParkedChats, parkArtifacts } from "./gate-park";
 import { awaitOldChatMoved, gatePagesProject, seedOldChat } from "./gate-pages-project";
+import { gateServeCwd } from "./gate-serve-cwd";
+import { zetaEnv } from "./zetaEnv";
 import { attentionArtifacts, gateAttention } from "./gate-attention";
 import { gateNoEmptyChat } from "./gate-no-empty-chat";
 import { gateNotifications } from "./gate-notify";
@@ -36,6 +38,7 @@ import { focusable } from "../apps/web/src/focusable";
 import { expectBrowserErrors } from "./browser-errors";
 import { freeGatePort } from "./gate-port";
 import { assertPageCrumbOneLine } from "./gate-geometry";
+import { gateButtonStyles } from "./gate-buttons";
 
 const root = new URL("..", import.meta.url).pathname;
 
@@ -237,7 +240,13 @@ try {
     ACHILLES_ZETA_HOME: zetaHome,
     ACHILLES_APPROVAL: "ask",
   };
+  // the launcher's serve in the pages root reads its chats by id (own temp homes; short: zeta's unix socket path)
+  await gateServeCwd(zeta, (args, serveEnv, serveCwd) => start(args[0]!, args.slice(1), serveEnv, serveCwd), async (child) => {
+    child.kill("SIGTERM");
+    if (!await waitForExit(child, 15_000)) throw new Error("serve cwd: zeta serve did not exit");
+  }, join(temp, "sc"));
   browser = await chromium.launch({ headless: true });
+  await gateButtonStyles(browser, join(root, "apps/web/dist"));
   const authHome = join(temp, "auth-zeta");
   const authDiscovery = join(authHome, "run/serve.ws.json");
   const authAccounts = join(temp, "auth-accounts");
@@ -252,9 +261,9 @@ try {
     ZETA_ALLOW_API_KEY: "0",
   };
   const serveAuth = async (scripted: boolean) => {
-    const child = start("uv", ["run", "--project", zeta, "zeta", "serve", "--port", "0", "--ws", "0", "--ws-origin", origin, "--provider", "claude"], {
+    const child = start("uv", ["run", "--project", zeta, "zeta", "serve", "--port", "0", "--ws", "0", "--ws-origin", origin, "--provider", "claude"], zetaEnv({
       ...authEnv, ZETA_TEST_SCRIPTED_PROVIDER: scripted ? "1" : "0",
-    }, cwd);
+    }, { tempRoot: temp }), cwd);
     await waitFor(async () => await Bun.file(authDiscovery).exists(), "switch-then-reply zeta discovery");
     const discovery = await readDiscovery(authDiscovery);
     const ps = await Bun.$`ps eww -p ${discovery.pid ?? child.pid!}`.quiet().nothrow();
@@ -340,7 +349,7 @@ try {
         socket.send(raw);
       });
     });
-    const review = authPage.getByRole("dialog", { name: "review chat account switch" });
+    const review = authPage.getByRole("dialog", { name: "Review chat account switch" });
     const capture = async (name: string, locator: Locator, device?: CDPSession) => {
       if (!screenshotDir) return;
       await locator.evaluate(async element => {
@@ -361,7 +370,7 @@ try {
     const confirm = async (account: string, chat: string) => {
       await review.waitFor({ timeout: 10_000 });
       if (!(await review.textContent())?.includes(chat)) throw new Error("account switch did not name the active chat");
-      const action = review.getByRole("button", { name: "switch chat account", exact: true });
+      const action = review.getByRole("button", { name: "Switch chat account", exact: true });
       if (await action.isEnabled()) throw new Error("switch review did not require the typed account id");
       await review.getByRole("textbox").fill(account);
       await action.click();
@@ -389,7 +398,7 @@ try {
     if (await pin() !== "anthropic:failed") throw new Error("switch-then-reply chat did not start pinned to anthropic:failed");
     await capture("auth-card-1440", card);
     await card.getByRole("link", { name: "Open accounts", exact: true }).click();
-    await authPage.getByRole("button", { name: "Sign in again to anthropic:failed", exact: true }).click();
+    await authPage.getByRole("button", { name: "Sign in again to Claude · failed", exact: true }).click();
     const login = authPage.getByRole("dialog", { name: "Review browser sign-in" });
     await login.getByRole("checkbox").check();
     const popupEvent = authPage.waitForEvent("popup", { timeout: 10_000 });
@@ -466,7 +475,7 @@ try {
   const sharedProcess = start(
     "uv",
     ["run", "--project", zeta, "zeta", "serve", "--port", "0", "--ws", "0", "--ws-origin", origin, "--provider", "codex"],
-    env,
+    zetaEnv(env, { tempRoot: temp }),
   );
   await waitFor(async () => await Bun.file(sharedDiscovery).exists(), "shared zeta discovery");
   const shared = await readDiscovery(sharedDiscovery);
@@ -652,7 +661,7 @@ with _database() as db:
   try {
     await telemetryPage.goto(`${origin}/settings/telemetry/sessions/x`);
     await waitFor(async () => telemetryHello, "telemetry hello");
-    const newerZeta = telemetryPage.getByText("telemetry · needs a newer zeta", { exact: true });
+    const newerZeta = telemetryPage.getByText("Needs a newer zeta", { exact: true });
     // Let attachment win the race on old builds so the assertion names the side effect, not missing copy.
     await waitFor(async () => Boolean(forbiddenHttp()) || await newerZeta.isVisible(), "telemetry route milestone");
     await telemetryPage.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -816,7 +825,7 @@ with _database() as db:
     try {
       await legacyTelemetry(observerTelemetry);
       await observerTelemetry.goto(`${origin}/settings/telemetry`);
-      await waitFor(async () => await observerTelemetry.getByText("telemetry · needs a newer zeta", { exact: true }).isVisible(), "observer telemetry connected");
+      await waitFor(async () => await observerTelemetry.getByText("Needs a newer zeta", { exact: true }).isVisible(), "observer telemetry connected");
       const banner = observerTelemetry.getByRole("complementary", { name: "observer mode" });
       // every tab is its own controller: a telemetry tab next to a chat tab is not read-only
       if (await banner.count()) telemetryFailures.push("telemetry opened next to a chat controller showed the observer banner");
@@ -834,7 +843,7 @@ with _database() as db:
         await observerTelemetry.evaluate(() => document.fonts.ready.then(() => undefined));
         const notice = observerTelemetry.locator(".telemetry-placeholder");
         if (await notice.evaluate(element => element.scrollTop) !== 0) throw new Error("telemetry recovery must be tested without scrolling");
-        for (const action of [notice.getByRole("button", { name: "check again", exact: true }), notice.getByRole("link", { name: "back to chats", exact: true })]) {
+        for (const action of [notice.getByRole("button", { name: "Check again", exact: true }), notice.getByRole("link", { name: "Back to chats", exact: true })]) {
           const geometry = await action.evaluate(element => {
             const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
             const hit = element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
@@ -847,7 +856,8 @@ with _database() as db:
           const geometry = await notice.evaluate(element => {
             element.scrollTop = element.scrollHeight;
             const pane = element.getBoundingClientRect();
-            const step = element.querySelector("ol li:last-child")!.getBoundingClientRect();
+            // the plain next step is one line now (no numbered list)
+            const step = element.querySelector(".telemetry-lead")!.getBoundingClientRect();
             const row = element.querySelector(".telemetry-actions")!.getBoundingClientRect();
             return { scrollTop: element.scrollTop, stepTop: step.top, stepBottom: step.bottom, rowTop: row.top, visible: step.top >= Math.max(0, pane.top) && step.bottom <= Math.min(innerHeight, pane.bottom, row.top) };
           });
@@ -2953,9 +2963,9 @@ with _database() as db:
   try {
     await observerSettingsPage.goto(`${origin}/settings`);
     const observerSettings = observerSettingsPage.locator(".settings-place");
-    await gateWait.playwright(observerSettings.getByText("only a tab that controls zeta can change auto-approve or reset.", { exact: true }), "waitFor", { state: "visible" });
+    await gateWait.playwright(observerSettings.getByText("Only a tab that controls zeta can change this.", { exact: true }).first(), "waitFor", { state: "visible" });
     if (await observerSettingsPage.locator("dialog[open]").count()) throw new Error("the observer settings place opened a dialog");
-    for (const control of [observerSettings.getByRole("switch", { name: "auto-approve default", exact: true }), observerSettings.getByRole("button", { name: "reset to defaults", exact: true })]) {
+    for (const control of [observerSettings.getByRole("switch", { name: "Ask before running tools", exact: true }), observerSettings.getByRole("button", { name: "Reset to defaults", exact: true })]) {
       if (!await control.isDisabled()) throw new Error("observer could edit new-chat defaults or reset them");
     }
     for (const id of ["theme", "ui-font", "code-font", "size", "density", "vim"]) {
@@ -3150,7 +3160,7 @@ with _database() as db:
   const settingsBeforeRestore = await storageSnapshot(observerPage);
   // the shortcut opens the settings place; the chat comes back with Back
   await observerPage.keyboard.press(appShortcut("Comma"));
-  const restoredVim = observerPage.locator(".settings-place").getByRole("switch", { name: "vim mode", exact: true });
+  const restoredVim = observerPage.locator(".settings-place").getByRole("switch", { name: "Vim keys in the message box", exact: true });
   await gateWait.playwright(restoredVim, "waitFor", { state: "visible" });
   const before = await restoredVim.getAttribute("aria-checked");
   await restoredVim.click();

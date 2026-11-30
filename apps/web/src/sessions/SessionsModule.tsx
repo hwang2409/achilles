@@ -157,6 +157,7 @@ export function SessionsModule({ client, connecting, retry, newChat, chats, cont
   const rows = data?.items ?? [];
   const row = rows.find((one) => one.id === id);
   const owned = new Set(chats.map((chat) => chat.session_id));
+  const detailRequested = !!id || invalid;
   return <section className="module-frame sessions-frame">
     <header className="sessions-head ui-page-header">
       <h1>All chats</h1>
@@ -169,10 +170,11 @@ export function SessionsModule({ client, connecting, retry, newChat, chats, cont
         : <ModuleState kind="loading" title="Loading chats" />}
     </div> : <>
       {!client && <p className="sessions-notice" role="status">Zeta is offline · showing chats from {stamp(data.reportedAt)} <Button onClick={retry}>Retry now</Button></p>}
-      <div className="sessions-split" data-detail={!!id || invalid}>
-        <SessionCatalog result={{ data, error, refreshing, refresh }} online={!!client} id={id} owned={owned} unsent={unsent} names={names} readableProjectId={readableProjectId} search={search} rowRefs={rowRefs} follow={follow} />
-        <DetailPane id={id} row={row} view={view} invalid={invalid} complete={data.complete} reader={reader} names={names}
-          other={!!row && otherProjectChat(row, readableProjectId)} chat={row && chats.find((chat) => chat.session_id === row.id)} detail={detail} follow={follow} continueSession={continueSession} />
+      <div className="sessions-split" data-detail={detailRequested}>
+        <SessionCatalog result={{ data, error, refreshing, refresh }} online={!!client} id={id} owned={owned} unsent={unsent} names={names} readableProjectId={readableProjectId} search={search} rowRefs={rowRefs} follow={follow} detailRequested={detailRequested}>
+          <DetailPane id={id} row={row} view={view} invalid={invalid} complete={data.complete} reader={reader} names={names}
+            other={!!row && otherProjectChat(row, readableProjectId)} chat={row && chats.find((chat) => chat.session_id === row.id)} detail={detail} follow={follow} continueSession={continueSession} />
+        </SessionCatalog>
       </div>
     </>}
   </section>;
@@ -181,9 +183,10 @@ export function SessionsModule({ client, connecting, retry, newChat, chats, cont
 const any = "Any";
 type Follow = (event: MouseEvent<HTMLAnchorElement>, url: string) => void;
 type CatalogResult = ReturnType<typeof useRead<Awaited<ReturnType<SessionsReader["catalog"]>>>>;
-function SessionCatalog({ result, online, id, owned, unsent, names, readableProjectId, search, rowRefs, follow }: {
+function SessionCatalog({ result, online, id, owned, unsent, names, readableProjectId, search, rowRefs, follow, detailRequested, children }: {
   result: CatalogResult & { data: NonNullable<CatalogResult["data"]> }; online: boolean; id?: string; owned: Set<string>; unsent?: Set<string>; names?: ProjectNames; readableProjectId?: string;
   search: RefObject<HTMLInputElement | null>; rowRefs: RefObject<Map<string, HTMLAnchorElement>>; follow: Follow;
+  detailRequested: boolean; children: ReactNode;
 }) {
   const { data, error, refreshing, refresh } = result;
   const rows = data.items.filter((one) => one.id === id || ((!!one.preview || !unsent?.has(one.id)) && (SHOW_OTHER_PROJECT_CHATS || !otherProjectChat(one, readableProjectId))));
@@ -197,7 +200,7 @@ function SessionCatalog({ result, online, id, owned, unsent, names, readableProj
   const shown = rows.filter((one) => (!filter || one.title.toLowerCase().includes(filter) || one.preview?.toLowerCase().includes(filter) || one.id.toLowerCase() === filter) &&
     (projectFilter === any || projectName(one.project) === projectFilter) &&
     (statusFilter === any || stateWord(one.status, one.inUse) === statusFilter));
-  return <section className="sessions-catalog" aria-label="All chats">
+  return <><section className="sessions-catalog" aria-label="All chats">
     <div className="sessions-filters">
       <input ref={search} type="search" aria-label="Search chats by title, first message or id" placeholder="Search chats" value={query} onChange={(event) => setQuery(event.target.value)} />
       <div>
@@ -225,7 +228,9 @@ function SessionCatalog({ result, online, id, owned, unsent, names, readableProj
             {[projectName(one.project), owned.has(one.id) && "In a page", otherProjectChat(one, readableProjectId) && "Open it in Zeta"].filter(Boolean).map((part) => ` · ${part}`)}</small>
         </a>
       </li>)}</ul>}
-  </section>;
+  </section>
+    {(detailRequested || rows.length > 0 || !data.complete || filter || projectFilter !== any || statusFilter !== any) && children}
+  </>;
 }
 
 function DetailPane({ id, row, view, invalid, complete, reader, names, other, chat, detail, follow, continueSession }: {

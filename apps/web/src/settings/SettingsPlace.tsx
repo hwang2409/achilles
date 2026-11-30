@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Tabs } from "../surface/Tabs";
 import { settingsRoute, surfaceRoutes, type SurfaceRoute } from "../surface/routes";
 import "./settings-place.css";
@@ -9,6 +9,13 @@ const pages = surfaceRoutes.filter((route) => route === settingsRoute || route.p
 
 /** One Settings place: its pages as a list beside the page (one row on a narrow screen), and the page's own frame. */
 export function SettingsPlace({ current, children }: { current: SurfaceRoute; children: ReactNode }) {
+  const label = pages.find(({ route }) => route === current)?.label ?? "General";
+  // the tab title names the page; it goes back to the app's name when Settings closes
+  useEffect(() => {
+    const before = document.title;
+    document.title = `Settings · ${label}`;
+    return () => { document.title = before; };
+  }, [label]);
   return <div className="settings-place">
     <div className="settings-nav">
       <span className="settings-nav-title" aria-hidden="true">Settings</span>

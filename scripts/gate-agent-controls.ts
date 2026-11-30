@@ -58,7 +58,7 @@ export async function gateAgentControls(browser: Browser, origin: string, discov
     await review.getByText(chatTitle, { exact: true }).waitFor();
     await review.getByText("inherited cwd", { exact: true }).waitFor();
     await capture(main, "spawn-review-1440");
-    await review.getByRole("checkbox", { name: "i reviewed the scope" }).check();
+    await review.getByRole("checkbox", { name: "I reviewed the scope" }).check();
     await review.getByRole("button", { name: "spawn agent" }).click();
     await review.getByText(/zeta is busy/).waitFor();
     await capture(main, "spawn-busy-refusal-1440");
@@ -73,7 +73,7 @@ export async function gateAgentControls(browser: Browser, origin: string, discov
     await again.getByRole("combobox", { name: "profile" }).selectOption("run");
     await again.getByRole("textbox", { name: "task" }).fill(task);
     await again.locator(spawnButton).click();
-    await review.getByRole("checkbox", { name: "i reviewed the scope" }).check();
+    await review.getByRole("checkbox", { name: "I reviewed the scope" }).check();
     await review.getByRole("button", { name: "spawn agent" }).click();
     await main.getByText(/spawned run:/).waitFor();
     // child_started puts a live sub-agent row in the transcript; the row reopens the agents dialog on that run
@@ -100,7 +100,7 @@ export async function gateAgentControls(browser: Browser, origin: string, discov
     if ((await review.boundingBox())?.height !== 844) throw new Error("390 cancel review is not full height");
     await capture(main, "cancel-review-390");
     // 200% zoom of a 390 px screen lays out at 195 css px; a second tab cannot open the same chat, so resize this one
-    await review.getByRole("textbox", { name: /^type/ }).fill(await name(main));
+    await review.getByRole("textbox", { name: /^Type/ }).fill(await name(main));
     await main.setViewportSize({ width: 195, height: 422 });
     await Bun.sleep(350);
     await capture(main, "cancel-review-390-200pct");
