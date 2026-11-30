@@ -335,23 +335,22 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs, webhooks):
                 inputSchema={
                     "type": "object",
                     "properties": {
-                        "source": {"type": "string"},
-                        "files": FILES_SCHEMA,
+                        "source": {
+                            "type": "string",
+                            "description": "single-file client source; pass with dependencies, "
+                            "not with files",
+                        },
+                        "files": {
+                            **FILES_SCHEMA,
+                            "description": "the whole page as a path-to-text map; pass alone",
+                        },
                         "dependencies": {
                             "type": "object",
                             "additionalProperties": {"type": "string"},
+                            "description": "npm dependencies for source; pass with source",
                         },
                         "expected_revision": {"type": ["integer", "null"]},
                     },
-                    "oneOf": [
-                        {"required": ["source", "dependencies"], "not": {"required": ["files"]}},
-                        {
-                            "required": ["files"],
-                            "not": {
-                                "anyOf": [{"required": ["source"]}, {"required": ["dependencies"]}]
-                            },
-                        },
-                    ],
                     "additionalProperties": False,
                 },
             ),
@@ -522,6 +521,18 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs, webhooks):
         return ListToolsResult(tools=tools)
 
     async def write_page(page, args) -> CallToolResult:
+        # the shape rule lives here, not in the schema: Anthropic rejects a top-level oneOf
+        single = {"source", "dependencies"}
+        files_only = "files" in args and not single & args.keys()
+        source_only = "files" not in args and single <= args.keys()
+        if not (files_only or source_only):
+            return _write_error(
+                ValidationError(
+                    "",
+                    "files, or source with dependencies",
+                    hint="pass exactly one shape: files alone, or source with dependencies",
+                )
+            )
         try:
             result = await anyio.to_thread.run_sync(
                 store.write_page,
