@@ -121,6 +121,7 @@ export function AgentsModule({ client, connecting, retry, readRuns = createAgent
   const matches = query.trim().toLowerCase();
   const shown = matches ? rows.filter((row) => [row.agentType, row.description, row.runId, titles.get(row.sessionId)].some((value) => value?.toLowerCase().includes(matches))) : rows;
   const lanes = groupAgentRuns(shown);
+  const noAgents = !rows.length && !matches && !report?.filters.status && !report?.filters.root && report?.complete && !report.omitted;
   // a group opens by itself when a run in it needs the user or works, holds the chosen run, matches a search, or is
   // small; a big finished batch stays one summary line until opened
   const laneOpen = (lane: (typeof lanes)[number], index: number) => toggled.get(lane.sessionId) ??
@@ -169,7 +170,7 @@ export function AgentsModule({ client, connecting, retry, readRuns = createAgent
               {!report.complete && <> · <Button variant="ghost" className="agents-more-inline" disabled={!client || refreshing || paging} onClick={() => void reader?.more()}>{paging ? "Loading more…" : "Load more"}</Button></>}</p>
             {sourceNote[report.source] && <p title={sourceNote[report.source]!}>Some details need a newer zeta</p>}
           </div>
-          {!lanes.length && <ModuleState kind="empty" title={matches || report.filters.status || report.filters.root || !report.complete || report.omitted ? "No agents match" : "No agents yet"} />}
+          {!lanes.length && <ModuleState kind="empty" title={noAgents ? "No agents yet" : "No agents match"} />}
           {lanes.map((lane, index) => {
             const open = laneOpen(lane, index);
             const body = `${laneIds}-${index}`;
@@ -186,9 +187,9 @@ export function AgentsModule({ client, connecting, retry, readRuns = createAgent
           })}
           {!report.complete && <Button className="agents-more" disabled={!client || refreshing || paging} onClick={() => void reader?.more()}>{paging ? "Loading more…" : "Load more"}</Button>}
         </section>
-        <AgentRunDetail chosen={chosen} parent={parent} title={chosen && rootTitle(chosen.sessionId)}
+        {(!noAgents || id || invalid || filters.status || filters.root) && <AgentRunDetail chosen={chosen} parent={parent} title={chosen && rootTitle(chosen.sessionId)}
           id={id} invalid={invalid} missing={missing ? linkedRoot : undefined} back={back} follow={follow} client={client}
-          reportedAt={report.reportedAt} refreshing={refreshing} refresh={refresh} />
+          reportedAt={report.reportedAt} refreshing={refreshing} refresh={refresh} />}
       </div>
     </>}
   </section>;
