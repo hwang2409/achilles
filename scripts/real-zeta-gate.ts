@@ -1615,7 +1615,9 @@ with _database() as db:
     const readingUrl = page.url();
     const oneChat = async (tab: Page, name: string) => {
       await setupMobileSheet(tab, 844, "button");
-      await gateWait.playwright(dockHead(tab).getByRole("button", { name: /, 1 chat$/ }), "waitFor");
+      // the page's only chat is the open one: nothing earlier, so "New chat" stands alone
+      await gateWait.playwright(dockHead(tab).locator('[data-write-surface="page-chat.new"]'), "waitFor");
+      if (await dockHead(tab).locator('[aria-haspopup="listbox"]').count()) throw new Error("a page with one chat offered earlier chats");
       await tab.screenshot({ path: join(screenshotDir, `s2-header-one-chat-${name}-390.png`), animations: "disabled" });
     };
     await oneChat(page, "controller");
@@ -2387,7 +2389,7 @@ with _database() as db:
   await page.goto(`${origin}/reading`);
   await gateWait.playwright(allowField, "waitFor", { timeout: 20_000 });
   const readingChatBeforeReload = await homeSessionId();
-  await dockHead(page).getByRole("button", { name: "new page chat" }).click();
+  await dockHead(page).locator('[data-write-surface="page-chat.new"]').click();
   await waitFor(async () => {
     const current = await homeSessionId();
     return Boolean(current && current !== readingChatBeforeReload);
@@ -2710,22 +2712,25 @@ with _database() as db:
     await gateWait.playwright(modeSwitch(page, name, checked), "waitFor");
   };
   const headerGeometry = async () => {
+    // "Earlier chats" appears once the page's chat list loads (the header loads it again after each chat switch)
+    await gateWait.playwright(dockHead(page).locator('[aria-haspopup="listbox"]'), "waitFor");
     const dimensions = await dockHead(page).evaluate((head) => {
       const title = head.querySelector("strong")!;
-      const row = head.querySelector(".page-chat-title-row")!;
-      const rowBox = row.getBoundingClientRect();
-      const controls = [...row.querySelectorAll("button")];
+      // row 1: the title (and close in the sheet); row 2: "Earlier chats" and "New chat" side by side
+      const rows = [...head.querySelectorAll(".page-chat-title-row, .page-chat-actions")];
+      const controls = rows.flatMap((row) => [...row.querySelectorAll(":scope > button")].map((button) => ({ button, rowBox: row.getBoundingClientRect() })));
       return {
         height: head.getBoundingClientRect().height,
         overflow: head.scrollWidth > head.clientWidth,
         ellipsized: title.scrollWidth > title.clientWidth && title.clientHeight < 30 && getComputedStyle(title).textOverflow === "ellipsis",
-        oneBaseline: controls.every((button) => Math.abs(button.getBoundingClientRect().top + button.clientHeight / 2 + button.clientTop - (rowBox.top + rowBox.height / 2)) <= 1),
+        oneBaseline: controls.every(({ button, rowBox }) => Math.abs(button.getBoundingClientRect().top + button.clientHeight / 2 + button.clientTop - (rowBox.top + rowBox.height / 2)) <= 1),
         // desktop controls share the 32 px control height; narrow screens keep 44 px touch targets
         target: innerWidth <= 760 ? 44 : 32,
-        touchTargets: controls.length === (innerWidth <= 760 ? 3 : 2) && controls.every((button) => button.getBoundingClientRect().width >= (innerWidth <= 760 ? 44 : 32) && button.getBoundingClientRect().height === (innerWidth <= 760 ? 44 : 32)),
+        touchTargets: controls.length === (innerWidth <= 760 ? 3 : 2) && controls.every(({ button }) => button.getBoundingClientRect().width >= (innerWidth <= 760 ? 44 : 32) && button.getBoundingClientRect().height === (innerWidth <= 760 ? 44 : 32)),
       };
     });
-    if (dimensions.height !== dimensions.target + 9 || dimensions.overflow || !dimensions.ellipsized || !dimensions.oneBaseline || !dimensions.touchTargets) throw new Error(`page chat header geometry: ${JSON.stringify(dimensions)}`);
+    // two control rows, the actions row padded 4 px above and below, plus the head's 8 px padding and 1 px rule
+    if (dimensions.height !== 2 * dimensions.target + 17 || dimensions.overflow || !dimensions.ellipsized || !dimensions.oneBaseline || !dimensions.touchTargets) throw new Error(`page chat header geometry: ${JSON.stringify(dimensions)}`);
   };
   const popupBounds = async () => {
     if (!await dockHead(page).locator(".page-chat-popup").evaluate((node) => {
@@ -2810,15 +2815,15 @@ with _database() as db:
   await gateWait.playwright(page.locator(".page-chat-bar[aria-expanded=false]"), "waitFor");
   await setupMobileSheet(page, 844, "button");
   if (keyboardTitle === longTitle || await dockHead(page).locator("strong").textContent() !== keyboardTitle) throw new Error("mobile arrow/Enter did not select the other chat");
-  await dockHead(page).getByRole("button", { name: "new page chat" }).click();
+  await dockHead(page).locator('[data-write-surface="page-chat.new"]').click();
   await gateWait.playwright(page, "waitForURL", (url) => url.pathname === "/reading" && Boolean(url.searchParams.get("chat") && url.searchParams.get("chat") !== controllerChat && url.searchParams.get("chat") !== alternateId));
   await setupMobileSheet(page, 844, "button");
-  if (!(await dockHead(page).getByRole("button", { name: "new page chat" }).isDisabled())) throw new Error("new unsent chat did not disable +");
+  if (!(await dockHead(page).locator('[data-write-surface="page-chat.new"]').isDisabled())) throw new Error("new unsent chat did not disable New chat");
   await gateWait.playwright(dockHead(page).locator('[data-write-surface="page-chat.new"][title="already in a new chat"]:disabled'), "waitFor");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${origin}/reading?chat=${controllerChat}&theme=${encodeURIComponent(theme)}`);
   await waitForIdleTurn(page, waitFor);
-  await dockHead(page).getByRole("button", { name: "new page chat" }).click();
+  await dockHead(page).locator('[data-write-surface="page-chat.new"]').click();
   await gateWait.playwright(page, "waitForURL", (url) => url.pathname === "/reading" && Boolean(url.searchParams.get("chat") && url.searchParams.get("chat") !== controllerChat));
   await gateWait.playwright(dockHead(page).locator('[data-write-surface="page-chat.new"]:disabled'), "waitFor");
   await page.goto(`${origin}/reading?chat=${controllerChat}&theme=${encodeURIComponent(theme)}`);

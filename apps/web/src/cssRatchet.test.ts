@@ -142,7 +142,7 @@ const baseline: Record<Category, Record<string, number>> = {
     "create/create.css": 25,
     "library/library.css": 68,
     "mcp/mcp.css": 29,
-    "page-chat-header.css": 6,
+    "page-chat-header.css": 5,
     "page/EnumListbox.css": 11,
     "page/page-archive.css": 3,
     "page/pages-landing.css": 8,
