@@ -183,7 +183,7 @@ def test_sqlite_is_owned_by_page_storage_modules():
     offenders = [
         path
         for path in source_root.rglob("*.py")
-        if path.name not in {"pages.py", "page_data.py", "page_jobs.py"}
+        if path.name not in {"pages.py", "page_data.py", "page_jobs.py", "page_webhooks.py"}
         and "import sqlite3" in path.read_text()
     ]
     assert not offenders, "keep sqlite3 ownership in the page storage modules"

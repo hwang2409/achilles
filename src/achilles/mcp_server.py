@@ -20,7 +20,7 @@ from mcp.types import (
 
 from .page_activation import ActivationError
 from .page_data import PageDataError
-from .page_package import METHODS
+from .page_package import JOB_NAME, METHODS
 from .page_routes import call_page_route
 from .page_runtime import PageRuntime, PageRuntimeError
 from .pages import (
@@ -268,10 +268,24 @@ _JOB_TOOLS = (
         inputSchema={"type": "object", "additionalProperties": False},
         annotations=ToolAnnotations(readOnlyHint=True),
     ),
+    Tool(
+        name="configure_page_webhook",
+        description="Rotate or revoke a declared webhook for this page. Use rotate to set it up. "
+        "A rotate result contains the new bearer once. Keep it out of page source, logs and chat.",
+        inputSchema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["name", "action"],
+            "properties": {
+                "name": {"type": "string", "pattern": f"^{JOB_NAME}$"},
+                "action": {"enum": ["rotate", "revoke"]},
+            },
+        },
+    ),
 )
 
 
-def build_mcp(store: PageStore, runtime: PageRuntime, jobs):
+def build_mcp(store: PageStore, runtime: PageRuntime, jobs, webhooks):
     sessions: dict[str, set] = {}
     # each render holds a worker thread for up to ~35 s; two at once leaves threads for store calls
     renders = anyio.Semaphore(2)
@@ -305,7 +319,7 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs):
                 name="write_page",
                 description="write and compile React/TypeScript that mounts into #root; writes are immediate and audited. "  # noqa: E501
                 "Pass files as a path-to-text map: page.json (format_version: 1, client, "
-                "optional server, routes, capabilities, migrations, jobs and schedules), "
+                "optional server, routes, capabilities, migrations, jobs, schedules and webhooks), "
                 "Each schedule has name, job, and either interval_seconds or numeric five-field "
                 "cron and an IANA timezone. "
                 "package.json (dependencies), "
@@ -640,6 +654,8 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs):
             summary = await anyio.to_thread.run_sync(
                 store.inspect_page, target["id"], args.get("events", False)
             )
+            if target["id"] == page["id"]:
+                summary["webhooks"] = await asyncio.to_thread(webhooks.list, target["id"])
             return _inspect_result(summary)
         except ValidationError as exc:
             return _safe_error(exc)
@@ -707,6 +723,10 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs):
                     result = {"jobs": await asyncio.to_thread(jobs.list, page_id)}
                 elif params.name == "list_page_schedules":
                     result = {"schedules": await asyncio.to_thread(jobs.list_schedules, page_id)}
+                elif params.name == "configure_page_webhook":
+                    result = await asyncio.to_thread(
+                        webhooks.configure, page_id, args["name"], args["action"]
+                    )
                 else:
                     operation = jobs.cancel if params.name == "cancel_page_job" else jobs.inspect
                     result = await asyncio.to_thread(operation, page_id, args["id"])

@@ -17,8 +17,10 @@ type PageEvent = {
 };
 type Job = { id: string; name: string; status: string; attempt: number; max_attempts: number; trace_id: string; error: string | null; logs: string; output_preview: string | null };
 type Schedule = { name: string; job: string; enabled: boolean; last_run_at: string | null; next_run_at: string | null; error: string | null };
+type Webhook = { name: string; job: string; path: string; enabled: boolean; last_received_at: string | null };
 type Timeline = {
   schedules: Schedule[];
+  webhooks: Webhook[];
   jobs: Job[];
   title: string;
   route: string;
@@ -29,6 +31,45 @@ type Timeline = {
 export const pageHealthHref = (id: string, result = "") => surfaceHref(`${pagesRoute.path}/health/${encodeURIComponent(id)}${result}`);
 const formatTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 const time = (stamp: string) => <time dateTime={stamp} title={stamp}>{formatTime.format(new Date(stamp))}</time>;
+
+function WebhookRow({ pageId, hook }: { pageId: string; hook: Webhook }) {
+  const [current, setCurrent] = useState<Webhook>(hook);
+  const [bearer, setBearer] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  async function configure(action: "rotate" | "revoke") {
+    setBearer(undefined);
+    setBusy(true);
+    setError(false);
+    try {
+      const response = await fetch(`/api/pages/${encodeURIComponent(pageId)}/webhooks/${encodeURIComponent(hook.name)}/${action}`, {
+        method: "POST", headers: shellHeaders(),
+      });
+      if (!response.ok) throw new Error();
+      const { bearer: issued, ...updated } = await response.json() as Webhook & { bearer?: string };
+      setCurrent(updated);
+      setBearer(issued);
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <li className="health-schedule">
+    <strong>{current.name}</strong> · {current.job} · {current.enabled ? "enabled" : "disabled"}
+    <br /><code>{current.path}</code>
+    <br />Last receipt: {current.last_received_at ? time(current.last_received_at) : "—"}
+    <div>
+      <Button disabled={busy} onClick={() => void configure("rotate")}>{current.enabled ? "rotate bearer" : "issue bearer"}</Button>{" "}
+      {current.enabled && <Button disabled={busy} onClick={() => void configure("revoke")}>revoke</Button>}
+    </div>
+    {error && <p role="alert">could not update webhook. try again.</p>}
+    {bearer && <div>
+      <p role="status">copy this bearer now. achilles will not show it again.</p>
+      <code>{bearer}</code>{" "}<Button onClick={() => setBearer(undefined)}>hide</Button>
+    </div>}
+  </li>;
+}
 
 export function PageHealth({ pageId, revision, render }: { pageId: string; revision?: string; render?: string }) {
   const href = pageHealthHref(pageId);
@@ -60,6 +101,12 @@ export function PageHealth({ pageId, revision, render }: { pageId: string; revis
           {" · Next: "}{schedule.next_run_at ? time(schedule.next_run_at) : "—"}
           {schedule.error && <div>Failed to enqueue: {schedule.error}</div>}
         </li>)}
+      </ul>
+    </section>}
+    {!!timeline.webhooks?.length && <section aria-label="Webhooks">
+      <h2>Webhooks</h2>
+      <ul className="health-events">
+        {timeline.webhooks.map((hook) => <WebhookRow key={`${pageId}:${hook.path}`} pageId={pageId} hook={hook} />)}
       </ul>
     </section>}
     {!!timeline.jobs?.length && <section aria-label="Recent jobs">

@@ -286,6 +286,7 @@ def test_create_mode_off_lists_page_calls_and_inspect_but_no_authoring_tools(cre
     assert sorted(tool["name"] for tool in catalog["tools"]) == [
         "call_page_route",
         "cancel_page_job",
+        "configure_page_webhook",
         "inspect_page",
         "inspect_page_job",
         "list_page_jobs",
@@ -331,6 +332,7 @@ def test_page_chat_edits_its_own_page_without_create_mode(creation_client):
         "add_book",
         "call_page_route",
         "cancel_page_job",
+        "configure_page_webhook",
         "edit_page",
         "inspect_page",
         "inspect_page_job",
@@ -925,6 +927,7 @@ def test_create_page_atomically_publishes_initial_tools_and_page_catalog(creatio
         "list_page_jobs",
         "cancel_page_job",
         "list_page_schedules",
+        "configure_page_webhook",
         "call_page_route",
         "query_page_db",
         "inspect_page",

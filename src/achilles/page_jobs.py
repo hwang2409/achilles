@@ -44,6 +44,11 @@ def _event(db, row, state, summary, redact, logs=""):
     )
 
 
+def _stored_key(key):
+    # New keys are opaque; the newline cannot collide with a valid legacy key.
+    return "\n" + hashlib.sha256(key.encode()).hexdigest()
+
+
 def _redact_value(value):
     if isinstance(value, dict):
         return {
@@ -127,8 +132,7 @@ class PageJobs:
             raise PageRuntimeError("stale_revision")
         stored_key = None
         if key is not None:
-            # New keys are opaque; the newline cannot collide with a valid legacy key.
-            stored_key = "\n" + hashlib.sha256(key.encode()).hexdigest()
+            stored_key = _stored_key(key)
             prior = db.execute(
                 "SELECT * FROM page_job WHERE page_id=? AND name=? AND idempotency_key IN (?,?)",
                 (page, name, stored_key, key),
@@ -306,19 +310,39 @@ class PageJobs:
             ).fetchall():
                 occurrence = row["next_run_at"]
                 key = f"schedule:{row['name']}:{_utc(occurrence)}"
-                future = next_run(row, stamp, anchor=occurrence)
-                error, receipt = None, None
+                error, receipt, outcome = None, None, "queued " + row["job"]
+                last = row["last_run_at"]
                 try:
-                    receipt = self._enqueue(
-                        db, row["page_id"], {"name": row["job"], "idempotency_key": key}
-                    )
-                except PageRuntimeError as exc:
-                    error = exc.code
+                    future = next_run(row, stamp, anchor=occurrence)
+                except Exception:
+                    # One bad row (for example a zone dropped from tzdata) must not stop the loop.
+                    future, error = None, "schedule_invalid"
+                else:
+                    # A schedule faster than its job skips occurrences instead of queueing them.
+                    # last_run_at stays on the occurrence whose job may still be active.
+                    previous = f"schedule:{row['name']}:{_utc(last)}" if last is not None else ""
+                    if (
+                        previous
+                        and db.execute(
+                            "SELECT 1 FROM page_job WHERE page_id=? AND name=? "
+                            "AND status IN ('queued','running') AND idempotency_key IN (?,?)",
+                            (row["page_id"], row["job"], _stored_key(previous), previous),
+                        ).fetchone()
+                    ):
+                        outcome = "coalesced, previous work still active"
+                        occurrence = last
+                    else:
+                        try:
+                            receipt = self._enqueue(
+                                db, row["page_id"], {"name": row["job"], "idempotency_key": key}
+                            )
+                        except PageRuntimeError as exc:
+                            error = exc.code
                 redact = self.store.secrets.redactor(db, row["page_id"]).redact
                 db.execute(
-                    "UPDATE page_schedule SET last_run_at=?,next_run_at=?,error=? "
+                    "UPDATE page_schedule SET last_run_at=?,next_run_at=?,error=?,enabled=? "
                     "WHERE page_id=? AND name=?",
-                    (occurrence, future, error, row["page_id"], row["name"]),
+                    (occurrence, future, error, future is not None, row["page_id"], row["name"]),
                 )
                 append_page_event(
                     db,
@@ -326,7 +350,7 @@ class PageJobs:
                     row["active_code_revision"],
                     kind="schedule",
                     state="error" if error else "ok",
-                    summary=redact(f"{row['name']}: {error or 'queued ' + row['job']}"),
+                    summary=redact(f"{row['name']}: {error or outcome}"),
                     detail=redact(key),
                     trace_id=receipt["trace_id"] if receipt else None,
                 )

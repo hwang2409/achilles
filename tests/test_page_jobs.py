@@ -46,7 +46,7 @@ def test_v8_backup_preserves_data(tmp_path):
         assert backup.execute("PRAGMA user_version").fetchone()[0] == 8
         assert backup.execute("SELECT active_code_revision FROM page").fetchone()[0] == 1
     with closing(migrated._connect()) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 11
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 12
         assert db.execute("SELECT count(*) FROM page_job").fetchone()[0] == 0
 
 

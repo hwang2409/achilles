@@ -46,6 +46,14 @@ list every `migrations/NNNN_name.sql` file in `page.json` in strictly increasing
 
 `query_page_db({sql, parameters?})` is the page-bound MCP tool for one read-only statement. it returns the same result object (`changes: 0`) or `{error, statement_index?}`. it does not take a page or path selector and does not create a missing database.
 
+### inbound webhooks
+
+map a named webhook to a declared job in `page.json`: `"webhooks": {"incoming": {"job": "refresh", "delivery_id_header": "X-Delivery-ID"}}`. the hook starts disabled. issue a bearer in page health, or call `configure_page_webhook({name: "incoming", action: "rotate"})` from that page's MCP session. save the new bearer when it appears; it is not shown again. use `revoke` to disable the hook. rotating or revoking does not cancel jobs already queued.
+
+send JSON by `POST` to the returned `/api/hooks/<public-id>` path with `Authorization: Bearer <bearer>`. the job gets `{body, headers}`; only a normalized JSON content type is forwarded. a declared delivery ID header is required on every request, and retries with the same ID get the original `202` receipt; achilles remembers the newest 1000 delivery IDs per hook. without that declaration each request queues a new job. requests have a 1 MiB limit, including the stored input envelope.
+
+achilles serves webhooks on loopback. for external delivery, keep achilles on loopback and configure a reverse proxy with TLS that exposes only `/api/hooks/*` and sends a loopback `Host` upstream. do not expose the shell, discovery, MCP or page runtime routes.
+
 ### live page events
 
 `window.achilles.events.subscribe(listener)` returns an unsubscribe function. the first pull in a frame replays the retained timeline, then new events arrive in order. listeners share that feed. the shell authenticates each bounded poll and keeps the bearer outside the frame. if a listener returns a promise, the frame waits for it before pulling more events. unsubscribe when the view no longer needs updates.
