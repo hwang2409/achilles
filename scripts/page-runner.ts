@@ -21,7 +21,9 @@ async function* lines(stream: AsyncIterable<Uint8Array>) {
       chunk.copy(buf, used, offset, offset + count);
       used += count;
       if (end < 0) break;
-      yield JSON.parse(decoder.decode(buf.subarray(0, used)));
+      const frame = JSON.parse(decoder.decode(buf.subarray(0, used)));
+      buf.fill(0, 0, used);
+      yield frame;
       used = 0;
       offset = end + 1;
     }
@@ -121,7 +123,7 @@ async function invoke(frame, drained: () => void, abort: AbortSignal, capability
     cwd: '/tmp', env: { HOME: '/tmp', PATH: '/usr/local/bin:/usr/bin:/bin' },
     stdin: new Blob([encode({ name: frame.name, input: frame.input, context: {
       pageId: frame.page, revision: frame.revision, traceId: frame.trace, sql: frame.sql,
-      jobs: frame.jobs, job: frame.job,
+      jobs: frame.jobs, job: frame.job, secrets: frame.secrets ?? {},
     } }) + '\n']),
     stdout: 'pipe', stderr: 'pipe',
     ...(frame.sql || frame.jobs ? { serialization: 'json' as const, ipc: (message, child) => {
@@ -140,6 +142,7 @@ async function invoke(frame, drained: () => void, abort: AbortSignal, capability
   });
   let inFlight: Promise<void> | undefined;
   let exited = false;
+  delete frame.secrets;
   let error: string | undefined;
   function stop(code: string) {
     error ??= code;
@@ -149,14 +152,18 @@ async function invoke(frame, drained: () => void, abort: AbortSignal, capability
   abort.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => stop('handler_timeout'), frame.timeout_ms);
   const out = collect(proc.stdout, BODY, () => stop('result_too_large'));
-  const err = collect(proc.stderr, LOG, () => stop('handler_log_overflow'));
+  let logOverflow = false;
+  const err = collect(proc.stderr, LOG, () => {
+    logOverflow = true;
+    stop('handler_log_overflow');
+  });
   try {
     const code = await proc.exited;
     exited = true;
     drained();
     await inFlight;
     const [data, logs] = await Promise.all([out, err]);
-    const detail = frame.trace ? { logs: logs.toString("utf8").slice(0, 2000) } : {};
+    const detail = frame.trace ? { logs: logOverflow ? '' : logs.toString("utf8") } : {};
     if (error) return { error, ...detail };
     if (code === 137 || proc.signalCode === 'SIGKILL') process.exit(70);
     if (code !== 0) return { error: 'handler_exit', ...detail };
@@ -204,7 +211,7 @@ async function supervisor() {
         resolve(f.result);
         continue;
       }
-      if (active || f?.v !== 1 || f.kind !== 'invoke' || Object.keys(f).length !== 9 + Number(Object.hasOwn(f, 'trace')) + Number(Object.hasOwn(f, 'sql')) + Number(Object.hasOwn(f, 'jobs')) + Number(Object.hasOwn(f, 'job'))
+      if (active || f?.v !== 1 || f.kind !== 'invoke' || Object.keys(f).length !== 9 + Number(Object.hasOwn(f, 'trace')) + Number(Object.hasOwn(f, 'sql')) + Number(Object.hasOwn(f, 'jobs')) + Number(Object.hasOwn(f, 'job')) + Number(Object.hasOwn(f, 'secrets'))
           || (Object.hasOwn(f, 'sql') && f.sql !== true)
           || (Object.hasOwn(f, 'jobs') && f.jobs !== true)
           || (Object.hasOwn(f, 'job') && (f.jobs !== true || !f.job || Object.keys(f.job).length !== 3
@@ -212,6 +219,12 @@ async function supervisor() {
             || typeof f.job.name !== 'string' || !/^[A-Za-z][\w-]{0,63}$/.test(f.job.name)
             || !Number.isSafeInteger(f.job.attempt) || f.job.attempt < 1 || f.job.attempt > 10))
           || (Object.hasOwn(f, 'trace') && (typeof f.trace !== 'string' || !/^[a-f0-9]{32}$/.test(f.trace)))
+          || (Object.hasOwn(f, 'secrets') && (
+            !f.secrets || typeof f.secrets !== 'object' || Array.isArray(f.secrets)
+            || Object.keys(f.secrets).length > 32
+            || Object.entries(f.secrets).some(([name, value]) => !/^[A-Z][A-Z0-9_]{0,63}$/.test(name)
+              || typeof value !== 'string' || !value || Buffer.byteLength(value) > 4096)
+          ))
           || !/^[a-z0-9_-]{1,64}$/.test(f.page)
           || !Number.isSafeInteger(f.revision) || f.revision < 1
           || typeof f.token !== 'string' || !digest.test(f.token)

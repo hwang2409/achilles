@@ -12,6 +12,7 @@ from .page_runtime import PageRuntimeError, _json
 from .pages import append_page_event, now
 
 TOKEN_PREFIX = "ach_wh_"
+DELIVERY_IDS_KEPT = 1000
 _TOKEN = re.compile(rb"ach_wh_[A-Za-z0-9_-]{43}")
 _PUBLIC_ID = re.compile(r"[a-f0-9]{32}")
 _FIELDS = (
@@ -43,16 +44,17 @@ class PageWebhooks:
         self.store = jobs.store
 
     @staticmethod
-    def _metadata(row):
+    def _metadata(row, redact):
         result = dict(row)
         result["path"] = f"/api/hooks/{result.pop('public_id')}"
         result["enabled"] = bool(result["enabled"])
-        return result
+        return redact(result)
 
     def list(self, page):
         with closing(self.store._connect()) as db:
+            redact = self.store.secrets.redactor(db, page).redact
             return [
-                self._metadata(row)
+                self._metadata(row, redact)
                 for row in db.execute(
                     f"SELECT {_FIELDS} FROM page_webhook WHERE page_id=? ORDER BY name", (page,)
                 )
@@ -75,15 +77,17 @@ class PageWebhooks:
             ).fetchone()
             if row is None:
                 raise PageRuntimeError("webhook_not_found")
+            redact = self.store.secrets.redactor(db, page).redact
             append_page_event(
                 db,
                 page,
                 revision[0],
                 kind="webhook",
                 state="info",
-                summary=f"{name}: credential {'rotated' if token else 'revoked'}",
+                summary=redact(f"{name}: credential {'rotated' if token else 'revoked'}"),
             )
-        result = self._metadata(row)
+        # The new bearer is added after redaction so a short secret cannot mangle it.
+        result = self._metadata(row, redact)
         return result | {"bearer": token} if token else result
 
     @staticmethod
@@ -157,6 +161,13 @@ class PageWebhooks:
                     "INSERT INTO page_webhook_delivery VALUES(?,?,?)",
                     (public_id, digest, receipt["id"]),
                 )
+                # Dedupe covers the newest DELIVERY_IDS_KEPT ids per hook, so rows stay bounded.
+                db.execute(
+                    "DELETE FROM page_webhook_delivery WHERE public_id=? AND rowid NOT IN "
+                    "(SELECT rowid FROM page_webhook_delivery WHERE public_id=? "
+                    "ORDER BY rowid DESC LIMIT ?)",
+                    (public_id, public_id, DELIVERY_IDS_KEPT),
+                )
             db.execute(
                 "UPDATE page_webhook SET last_received_at=?,last_receipt_id=? WHERE public_id=?",
                 (now(), receipt["id"], public_id),
@@ -167,7 +178,9 @@ class PageWebhooks:
                 revision,
                 kind="webhook",
                 state="ok",
-                summary=f"{hook['name']}: delivery queued",
+                summary=self.store.secrets.redactor(db, page).redact(
+                    f"{hook['name']}: delivery queued"
+                ),
                 trace_id=receipt["trace_id"],
                 detail=receipt["id"],
             )

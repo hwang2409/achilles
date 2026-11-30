@@ -1,6 +1,7 @@
 import hashlib
 import json
 import secrets
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from threading import Barrier, Event
@@ -11,6 +12,7 @@ from starlette.testclient import TestClient
 from test_web import _mcp
 
 from achilles.page_package import validate_files
+from achilles.pages import PageStore
 from achilles.validation import ValidationError
 
 HOOK = {"job": "work", "delivery_id_header": "X-Delivery-ID"}
@@ -180,6 +182,46 @@ def test_concurrent_retries_and_atomic_receipt(hook_app):
         response = restarted.post(path, headers=auth(hook), json={"value": "retry after restart"})
         assert response.status_code == 202 and response.json() == {"receipt_id": receipt}
     assert query(store, "SELECT id,name FROM page_job") == [(receipt, "work")]
+
+
+def test_dedupe_window_keeps_only_the_newest_delivery_ids(hook_app, monkeypatch):
+    application, store = hook_app
+    monkeypatch.setattr("achilles.page_webhooks.DELIVERY_IDS_KEPT", 2)
+    with local(application) as client:
+        hook = issue(client, application)
+
+        def send(delivery):
+            response = client.post(hook["path"], headers=auth(hook, delivery), json={})
+            assert response.status_code == 202
+            return response.json()["receipt_id"]
+
+        first, second, third = send("one"), send("two"), send("three")
+        assert query(store, "SELECT receipt_id FROM page_webhook_delivery ORDER BY rowid") == [
+            (second,),
+            (third,),
+        ]
+        assert send("three") == third
+        assert send("one") not in {first, second, third}
+    assert len(query(store, "SELECT id FROM page_job")) == 4
+
+
+def test_webhook_tables_migrate_from_v11_after_a_backup(hook_app):
+    _, store = hook_app
+    with store.transaction() as db:
+        db.execute("DROP TABLE page_webhook_delivery")
+        db.execute("DROP TABLE page_webhook")
+        db.execute("PRAGMA user_version = 11")
+    backup = store.root / "achilles.sqlite3.pre-page-webhooks-v11.backup"
+    assert not backup.exists()
+    migrated = PageStore(store.root)
+    with closing(sqlite3.connect(backup)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (11,)
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='page_webhook'").fetchone()
+    assert query(migrated, "PRAGMA user_version") == [(12,)]
+    assert query(migrated, "SELECT name FROM page_webhook ORDER BY name") == []
+    original = backup.read_bytes()
+    PageStore(store.root)
+    assert backup.read_bytes() == original
 
 
 def test_hook_bearer_has_no_other_authority_and_is_not_echoed(hook_app, caplog):

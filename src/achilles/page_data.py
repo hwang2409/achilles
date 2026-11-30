@@ -187,7 +187,7 @@ def _cell(value):
     return value
 
 
-def _execute(path, operations, *, read_only=False, stopped=lambda: False):
+def _execute(path, operations, *, read_only=False, stopped=lambda: False, redact=lambda x: x):
     if not isinstance(operations, dict) or set(operations) - {"statements", "transaction"}:
         raise PageDataError("sql_invalid")
     statements, atomic = operations.get("statements"), operations.get("transaction", False)
@@ -217,12 +217,12 @@ def _execute(path, operations, *, read_only=False, stopped=lambda: False):
                 if expired():
                     raise PageDataError("sql_timeout")
                 with closing(db.execute(text, params)) as cursor:
-                    columns = [col[0] for col in cursor.description or ()]
+                    columns = redact([col[0] for col in cursor.description or ()])
                     rows = []
                     size += len(json.dumps(columns))
                     for row in cursor:
                         count += 1
-                        row = [_cell(cell) for cell in row]
+                        row = redact([_cell(cell) for cell in row])
                         size += len(json.dumps(row)) + 2
                         if count > _ROW_LIMIT or size > _RESULT_LIMIT:
                             raise PageDataError("sql_result_limit")
@@ -299,11 +299,11 @@ class PageData:
             raise PageDataError("sql_not_granted")
         return _execute(self._path(call.page), operations, stopped=call.stopped)
 
-    def query(self, page, statement):
+    def query(self, page, statement, *, redact=lambda x: x):
         path = self._path(page)
         if not path.is_file():
             raise PageDataError("sql_no_database")
-        return _execute(path, {"statements": [statement]}, read_only=True)
+        return _execute(path, {"statements": [statement]}, read_only=True, redact=redact)
 
     @staticmethod
     def digests(migrations):

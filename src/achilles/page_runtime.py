@@ -23,10 +23,13 @@ from typing import Any
 from .page_activation import ActivationError
 from .page_build import _BUILD_IMAGE
 from .page_data import PageDataError
+from .page_secrets import SecretRedactor, SecretUnavailable
 from .pages import PageStore, page_manifest
 
 _BODY = 1024 * 1024
 _FRAME = 2 * _BODY
+_LOG_BYTES = 64 * 1024
+_LOG_CHARS = 2000
 _ARTIFACT = 16 * _BODY
 _HEARTBEAT_DEADLINE = 30
 _START_DEADLINE = 20
@@ -241,6 +244,7 @@ class _Invocation:
     deadline: float
     result: asyncio.Future
     logs: Callable[[str], None] | None = None
+    redactor: SecretRedactor | None = None
 
     task: asyncio.Task | None = None
     sql: bool = False
@@ -276,13 +280,23 @@ class _Invocation:
         self.authenticate(frame, now)
         if len(frame) != (8 if self.logs is not None else 7) or (
             self.logs is not None
-            and (not isinstance(frame.get("logs"), str) or len(frame["logs"]) > 4000)
+            and (not isinstance(frame.get("logs"), str) or len(frame["logs"]) > _LOG_BYTES)
         ):
             raise PageRuntimeError("runner_unavailable")
+        redact = (self.redactor or SecretRedactor()).redact
         if self.logs is not None:
-            self.logs(frame["logs"])
+            logs = redact(frame["logs"])
+            if self.job is not None:
+                logs = redact(self.job.clean_logs(logs))
+            self.logs(logs[:_LOG_CHARS])
         if "value" in frame and len(_json(frame["value"])) <= _BODY:
-            self.result.set_result((None, frame["value"]))
+            value = redact(frame["value"])
+            if self.job is not None:
+                value = redact(self.job.clean_output(value))
+            if len(_json(value)) > _BODY:
+                self.result.set_result(("result_too_large", None))
+            else:
+                self.result.set_result((None, value))
         elif isinstance(frame.get("error"), str) and frame["error"] in _CHILD_ERRORS:
             self.result.set_result((frame["error"], None))
         else:
@@ -437,6 +451,7 @@ class _Runner:
                     deadline = time.monotonic() + _HEARTBEAT_DEADLINE
                 elif frame.get("kind") == "result" and self.invocation is not None:
                     self.invocation.accept(frame, time.monotonic())
+                    del frame
                 elif frame.get("kind") == "capability" and self.invocation is not None:
                     await self._dispatch_capability(self.invocation, frame)
                 else:
@@ -548,6 +563,20 @@ class _Runner:
         if self.stopping:
             raise PageRuntimeError(self.error or "runner_unavailable")
         assert self.app is not None and self.app.stdin is not None
+        try:
+            values = await asyncio.to_thread(
+                self.runtime.store.invocation_secrets, self.page, self.revision, name
+            )
+        except SecretUnavailable:
+            raise PageRuntimeError("secret_unavailable") from None
+        except KeyError:
+            raise PageRuntimeError("page_not_found") from None
+        if job_lease is not None:
+            redactor = await asyncio.to_thread(
+                self.runtime.store.page_secret_redactor, self.page, values.values()
+            )
+        else:
+            redactor = SecretRedactor(values.values())
         result = asyncio.get_running_loop().create_future()
         call = _Invocation(
             self.page,
@@ -557,12 +586,14 @@ class _Runner:
             time.monotonic() + timeout + 2,
             result,
             logs,
+            redactor=redactor,
             task=asyncio.current_task(),
             sql=self.sql,
             job=job_lease,
             sql_deadline=time.monotonic() + timeout,
         )
         self.invocation = call
+        del redactor
         try:
             head = _json(
                 {
@@ -574,6 +605,7 @@ class _Runner:
                     "id": call.id,
                     "token": call.token,
                     "timeout_ms": round(timeout * 1000),
+                    **({"secrets": values} if values else {}),
                     **({"trace": trace_id} if trace_id else {}),
                     **({"sql": True} if call.sql else {}),
                     **({"jobs": True} if self.runtime.jobs is not None else {}),
@@ -590,8 +622,10 @@ class _Runner:
                     ),
                 }
             )
+            values.clear()
             async with asyncio.timeout_at(call.deadline):
                 self.app.stdin.write(head[:-1] + b',"input":' + payload + b"}\n")
+                del head
                 await self.app.stdin.drain()
                 error, value = await result
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
@@ -602,6 +636,8 @@ class _Runner:
             raise PageRuntimeError("runner_unavailable") from None
         finally:
             self.invocation = None
+            values.clear()
+            call.redactor = None
         if error:
             raise PageRuntimeError(error)
         return value

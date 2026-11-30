@@ -1,6 +1,7 @@
 """Durable page jobs. The runtime's home lock and sweep precede restart recovery."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -29,17 +30,22 @@ def _utc(stamp):
     return datetime.fromtimestamp(stamp, UTC).isoformat().replace("+00:00", "Z")
 
 
-def _event(db, row, state, summary):
+def _event(db, row, state, summary, redact):
     append_page_event(
         db,
         row["page_id"],
         row["pinned_revision"],
         kind="job",
         state=state,
-        summary=f"{row['name']}: {summary}",
+        summary=redact(f"{row['name']}: {summary}"),
         trace_id=row["trace_id"],
-        detail=f"{row['id']} · attempt {row['attempt']}/{row['max_attempts']}",
+        detail=redact(f"{row['id']} · attempt {row['attempt']}/{row['max_attempts']}"),
     )
+
+
+def _stored_key(key):
+    # New keys are opaque; the newline cannot collide with a valid legacy key.
+    return "\n" + hashlib.sha256(key.encode()).hexdigest()
 
 
 def _redact_value(value):
@@ -55,25 +61,29 @@ def _redact_value(value):
     return _redact(value) if isinstance(value, str) else value
 
 
-def _receipt(row):
-    return {key: row[key] for key in ("id", "name", "status", "pinned_revision", "trace_id")} | {
-        "delivery": DELIVERY
+def _receipt(row, redact):
+    return {key: row[key] for key in ("id", "status", "pinned_revision", "trace_id")} | {
+        "delivery": DELIVERY,
+        "name": redact(row["name"]),
     }
 
 
-def _summary(row):
-    return _receipt(row) | {
-        key: row[key]
-        for key in (
-            "attempt",
-            "max_attempts",
-            "available_at",
-            "lease_expires_at",
-            "created_at",
-            "updated_at",
-            "error",
-        )
-    }
+def _summary(row, redact):
+    return (
+        _receipt(row, redact)
+        | {"error": redact(row["error"])}
+        | {
+            key: row[key]
+            for key in (
+                "attempt",
+                "max_attempts",
+                "available_at",
+                "lease_expires_at",
+                "created_at",
+                "updated_at",
+            )
+        }
+    )
 
 
 class PageJobs:
@@ -87,7 +97,7 @@ class PageJobs:
         with self.store.transaction() as db:
             return self._enqueue(db, page, args, revision)
 
-    def _enqueue(self, db, page, args, revision=None):
+    def _enqueue(self, db, page, args, revision=None, extra=()):
         if not isinstance(args, dict) or set(args) - {"name", "input", "idempotency_key"}:
             raise PageRuntimeError("invalid_job_request")
         name, key = args.get("name"), args.get("idempotency_key")
@@ -100,12 +110,18 @@ class PageJobs:
             )
         ):
             raise PageRuntimeError("invalid_job_request")
+        redact = self.store.secrets.redactor(db, page, extra).redact
         try:
-            payload = _json(args.get("input"))
+            input_value = args.get("input")
+            payload = _json(input_value)
         except (ValueError, TypeError, UnicodeError, RecursionError):
             raise PageRuntimeError("invalid_job_request") from None
         if len(payload) > _BODY:
             raise PageRuntimeError("request_too_large")
+        payload = _json(redact(input_value))
+        if len(payload) > _BODY:
+            # Mask without expanding input that was already at the byte cap.
+            payload = _json(redact(input_value, ""))
         code = db.execute(
             "SELECT r.* FROM page p JOIN code_revision r ON r.page_id=p.id AND "
             "r.version=p.active_code_revision WHERE p.id=? AND p.archived_at IS NULL",
@@ -113,13 +129,15 @@ class PageJobs:
         ).fetchone()
         if revision is not None and (not code or code["version"] != revision):
             raise PageRuntimeError("stale_revision")
+        stored_key = None
         if key is not None:
+            stored_key = _stored_key(key)
             prior = db.execute(
-                "SELECT * FROM page_job WHERE page_id=? AND name=? AND idempotency_key=?",
-                (page, name, key),
+                "SELECT * FROM page_job WHERE page_id=? AND name=? AND idempotency_key IN (?,?)",
+                (page, name, stored_key, key),
             ).fetchone()
             if prior:
-                return _receipt(prior)
+                return _receipt(prior, redact)
         job = (
             next((j for j in page_manifest(code).get("jobs", []) if j["name"] == name), None)
             if code
@@ -139,7 +157,7 @@ class PageJobs:
                 code["version"],
                 name,
                 payload.decode(),
-                key,
+                stored_key,
                 job.get("max_attempts", 1),
                 stamp,
                 secrets.token_hex(16),
@@ -147,20 +165,21 @@ class PageJobs:
                 stamp,
             ),
         ).fetchone()
-        _event(db, row, "info", "queued")
-        return _receipt(row)
+        _event(db, row, "info", "queued", redact)
+        return _receipt(row, redact)
 
     def inspect(self, page, job_id):
-        with closing(self.store._connect()) as db:
+        with self.store.transaction() as db:
             row = db.execute(
                 "SELECT * FROM page_job WHERE page_id=? AND id=?", (page, job_id)
             ).fetchone()
+            redact = self.store.secrets.redactor(db, page).redact
         if row is None:
             raise PageRuntimeError("job_not_found")
-        return _summary(row) | {
-            "input": json.loads(row["input"]),
-            "logs": row["logs"],
-            "output": json.loads(row["output"]) if row["output"] is not None else None,
+        return _summary(row, redact) | {
+            "input": redact(json.loads(row["input"])),
+            "logs": redact(row["logs"]),
+            "output": redact(json.loads(row["output"])) if row["output"] is not None else None,
         }
 
     def list(self, page, *, health=False):
@@ -169,21 +188,32 @@ class PageJobs:
             "lease_expires_at,created_at,updated_at,error"
         )
         if health:
-            fields += ",logs,substr(output,1,2000) AS output_preview"
-        with closing(self.store._connect()) as db:
+            fields += ",logs,output"
+        with self.store.transaction() as db:
+            redact = self.store.secrets.redactor(db, page).redact
             rows = db.execute(
                 f"SELECT {fields} FROM page_job WHERE page_id=? "
                 "ORDER BY created_at DESC,id DESC LIMIT ?",
                 (page, 20 if health else 50),
             ).fetchall()
         return [
-            _summary(row)
-            | ({"logs": row["logs"], "output_preview": row["output_preview"]} if health else {})
+            _summary(row, redact)
+            | (
+                {
+                    "logs": redact(row["logs"]),
+                    "output_preview": _json(redact(json.loads(row["output"]))).decode()[:2000]
+                    if row["output"] is not None
+                    else None,
+                }
+                if health
+                else {}
+            )
             for row in rows
         ]
 
     def cancel(self, page, job_id):
         with self.store.transaction() as db:
+            redact = self.store.secrets.redactor(db, page).redact
             row = db.execute(
                 "UPDATE page_job SET status='cancelled',lease_owner=NULL,"
                 "lease_expires_at=NULL,updated_at=? "
@@ -191,14 +221,14 @@ class PageJobs:
                 (time.time(), page, job_id),
             ).fetchone()
             if row:
-                _event(db, row, "info", "cancelled")
+                _event(db, row, "info", "cancelled", redact)
             else:
                 row = db.execute(
                     "SELECT * FROM page_job WHERE page_id=? AND id=?", (page, job_id)
                 ).fetchone()
         if row is None:
             raise PageRuntimeError("job_not_found")
-        return _receipt(row)
+        return _receipt(row, redact)
 
     def capability(self, call, operations):
         try:
@@ -226,6 +256,7 @@ class PageJobs:
                     call.page,
                     operations["enqueue_job"],
                     None if lease is not None else call.revision,
+                    call.redactor.values if call.redactor else (),
                 )
                 if call.stopped():
                     raise PageRuntimeError("invocation_stopped")
@@ -239,8 +270,9 @@ class PageJobs:
                 "error FROM page_schedule WHERE page_id=? ORDER BY enabled DESC,name",
                 (page,),
             ).fetchall()
+            redact = self.store.secrets.redactor(db, page).redact
         return [
-            dict(row)
+            redact(dict(row))
             | {
                 "enabled": bool(row["enabled"]),
                 "last_run_at": _utc(row["last_run_at"]) if row["last_run_at"] is not None else None,
@@ -265,9 +297,9 @@ class PageJobs:
                 f"SELECT s.*,p.active_code_revision {due} LIMIT 64", (stamp,)
             ).fetchall():
                 occurrence = row["next_run_at"]
-                prefix = f"schedule:{row['name']}:"
-                key = prefix + _utc(occurrence)
+                key = f"schedule:{row['name']}:{_utc(occurrence)}"
                 error, receipt, outcome = None, None, "queued " + row["job"]
+                last = row["last_run_at"]
                 try:
                     future = next_run(row, stamp, anchor=occurrence)
                 except Exception:
@@ -275,12 +307,18 @@ class PageJobs:
                     future, error = None, "schedule_invalid"
                 else:
                     # A schedule faster than its job skips occurrences instead of queueing them.
-                    if db.execute(
-                        "SELECT 1 FROM page_job WHERE page_id=? AND name=? "
-                        "AND status IN ('queued','running') AND substr(idempotency_key,1,?)=?",
-                        (row["page_id"], row["job"], len(prefix), prefix),
-                    ).fetchone():
+                    # last_run_at stays on the occurrence whose job may still be active.
+                    previous = f"schedule:{row['name']}:{_utc(last)}" if last is not None else ""
+                    if (
+                        previous
+                        and db.execute(
+                            "SELECT 1 FROM page_job WHERE page_id=? AND name=? "
+                            "AND status IN ('queued','running') AND idempotency_key IN (?,?)",
+                            (row["page_id"], row["job"], _stored_key(previous), previous),
+                        ).fetchone()
+                    ):
                         outcome = "coalesced, previous work still active"
+                        occurrence = last
                     else:
                         try:
                             receipt = self._enqueue(
@@ -288,6 +326,7 @@ class PageJobs:
                             )
                         except PageRuntimeError as exc:
                             error = exc.code
+                redact = self.store.secrets.redactor(db, row["page_id"]).redact
                 db.execute(
                     "UPDATE page_schedule SET last_run_at=?,next_run_at=?,error=?,enabled=? "
                     "WHERE page_id=? AND name=?",
@@ -299,8 +338,8 @@ class PageJobs:
                     row["active_code_revision"],
                     kind="schedule",
                     state="error" if error else "ok",
-                    summary=f"{row['name']}: {error or outcome}",
-                    detail=key,
+                    summary=redact(f"{row['name']}: {error or outcome}"),
+                    detail=redact(key),
                     trace_id=receipt["trace_id"] if receipt else None,
                 )
 
@@ -319,8 +358,8 @@ class PageJobs:
             for row in db.execute("SELECT * FROM page_job WHERE status='running'").fetchall():
                 self._settle(db, row, "job_interrupted")
 
-    @staticmethod
-    def _settle(db, row, error, *, output=None, logs="", terminal=False):
+    def _settle(self, db, row, error, *, output=None, logs="", terminal=False):
+        redact = self.store.secrets.redactor(db, row["page_id"]).redact
         stamp = time.time()
         retry = error and not terminal and row["attempt"] < row["max_attempts"]
         status = "queued" if retry else "failed" if error else "succeeded"
@@ -329,11 +368,15 @@ class PageJobs:
             "UPDATE page_job SET status=?,available_at=?,lease_owner=NULL,lease_expires_at=NULL,"
             "error=?,output=?,logs=?,updated_at=? "
             "WHERE id=? AND status='running' AND lease_owner=? RETURNING *",
-            (status, available, error, output, logs, stamp, row["id"], row["lease_owner"]),
+            (status, available, redact(error), output, logs, stamp, row["id"], row["lease_owner"]),
         ).fetchone()
         if updated:
             _event(
-                db, updated, "error" if error else "ok", f"{status} ({error})" if error else status
+                db,
+                updated,
+                "error" if error else "ok",
+                f"{status} ({error})" if error else status,
+                redact,
             )
 
     async def _attempt(self, row):
@@ -470,7 +513,13 @@ class _Lease:
                 (self.owner, stamp + ATTEMPT_SECONDS + LEASE_MARGIN, stamp, self.row["id"], stamp),
             ).fetchone()
             if row:
-                _event(db, row, "info", "running")
+                _event(
+                    db,
+                    row,
+                    "info",
+                    "running",
+                    self.jobs.store.secrets.redactor(db, row["page_id"]).redact,
+                )
         if row:
             self.row = row
             self.deadline = time.monotonic() + ATTEMPT_SECONDS
@@ -509,9 +558,12 @@ class _Lease:
                 == 1
             )
 
+    clean_logs = staticmethod(_redact)
+    clean_output = staticmethod(_redact_value)
+
     def finish(self, error, output):
         try:
-            wire = _json(_redact_value(output)) if not error else None
+            wire = _json(output) if not error else None
         except RecursionError:
             wire = None
             error = "result_too_large"
@@ -527,6 +579,12 @@ class _Lease:
                 self.row,
                 error,
                 output=wire.decode() if wire is not None else None,
-                logs=_redact("\n".join(self.logs)),
-                terminal=error in ("revision_schema_stale", "page_not_found", "export_not_found"),
+                logs="\n".join(self.logs),
+                terminal=error
+                in (
+                    "revision_schema_stale",
+                    "page_not_found",
+                    "export_not_found",
+                    "secret_unavailable",
+                ),
             )

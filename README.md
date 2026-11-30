@@ -50,9 +50,15 @@ list every `migrations/NNNN_name.sql` file in `page.json` in strictly increasing
 
 map a named webhook to a declared job in `page.json`: `"webhooks": {"incoming": {"job": "refresh", "delivery_id_header": "X-Delivery-ID"}}`. the hook starts disabled. issue a bearer in page health, or call `configure_page_webhook({name: "incoming", action: "rotate"})` from that page's MCP session. save the new bearer when it appears; it is not shown again. use `revoke` to disable the hook. rotating or revoking does not cancel jobs already queued.
 
-send JSON by `POST` to the returned `/api/hooks/<public-id>` path with `Authorization: Bearer <bearer>`. the job gets `{body, headers}`; only a normalized JSON content type is forwarded. a declared delivery ID header is required on every request, and retries with the same ID get the original `202` receipt. without that declaration each request queues a new job. requests have a 1 MiB limit, including the stored input envelope.
+send JSON by `POST` to the returned `/api/hooks/<public-id>` path with `Authorization: Bearer <bearer>`. the job gets `{body, headers}`; only a normalized JSON content type is forwarded. a declared delivery ID header is required on every request, and retries with the same ID get the original `202` receipt; achilles remembers the newest 1000 delivery IDs per hook. without that declaration each request queues a new job. requests have a 1 MiB limit, including the stored input envelope.
 
 achilles serves webhooks on loopback. for external delivery, keep achilles on loopback and configure a reverse proxy with TLS that exposes only `/api/hooks/*` and sends a loopback `Host` upstream. do not expose the shell, discovery, MCP or page runtime routes.
+
+### page secrets
+
+list names, not values, in `page.json`, for example `"secrets": ["API_KEY"]`. names start with `A`–`Z` and contain only uppercase letters, digits, and underscores (up to 64 characters). a route or job export receives the declared and granted values as strings in its second argument, `ctx.secrets` (for example `ctx.secrets.API_KEY`). ask the user to set values in **Page health → Secrets**; `inspect_page` only shows declared, granted, and missing names. a missing or revoked grant stops the next route or job attempt with `secret_unavailable`; an invocation already running keeps its snapshot. jobs receive secrets through `ctx.secrets`, not through durable input: if input contains a granted value, achilles accepts the job but masks the exact value before storing or delivering that input.
+
+a grant lets the page use and transmit the value. achilles redacts exact values from collected server output and logs, not split, encoded, or transformed values. a page can deliberately write a granted value to its own SQL database; `query_page_db` redacts currently stored secret values, not values deleted or replaced after the write.
 
 ## eval harness
 
