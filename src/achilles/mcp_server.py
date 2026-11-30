@@ -22,6 +22,7 @@ from .pages import (
     READ_PAGE_FILE_SCHEMA,
     RESTORE_VERSION_SCHEMA,
     PageStore,
+    append_page_event,
     bounded_inspect,
     edits_own_page,
 )
@@ -71,7 +72,11 @@ RENDER_AFTER_BUILD = "After a visual change, call render_page to see the result.
 
 INSPECT_PAGE_SCHEMA = {
     "type": "object",
-    "properties": {"route": {"type": "string"}, "page_id": {"type": "string"}},
+    "properties": {
+        "route": {"type": "string"},
+        "page_id": {"type": "string"},
+        "events": {"type": "boolean", "description": "Include the latest page health events."},
+    },
     "additionalProperties": False,
 }
 INSPECT_PAGE_OUTPUT_SCHEMA = {
@@ -82,6 +87,7 @@ INSPECT_PAGE_OUTPUT_SCHEMA = {
         "create_mode": {"type": "boolean"},
         "code": {"type": ["object", "null"]},
         "candidate": {"type": ["object", "null"]},
+        "events": {"type": "array", "items": {"type": "object"}},
         "tools": {"type": "array", "items": {"type": "object"}},
         "collections": {
             "type": "object",
@@ -141,6 +147,30 @@ def _inspect_result(value: dict[str, Any]) -> CallToolResult:
 
 def _inspect_error() -> CallToolResult:
     return _safe_error(ValidationError("", "authorized page", "forbidden"))
+
+
+def _render_health(result: dict[str, Any]) -> tuple[bool, str]:
+    # Screenshots, visible text, console output and request URLs can carry secrets.
+    counts = {
+        label: len(result.get(key, []))
+        for key, label in (
+            ("page_errors", "Page error entries"),
+            ("console_errors", "Console error entries"),
+            ("failed_requests", "Failed request entries"),
+            ("bridge_rejections", "Bridge rejection entries"),
+        )
+    }
+    ready, timed_out = result.get("ready"), result.get("timed_out")
+    failed = bool(not ready or timed_out or result.get("error") or any(counts.values()))
+    detail = "\n".join(
+        (
+            f"Ready: {'yes' if ready else 'no'}",
+            f"Timed out: {'yes' if timed_out else 'no'}",
+            *(f"{label}: {count}" for label, count in counts.items()),
+            f"Screenshot returned to chat: {'yes' if result.get('screenshot') else 'no'}",
+        )
+    )
+    return failed, detail
 
 
 def _with_note(result: dict[str, Any], note: str | None) -> dict[str, Any]:
@@ -274,7 +304,8 @@ def build_mcp(store: PageStore):
                     )
                     + "Inspect the active React package (file sizes, dependency versions), a "
                     "newer failed build as candidate with its diagnostics, code revision "
-                    "history, record counts, tools, and pages created by this page."
+                    "history, record counts, tools, and pages created by this page. "
+                    "Set events to true to include the latest page health events."
                 ),
                 inputSchema=INSPECT_PAGE_SCHEMA,
                 outputSchema=INSPECT_PAGE_OUTPUT_SCHEMA,
@@ -407,8 +438,22 @@ def build_mcp(store: PageStore):
                 and not (page["create_mode"] and target["created_by_page_id"] == page["id"])
             ):
                 return _inspect_error()
-        if not await anyio.to_thread.run_sync(store.page_code, target["id"]):
+        code = await anyio.to_thread.run_sync(store.page_code, target["id"])
+        if not code:
             return _safe_error(ValidationError("", "a compiled page", "no_code"))
+
+        def record_render(summary: str, detail: str, *, ok: bool = False, revision=None):
+            with store.transaction() as db:
+                append_page_event(
+                    db,
+                    target["id"],
+                    revision or code["version"],
+                    kind="render",
+                    state="ok" if ok else "error",
+                    summary=summary,
+                    detail=detail,
+                )
+
         credential = (
             _token(context)
             if target["id"] == page["id"]
@@ -427,9 +472,21 @@ def build_mcp(store: PageStore):
                 render_page, f"http://{host}:{port}", target["id"], credential
             )
         except RenderError as exc:
+            await anyio.to_thread.run_sync(
+                record_render, "Render failed", "The Chromium runner did not return a result."
+            )
             return CallToolResult(isError=True, content=[TextContent(type="text", text=str(exc))])
         finally:
             renders.release()
+        failed, detail = _render_health(result)
+        await anyio.to_thread.run_sync(
+            lambda: record_render(
+                "Render reported errors" if failed else "Render succeeded",
+                detail,
+                ok=not failed,
+                revision=result.get("revision"),
+            )
+        )
         screenshot = result.pop("screenshot", None)
         content: list[TextContent | ImageContent] = [
             TextContent(type="text", text=json.dumps(result, sort_keys=True))
@@ -452,7 +509,9 @@ def build_mcp(store: PageStore):
                 target["id"] != page["id"] and target["created_by_page_id"] != page["id"]
             ):
                 return _inspect_error()
-            summary = await anyio.to_thread.run_sync(store.inspect_page, target["id"])
+            summary = await anyio.to_thread.run_sync(
+                store.inspect_page, target["id"], args.get("events", False)
+            )
             return _inspect_result(summary)
         except ValidationError as exc:
             return _safe_error(exc)

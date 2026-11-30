@@ -1927,10 +1927,10 @@ test("at 390 the rename field takes the whole header: the crumb and actions step
   try {
     await withApp("controller", { attached: true }, async (app) => {
       const header = select(app, ".shell-header > .chat-header");
-      expect(display(header), "the crumb and actions show at rest").toEqual(["idleAgentsHistory: flex", "Home: block", "/: block"]);
+      expect(display(header), "the crumb and actions show at rest").toEqual(["idleAgentsHealthHistory: flex", "Home: block", "/: block"]);
       await click(app.getByRole("button", { name: "Rename chat: Fixture chat" }));
       expect(getComputedStyle(select(app, ".chat-title-edit")).flexGrow).toBe("1");
-      expect(display(header), "the crumb and actions keep their room").toEqual(["idleAgentsHistory: none", "Home: none", "/: none"]);
+      expect(display(header), "the crumb and actions keep their room").toEqual(["idleAgentsHealthHistory: none", "Home: none", "/: none"]);
     });
   } finally {
     styles.forEach((style) => style.remove());
