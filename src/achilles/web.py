@@ -131,11 +131,12 @@ def _start_command(request, attached: str | None, origin: str) -> str | None:
     if Path(attached).resolve() == (_home() / "run/serve.json").resolve():
         port = request.url.port
         return "make dev" if port in (None, 5191) else f"make dev PORT={port}"
-    # zeta reads chats by id only in its launch project: start it in the pages project's root
+    # zeta selects its launch project at startup, before the browser can register it.
+    pages = shlex.quote(str((_home() / "pages").resolve()))
     return (
+        f'zeta project init {pages} --name "achilles pages" --scope directory && '
         f"zeta serve --ws 0 --ws-discovery {shlex.quote(attached)}"
-        f" --ws-origin {shlex.quote(origin)}"
-        f" --cwd {shlex.quote(str((_home() / 'pages').resolve()))}"
+        f" --ws-origin {shlex.quote(origin)} --cwd {pages}"
     )
 
 
