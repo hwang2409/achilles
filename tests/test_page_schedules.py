@@ -80,6 +80,8 @@ def test_exact_keys_and_restart_coalescing_with_two_contenders(scheduled):
         "schedule:calendar:2026-01-01T00:01:00Z",
         "schedule:pulse:2026-01-01T00:01:00Z",
     ]
+    with store.transaction() as db:
+        db.execute("UPDATE page_job SET status='succeeded'")
     clock.now += 3601
     restarted = PageStore(store.root, clock=store.clock)
     second = queue(restarted)
@@ -312,7 +314,7 @@ def test_schedule_keeps_ticking_during_live_attempt(scheduled, monkeypatch):
 
         def observe_tick():
             tick()
-            if len(keys(store)) == 2:
+            if jobs.list_schedules("home")[0]["last_run_at"] == "2026-01-01T00:02:00Z":
                 loop.call_soon_threadsafe(queued_again.set)
 
         jobs.runtime._ensure_started = docker_ready
@@ -325,10 +327,8 @@ def test_schedule_keeps_ticking_during_live_attempt(scheduled, monkeypatch):
             await asyncio.wait_for(live.wait(), 5)
             clock.now += 60
             await asyncio.wait_for(queued_again.wait(), 5)
-            assert keys(store) == [
-                "schedule:pulse:2026-01-01T00:01:00Z",
-                "schedule:pulse:2026-01-01T00:02:00Z",
-            ]
+            # The live occurrence is still queued, so the next one coalesces.
+            assert keys(store) == ["schedule:pulse:2026-01-01T00:01:00Z"]
         finally:
             await asyncio.wait_for(jobs.aclose(), 5)
         assert stopped.is_set()
@@ -387,3 +387,108 @@ def test_interval_coalesces_past_exact_boundary_despite_float_rounding():
     first_due = 2147483630.0000002
     now = first_due + INTERVAL["interval_seconds"]
     assert next_run(INTERVAL, now, anchor=first_due) == first_due + 120
+
+
+def test_broken_schedule_fails_alone_and_job_loop_keeps_running(scheduled, monkeypatch):
+    import asyncio
+
+    store, clock = scheduled
+    store.write_page("home", files=package(INTERVAL, CRON))
+    with store.transaction() as db:
+        # Host tzdata can drop a zone after the declaration passed validation.
+        db.execute("UPDATE page_schedule SET timezone='Synthetic/Dropped' WHERE name='calendar'")
+    jobs = queue(store)
+
+    async def exercise():
+        ticked = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        tick = jobs.tick_schedules
+        count = 0
+
+        def observe_tick():
+            nonlocal count
+            tick()
+            count += 1
+            if count == 2:
+                loop.call_soon_threadsafe(ticked.set)
+
+        async def docker_ready():
+            pass
+
+        async def attempt(row):
+            return False
+
+        jobs.runtime._ensure_started = docker_ready
+        monkeypatch.setattr(jobs, "tick_schedules", observe_tick)
+        monkeypatch.setattr(jobs, "_attempt", attempt)
+        monkeypatch.setattr("achilles.page_jobs.POLL_SECONDS", 0.01)
+        clock.now += 60
+        jobs.task = asyncio.create_task(jobs._run())
+        try:
+            waiter = asyncio.create_task(ticked.wait())
+            await asyncio.wait({jobs.task, waiter}, timeout=5, return_when="FIRST_COMPLETED")
+            waiter.cancel()
+            assert not jobs.task.done(), "job loop stopped on one broken schedule"
+        finally:
+            jobs.task.cancel()
+            with pytest.raises(BaseException):
+                await asyncio.wait_for(jobs.task, 5)
+
+    asyncio.run(exercise())
+    assert keys(store) == ["schedule:pulse:2026-01-01T00:01:00Z"]
+    pulse, calendar = jobs.list_schedules("home")
+    assert (calendar["enabled"], calendar["error"]) == (False, "schedule_invalid")
+    assert (pulse["enabled"], pulse["error"]) == (True, None)
+    assert any(
+        (event["kind"], event["state"], event["summary"])
+        == ("schedule", "error", "calendar: schedule_invalid")
+        for event in store.page_events("home")["events"]
+    )
+    # A later activation recomputes a disabled schedule from the declaration.
+    store.write_page("home", files=package(INTERVAL, CRON))
+    assert all(row["enabled"] for row in jobs.list_schedules("home"))
+
+
+def test_schedule_faster_than_its_job_coalesces_instead_of_queueing(scheduled):
+    store, clock = scheduled
+    store.write_page("home", files=package(INTERVAL))
+    jobs = queue(store)
+    clock.now += 60
+    jobs.tick_schedules()
+    for status in ("queued", "running"):
+        with store.transaction() as db:
+            db.execute("UPDATE page_job SET status=?", (status,))
+        clock.now += 60
+        jobs.tick_schedules()
+        assert keys(store) == ["schedule:pulse:2026-01-01T00:01:00Z"]
+    assert jobs.list_schedules("home")[0]["next_run_at"] == "2026-01-01T00:04:00Z"
+    summaries = [
+        e["summary"] for e in store.page_events("home")["events"] if e["kind"] == "schedule"
+    ]
+    assert summaries.count("pulse: coalesced, previous work still active") == 2
+    with store.transaction() as db:
+        db.execute("UPDATE page_job SET status='succeeded'")
+    clock.now += 60
+    jobs.tick_schedules()
+    assert keys(store) == [
+        "schedule:pulse:2026-01-01T00:01:00Z",
+        "schedule:pulse:2026-01-01T00:04:00Z",
+    ]
+
+
+def test_open_activation_holds_ticks_until_it_settles(scheduled):
+    store, clock = scheduled
+    store.write_page("home", files=package(INTERVAL))
+    jobs = queue(store)
+    with store.transaction() as db:
+        db.execute(
+            "INSERT INTO activation_intent VALUES('home',1,1,'{}','{}','synthetic','prepared')"
+        )
+    clock.now += 60
+    jobs.tick_schedules()
+    assert keys(store) == []
+    assert jobs.list_schedules("home")[0]["next_run_at"] == "2026-01-01T00:01:00Z"
+    with store.transaction() as db:
+        db.execute("DELETE FROM activation_intent")
+    jobs.tick_schedules()
+    assert keys(store) == ["schedule:pulse:2026-01-01T00:01:00Z"]

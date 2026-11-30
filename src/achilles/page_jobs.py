@@ -265,19 +265,33 @@ class PageJobs:
                 f"SELECT s.*,p.active_code_revision {due} LIMIT 64", (stamp,)
             ).fetchall():
                 occurrence = row["next_run_at"]
-                key = f"schedule:{row['name']}:{_utc(occurrence)}"
-                future = next_run(row, stamp, anchor=occurrence)
-                error, receipt = None, None
+                prefix = f"schedule:{row['name']}:"
+                key = prefix + _utc(occurrence)
+                error, receipt, outcome = None, None, "queued " + row["job"]
                 try:
-                    receipt = self._enqueue(
-                        db, row["page_id"], {"name": row["job"], "idempotency_key": key}
-                    )
-                except PageRuntimeError as exc:
-                    error = exc.code
+                    future = next_run(row, stamp, anchor=occurrence)
+                except Exception:
+                    # One bad row (for example a zone dropped from tzdata) must not stop the loop.
+                    future, error = None, "schedule_invalid"
+                else:
+                    # A schedule faster than its job skips occurrences instead of queueing them.
+                    if db.execute(
+                        "SELECT 1 FROM page_job WHERE page_id=? AND name=? "
+                        "AND status IN ('queued','running') AND substr(idempotency_key,1,?)=?",
+                        (row["page_id"], row["job"], len(prefix), prefix),
+                    ).fetchone():
+                        outcome = "coalesced, previous work still active"
+                    else:
+                        try:
+                            receipt = self._enqueue(
+                                db, row["page_id"], {"name": row["job"], "idempotency_key": key}
+                            )
+                        except PageRuntimeError as exc:
+                            error = exc.code
                 db.execute(
-                    "UPDATE page_schedule SET last_run_at=?,next_run_at=?,error=? "
+                    "UPDATE page_schedule SET last_run_at=?,next_run_at=?,error=?,enabled=? "
                     "WHERE page_id=? AND name=?",
-                    (occurrence, future, error, row["page_id"], row["name"]),
+                    (occurrence, future, error, future is not None, row["page_id"], row["name"]),
                 )
                 append_page_event(
                     db,
@@ -285,7 +299,7 @@ class PageJobs:
                     row["active_code_revision"],
                     kind="schedule",
                     state="error" if error else "ok",
-                    summary=f"{row['name']}: {error or 'queued ' + row['job']}",
+                    summary=f"{row['name']}: {error or outcome}",
                     detail=key,
                     trace_id=receipt["trace_id"] if receipt else None,
                 )
