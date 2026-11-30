@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 import os
+import re
 import secrets
 import shlex
 from pathlib import Path
@@ -312,6 +313,7 @@ def create_app() -> Starlette:
                     "sandbox allow-scripts allow-forms allow-downloads allow-modals"
                 ),
                 "cache-control": "no-store",
+                "x-achilles-revision": str(code["version"]),
             },
         )
 
@@ -335,7 +337,7 @@ addEventListener('message',event=>{{if(event.source!==parent||event.origin===\"n
  const item=pending.get(event.data?.requestId);if(!item)return;pending.delete(event.data.requestId);
  event.data.ok?item.resolve(event.data.result):item.reject(event.data.result);
 }});
-addEventListener('error',event=>parent.postMessage({{...identity,runtimeError:String(event.message)}},'*'));
+addEventListener('error',event=>parent.postMessage({{...identity,runtimeError:String(event.message),line:event.lineno,column:event.colno}},'*'));
 addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,runtimeError:String(event.reason?.detail??event.reason)}},'*'));
 """
         return Response(
@@ -372,14 +374,38 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             },
         )
 
+    async def page_events(request):
+        if not _shell_authorized(request):
+            raise HTTPException(403, "shell request required")
+        revision = request.query_params.get("revision")
+        if revision is not None and not re.fullmatch(r"[0-9]{1,18}", revision):
+            raise HTTPException(400, "invalid revision")
+        try:
+            timeline = await anyio.to_thread.run_sync(
+                store.page_events, request.path_params["id"], int(revision) if revision else None
+            )
+        except KeyError as exc:
+            raise HTTPException(404, "page not found") from exc
+        return JSONResponse(timeline, headers={"cache-control": "no-store"})
+
     async def runtime_error(request):
         page_id = await require_page_bearer(request)
         body = await json_object(request)
         revision = body.get("revision")
         if isinstance(revision, bool) or not isinstance(revision, int):
             raise HTTPException(400, "revision must be an integer")
+
+        def coordinate(name):
+            value = body.get(name)
+            return value if type(value) is int and 0 < value <= 99_999_999 else None
+
         await anyio.to_thread.run_sync(
-            store.set_runtime_error, page_id, revision, str(body.get("error", "runtime error"))
+            store.set_runtime_error,
+            page_id,
+            revision,
+            str(body.get("error", "runtime error")),
+            coordinate("line"),
+            coordinate("column"),
         )
         return JSONResponse({"ok": True})
 
@@ -829,6 +855,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             Route("/api/pages/{id}/chats", register_chat, methods=["POST"]),
             Route("/api/pages/{id}/session", session, methods=["PUT"]),
             Route("/api/pages/{id}/credential", credential),
+            Route("/api/pages/{id}/events", page_events),
             Route("/api/pages/{id}/runtime-error", runtime_error, methods=["POST"]),
             Route("/api/pages/{id}/frame", page_frame),
             Route("/api/pages/{id}/frame-bootstrap.js", frame_bootstrap),

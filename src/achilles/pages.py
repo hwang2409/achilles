@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .page_build import PageBuildError, atomic_private_write, build_page, effective_dependencies
+from .page_events import PAGE_EVENT_LIMIT, append_page_event, build_diagnostic, runtime_diagnostic
 from .tools import TOOL_BUNDLE_SCHEMA, bundle_digest, canonical_bundle, validate_bundle
 from .validation import ValidationError, validate_schema
 
@@ -162,6 +163,10 @@ def bounded_inspect(value: dict[str, Any]) -> tuple[dict[str, Any], str]:
     # escaped non-ascii diagnostics can take up to 12 bytes per character
     while len(encoded.encode()) > INSPECT_MAX_BYTES and candidate and candidate["diagnostics"]:
         candidate["diagnostics"] = candidate["diagnostics"][: len(candidate["diagnostics"]) // 2]
+        encoded = json.dumps(result, sort_keys=True, separators=(",", ":"))
+    events = result.get("events")
+    while len(encoded.encode()) > INSPECT_MAX_BYTES and events:
+        events.pop()
         encoded = json.dumps(result, sort_keys=True, separators=(",", ":"))
     if len(encoded.encode()) > INSPECT_MAX_BYTES:
         raise ValidationError("", f"inspectable page <= {INSPECT_MAX_BYTES} bytes", "too_large")
@@ -428,6 +433,15 @@ def _add_archived_at(db: sqlite3.Connection, database: Path) -> None:
     db.commit()
 
 
+def _recent_page_events(db, page_id: str, limit: int) -> list[dict[str, Any]]:
+    return [
+        dict(row)
+        for row in db.execute(
+            "SELECT * FROM page_event WHERE page_id=? ORDER BY id DESC LIMIT ?", (page_id, limit)
+        )
+    ]
+
+
 class PageStore:
     def __init__(self, root: Path):
         self.root = root
@@ -439,7 +453,7 @@ class PageStore:
         self.block_model_backup = block_model_backup(self._database)
         db = self._connect()
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3, 4, 5):
+        if version not in (0, 1, 2, 3, 4, 5, 6):
             db.close()
             raise RuntimeError(f"unsupported Achilles database version: {version}")
         if version in (1, 2, 3):
@@ -464,6 +478,13 @@ class PageStore:
           created_at TEXT NOT NULL,
           PRIMARY KEY(page_id, version)
         );
+        CREATE TABLE IF NOT EXISTS page_event (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, page_id TEXT NOT NULL REFERENCES page(id),
+          revision INTEGER, kind TEXT NOT NULL CHECK(length(kind) BETWEEN 1 AND 40),
+          state TEXT NOT NULL CHECK(state IN ('ok','error','info')), created_at TEXT NOT NULL,
+          trace_id TEXT, summary TEXT NOT NULL, detail TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS page_event_page_id ON page_event(page_id, id);
         CREATE TABLE IF NOT EXISTS audit (
           id INTEGER PRIMARY KEY, page_id TEXT NOT NULL REFERENCES page(id),
           action TEXT NOT NULL, version_digest TEXT, created_at TEXT NOT NULL
@@ -531,7 +552,7 @@ class PageStore:
         db.execute(
             "INSERT OR IGNORE INTO chat(session_id,page_id,created_at,updated_at) SELECT zeta_session_id,id,created_at,updated_at FROM page WHERE zeta_session_id IS NOT NULL"  # noqa: E501
         )
-        db.execute("PRAGMA user_version = 5")
+        db.execute("PRAGMA user_version = 6")
         db.commit()
         db.close()
         self._chmod_db()
@@ -739,9 +760,30 @@ class PageStore:
             "collections": {collection: count for collection, count in counts},
         }
 
-    def inspect_page(self, page_id: str) -> dict[str, Any]:
+    def inspect_page(self, page_id: str, include_events: bool = False) -> dict[str, Any]:
         with self._connect() as db:
-            return self._inspect_page(db, page_id)
+            result = self._inspect_page(db, page_id)
+            if include_events:
+                result["events"] = _recent_page_events(db, page_id, 10)
+            return result
+
+    def page_events(self, page_id: str, revision: int | None = None) -> dict[str, Any]:
+        with self._connect() as db:
+            page = db.execute("SELECT route,title FROM page WHERE id=?", (page_id,)).fetchone()
+            if page is None:
+                raise KeyError(page_id)
+            events = _recent_page_events(db, page_id, PAGE_EVENT_LIMIT)
+            code = (
+                db.execute(
+                    "SELECT version,created_at,digest,artifact_size, "
+                    "diagnostics IS NOT NULL AS failed "
+                    "FROM code_revision WHERE page_id=? AND version=?",
+                    (page_id, revision),
+                ).fetchone()
+                if revision is not None
+                else None
+            )
+            return {**page, "events": events, "revision": dict(code) if code else None}
 
     def versions(self, page_id: str) -> dict[str, Any]:
         """The page's code and tool versions, newest first, for the user's history list."""
@@ -1273,6 +1315,15 @@ class PageStore:
                         stamp,
                     ),
                 )
+                append_page_event(
+                    db,
+                    page_id,
+                    1,
+                    kind="build",
+                    state="ok",
+                    summary="Build succeeded",
+                    detail=f"Bundle size: {built['size']:,} bytes.",
+                )
                 db.execute(
                     "INSERT INTO audit(page_id,action,version_digest,created_at) VALUES(?,?,?,?)",
                     (page_id, "create_page", built["digest"], stamp),
@@ -1515,6 +1566,19 @@ class PageStore:
                     stamp,
                 ),
             )
+            append_page_event(
+                db,
+                page_id,
+                version,
+                kind="build",
+                state="ok" if diagnostics is None else "error",
+                summary="Build succeeded"
+                if diagnostics is None
+                else f"Build failed ({error_code})",
+                detail=f"Bundle size: {size:,} bytes."
+                if diagnostics is None
+                else build_diagnostic(error_code, diagnostics),
+            )
             if diagnostics is None:
                 db.execute(
                     "UPDATE page SET active_code_revision=?,updated_at=? WHERE id=?",
@@ -1701,18 +1765,55 @@ class PageStore:
             )
             if built["digest"] != code["digest"]:
                 raise PageBuildError("the rebuilt artifact differs from the saved revision")
-        except PageBuildError:
+        except PageBuildError as exc:
             self._failed_rebuilds[failed] = time.monotonic()
+            with self.transaction() as db:
+                append_page_event(
+                    db,
+                    page_id,
+                    code["version"],
+                    kind="build",
+                    state="error",
+                    summary="Missing bundle could not be rebuilt",
+                    detail=build_diagnostic(exc.code, exc.diagnostics),
+                )
             raise
+        with self.transaction() as db:
+            append_page_event(
+                db,
+                page_id,
+                code["version"],
+                kind="build",
+                state="ok",
+                summary="Missing bundle rebuilt",
+                detail=f"Bundle size: {built['size']:,} bytes.",
+            )
 
-    def set_runtime_error(self, page_id: str, revision: int, error: str) -> None:
+    def set_runtime_error(
+        self,
+        page_id: str,
+        revision: int,
+        error: str,
+        line: int | None = None,
+        column: int | None = None,
+    ) -> None:
         # keep the first error: it is the cause, and an error loop then writes nothing more
         with self.transaction() as db:
-            db.execute(
+            changed = db.execute(
                 "UPDATE code_revision SET runtime_error=? "
                 "WHERE page_id=? AND version=? AND runtime_error IS NULL",
                 (error[:4000], page_id, revision),
-            )
+            ).rowcount
+            if changed:
+                append_page_event(
+                    db,
+                    page_id,
+                    revision,
+                    kind="runtime",
+                    state="error",
+                    summary="Frame error",
+                    detail=runtime_diagnostic(error, line, column),
+                )
 
     def tool_bundle(self, page_id: str, name: str) -> dict[str, Any] | None:
         with self._connect() as db:

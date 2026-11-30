@@ -51,6 +51,12 @@ const deadline = new Promise<void>((resolve) => setTimeout(() => { timedOut = tr
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
+  const frameUrl = `${input.origin}/api/pages/${encodeURIComponent(input.pageId)}/frame`;
+  page.on("response", (response) => {
+    if (response.url() !== frameUrl || !response.request().isNavigationRequest() || result.revision !== undefined) return;
+    const revision = Number(response.headers()["x-achilles-revision"]);
+    if (Number.isSafeInteger(revision) && revision > 0) result.revision = revision;
+  });
   await page.route(`${input.origin}${hostPath}`, (route) => route.fulfill({ contentType: "text/html", body: host }));
   page.on("console", (message) => { if (message.type() === "error") { const at = message.location(); consoleErrors.add(`${message.text()} (${at.url}:${at.lineNumber + 1})`); } });
   // a dialog left open would stall the page; accept it and report it

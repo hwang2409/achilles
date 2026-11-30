@@ -28,7 +28,7 @@ export const surfaceRoutes = ([
   { id: "create", label: "create", capability: "agent", icon: "m8 2 6 6-6 6-6-6z" },
 ] satisfies Entry[]).map((entry, order) => {
   const { path = `/${entry.id}`, parent } = entry as Entry;
-  return { ...entry, path, parent, order, match: (pathname: string) => pathname === path || (entry.children === true && pathname.startsWith(`${path}/`)) };
+  return { ...entry, path, parent, order, match: (pathname: string) => pathname === path || (entry.id === "pages" && pathname.startsWith(`${path}/health/`)) || (entry.children === true && pathname.startsWith(`${path}/`)) };
 });
 
 export type SurfaceRoute = (typeof surfaceRoutes)[number];
