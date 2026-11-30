@@ -3,7 +3,9 @@
 import json
 import re
 import secrets
+import sqlite3
 from contextlib import closing
+from functools import wraps
 from hashlib import sha256
 
 from .page_runtime import PageRuntimeError, _json
@@ -20,6 +22,19 @@ _ACTIVE = (
     "SELECT h.*,p.active_code_revision FROM page_webhook h JOIN page p ON p.id=h.page_id "
     "WHERE h.public_id=? AND p.archived_at IS NULL"
 )
+
+
+def _store_errors(method):
+    """Callers outside the page storage modules see only `webhook_unavailable`."""
+
+    @wraps(method)
+    def call(*args):
+        try:
+            return method(*args)
+        except sqlite3.Error:
+            raise PageRuntimeError("webhook_unavailable") from None
+
+    return call
 
 
 class PageWebhooks:
@@ -43,6 +58,7 @@ class PageWebhooks:
                 )
             ]
 
+    @_store_errors
     def configure(self, page, name, action):
         token = TOKEN_PREFIX + secrets.token_urlsafe(32) if action == "rotate" else None
         digest = sha256(token.encode()).digest() if token else None
@@ -86,10 +102,12 @@ class PageWebhooks:
             raise PageRuntimeError("webhook_unauthorized")
         return row
 
+    @_store_errors
     def authenticate(self, public_id, authorization):
         with closing(self.store._connect()) as db:
             self._authenticate(db, public_id, authorization)
 
+    @_store_errors
     def deliver(self, public_id, authorization, headers, raw):
         try:
             body = json.loads(raw.decode("utf-8"))

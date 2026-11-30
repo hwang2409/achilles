@@ -8,7 +8,6 @@ import os
 import re
 import secrets
 import shlex
-import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -306,8 +305,6 @@ class PageAuthMiddleware(BaseHTTPMiddleware):
             return fail("webhook_unavailable", 503)
         except ClientDisconnect:
             return fail("invalid_webhook_body", 400)
-        except sqlite3.Error:
-            return fail("webhook_unavailable", 503)
         return JSONResponse(
             {"receipt_id": receipt}, status_code=202, headers={"cache-control": "no-store"}
         )
@@ -486,9 +483,8 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
                 webhooks.configure, params["id"], params["name"], params["action"]
             )
         except PageRuntimeError as exc:
-            raise HTTPException(404, exc.code) from None
-        except sqlite3.Error:
-            raise HTTPException(503, "webhook_unavailable") from None
+            status = 503 if exc.code == "webhook_unavailable" else 404
+            raise HTTPException(status, exc.code) from None
         return JSONResponse(result, headers={"cache-control": "no-store"})
 
     async def runtime_error(request):

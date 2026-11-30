@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
-import sqlite3
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -725,8 +724,6 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs, webhooks):
                 result = {"error": error_document(exc)}
             except PageRuntimeError as exc:
                 result = {"error": exc.code}
-            except sqlite3.Error:
-                result = {"error": "page_store_unavailable"}
             else:
                 is_error = False
             return CallToolResult(
