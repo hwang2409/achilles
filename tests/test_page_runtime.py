@@ -13,13 +13,13 @@ from pathlib import Path
 
 import pytest
 import uvicorn
+from homes import app as guarded_app
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 
 from achilles import cli
 from achilles import page_runtime as runtime
 from achilles.page_runtime import PageRuntimeError
-from achilles.web import create_app
 
 
 @pytest.mark.parametrize("host", [None, "", "0.0.0.0", "::", "example.invalid", "192.0.2.1"])
@@ -29,7 +29,7 @@ def test_unsafe_bind_refuses_before_docker(host, monkeypatch, caplog):
 
     monkeypatch.setattr(runtime, "_docker", forbidden)
     caplog.set_level(logging.INFO, logger=runtime.__name__)
-    app = create_app(bind_host=host).app
+    app = guarded_app(bind_host=host).app
     with pytest.raises(PageRuntimeError, match="^runtime_bind_unsafe$"):
         asyncio.run(app.state.page_runtime.invoke("home", "run", None))
     assert "runner_refused" in caplog.text
@@ -127,7 +127,7 @@ def _seed(store, page, source: Path, revision=1):
 
 @asynccontextmanager
 async def _serve(bind_host: str):
-    app = create_app(bind_host=bind_host)
+    app = guarded_app(bind_host=bind_host)
     with socket.socket() as sock:
         sock.bind((bind_host, 0))
         port = sock.getsockname()[1]

@@ -825,6 +825,25 @@ class PageStore:
                 result["events"] = _recent_page_events(db, page_id, 10)
             return result
 
+    def record_runner_event(
+        self, page_id: str, revision: int | None, summary: str, code: str | None
+    ) -> bool:
+        try:
+            with self.transaction() as db:
+                if db.execute("SELECT 1 FROM page WHERE id=?", (page_id,)).fetchone():
+                    append_page_event(
+                        db,
+                        page_id,
+                        revision,
+                        kind="runner",
+                        state="ok" if summary == "runner_started" else "error",
+                        summary=summary,
+                        detail=code or "",
+                    )
+        except sqlite3.Error:
+            return False
+        return True
+
     def page_events(self, page_id: str, revision: int | None = None) -> dict[str, Any]:
         with self._connect() as db:
             page = db.execute("SELECT route,title FROM page WHERE id=?", (page_id,)).fetchone()

@@ -9,7 +9,6 @@ import logging
 import os
 import re
 import secrets
-import sqlite3
 import stat
 import subprocess
 import tempfile
@@ -22,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .page_build import _BUILD_IMAGE
-from .pages import PageStore, append_page_event
+from .pages import PageStore
 
 _BODY = 1024 * 1024
 _FRAME = 2 * _BODY
@@ -492,23 +491,10 @@ class PageRuntime:
     async def _event(
         self, page: str, summary: str, code: str | None = None, revision: int | None = None
     ) -> None:
-        def append() -> None:
-            with self.store.transaction() as db:
-                if db.execute("SELECT 1 FROM page WHERE id=?", (page,)).fetchone():
-                    append_page_event(
-                        db,
-                        page,
-                        revision,
-                        kind="runner",
-                        state="ok" if summary == "runner_started" else "error",
-                        summary=summary,
-                        detail=code or "",
-                    )
-
         _LOG.info("page runtime: %s page=%s code=%s", summary, page, code)
-        try:
-            await asyncio.to_thread(append)
-        except sqlite3.Error:
+        if not await asyncio.to_thread(
+            self.store.record_runner_event, page, revision, summary, code
+        ):
             _LOG.warning("could not persist page runtime event")
 
     async def invoke(
