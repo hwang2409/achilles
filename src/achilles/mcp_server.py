@@ -16,13 +16,13 @@ from mcp.types import (
     ToolAnnotations,
 )
 
-from .page_events import append_page_event
 from .pages import (
     CREATE_PAGE_SCHEMA,
     EDIT_PAGE_SCHEMA,
     READ_PAGE_FILE_SCHEMA,
     RESTORE_VERSION_SCHEMA,
     PageStore,
+    append_page_event,
     bounded_inspect,
     edits_own_page,
 )
@@ -147,6 +147,30 @@ def _inspect_result(value: dict[str, Any]) -> CallToolResult:
 
 def _inspect_error() -> CallToolResult:
     return _safe_error(ValidationError("", "authorized page", "forbidden"))
+
+
+def _render_health(result: dict[str, Any]) -> tuple[bool, str]:
+    # Screenshots, visible text, console output and request URLs can carry secrets.
+    counts = {
+        label: len(result.get(key, []))
+        for key, label in (
+            ("page_errors", "Page error entries"),
+            ("console_errors", "Console error entries"),
+            ("failed_requests", "Failed request entries"),
+            ("bridge_rejections", "Bridge rejection entries"),
+        )
+    }
+    ready, timed_out = result.get("ready"), result.get("timed_out")
+    failed = bool(not ready or timed_out or result.get("error") or any(counts.values()))
+    detail = "\n".join(
+        (
+            f"Ready: {'yes' if ready else 'no'}",
+            f"Timed out: {'yes' if timed_out else 'no'}",
+            *(f"{label}: {count}" for label, count in counts.items()),
+            f"Screenshot returned to chat: {'yes' if result.get('screenshot') else 'no'}",
+        )
+    )
+    return failed, detail
 
 
 def _with_note(result: dict[str, Any], note: str | None) -> dict[str, Any]:
@@ -454,32 +478,7 @@ def build_mcp(store: PageStore):
             return CallToolResult(isError=True, content=[TextContent(type="text", text=str(exc))])
         finally:
             renders.release()
-        # Screenshots, visible text, console output and request URLs can carry secrets.
-        failed = bool(
-            not result.get("ready")
-            or result.get("error")
-            or result.get("timed_out")
-            or result.get("page_errors")
-            or result.get("console_errors")
-            or result.get("failed_requests")
-            or result.get("bridge_rejections")
-        )
-        detail = "\n".join(
-            (
-                f"Ready: {'yes' if result.get('ready') else 'no'}",
-                f"Timed out: {'yes' if result.get('timed_out') else 'no'}",
-                *(
-                    f"{label}: {len(result.get(key, []))}"
-                    for key, label in (
-                        ("page_errors", "Page error entries"),
-                        ("console_errors", "Console error entries"),
-                        ("failed_requests", "Failed request entries"),
-                        ("bridge_rejections", "Bridge rejection entries"),
-                    )
-                ),
-                f"Screenshot returned to chat: {'yes' if result.get('screenshot') else 'no'}",
-            )
-        )
+        failed, detail = _render_health(result)
         await anyio.to_thread.run_sync(
             lambda: record_render(
                 "Render reported errors" if failed else "Render succeeded",

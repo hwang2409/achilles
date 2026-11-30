@@ -310,7 +310,10 @@ def test_v4_database_migrates_to_v5_with_a_backup_and_keeps_every_row(tmp_path, 
 
     PageStore(tmp_path)
 
-    assert capsys.readouterr().out.strip() == f"Achilles database backup: {backup}"
+    assert capsys.readouterr().out.strip().splitlines() == [
+        f"Achilles database backup: {backup}",
+        f"Achilles database backup: {database}.pre-page-events-v5.backup",
+    ]
     assert backup.is_file(), "the v4 -> v5 migration wrote no backup"
     with sqlite3.connect(backup) as db:
         # the backup is the database as it was before any v5 write
@@ -331,7 +334,7 @@ def test_v4_database_migrates_to_v5_with_a_backup_and_keeps_every_row(tmp_path, 
     assert [path.name for path in tmp_path.iterdir() if path.name.endswith(".tmp")] == []
 
 
-def test_fresh_database_starts_at_v5_without_a_backup(tmp_path, capsys):
+def test_fresh_database_starts_at_v6_without_a_backup(tmp_path, capsys):
     PageStore(tmp_path)
     database = tmp_path / "achilles.sqlite3"
     with sqlite3.connect(database) as db:
@@ -345,9 +348,9 @@ def test_newer_database_is_refused_before_any_write(tmp_path):
     database = tmp_path / "achilles.sqlite3"
     with sqlite3.connect(database) as db:
         db.execute("CREATE TABLE page (id TEXT PRIMARY KEY)")
-        db.execute("PRAGMA user_version = 6")
+        db.execute("PRAGMA user_version = 7")
     content = database.read_bytes()
-    with pytest.raises(RuntimeError, match="unsupported Achilles database version: 6"):
+    with pytest.raises(RuntimeError, match="unsupported Achilles database version: 7"):
         PageStore(tmp_path)
     assert database.read_bytes() == content
     assert sorted(path.name for path in tmp_path.glob("*.backup")) == []
@@ -562,7 +565,19 @@ def test_existing_database_gains_a_bounded_page_timeline(tmp_path) -> None:
     assert store.page_code("home")["source"] == "existing source"
     assert store.page_events("home")["events"] == []
 
-    from achilles.page_events import PAGE_EVENT_DETAIL_CHARS, PAGE_EVENT_LIMIT, append_page_event
+    backup = tmp_path / "achilles.sqlite3.pre-page-events-v5.backup"
+    assert backup.is_file(), "the page event migration must keep the original v5 database"
+    with sqlite3.connect(backup) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("SELECT source FROM code_revision").fetchone() == ("existing source",)
+        assert (
+            db.execute("SELECT name FROM sqlite_master WHERE name='page_event'").fetchone() is None
+        )
+    saved = backup.read_bytes()
+    PageStore(tmp_path)
+    assert backup.read_bytes() == saved
+
+    from achilles.pages import PAGE_EVENT_DETAIL_CHARS, PAGE_EVENT_LIMIT, append_page_event
 
     with store.transaction() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 6
@@ -582,14 +597,18 @@ def test_existing_database_gains_a_bounded_page_timeline(tmp_path) -> None:
                 detail="x" * (PAGE_EVENT_DETAIL_CHARS + 1),
                 trace_id="synthetic-trace",
             )
-    sentinel = "fake_token_very_private"
-    store.set_runtime_error("home", 1, "Uncaught TypeError: " + sentinel * 500)
+    message = "Uncaught TypeError: missing fixture field. "
+    store.set_runtime_error(
+        "home", 1, message + "Authorization: Bearer synthetic-secret\n" + message * 500
+    )
     store.set_runtime_error("home", 1, "duplicate")
     events = store.page_events("home", 1)["events"]
     assert len(events) == PAGE_EVENT_LIMIT
     runtime, newest = events[:2]
     assert runtime["kind"] == "runtime" and runtime["detail"].endswith("[truncated]")
-    assert sentinel not in json.dumps(runtime)
+    assert runtime["detail"].startswith(message + "Authorization: Bearer [redacted]\n")
+    assert "synthetic-secret" not in runtime["detail"]
+    assert len(runtime["detail"]) == PAGE_EVENT_DETAIL_CHARS
     assert newest["summary"] == str(PAGE_EVENT_LIMIT) and events[-1]["summary"] == "2"
     assert len(newest["detail"]) == PAGE_EVENT_DETAIL_CHARS
     assert newest["detail"].endswith("[truncated]")

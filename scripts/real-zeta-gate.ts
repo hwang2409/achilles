@@ -1260,7 +1260,7 @@ with _database() as db:
       name: "page show-more non-final",
       run: async () => {
         await page.goto(`${origin}/pages`);
-        const links = page.locator(".page-list a");
+        const links = page.locator(".page-list a[data-page-id]");
         const showMore = page.getByRole("button", { name: "show more pages" });
         await gateWait.playwright(showMore, "waitFor");
         const before = await links.count();
@@ -1276,7 +1276,7 @@ with _database() as db:
       name: "page show-more final",
       run: async () => {
         await page.goto(`${origin}/pages`);
-        const links = page.locator(".page-list a");
+        const links = page.locator(".page-list a[data-page-id]");
         const showMore = page.getByRole("button", { name: "show more pages" });
         await gateWait.playwright(showMore, "waitFor");
         const beforeFirst = await links.count();
@@ -1296,7 +1296,7 @@ with _database() as db:
       name: "page continuation retry",
       run: async () => {
         await page.goto(`${origin}/pages`);
-        const links = page.locator(".page-list a");
+        const links = page.locator(".page-list a[data-page-id]");
         const showMore = page.getByRole("button", { name: "show more pages" });
         await gateWait.playwright(showMore, "waitFor");
         const before = await links.count();
@@ -1336,7 +1336,7 @@ with _database() as db:
           await route.continue();
         };
         await page.route("**/api/pages?**", holdContinuation);
-        const links = page.locator(".page-list a");
+        const links = page.locator(".page-list a[data-page-id]");
         const before = await links.count();
         const search = page.locator(".chat-search input");
         try {

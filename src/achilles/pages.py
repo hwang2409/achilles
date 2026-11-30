@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -12,10 +13,9 @@ import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .page_build import PageBuildError, atomic_private_write, build_page, effective_dependencies
-from .page_events import PAGE_EVENT_LIMIT, append_page_event, build_diagnostic, runtime_diagnostic
 from .tools import TOOL_BUNDLE_SCHEMA, bundle_digest, canonical_bundle, validate_bundle
 from .validation import ValidationError, validate_schema
 
@@ -151,12 +151,15 @@ def bounded_inspect(value: dict[str, Any]) -> tuple[dict[str, Any], str]:
     encoded = json.dumps(result, sort_keys=True, separators=(",", ":"))
     if len(encoded.encode()) <= INSPECT_MAX_BYTES:
         return result, encoded
+    events = result.get("events")
     code = result.get("code")
     if isinstance(code, dict):
         code.pop("source", None)
         code.pop("lockfile", None)
         code.pop("warnings", None)
         code.pop("revisions", None)
+        if events:
+            code.pop("runtime_error", None)  # detail is in the timeline instead
     result["truncated"] = True
     encoded = json.dumps(result, sort_keys=True, separators=(",", ":"))
     candidate = result.get("candidate")
@@ -164,9 +167,12 @@ def bounded_inspect(value: dict[str, Any]) -> tuple[dict[str, Any], str]:
     while len(encoded.encode()) > INSPECT_MAX_BYTES and candidate and candidate["diagnostics"]:
         candidate["diagnostics"] = candidate["diagnostics"][: len(candidate["diagnostics"]) // 2]
         encoded = json.dumps(result, sort_keys=True, separators=(",", ":"))
-    events = result.get("events")
     while len(encoded.encode()) > INSPECT_MAX_BYTES and events:
-        events.pop()
+        if len(events) == 1 and len(events[0]["detail"]) > 2 * len(TRUNCATED):
+            detail = events[0]["detail"]
+            events[0]["detail"] = detail[: len(detail) // 2] + TRUNCATED
+        else:
+            events.pop()
         encoded = json.dumps(result, sort_keys=True, separators=(",", ":"))
     if len(encoded.encode()) > INSPECT_MAX_BYTES:
         raise ValidationError("", f"inspectable page <= {INSPECT_MAX_BYTES} bytes", "too_large")
@@ -433,6 +439,62 @@ def _add_archived_at(db: sqlite3.Connection, database: Path) -> None:
     db.commit()
 
 
+def _create_page_event_table(db: sqlite3.Connection) -> None:
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS page_event (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, page_id TEXT NOT NULL REFERENCES page(id),
+          revision INTEGER, kind TEXT NOT NULL CHECK(length(kind) BETWEEN 1 AND 40),
+          state TEXT NOT NULL CHECK(state IN ('ok','error','info')), created_at TEXT NOT NULL,
+          trace_id TEXT, summary TEXT NOT NULL, detail TEXT NOT NULL
+        )
+    """)
+    db.execute("CREATE INDEX IF NOT EXISTS page_event_page_id ON page_event(page_id, id)")
+
+
+def _add_page_events(db: sqlite3.Connection, database: Path) -> None:
+    """Migrate v5 to v6: back up the database once, then add the page timeline."""
+    _backup_once(db, Path(str(database) + ".pre-page-events-v5.backup"))
+    db.execute("BEGIN IMMEDIATE")
+    if db.execute("PRAGMA user_version").fetchone()[0] == 5:
+        _create_page_event_table(db)
+        db.execute("PRAGMA user_version = 6")
+    db.commit()
+
+
+PAGE_EVENT_LIMIT = 100
+PAGE_EVENT_DETAIL_CHARS = 4000
+TRUNCATED = "… [truncated]"
+
+
+def append_page_event(
+    db: sqlite3.Connection,
+    page_id: str,
+    revision: int | None,
+    *,
+    kind: str,
+    state: Literal["ok", "error", "info"],
+    summary: str,
+    detail: str = "",
+    trace_id: str | None = None,
+) -> None:
+    """Append and prune in the caller's write transaction. Never pass raw payloads or secrets."""
+    # Keep diagnostic text, but not credentials in explicit bearer headers or URL userinfo.
+    detail = re.sub(r"(?i)(\bBearer[ \t]+)[A-Za-z0-9._~+/=-]+", r"\1[redacted]", detail)
+    detail = re.sub(r"(?i)(https?://)[^/\s@]+@", r"\1[redacted]@", detail)
+    if len(detail) > PAGE_EVENT_DETAIL_CHARS:
+        detail = detail[: PAGE_EVENT_DETAIL_CHARS - len(TRUNCATED)] + TRUNCATED
+    db.execute(
+        "INSERT INTO page_event(page_id,revision,kind,state,created_at,trace_id,summary,detail) "
+        "VALUES(?,?,?,?,?,?,?,?)",
+        (page_id, revision, kind, state, datetime.now(UTC).isoformat(), trace_id, summary, detail),
+    )
+    db.execute(
+        "DELETE FROM page_event WHERE page_id=? AND id <= ("
+        "SELECT id FROM page_event WHERE page_id=? ORDER BY id DESC LIMIT 1 OFFSET ?) ",
+        (page_id, page_id, PAGE_EVENT_LIMIT),
+    )
+
+
 def _recent_page_events(db, page_id: str, limit: int) -> list[dict[str, Any]]:
     return [
         dict(row)
@@ -461,6 +523,8 @@ class PageStore:
             _drop_block_model(db, self._database)
         elif version == 4:
             _add_archived_at(db, self._database)
+        if db.execute("PRAGMA user_version").fetchone()[0] == 5:
+            _add_page_events(db, self._database)
         db.executescript("""
         CREATE TABLE IF NOT EXISTS page (
           id TEXT PRIMARY KEY, route TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
@@ -478,13 +542,6 @@ class PageStore:
           created_at TEXT NOT NULL,
           PRIMARY KEY(page_id, version)
         );
-        CREATE TABLE IF NOT EXISTS page_event (
-          id INTEGER PRIMARY KEY AUTOINCREMENT, page_id TEXT NOT NULL REFERENCES page(id),
-          revision INTEGER, kind TEXT NOT NULL CHECK(length(kind) BETWEEN 1 AND 40),
-          state TEXT NOT NULL CHECK(state IN ('ok','error','info')), created_at TEXT NOT NULL,
-          trace_id TEXT, summary TEXT NOT NULL, detail TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS page_event_page_id ON page_event(page_id, id);
         CREATE TABLE IF NOT EXISTS audit (
           id INTEGER PRIMARY KEY, page_id TEXT NOT NULL REFERENCES page(id),
           action TEXT NOT NULL, version_digest TEXT, created_at TEXT NOT NULL
@@ -517,6 +574,7 @@ class PageStore:
         CREATE INDEX IF NOT EXISTS chat_page_updated_at ON chat(page_id, updated_at DESC);
         CREATE INDEX IF NOT EXISTS audit_page_digest ON audit(page_id, version_digest);
         """)
+        _create_page_event_table(db)
         columns = {row[1] for row in db.execute("PRAGMA table_info(page)")}
         if "create_mode" not in columns:
             db.execute("ALTER TABLE page ADD COLUMN create_mode INTEGER NOT NULL DEFAULT 0")
@@ -1575,9 +1633,7 @@ class PageStore:
                 summary="Build succeeded"
                 if diagnostics is None
                 else f"Build failed ({error_code})",
-                detail=f"Bundle size: {size:,} bytes."
-                if diagnostics is None
-                else build_diagnostic(error_code, diagnostics),
+                detail=f"Bundle size: {size:,} bytes." if diagnostics is None else diagnostics,
             )
             if diagnostics is None:
                 db.execute(
@@ -1775,7 +1831,7 @@ class PageStore:
                     kind="build",
                     state="error",
                     summary="Missing bundle could not be rebuilt",
-                    detail=build_diagnostic(exc.code, exc.diagnostics),
+                    detail=exc.diagnostics,
                 )
             raise
         with self.transaction() as db:
@@ -1797,12 +1853,15 @@ class PageStore:
         line: int | None = None,
         column: int | None = None,
     ) -> None:
+        # sqlite cannot store lone surrogates from a browser error report.
+        error = error.encode("utf-8", "ignore").decode()
+        detail = f"Bundle line {line}, column {column}\n{error}" if line and column else error
         # keep the first error: it is the cause, and an error loop then writes nothing more
         with self.transaction() as db:
             changed = db.execute(
                 "UPDATE code_revision SET runtime_error=? "
                 "WHERE page_id=? AND version=? AND runtime_error IS NULL",
-                (error[:4000], page_id, revision),
+                (error[:PAGE_EVENT_DETAIL_CHARS], page_id, revision),
             ).rowcount
             if changed:
                 append_page_event(
@@ -1812,7 +1871,7 @@ class PageStore:
                     kind="runtime",
                     state="error",
                     summary="Frame error",
-                    detail=runtime_diagnostic(error, line, column),
+                    detail=detail,
                 )
 
     def tool_bundle(self, page_id: str, name: str) -> dict[str, Any] | None:

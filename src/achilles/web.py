@@ -399,11 +399,15 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             value = body.get(name)
             return value if type(value) is int and 0 < value <= 99_999_999 else None
 
+        # The iframe does not get this credential; also reject an accidental echo in a report.
+        error = str(body.get("error", "runtime error")).replace(
+            request.headers["authorization"][7:], "[redacted]"
+        )
         await anyio.to_thread.run_sync(
             store.set_runtime_error,
             page_id,
             revision,
-            str(body.get("error", "runtime error")),
+            error,
             coordinate("line"),
             coordinate("column"),
         )
