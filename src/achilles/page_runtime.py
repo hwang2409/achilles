@@ -1,0 +1,592 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import ipaddress
+import json
+import logging
+import os
+import re
+import secrets
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+from collections.abc import Awaitable, Callable
+from contextlib import ExitStack, suppress
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .page_build import _BUILD_IMAGE
+from .pages import PageStore
+
+_BODY = 1024 * 1024
+_FRAME = 2 * _BODY
+_ARTIFACT = 16 * _BODY
+_HEARTBEAT_DEADLINE = 30
+_START_DEADLINE = 20
+_OWNER = "achilles.owner"
+_PAGE = "achilles.page-runtime"
+_WARM = threading.BoundedSemaphore(4)
+_ACTIVE = threading.BoundedSemaphore(2)
+_JOB = threading.BoundedSemaphore(1)
+_IMAGE_LOCK = threading.Lock()
+_ADMISSION_SECONDS = 5
+_LOG = logging.getLogger(__name__)
+_CHILD_ERRORS = {
+    "export_not_found",
+    "handler_exit",
+    "handler_failed",
+    "handler_protocol",
+    "handler_timeout",
+    "result_too_large",
+}
+
+
+class PageRuntimeError(Exception):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+def _loopback(host: str | None) -> bool:
+    # A hostname can be resolved differently by the OS and the Docker daemon.
+    try:
+        return host == "localhost" or (host is not None and ipaddress.ip_address(host).is_loopback)
+    except ValueError:
+        return False
+
+
+def _docker(
+    *args: str, timeout: float = 15, input: bytes | None = None
+) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["docker", *args], capture_output=True, input=input, timeout=timeout, check=False
+    )
+
+
+def _checked(*args: str, timeout: float = 15) -> None:
+    if _docker(*args, timeout=timeout).returncode:
+        raise PageRuntimeError("runner_unavailable")
+
+
+_FIREWALL_DOCKERFILE = f"""FROM {_BUILD_IMAGE}
+RUN apt-get update && apt-get install -y --no-install-recommends nftables=1.0.6-2+deb12u2 \
+    && rm -rf /var/lib/apt/lists/*
+""".encode()
+_FIREWALL_LABEL = "achilles.page-firewall-image"
+
+
+def _firewall_image() -> str:
+    digest = hashlib.sha256(_FIREWALL_DOCKERFILE).hexdigest()
+    tag = f"achilles-page-firewall:{digest[:16]}"
+    with _IMAGE_LOCK:
+        result = _docker("image", "inspect", "--format", "{{.Id}}", tag)
+        if result.returncode:
+            built = _docker(
+                "build",
+                "-t",
+                tag,
+                "--label",
+                f"{_FIREWALL_LABEL}={digest}",
+                "-",
+                input=_FIREWALL_DOCKERFILE,
+                timeout=180,
+            )
+            if built.returncode:
+                raise PageRuntimeError("runner_firewall_unavailable")
+        result = _docker(
+            "image",
+            "inspect",
+            "--format",
+            f'{{{{.Id}}}} {{{{index .Config.Labels "{_FIREWALL_LABEL}"}}}}',
+            tag,
+        )
+    ident, _, label = result.stdout.decode().strip().partition(" ")
+    if result.returncode or label != digest or not re.fullmatch(r"sha256:[a-f0-9]{64}", ident):
+        raise PageRuntimeError("runner_firewall_unavailable")
+    return ident
+
+
+def _firewall_rules(gateway: ipaddress.IPv4Address) -> bytes:
+    # Block destinations, not just DNS aliases. Run before Docker's DNS DNAT on loopback.
+    return f"""add table inet achilles
+add chain inet achilles output {{ type filter hook output priority -150; policy accept; }}
+add rule inet achilles output oifname lo ip daddr 127.0.0.11 udp dport 53 accept
+add rule inet achilles output oifname lo ip daddr 127.0.0.11 tcp dport 53 accept
+add rule inet achilles output oifname lo ip daddr 127.0.0.1 accept
+add rule inet achilles output ip daddr {gateway} drop
+add rule inet achilles output ip daddr {{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 }} drop
+add rule inet achilles output ip6 daddr {{ ::/128, ::1/128, fc00::/7, fe80::/10, ff00::/8 }} drop
+add chain inet achilles input {{ type filter hook input priority 0; policy drop; }}
+add rule inet achilles input iifname lo accept
+add rule inet achilles input ct state established,related accept
+""".encode()  # noqa: E501
+
+
+def _remove_owned(kind: str, name: str, owner: str) -> None:
+    labels = ".Config.Labels" if kind == "container" else ".Labels"
+    result = _docker(
+        kind, "inspect", "--format", f'{{{{.Id}}}} {{{{index {labels} "{_OWNER}"}}}}', name
+    )
+    if result.returncode and (b"No such" in result.stderr or b"not found" in result.stderr):
+        return
+    ident, _, label = result.stdout.decode().strip().partition(" ")
+    if result.returncode or label != owner or not re.fullmatch(r"[a-f0-9]{64}", ident):
+        raise PageRuntimeError("runner_cleanup_failed")
+    _checked(kind, "rm", *(["-f"] if kind == "container" else []), ident)
+
+
+def _supervisor() -> Path:
+    installed = Path(__file__).with_name("page-runner.ts")
+    return installed if installed.is_file() else installed.parents[2] / "scripts/page-runner.ts"
+
+
+def _stage(store: PageStore, page: str, revision: int, destination: Path) -> None:
+    # Stage only the active bundle, not a page-controlled directory or symlink target.
+    with ExitStack() as stack:
+        parent = os.open(store.root, os.O_RDONLY | os.O_DIRECTORY)
+        stack.callback(os.close, parent)
+        for part in ("pages", page, "runtime"):
+            parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            stack.callback(os.close, parent)
+        fd = os.open(f"{revision}.mjs", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        source = stack.enter_context(os.fdopen(fd, "rb"))
+        st = os.fstat(fd)
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or stat.S_IMODE(st.st_mode) != 0o600
+            or st.st_uid != os.getuid()
+            or st.st_nlink != 1
+            or st.st_size > _ARTIFACT
+        ):
+            raise PageRuntimeError("artifact_unavailable")
+        bundle = source.read(_ARTIFACT + 1)
+        if len(bundle) > _ARTIFACT:
+            raise PageRuntimeError("artifact_unavailable")
+    for path, data in (("supervisor.ts", _supervisor().read_bytes()), ("server.mjs", bundle)):
+        with os.fdopen(
+            os.open(destination / path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
+        ) as f:
+            f.write(data)
+
+
+def _json(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+
+def _reject_constant(_value: str) -> None:
+    raise ValueError("not JSON")
+
+
+async def _read_frame(stream: asyncio.StreamReader) -> dict:
+    wire = await stream.readuntil(b"\n")
+    if len(wire) > _FRAME:
+        raise PageRuntimeError("runner_unavailable")
+    frame = json.loads(wire.decode("utf-8"), parse_constant=_reject_constant)
+    if not isinstance(frame, dict) or type(frame.get("v")) is not int or frame["v"] != 1:
+        raise PageRuntimeError("runner_unavailable")
+    return frame
+
+
+@dataclass
+class _Invocation:
+    page: str
+    revision: int
+    id: str
+    token: str
+    deadline: float
+    result: asyncio.Future
+
+    def accept(self, frame: dict, now: float) -> None:
+        token = frame.get("token")
+        if (
+            self.result.done()
+            or now >= self.deadline
+            or frame.get("id") != self.id
+            or frame.get("page") != self.page
+            or type(frame.get("revision")) is not int
+            or frame["revision"] != self.revision
+            or not isinstance(token, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", token)
+            or not hmac.compare_digest(token, self.token)
+            or len(frame) != 7
+        ):
+            raise PageRuntimeError("runner_unavailable")
+        if "value" in frame and len(_json(frame["value"])) <= _BODY:
+            self.result.set_result((None, frame["value"]))
+        elif isinstance(frame.get("error"), str) and frame["error"] in _CHILD_ERRORS:
+            self.result.set_result((frame["error"], None))
+        else:
+            raise PageRuntimeError("runner_unavailable")
+
+
+class _Runner:
+    def __init__(self, runtime: PageRuntime, page: str, revision: int):
+        self.runtime = runtime
+        self.page = page
+        self.revision = revision
+        self.name = f"achilles-page-{runtime.owner}-{page}"
+        self.setup_name = self.name + "-setup"
+        self.app: asyncio.subprocess.Process | None = None
+        self.invocation: _Invocation | None = None
+        self.busy = True
+        self.stopping = False
+        self.idle_since = time.monotonic()
+        self.dispose_lock = asyncio.Lock()
+        self.cleaned = False
+        self.ready = asyncio.Event()
+        self.error: str | None = None
+        self.task = asyncio.create_task(self._run())
+
+    def _start(self, directory: Path) -> None:
+        try:
+            _stage(self.runtime.store, self.page, self.revision, directory)
+        except OSError:
+            raise PageRuntimeError("artifact_unavailable") from None
+        firewall = _firewall_image()
+        labels = ["--label", f"{_OWNER}={self.runtime.owner}", "--label", f"{_PAGE}={self.page}"]
+        _checked("network", "create", "--driver", "bridge", "--ipv6=false", *labels, self.name)
+        _checked(
+            "run",
+            "-d",
+            "--name",
+            self.name,
+            *labels,
+            f"--network={self.name}",
+            "--add-host=host.docker.internal:127.0.0.1",
+            "--init",
+            "--read-only",
+            "--ipc=none",
+            "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--restart=no",
+            "--memory=512m",
+            "--memory-swap=512m",
+            "--cpus=1",
+            "--pids-limit=128",
+            "--log-driver=none",
+            "--user",
+            f"{os.getuid()}:{os.getgid()}",
+            "--mount",
+            f"type=bind,src={directory}/supervisor.ts,dst=/run/achilles-supervisor.ts,readonly",
+            "--mount",
+            f"type=bind,src={directory}/server.mjs,dst=/run/achilles-server.mjs,readonly",
+            "--workdir=/tmp",
+            "--env=HOME=/tmp/home",
+            "--entrypoint=/bin/sleep",
+            _BUILD_IMAGE,
+            "infinity",
+            timeout=90,
+        )
+        gateway_result = _docker(
+            "network", "inspect", "--format", "{{(index .IPAM.Config 0).Gateway}}", self.name
+        )
+        try:
+            gateway = ipaddress.IPv4Address(gateway_result.stdout.decode().strip())
+        except ValueError:
+            raise PageRuntimeError("runner_firewall_unavailable") from None
+        if gateway_result.returncode:
+            raise PageRuntimeError("runner_firewall_unavailable")
+        result = _docker(
+            "run",
+            "-i",
+            "--name",
+            self.setup_name,
+            *labels,
+            f"--network=container:{self.name}",
+            "--user=0:0",
+            "--cap-drop=ALL",
+            "--cap-add=NET_ADMIN",
+            "--read-only",
+            "--security-opt=no-new-privileges",
+            "--log-driver=none",
+            "--memory=64m",
+            "--pids-limit=16",
+            "--entrypoint=/usr/sbin/nft",
+            firewall,
+            "-f",
+            "-",
+            input=_firewall_rules(gateway),
+        )
+        if result.returncode:
+            raise PageRuntimeError("runner_firewall_unavailable")
+        _remove_owned("container", self.setup_name, self.runtime.owner)
+
+    def _cleanup(self) -> None:
+        _remove_owned("container", self.setup_name, self.runtime.owner)
+        _remove_owned("container", self.name, self.runtime.owner)
+        _remove_owned("network", self.name, self.runtime.owner)
+
+    async def _run(self) -> None:
+        directory = None
+        try:
+            directory = await asyncio.to_thread(
+                tempfile.TemporaryDirectory, prefix="runner-", dir=self.runtime.store.root
+            )
+            await asyncio.to_thread(self._start, Path(directory.name).resolve())
+            if self.stopping:
+                return
+            # Docker init and PID 1 never inherit the supervisor's attached control pipes.
+            self.app = await asyncio.create_subprocess_exec(
+                "docker",
+                "exec",
+                "-i",
+                self.name,
+                "bun",
+                "/run/achilles-supervisor.ts",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                limit=_FRAME,
+            )
+            assert self.app.stdout is not None
+            if self.stopping:
+                return
+            async with asyncio.timeout(_START_DEADLINE):
+                if await _read_frame(self.app.stdout) != {"v": 1, "kind": "ready"}:
+                    raise PageRuntimeError("runner_unavailable")
+            await self.runtime._event(self.page, "runner_started")
+            self.ready.set()
+            deadline = time.monotonic() + _HEARTBEAT_DEADLINE
+            while not self.stopping:
+                async with asyncio.timeout(max(0, deadline - time.monotonic())):
+                    frame = await _read_frame(self.app.stdout)
+                if frame == {"v": 1, "kind": "heartbeat"}:
+                    deadline = time.monotonic() + _HEARTBEAT_DEADLINE
+                elif frame.get("kind") == "result" and self.invocation is not None:
+                    self.invocation.accept(frame, time.monotonic())
+                else:
+                    raise PageRuntimeError("runner_unavailable")
+        except (
+            PageRuntimeError,
+            OSError,
+            TimeoutError,
+            EOFError,
+            ValueError,
+            TypeError,
+            OverflowError,
+            RecursionError,
+            subprocess.TimeoutExpired,
+            asyncio.LimitOverrunError,
+        ) as exc:
+            if not self.stopping:
+                self.error = exc.code if isinstance(exc, PageRuntimeError) else "runner_unavailable"
+        finally:
+            self.stopping = True
+            if self.app is not None:
+                self._interrupt()
+                assert self.app.stdin is not None
+                self.app.stdin.close()
+                # Drain the bounded transport so a paused StreamReader can't delay wait().
+                assert self.app.stdout is not None
+                while await self.app.stdout.read(65536):
+                    pass
+                await self.app.wait()
+            await self._dispose()
+            if directory is not None:
+                await asyncio.to_thread(directory.cleanup)
+            if self.error is not None:
+                await self.runtime._event(self.page, "runner_crashed", self.error)
+            self.ready.set()
+            if self.invocation is not None and not self.invocation.result.done():
+                self.invocation.result.set_result(("runner_unavailable", None))
+
+    async def _dispose(self) -> None:
+        async with self.dispose_lock:
+            if self.cleaned:
+                return
+            try:
+                await asyncio.to_thread(self._cleanup)
+            except (PageRuntimeError, OSError, subprocess.TimeoutExpired):
+                await self.runtime._event(self.page, "runner_cleanup_failed")
+                return
+            self.cleaned = True
+            _WARM.release()
+            if self.runtime.runners.get(self.page) is self:
+                del self.runtime.runners[self.page]
+
+    def _interrupt(self) -> None:
+        if self.app is not None:
+            with suppress(ProcessLookupError):
+                self.app.kill()
+
+    async def close(self) -> None:
+        self.stopping = True
+        self._interrupt()
+        await asyncio.shield(self.task)
+        if not self.cleaned:
+            await self._dispose()
+
+    async def invoke(self, name: str, payload: bytes, timeout: float) -> Any:
+        await self.ready.wait()
+        if self.stopping:
+            raise PageRuntimeError(self.error or "runner_unavailable")
+        assert self.app is not None and self.app.stdin is not None
+        result = asyncio.get_running_loop().create_future()
+        call = _Invocation(
+            self.page,
+            self.revision,
+            secrets.token_hex(16),
+            secrets.token_hex(32),
+            time.monotonic() + timeout + 2,
+            result,
+        )
+        self.invocation = call
+        try:
+            head = _json(
+                {
+                    "v": 1,
+                    "kind": "invoke",
+                    "name": name,
+                    "page": self.page,
+                    "revision": self.revision,
+                    "id": call.id,
+                    "token": call.token,
+                    "timeout_ms": round(timeout * 1000),
+                }
+            )
+            async with asyncio.timeout_at(call.deadline):
+                self.app.stdin.write(head[:-1] + b',"input":' + payload + b"}\n")
+                await self.app.stdin.drain()
+                error, value = await result
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.error = "runner_unavailable"
+            await self.close()
+            raise PageRuntimeError("runner_unavailable") from None
+        finally:
+            self.invocation = None
+        if error:
+            raise PageRuntimeError(error)
+        return value
+
+
+def _try_slot(job: bool) -> bool:
+    if job and not _JOB.acquire(blocking=False):
+        return False
+    if _ACTIVE.acquire(blocking=False):
+        return True
+    if job:
+        _JOB.release()
+    return False
+
+
+class PageRuntime:
+    """Host-only active revision invocation. One in-flight call per page; no capabilities yet."""
+
+    def __init__(self, store: PageStore, bind_host: str | None):
+        self.store = store
+        self.enabled = _loopback(bind_host)
+        self.owner = secrets.token_hex(16)
+        self.runners: dict[str, _Runner] = {}
+        self.admitted: set[str] = set()
+        self.closed = False
+
+    async def _event(self, page: str, kind: str, code: str | None = None) -> None:
+        _LOG.info("page runtime: %s page=%s code=%s", kind, page, code)
+
+    async def invoke(
+        self,
+        page_id: str,
+        export: str,
+        payload: Any,
+        *,
+        timeout: float = 30,
+        claim_job: Callable[[], Awaitable[bool]] | None = None,
+    ) -> Any:
+        """Invoke the active export. A job is claimed only after securing dispatch capacity."""
+        if not re.fullmatch(r"[a-z0-9_-]{1,64}", page_id):
+            raise PageRuntimeError("page_not_found")
+        if not self.enabled:
+            await self._event(page_id, "runner_refused", "runtime_bind_unsafe")
+            raise PageRuntimeError("runtime_bind_unsafe")
+        if self.closed:
+            raise PageRuntimeError("runner_unavailable")
+        if (
+            not re.fullmatch(r"[A-Za-z_$][\w$]{0,127}", export, re.ASCII)
+            or not 0.001 <= timeout <= 30
+        ):
+            raise PageRuntimeError("invalid_invocation")
+        deadline = time.monotonic() + _ADMISSION_SECONDS
+        while True:
+            if self.closed:
+                raise PageRuntimeError("runner_unavailable")
+            current = self.runners.get(page_id)
+            if (
+                page_id not in self.admitted
+                and (current is None or not current.busy)
+                and _try_slot(claim_job is not None)
+            ):
+                self.admitted.add(page_id)
+                if current is not None:
+                    current.busy = True
+                break
+            if claim_job is not None or time.monotonic() >= deadline:
+                raise PageRuntimeError("runtime_busy")
+            await asyncio.sleep(0.05)
+
+        runner = current
+        try:
+            try:
+                wire = _json(payload)
+            except (ValueError, TypeError, RecursionError):
+                raise PageRuntimeError("invalid_invocation") from None
+            if len(wire) > _BODY:
+                raise PageRuntimeError("request_too_large")
+            page = await asyncio.to_thread(self.store.page, page_id)
+            if page is None or page["id"] != page_id or page["archived_at"] is not None:
+                raise PageRuntimeError("page_not_found")
+            revision = page["active_code_revision"]
+            if not revision:
+                raise PageRuntimeError("artifact_unavailable")
+            if runner is not None and (runner.stopping or runner.revision != revision):
+                await runner.close()
+                if not runner.cleaned:
+                    raise PageRuntimeError("runner_unavailable")
+                runner = None
+            if self.closed:
+                raise PageRuntimeError("runner_unavailable")
+            if runner is None:
+                if not _WARM.acquire(blocking=False):
+                    idle = min(
+                        (r for r in self.runners.values() if not r.busy),
+                        key=lambda r: r.idle_since,
+                        default=None,
+                    )
+                    if idle is None:
+                        raise PageRuntimeError("runtime_busy")
+                    idle.busy = True
+                    try:
+                        await idle.close()
+                    finally:
+                        idle.busy = False
+                    if self.closed or not _WARM.acquire(blocking=False):
+                        raise PageRuntimeError("runtime_busy")
+                runner = self.runners[page_id] = _Runner(self, page_id, revision)
+            if claim_job is not None:
+                await runner.ready.wait()
+                if runner.stopping:
+                    raise PageRuntimeError(runner.error or "runner_unavailable")
+                if not await claim_job():
+                    raise PageRuntimeError("job_not_claimed")
+            return await runner.invoke(export, wire, timeout)
+        except asyncio.CancelledError:
+            if runner is not None:
+                await runner.close()
+            raise
+        finally:
+            if runner is not None:
+                runner.idle_since = time.monotonic()
+                runner.busy = False
+            self.admitted.remove(page_id)
+            _ACTIVE.release()
+            if claim_job is not None:
+                _JOB.release()
+
+    async def aclose(self) -> None:
+        self.closed = True
+        await asyncio.gather(*(runner.close() for runner in list(self.runners.values())))

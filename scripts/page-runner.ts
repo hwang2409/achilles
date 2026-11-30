@@ -1,0 +1,176 @@
+import { Console } from 'node:console';
+import { once } from 'node:events';
+import { dlopen, ptr, toArrayBuffer } from 'bun:ffi';
+
+const FRAME = 2 * 1024 * 1024;
+const BODY = 1024 * 1024;
+const LOG = 64 * 1024;
+const revisionFile = '/run/achilles-server.mjs';
+const decoder = new TextDecoder('utf-8', { fatal: true });
+const encode = (value: unknown) => JSON.stringify(value);
+
+async function* lines(stream: AsyncIterable<Uint8Array>) {
+  const buf = Buffer.alloc(FRAME);
+  let used = 0;
+  for await (const input of stream) {
+    const chunk = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
+    for (let offset = 0; offset < chunk.length;) {
+      const end = chunk.indexOf(10, offset);
+      const count = (end < 0 ? chunk.length : end) - offset;
+      if (used + count >= FRAME) throw Error('frame');
+      chunk.copy(buf, used, offset, offset + count);
+      used += count;
+      if (end < 0) break;
+      yield JSON.parse(decoder.decode(buf.subarray(0, used)));
+      used = 0;
+      offset = end + 1;
+    }
+  }
+  if (used) throw Error('frame');
+}
+
+// Invoked only in production Docker. Never load a page in the supervisor process.
+async function child() {
+  globalThis.console = new Console(process.stderr);
+  const requests = lines(process.stdin);
+  const { value: { name, input } } = await requests.next();
+  await requests.return(undefined);
+  let result;
+  try {
+    const exports = await import(revisionFile);
+    result = typeof exports[name] === 'function'
+      ? { value: (await exports[name](input)) ?? null }
+      : { error: 'export_not_found' };
+  } catch {
+    result = { error: 'handler_failed' };
+  }
+  let wire;
+  try {
+    wire = encode(result);
+  } catch {
+    wire = encode({ error: 'handler_failed' });
+  }
+  if (Buffer.byteLength(wire) > BODY) wire = encode({ error: 'result_too_large' });
+  await new Promise<void>((resolve, reject) => {
+    process.stdout.write(wire + '\n', error => error ? reject(error) : resolve());
+  });
+  process.exit(0);
+}
+
+function processGuard() {
+  const { symbols: libc } = dlopen('libc.so.6', {
+    prctl: { args: ['i32', 'u64', 'u64', 'u64', 'u64'], returns: 'i32' },
+    waitpid: { args: ['i32', 'ptr', 'i32'], returns: 'i32' },
+    __errno_location: { args: [], returns: 'ptr' },
+  });
+  // Same uid, so hide this process's control FDs and adopt any detached descendants.
+  if (libc.prctl(4, 0, 0, 0, 0) || libc.prctl(36, 1, 0, 0, 0)) throw Error('prctl');
+  const errno = new Int32Array(toArrayBuffer(libc.__errno_location(), 0, 4));
+  const status = new Int32Array(1);
+  return () => {
+    let pid: number;
+    do { pid = libc.waitpid(-1, ptr(status), 1); } while (pid > 0);
+    // If any child remains (even a double fork), discard the whole container.
+    if (pid !== -1 || errno[0] !== 10) process.exit(70); // ECHILD
+  };
+}
+
+async function collect(stream: ReadableStream<Uint8Array>, limit: number, overflow: () => void) {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of stream) {
+    size += chunk.length;
+    if (size > limit) {
+      overflow();
+      break;
+    }
+    if (limit !== LOG) chunks.push(chunk); // logs are drained, never forwarded/persisted
+  }
+  return Buffer.concat(chunks);
+}
+
+async function invoke(frame, drained: () => void) {
+  const proc = Bun.spawn([process.execPath, import.meta.path, '--child'], {
+    cwd: '/tmp', env: { HOME: '/tmp', PATH: '/usr/local/bin:/usr/bin:/bin' },
+    stdin: new Blob([encode({ name: frame.name, input: frame.input }) + '\n']),
+    stdout: 'pipe', stderr: 'pipe',
+  });
+  let error: string | undefined;
+  function stop(code: string) {
+    error ??= code;
+    proc.kill(9);
+  }
+  const timer = setTimeout(() => stop('handler_timeout'), frame.timeout_ms);
+  const out = collect(proc.stdout, BODY, () => stop('result_too_large'));
+  const err = collect(proc.stderr, LOG, () => stop('result_too_large'));
+  try {
+    const code = await proc.exited;
+    drained();
+    const [data] = await Promise.all([out, err]);
+    if (error) return { error };
+    if (code === 137 || proc.signalCode === 'SIGKILL') process.exit(70);
+    if (code !== 0) return { error: 'handler_exit' };
+    try {
+      const result = JSON.parse(decoder.decode(data));
+      if (result && Object.keys(result).length === 1) {
+        if (Object.hasOwn(result, 'value')) return { value: result.value };
+        if (['export_not_found', 'handler_failed', 'result_too_large'].includes(result.error)) {
+          return { error: result.error };
+        }
+      }
+    } catch { /* invalid child response */ }
+    return { error: 'handler_protocol' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function send(frame: object) {
+  const wire = encode({ v: 1, ...frame }) + '\n';
+  if (Buffer.byteLength(wire) > FRAME) process.exit(70);
+  if (!process.stdout.write(wire)) await once(process.stdout, 'drain');
+}
+
+const digest = /^[a-f0-9]{64}$/;
+async function supervisor() {
+  const drained = processGuard();
+  let active = false;
+  let heartbeating = false;
+  await send({ kind: 'ready' });
+  const heartbeat = setInterval(async () => {
+    if (heartbeating) return;
+    heartbeating = true;
+    try { await send({ kind: 'heartbeat' }); } catch { process.exit(70); }
+    heartbeating = false;
+  }, 15_000);
+  try {
+    for await (const f of lines(process.stdin)) {
+      if (active || f?.v !== 1 || f.kind !== 'invoke' || Object.keys(f).length !== 9
+          || !/^[a-z0-9_-]{1,64}$/.test(f.page)
+          || !Number.isSafeInteger(f.revision) || f.revision < 1
+          || typeof f.token !== 'string' || !digest.test(f.token)
+          || typeof f.id !== 'string' || !/^[a-f0-9]{32}$/.test(f.id)
+          || typeof f.name !== 'string' || !/^[A-Za-z_$][\w$]{0,127}$/.test(f.name)
+          || !Object.hasOwn(f, 'input') || Buffer.byteLength(encode(f.input)) > BODY
+          || !Number.isSafeInteger(f.timeout_ms) || f.timeout_ms < 1 || f.timeout_ms > 30_000) {
+        process.exit(70);
+      }
+      active = true;
+      void (async () => {
+        const result = await invoke(f, drained);
+        active = false;
+        await send({ kind: 'result', id: f.id, token: f.token, page: f.page,
+          revision: f.revision, ...result });
+      })().catch(() => process.exit(70));
+    }
+  } finally {
+    clearInterval(heartbeat);
+  }
+}
+
+try {
+  if (process.argv[2] === '--child') await child();
+  else await supervisor();
+} catch {
+  process.exit(70);
+}

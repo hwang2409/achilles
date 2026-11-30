@@ -14,9 +14,10 @@ def main() -> None:
     serve.add_argument("--port", default=5190, type=int)
     args = parser.parse_args()
     if args.command == "serve":
-        from .web import approval_mode
+        from .web import approval_mode, create_app
 
         approval_mode()
         import uvicorn
 
-        uvicorn.run("achilles.web:create_app", factory=True, host=args.host, port=args.port)
+        host = "127.0.0.1" if args.host == "localhost" else args.host
+        uvicorn.run(create_app(bind_host=host), host=host, port=args.port)
