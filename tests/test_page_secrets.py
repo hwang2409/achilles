@@ -3,6 +3,7 @@ import json
 import secrets
 import sqlite3
 import stat
+from contextlib import closing
 
 import homes
 import pytest
@@ -155,6 +156,10 @@ def test_secrets_migration_backs_up_before_create(tmp_path):
         assert db.execute("PRAGMA user_version").fetchone() == (10,)
         assert db.execute("SELECT COUNT(*) FROM code_revision").fetchone() == (1,)
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='page_secret'").fetchone()
+    with closing(sqlite3.connect(tmp_path / "achilles.sqlite3")) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (12,)
+    with closing(sqlite3.connect(tmp_path / "achilles.sqlite3.pre-page-webhooks-v11.backup")) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (11,)
     original = backup.read_bytes()
     PageStore(tmp_path)
     assert backup.read_bytes() == original
