@@ -16,7 +16,7 @@ import { CHAT_MISSING_LINE, CHAT_MISSING_TITLE, CHAT_UNREADABLE_DETAIL, CHAT_UNR
 import { WRITE_SURFACE } from "../writeSurfaces";
 import { pendingApprovals } from "../zeta/approvals";
 import { toolPhraseParts } from "../chat/toolPhrase";
-import { PAGES_PROJECT_NAME } from "../zeta/project";
+import { readablePagesProject } from "../zeta/project";
 import "./sessions.css";
 
 type ContinueSession = (id: string, signal: AbortSignal) => Promise<string | null>;
@@ -91,12 +91,12 @@ function StateTag({ state, held }: { state: SessionRow["status"]; held: boolean 
 /** another zeta process (the tui, or another serve) holds the chat: only it can continue it */
 const heldElsewhere = (row: SessionRow) => row.inUse && !row.resident;
 
-// zeta serve reads only the chats of the project it runs in, "achilles pages" (zeta's read boundary, kept on purpose).
+// zeta serve reads only the chats of the project it runs in.
 // until the user decides whether chats of other projects show here, they are listed with a calm note: false hides them
 const SHOW_OTHER_PROJECT_CHATS = true;
 /** a chat of another zeta project (made in the zeta tui): this page cannot read or continue it */
-const otherProjectChat = (row: SessionRow, names: ProjectNames | undefined) =>
-  typeof row.project === "string" && !!names && names.get(row.project) !== PAGES_PROJECT_NAME;
+const otherProjectChat = (row: SessionRow, readableProjectId: string | undefined) =>
+  readableProjectId !== undefined && typeof row.project === "string" && row.project !== readableProjectId;
 
 // a first message often starts with markdown ("# Orchestrate", "> quote", "**bold**"); a title shows the words only.
 // "__" stays: it is more often a name (`__init__`) than bold
@@ -156,6 +156,7 @@ export function SessionsModule({ client, connecting, retry, newChat, chats, cont
     if (id) restore.current = id;
   }, [id, view]);
 
+  const readableProjectId = readablePagesProject(client);
   const rows = data?.items ?? [];
   const row = rows.find((one) => one.id === id);
   const owned = new Set(chats.map((chat) => chat.session_id));
@@ -172,9 +173,9 @@ export function SessionsModule({ client, connecting, retry, newChat, chats, cont
     </div> : <>
       {!client && <p className="sessions-notice" role="status">Zeta is offline · showing chats from {stamp(data.reportedAt)} <Button onClick={retry}>Retry now</Button></p>}
       <div className="sessions-split" data-detail={!!id || invalid}>
-        <SessionCatalog result={{ data, error, refreshing, refresh }} online={!!client} id={id} owned={owned} unsent={unsent} names={names} search={search} rowRefs={rowRefs} follow={follow} />
+        <SessionCatalog result={{ data, error, refreshing, refresh }} online={!!client} id={id} owned={owned} unsent={unsent} names={names} readableProjectId={readableProjectId} search={search} rowRefs={rowRefs} follow={follow} />
         <DetailPane id={id} row={row} view={view} invalid={invalid} complete={data.complete} reader={reader} names={names}
-          chat={row && chats.find((chat) => chat.session_id === row.id)} detail={detail} follow={follow} continueSession={continueSession} />
+          other={!!row && otherProjectChat(row, readableProjectId)} chat={row && chats.find((chat) => chat.session_id === row.id)} detail={detail} follow={follow} continueSession={continueSession} />
       </div>
     </>}
   </section>;
@@ -183,12 +184,12 @@ export function SessionsModule({ client, connecting, retry, newChat, chats, cont
 const any = "Any";
 type Follow = (event: MouseEvent<HTMLAnchorElement>, url: string) => void;
 type CatalogResult = ReturnType<typeof useRead<Awaited<ReturnType<SessionsReader["catalog"]>>>>;
-function SessionCatalog({ result, online, id, owned, unsent, names, search, rowRefs, follow }: {
-  result: CatalogResult & { data: NonNullable<CatalogResult["data"]> }; online: boolean; id?: string; owned: Set<string>; unsent?: Set<string>; names?: ProjectNames;
+function SessionCatalog({ result, online, id, owned, unsent, names, readableProjectId, search, rowRefs, follow }: {
+  result: CatalogResult & { data: NonNullable<CatalogResult["data"]> }; online: boolean; id?: string; owned: Set<string>; unsent?: Set<string>; names?: ProjectNames; readableProjectId?: string;
   search: RefObject<HTMLInputElement | null>; rowRefs: RefObject<Map<string, HTMLAnchorElement>>; follow: Follow;
 }) {
   const { data, error, refreshing, refresh } = result;
-  const rows = data.items.filter((one) => one.id === id || ((!!one.preview || !unsent?.has(one.id)) && (SHOW_OTHER_PROJECT_CHATS || !otherProjectChat(one, names))));
+  const rows = data.items.filter((one) => one.id === id || ((!!one.preview || !unsent?.has(one.id)) && (SHOW_OTHER_PROJECT_CHATS || !otherProjectChat(one, readableProjectId))));
   const [query, setQuery] = useState("");
   const [projectFilter, setProject] = useState(any);
   const [statusFilter, setStatus] = useState(any);
@@ -224,14 +225,14 @@ function SessionCatalog({ result, online, id, owned, unsent, names, search, rowR
           <small className="sessions-row-meta"><StateTag state={one.status} held={one.inUse} />
             {!!one.state?.attention && <> · <span className="sessions-row-attention">{one.state.attention} open<span className="sessions-visually-hidden">
               {one.state.attention === 1 ? " decision" : " decisions"}</span></span></>}
-            {[projectName(one.project), owned.has(one.id) && "In a page", otherProjectChat(one, names) && "Open it in Zeta"].filter(Boolean).map((part) => ` · ${part}`)}</small>
+            {[projectName(one.project), owned.has(one.id) && "In a page", otherProjectChat(one, readableProjectId) && "Open it in Zeta"].filter(Boolean).map((part) => ` · ${part}`)}</small>
         </a>
       </li>)}</ul>}
   </section>;
 }
 
-function DetailPane({ id, row, view, invalid, complete, reader, names, chat, detail, follow, continueSession }: {
-  id?: string; row?: SessionRow; view: View; invalid: boolean; complete: boolean; reader?: SessionsReader; names?: ProjectNames;
+function DetailPane({ id, row, view, invalid, complete, reader, names, other, chat, detail, follow, continueSession }: {
+  id?: string; row?: SessionRow; view: View; invalid: boolean; complete: boolean; reader?: SessionsReader; names?: ProjectNames; other: boolean;
   chat?: Chat; detail: RefObject<HTMLElement | null>; follow: Follow; continueSession: ContinueSession;
 }) {
   const back = view === "detail" ? href() : href(id);
@@ -240,19 +241,18 @@ function DetailPane({ id, row, view, invalid, complete, reader, names, chat, det
       {view === "detail" ? "← All chats" : "← Chat"}
     </a>}
     {invalid ? <ModuleState kind="failed" title="Invalid chat link" /> : row ? <SessionDetail key={row.id} row={row} reader={reader} view={view} names={names}
-      chat={chat} follow={follow} continueSession={continueSession} /> : id ? <ModuleState kind="empty" title={CHAT_MISSING_TITLE} detail={complete ? CHAT_MISSING_LINE : "The list is incomplete."} />
+      other={other} chat={chat} follow={follow} continueSession={continueSession} /> : id ? <ModuleState kind="empty" title={CHAT_MISSING_TITLE} detail={complete ? CHAT_MISSING_LINE : "The list is incomplete."} />
       : <ModuleState kind="empty" title="Select a chat" />}
   </section>;
 }
 
-function SessionDetail({ row, reader, view, names, chat, follow, continueSession }: {
-  row: SessionRow; reader?: SessionsReader; view: View; names?: ProjectNames; chat?: Chat; follow: Follow; continueSession: ContinueSession;
+function SessionDetail({ row, reader, view, names, other, chat, follow, continueSession }: {
+  row: SessionRow; reader?: SessionsReader; view: View; names?: ProjectNames; other: boolean; chat?: Chat; follow: Follow; continueSession: ContinueSession;
 }) {
   const [details, setDetails] = useState(false);
   const agents = useCollection(reader, row, "agents");
   const tasks = useCollection(reader, row, "background_tasks");
   const transcript = useTranscript(reader, row);
-  const other = otherProjectChat(row, names);
   const resume = useContinue(row, !!reader, continueSession);
   const snapshot = [agents.data, tasks.data].filter((data) => !!data).sort((a, b) => b.reportedAt - a.reportedAt)[0]?.state ?? row.state;
   const state = snapshot?.status ?? "unknown";
