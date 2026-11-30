@@ -2393,3 +2393,40 @@ def test_page_chat_list_pages_500_chats_by_cursor(tmp_path: Path) -> None:
     assert pages == 25
     assert seen == [f"c{index:03d}" for index in reversed(range(500))]
     assert stamps == sorted(stamps, reverse=True)
+
+
+def test_every_mcp_tool_schema_is_a_plain_object_for_anthropic(tmp_path: Path) -> None:
+    # Anthropic rejects a tool whose input_schema has oneOf, anyOf or allOf at the top level
+    store = PageStore(tmp_path / "achilles")
+    store.set_create_mode("home", True)
+    with TestClient(homes.app(), client=("127.0.0.1", 1234)) as client:
+        listed = _mcp(client, store.ensure_credential("home"))("tools/list", {})["tools"]
+    assert "write_page" in {tool["name"] for tool in listed}
+    for tool in listed:
+        schema = tool["inputSchema"]
+        assert schema.get("type") == "object", tool["name"]
+        combinators = {"oneOf", "anyOf", "allOf"} & schema.keys()
+        assert not combinators, f"{tool['name']} has top-level {sorted(combinators)}"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {},
+        {"source": "export default 1"},
+        {"dependencies": {}},
+        {"source": "export default 1", "dependencies": {}, "files": {}},
+        {"files": {}, "dependencies": {}},
+    ],
+)
+def test_write_page_rejects_a_mixed_or_missing_shape_by_name(tmp_path, arguments) -> None:
+    store = PageStore(tmp_path / "achilles")
+    store.set_create_mode("home", True)
+    with TestClient(homes.app(), client=("127.0.0.1", 1234)) as client:
+        rpc = _mcp(client, store.ensure_credential("home"))
+        result = rpc("tools/call", {"name": "write_page", "arguments": arguments})
+    assert result["isError"], result
+    error = json.loads(result["content"][0]["text"])
+    assert error["error"] == "invalid_input", error
+    assert "files alone, or source with dependencies" in error["diagnostics"], error
+    assert store.page("home")["active_code_revision"] is None
