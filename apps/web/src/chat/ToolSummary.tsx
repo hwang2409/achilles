@@ -229,11 +229,6 @@ function formatRaw(value: unknown): string {
 
 export function formatToolArguments(value: unknown): string { return formatRaw(value); }
 
-export function toolErrorLine(output: ToolBodyProps["output"]): string {
-  const { text: raw } = outputText(output);
-  return raw ? errorLines(parseJson(raw), raw)[0] : "Tool failed without an error message.";
-}
-
 export function ToolSummaryBody({ item, output, state }: ToolBodyProps): ReactNode {
   const [rawOpen, setRawOpen] = useState(false);
   const rawRef = useRef<HTMLDetailsElement>(null);
@@ -261,7 +256,7 @@ export function ToolSummaryBody({ item, output, state }: ToolBodyProps): ReactNo
     return () => { card.removeEventListener("toggle", scheduleOwnerHeight); observer?.disconnect(); if (frame !== null) cancelAnimationFrame(frame); row.style.removeProperty("min-height"); };
   }, [rawOpen]);
 
-  const summary = summarizeToolOutput(output, item.is_error || state === "error", state);
+  const summary = summarizeToolOutput(output, state === "error", state);
   const useFulcrumBody = summary.fallback;
   const rawResult = rawOpen && !useFulcrumBody ? parseJson(summary.raw) : undefined;
   const showPreview = !useFulcrumBody && (summary.lines.length > 1 || oneLine(summary.raw) !== summary.lines[0]);

@@ -4,8 +4,10 @@ import { afterEach, expect, test } from "bun:test";
 import { projectMcpList, type McpRow } from "./mcpReads";
 import { ConnectionDetail } from "./McpViews";
 import { McpActions } from "./McpActions";
+import { withReviews } from "../surface/testReviews";
 // bun links CommonJS react-dom before this file's imports run, so it loads only after the DOM above exists.
-const { cleanup, render } = await import("@testing-library/react");
+const { cleanup, render: bare } = await import("@testing-library/react");
+const render = withReviews(bare);
 
 afterEach(() => { cleanup(); document.body.replaceChildren(); });
 

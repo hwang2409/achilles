@@ -15,6 +15,8 @@ const stored = (id: string, status = "idle", description = row.description, root
   started_at: "2026-01-01", finished_at: null, elapsed_seconds: 1,
 });
 const accepted = (run_id: string, state?: string) => ({ data: { accepted: true, run_id, state } });
+// the review's bound; these rows never reach it
+const live = new AbortController().signal;
 const error = (code: number) => Object.assign(new Error("fixture RPC error"), { code });
 function fixture({ reply = accepted("fixture-run", "cancelling") as unknown, refused = false, feature = true, method = true,
   state = "idle", session = "root", cwd = parent.cwd }: {
@@ -62,7 +64,7 @@ test.each([
   ["method absent on controller", cancel, { method: false }, "failed", "needs a newer zeta", 1, 0, 0],
 ] as const)("child controls: %s", async (name, intent, options, status, copy, borrows, writes, refreshes) => {
   const f = fixture(options);
-  const result = await deadline(name, f.open(intent).execute());
+  const result = await deadline(name, f.open(intent).execute(live));
   expect(result.status).toBe(status);
   if (copy) expect(JSON.stringify(result)).toContain(copy);
   expect(f.record.borrows).toBe(borrows);
@@ -75,9 +77,9 @@ test("double submit joins across remount and drains the pending write", async ()
   const f = fixture();
   const gate = Promise.withResolvers<unknown>();
   f.record.hold = gate.promise;
-  const first = f.open(cancel).execute();
+  const first = f.open(cancel).execute(live);
   try {
-    expect(f.open(cancel).execute()).toBe(first);
+    expect(f.open(cancel).execute(live)).toBe(first);
     expect(f.writes).toHaveLength(1);
   } finally {
     gate.resolve(accepted(row.runId, "cancelling"));
@@ -98,17 +100,17 @@ test.each([
 ] as const)("lost reply: %s", async (name, intent, catalog, status, otherReview) => {
   const f = fixture({ reply: new Error("socket lost") });
   const original = f.open(intent);
-  expect(await deadline(`${name}: original attempt`, original.execute())).toEqual({ status: "unknown" });
+  expect(await deadline(`${name}: original attempt`, original.execute(live))).toEqual({ status: "unknown" });
   f.connection.client = null;
-  expect(await deadline(`${name}: offline check`, original.checkResult())).toEqual({ status: "unknown" });
+  expect(await deadline(`${name}: offline check`, original.checkResult(live))).toEqual({ status: "unknown" });
   f.connection.client = f.make("observer");
   f.record.catalog = [...catalog];
   const reopened = f.open(otherReview ?? intent);
-  const result = await deadline(`${name}: execute reopened review`, reopened.execute());
-  expect(await deadline(`${name}: check`, reopened.checkResult())).toMatchObject({ status });
+  const result = await deadline(`${name}: execute reopened review`, reopened.execute(live));
+  expect(await deadline(`${name}: check`, reopened.checkResult(live))).toMatchObject({ status });
   if (otherReview) {
     expect(result).toMatchObject({ status: "failed", reason: "not-applied", message: expect.stringContaining("earlier spawn") });
-    expect(await deadline(`${name}: check the original review`, f.open(intent).checkResult())).toMatchObject({ status: "committed" });
+    expect(await deadline(`${name}: check the original review`, f.open(intent).checkResult(live))).toMatchObject({ status: "committed" });
   } else {
     expect(result).toEqual({ status: "unknown" });
   }
@@ -137,4 +139,26 @@ test("the catalog's step and tool calls stand unless the live row changed after 
   expect(withLiveRow(running, { status: "done" })).toBe(running);
   expect(withLiveRow({ ...running, status: "completed" }, { status: "waiting_input" }).waiting).toBeUndefined();
   expect(withLiveRow(running, undefined)).toBe(running);
+});
+
+// U7d: the review's bound is the one timer on a spawn or cancel. every request on the write path carries its signal and no
+// limit of its own, so a hung zeta ends at the bound (the owner aborts the signal) as unknown, never earlier as a refusal
+test.each([["spawn", spawn], ["cancel", cancel]] as const)("a hung %s runs on the review's signal alone and ends unknown when it aborts", async (_name, intent) => {
+  const options: Array<[string, { signal?: AbortSignal; timeoutMs?: number }]> = [];
+  const client = { features: [controlFeature], request(method: string, _params: object, opts: { signal?: AbortSignal; timeoutMs?: number }) {
+    options.push([method, opts]);
+    if (method === "status") return Promise.resolve({ state: "idle", session: { session_id: "root", cwd: parent.cwd, agent_catalog: parent.profiles } });
+    if (method === "agent_run_catalog") return Promise.resolve({ revision: "1", data: { items: [stored(row.runId)] } });
+    // zeta never answers the write; only the signal ends it
+    return new Promise((_, reject) => opts.signal?.addEventListener("abort", () => reject(opts.signal!.reason)));
+  } } as unknown as ZetaClient;
+  const owner = createChildControls({ client, withControl: async (run) => ({ value: await run(client) }) } as never, () => true);
+  const bound = new AbortController();
+  const result = owner.operation(intent, () => {}).execute(bound.signal);
+  for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+  const write = intent.kind === "spawn" ? "child_run_spawn" : "child_run_cancel";
+  expect(options.map(([method]) => method).at(-1)).toBe(write);
+  expect(options.every(([, opts]) => opts.signal === bound.signal && opts.timeoutMs === undefined), JSON.stringify(options.map(([m, o]) => [m, o.timeoutMs]))).toBe(true);
+  bound.abort();
+  expect(await deadline("aborted write", result)).toEqual({ status: "unknown" });
 });
