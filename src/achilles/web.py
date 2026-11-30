@@ -242,16 +242,14 @@ class PageAuthMiddleware(BaseHTTPMiddleware):
         self.webhooks = webhooks
 
     async def dispatch(self, request, call_next):
+        path = request.scope["path"]
         # dns rebinding: another site's name resolved to 127.0.0.1 sends its own Host
-        if request.url.path.startswith("/api") and not _loopback(
-            f"http://{request.headers.get('host', '')}"
-        ):
-            if re.fullmatch(r"/api/pages/[^/]+/route", request.url.path):
+        if path.startswith("/api") and not _loopback(f"http://{request.headers.get('host', '')}"):
+            if re.fullmatch(r"/api/pages/[^/]+/route", path):
                 return JSONResponse(
                     route_error("forbidden", secrets.token_hex(16)), status_code=403
                 )
             return JSONResponse({"error": "loopback host required"}, status_code=403)
-        path = request.url.path
         authorization = request.headers.get("authorization", "")
         # Own the entire ingress namespace; no paths or methods fall through to the shell.
         if path == "/api/hooks" or path.startswith("/api/hooks/"):
