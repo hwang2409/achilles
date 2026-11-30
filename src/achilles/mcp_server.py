@@ -678,8 +678,9 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs):
             )
         job_tool = next((tool for tool in _JOB_TOOLS if tool.name == params.name), None)
         if job_tool is not None and page["archived_at"] is None:
+            is_error = True
             try:
-                validate_schema(args, job_tool.inputSchema)
+                validate_schema(args, job_tool.input_schema)
                 page_id = page["id"]
                 if params.name == "run_page_job":
                     result = await asyncio.to_thread(jobs.enqueue, page_id, args)
@@ -692,8 +693,10 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs):
                 result = {"error": error_document(exc)}
             except PageRuntimeError as exc:
                 result = {"error": exc.code}
+            else:
+                is_error = False
             return CallToolResult(
-                isError="error" in result,
+                isError=is_error,
                 content=[TextContent(type="text", text=json.dumps(result))],
             )
         if params.name == "query_page_db" and page["archived_at"] is None:

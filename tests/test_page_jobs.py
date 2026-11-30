@@ -112,3 +112,26 @@ def test_old_sql_job_fails_before_starting_a_child(jobs):
         e["kind"] == "job" and e["trace_id"] == row["trace_id"]
         for e in jobs.store.page_events("home")["events"]
     )
+
+
+def test_job_tools_over_mcp(tmp_path):
+    from homes import app
+    from starlette.testclient import TestClient
+    from test_web import _mcp
+
+    application = app()
+    store = application.app.state.store
+    revision(store, 1)
+    with TestClient(application, client=("127.0.0.1", 1234)) as client:
+        rpc = _mcp(client, store.ensure_credential("home"))
+        assert "inspect_page_job" in {tool["name"] for tool in rpc("tools/list", {})["tools"]}
+
+        def call(name, args):
+            result = rpc("tools/call", {"name": name, "arguments": args})
+            assert not result.get("isError"), result
+            return json.loads(result["content"][0]["text"])
+
+        receipt = call("run_page_job", {"name": "count", "input": {"sample": True}})
+        assert call("inspect_page_job", {"id": receipt["id"]})["error"] is None
+        assert call("list_page_jobs", {})["jobs"][0]["id"] == receipt["id"]
+        assert call("cancel_page_job", {"id": receipt["id"]})["status"] == "cancelled"
