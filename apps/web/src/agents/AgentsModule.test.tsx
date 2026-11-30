@@ -6,7 +6,9 @@ import { AgentRunDetail } from "./AgentRunDetail";
 import { AgentsModule } from "./AgentsModule";
 import type { ChildControls } from "./childControls";
 import { createAgentRunsReader, type AgentRun } from "./reads";
-const { act, cleanup, fireEvent, render } = await import("@testing-library/react");
+import { withReviews } from "../surface/testReviews";
+const { act, cleanup, fireEvent, render: bare } = await import("@testing-library/react");
+const render = withReviews(bare);
 
 afterEach(() => { cleanup(); document.body.replaceChildren(); });
 
