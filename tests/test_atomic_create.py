@@ -285,12 +285,12 @@ def test_create_mode_off_lists_page_calls_and_inspect_but_no_authoring_tools(cre
     catalog = mcp(client, headers, 4, "tools/list", {})
     assert sorted(tool["name"] for tool in catalog["tools"]) == [
         "call_page_route",
+        "cancel_page_job",
         "inspect_page",
-        "query_page_db",
-        "run_page_job",
         "inspect_page_job",
         "list_page_jobs",
-        "cancel_page_job",
+        "query_page_db",
+        "run_page_job",
     ]
     inspect = next(tool for tool in catalog["tools"] if tool["name"] == "inspect_page")
     assert "create mode is currently OFF" in inspect["description"]
@@ -329,16 +329,16 @@ def test_page_chat_edits_its_own_page_without_create_mode(creation_client):
     assert names == [
         "add_book",
         "call_page_route",
+        "cancel_page_job",
         "edit_page",
         "inspect_page",
-        "query_page_db",
-        "run_page_job",
         "inspect_page_job",
         "list_page_jobs",
-        "cancel_page_job",
+        "query_page_db",
         "read_page_file",
         "render_page",
         "restore_version",
+        "run_page_job",
         "write_page",
     ]
     inspect = next(tool for tool in catalog["tools"] if tool["name"] == "inspect_page")
@@ -918,12 +918,12 @@ def test_create_page_atomically_publishes_initial_tools_and_page_catalog(creatio
         "read_page_file",
         "edit_page",
         "render_page",
-        "call_page_route",
-        "query_page_db",
         "run_page_job",
         "inspect_page_job",
         "list_page_jobs",
         "cancel_page_job",
+        "call_page_route",
+        "query_page_db",
         "inspect_page",
         "restore_version",
         "add_book",
