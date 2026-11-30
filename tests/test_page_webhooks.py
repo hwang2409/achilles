@@ -202,6 +202,18 @@ def test_dedupe_window_keeps_only_the_newest_delivery_ids(hook_app, monkeypatch)
         ]
         assert send("three") == third
         assert send("one") not in {first, second, third}
+        # Webhook timeline rows stream to the page like any other event.
+        bearer = {"Authorization": "Bearer " + store.ensure_credential("home")}
+        streamed, cursor = [], None
+        while not any(e["kind"] == "webhook" and e["state"] == "ok" for e in streamed):
+            reply = client.get(
+                "/api/pages/home/events/live",
+                params={"revision": 1},
+                headers=bearer | ({"x-achilles-event-cursor": cursor} if cursor else {}),
+            ).json()
+            assert reply["events"], "webhook event never streamed"
+            streamed, cursor = streamed + reply["events"], reply["cursor"]
+        assert "incoming: delivery queued" in [e["summary"] for e in streamed]
     assert len(query(store, "SELECT id FROM page_job")) == 4
 
 

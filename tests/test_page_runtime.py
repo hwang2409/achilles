@@ -41,7 +41,7 @@ def test_unsafe_bind_refuses_before_docker(host, monkeypatch, caplog):
     assert (event["kind"], event["summary"], event["detail"]) == (
         "runner",
         "runner_refused",
-        "runtime_bind_unsafe",
+        "route: runtime_bind_unsafe",
     )
 
 
@@ -471,7 +471,7 @@ def test_docker_runner_isolation(docker, monkeypatch, docker_homes):
             await check_removed(peer)
             names = [runner.name for runner in service.runners.values()]
             summaries = {e["summary"] for e in store.page_events("home")["events"]}
-            assert {"runner_started", "runner_crashed"} <= summaries
+            assert {"runner_crashed", "runner_restarted"} <= summaries
         for owned in names:
             await check_removed(owned)
         assert not service.runners
