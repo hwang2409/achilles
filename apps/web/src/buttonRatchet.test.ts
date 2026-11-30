@@ -42,7 +42,6 @@ const baseline: Record<string, number> = {
   "page/InstructionsDialog.tsx": 2,
   "page/PageArchive.tsx": 5,
   "page/PagesLanding.tsx": 5,
-  "sessions/SessionsModule.tsx": 5,
   "settings/BrowserSettings.tsx": 4,
   "settings/SettingsModule.tsx": 1,
   "telemetry/AggregateViews.tsx": 2,
