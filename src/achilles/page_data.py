@@ -6,6 +6,7 @@ import math
 import os
 import re
 import sqlite3 as sql
+import stat
 import tempfile
 import time
 from contextlib import closing, contextmanager
@@ -273,10 +274,25 @@ class PageData:
         self.root = root.resolve() / "pages"
         self.gate = gate
 
+    def _safe_path(self, path):
+        # Check parents first: lstat does not follow the last component, but follows parents.
+        parent = self.root.parent
+        entry = parent
+        try:
+            for part in path.relative_to(parent).parts:
+                entry /= part
+                if stat.S_ISLNK(entry.lstat().st_mode):
+                    raise PageDataError("sql_unsafe_path")
+        except FileNotFoundError:
+            pass  # The file or a parent may not exist yet.
+        except OSError:
+            raise PageDataError("sql_unsafe_path") from None
+        return path
+
     def _path(self, page):
         if not re.fullmatch(r"[a-z0-9_-]{1,64}", page):
             raise PageDataError("sql_invalid_page")
-        return self.root / page / "data.sqlite3"
+        return self._safe_path(self.root / page / "data.sqlite3")
 
     def execute(self, call, operations):
         if not call.sql or not self.gate.registered(call.page, call.task) or call.stopped():
@@ -351,6 +367,8 @@ class PageData:
             return pending
 
     def _backup(self, source, target):
+        self._safe_path(source)
+        self._safe_path(target)
         try:
             with closing(sql.connect(target, timeout=5)) as dest:
                 if source.exists():
@@ -374,10 +392,11 @@ class PageData:
             raise PageDataError("sql_backup_failed") from None
 
     def test_migrations(self, page, migrations):
+        live = self._path(page)
         try:
-            with tempfile.TemporaryDirectory(prefix="copy-", dir=self.root / page) as directory:
+            with tempfile.TemporaryDirectory(prefix="copy-", dir=live.parent) as directory:
                 copy = Path(directory) / "data.sqlite3"
-                self._backup(self._path(page), copy)
+                self._backup(live, copy)
                 self._apply(copy, migrations)
         except OSError:
             raise PageDataError("sql_backup_failed") from None
@@ -400,7 +419,7 @@ class PageData:
     def _snapshot_path(self, page, snapshot):
         if not re.fullmatch(r"[a-f0-9]{32}", snapshot):
             raise PageDataError("sql_backup_failed")
-        return self._path(page).parent / "snapshots" / f"{snapshot}.sqlite3"
+        return self._safe_path(self._path(page).parent / "snapshots" / f"{snapshot}.sqlite3")
 
     def apply(self, page, migrations, pending):
         self._apply(self._path(page), migrations, pending)
