@@ -7,7 +7,9 @@ import { AgentsModule } from "./AgentsModule";
 import { ChatAgents } from "./ChatAgents";
 import { createAgentRunsReader } from "./reads";
 import { createChildSendOwner } from "./childSend";
-const { act, cleanup, fireEvent, render } = await import("@testing-library/react");
+import { withReviews } from "../surface/testReviews";
+const { act, cleanup, fireEvent, render: bare } = await import("@testing-library/react");
+const render = withReviews(bare);
 
 // a timed-out test skips its finally: restore its clocks here, or every later file runs on fake timers
 const restore: Array<() => void> = [];
@@ -329,4 +331,34 @@ test("an older reply that arrives out of order does not step the count back", as
   expect(views.shown()).toEqual(["3m 20s", "3m 20s"]);
   await views.refresh(300);
   expect(views.shown()).toEqual(["3m 20s", "3m 20s"]);
+});
+
+// G-5: a long child list says what is going on in one line before the rows; the user does not count 32 rows by hand
+test("many runs open with one line of counts per state, running and waiting on the user first, done last", async () => {
+  const { runsSummary } = await import("./ChatAgents");
+  const row = (status: string, waiting?: string) => ({ sessionId: "a", runId: `a:${Math.random()}`, status, waiting }) as never;
+  const rows = [...Array(28).fill(0).map(() => row("completed")), row("failed"), ...Array(3).fill(0).map(() => row("running")), row("running", "waiting for approval")];
+  expect(runsSummary(rows)).toBe("33 agents: 3 running, 1 needs you, 1 failed, 28 done");
+});
+
+test.each([[4, null], [5, "5 agents: 3 running, 2 done"]] as const)("%i runs in the dialog: summary %p; the last row draws no rule on the frame, and row text starts on the title's inset", async (count: number, line: string | null) => {
+  const { readFileSync } = await import("node:fs");
+  const sheets = ["tokens.css", "style.css", "surface/dialog.css", "agents/agents.css"]
+    .map((file) => document.head.appendChild(Object.assign(document.createElement("style"), { textContent: readFileSync(new URL(`../${file}`, import.meta.url), "utf8") })));
+  const items = Array.from({ length: count }, (_, index) => ({ ...running, run_id: `a:${index}`, status: index < 3 ? "running" : "completed" }));
+  const client = { features: ["agent_run_catalog_v1"], request: async () => ({ revision: "sample", data: { items } }) } as unknown as ZetaClient;
+  const store = { subscribe: () => () => {}, subscribeOutline: () => () => {}, getItem: () => undefined } as never;
+  const send = { subscribe: () => () => {}, snapshot: () => ({ text: "", pending: false }) } as never;
+  const ui = render(<ChatAgents client={client} store={store} sessionId="a" title="chat" controls={{} as never} send={send}
+    opener={null} onClose={() => {}} readRuns={(zeta) => createAgentRunsReader(zeta, () => true)} />);
+  try {
+    for (let tick = 0; tick < 20 && !ui.baseElement.querySelector(".chat-agents-runs"); tick++) await act(async () => { await Promise.resolve(); });
+    expect(ui.baseElement.querySelector(".chat-agents-summary")?.textContent ?? null).toBe(line);
+    const rows = [...ui.baseElement.querySelectorAll<HTMLElement>(".chat-agents-runs .agents-row")];
+    expect(rows).toHaveLength(count);
+    // the frame inset is --dialog-inset (20 px at 1440): the 2 px selection bar plus 18 px puts the text on the title's 20 px
+    expect(rows.map((node) => getComputedStyle(node).getPropertyValue("border-bottom-width"))).toEqual([...Array(count - 1).fill("1px"), "0px"]);
+    expect(getComputedStyle(rows[0]!).getPropertyValue("padding-inline")).toBe("calc(20px - 2px) 20px");
+    expect(getComputedStyle(ui.baseElement.querySelector(".chat-agents-runs")!).getPropertyValue("margin")).toBe("0px calc(-1 * 20px)");
+  } finally { ui.unmount(); sheets.forEach((sheet) => sheet.remove()); }
 });

@@ -29,6 +29,8 @@ test("read-only history loads but disables restore without a POST", async () => 
     canWrite: false, disabledReason: "this tab is read-only; take control to make changes",
   }));
   await waitFor(() => expect(mounted?.getByText("this tab is read-only; take control to make changes")).toBeTruthy());
+  // P-2: the page's code versions are "Versions", not "History", which read as the chat's history
+  expect(mounted?.getByRole("dialog", { name: "Versions" })).toBeTruthy();
   expect((mounted?.getByRole("button", { name: "restore v1" }) as HTMLButtonElement).disabled).toBe(true);
   expect(calls.filter((call) => call.startsWith("POST "))).toEqual([]);
   expect(mounted?.getByText("build failed")).toBeTruthy();

@@ -358,6 +358,7 @@ export function createAgentRunsReader(client: ZetaClient, advertised = (method: 
 }
 
 /** A control result needs a complete, exact-root read, not a partial display snapshot. */
+// `signal` is the only limit: the review's bound on the write path that reads this
 export async function readControlRoot(client: ZetaClient, root: string, signal: AbortSignal) {
   const rows = new Map<string, AgentRun>();
   const seen = new Set<Cursor>();
@@ -365,7 +366,7 @@ export async function readControlRoot(client: ZetaClient, root: string, signal: 
   do {
     signal.throwIfAborted();
     const result = page(await client.request("agent_run_catalog", { root_session_id: root, limit: 100,
-      ...(cursor === undefined ? {} : { cursor }) }, { signal, timeoutMs: 5000 }), "catalog", root);
+      ...(cursor === undefined ? {} : { cursor }) }, { signal }), "catalog", root);
     if (result.omitted || (result.next !== undefined && seen.has(result.next))) throw bad();
     for (const run of result.rows) rows.set(run.runId, run);
     cursor = result.next;

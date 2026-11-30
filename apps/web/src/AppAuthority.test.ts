@@ -9,6 +9,7 @@ import { getSettings, SETTINGS_KEY, updateSettings } from "./settings";
 import { READ_ONLY_REASON, WRITE_SURFACES, type WriteSurfaceId } from "./writeSurfaces";
 import { controlledRetry } from "./zeta/session";
 import { forgetRowWrites } from "./zeta/rowState";
+import { createPendingReviews, PendingReviewsProvider, reviewKey } from "./surface/pendingReviews";
 
 const { fireEvent, render, waitFor, within } = await import("@testing-library/react");
 // each test is a fresh tab: no chats held from an earlier test for the reload reclaim to take back
@@ -25,7 +26,8 @@ type Authority = "observer" | "controller";
 // `freed`: set it to let later controller hellos of an "observer" app through (a slot frees up after load).
 type Options = { vim?: boolean; freed?: { current: boolean }; path?: string; sockets?: EventTarget[]; slot?: boolean; roles?: string[]; browserPreference?: keyof ReturnType<typeof getSettings>; unsent?: boolean; unsentNew?: boolean; pending?: boolean; attached?: boolean; extraChat?: typeof chat; page?: Record<string, unknown>; tool?: object; chat?: object; joined?: object; rpc?: Record<string, (params: Record<string, unknown>, requests: readonly string[]) => object | Promise<object>>; http?: (path: string, method: string) => Response | undefined };
 
-async function withApp(authority: Authority, options: Options, check: (app: RenderResult, writes: string[], requests: string[], emit: (event: object) => void) => Promise<void>) {
+// `reload`: what a browser reload does to this tab: the app and everything it holds in memory start again
+async function withApp(authority: Authority, options: Options, check: (app: RenderResult, writes: string[], requests: string[], emit: (event: object) => void, reload: () => Promise<RenderResult>) => Promise<void>) {
   options.roles?.splice(0);
   // each app is a fresh tab
   forgetRowWrites();
@@ -97,7 +99,9 @@ async function withApp(authority: Authority, options: Options, check: (app: Rend
     (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(`http://fixture.invalid${options.path ?? "/"}${options.attached ? "?chat=session" : ""}`);
     updateSettings({ vim: options.vim ?? false, size: 14 });
     const { SurfaceRouter } = await import("./surface/SurfaceRouter");
-    app = render(createElement(SurfaceRouter));
+    // each tab holds its own reviews
+    const tab = () => createElement(PendingReviewsProvider, { value: tabReviews = createPendingReviews() }, createElement(SurfaceRouter));
+    app = render(tab());
     await act(async () => {});
     // an observer connects after a refused controller hello: give that fallback a few turns to land
     for (let turn = 0; turn < 20 && authority === "observer" && !app.container.querySelector(".observer-banner"); turn++) await act(async () => {});
@@ -109,7 +113,12 @@ async function withApp(authority: Authority, options: Options, check: (app: Rend
       expect(banner === null, "a controller tab showed the observer banner").toBe(true);
       expect(requests).toContain("hello");
     }
-    await check(app, writes, requests, emit);
+    await check(app, writes, requests, emit, async () => {
+      app!.unmount();
+      app = render(tab());
+      await act(async () => {});
+      return app;
+    });
     if (authority === "observer") {
       expect(writes).toEqual([]);
       const expected = { ...oldSettings, vim: false, size: 14 };
@@ -145,6 +154,8 @@ const sessionDetail = (metadata: object = {}): Options => ({
 });
 
 type Row = { kind: "visible" | "command" | "passive" | "local-only"; absent?: true; options?: Options; setup?: () => () => void; check: (app: RenderResult, authority: Authority, writes: string[], requests: string[], emit: (event: object) => void) => Promise<void> };
+// the review store of the tab rendered last
+let tabReviews = createPendingReviews();
 const tag = (id: WriteSurfaceId) => `[data-write-surface="${id}"]`;
 const disabled = (element: HTMLElement) => element.matches(":disabled") || element.getAttribute("aria-disabled") === "true";
 const didWrite = (writes: string[], prefix: string) => expect(writes.some((write) => write.startsWith(prefix)), `${prefix}; got ${JSON.stringify(writes)}`).toBe(true);
@@ -424,7 +435,7 @@ const browserLogin = (cancel: boolean): Row => {
       await click(dialog.querySelector('input[type="checkbox"]')!);
       await click(dialog.querySelector('button[type="submit"]')!);
       didWrite(writes, "login_start");
-      expect(app.getByText("Waiting for your browser")).toBeTruthy();
+      expect(app.getByText("Waiting for you to finish signing in")).toBeTruthy();
       expect(locations).toEqual([sentinel]);
       if (cancel) {
         await click(select(app, tag("accounts.login-cancel")));
@@ -698,6 +709,245 @@ test("spawn from a chat refuses a parent that is not the chat on screen", async 
     expect(await app.findByText("this chat is not attached in this tab. reload the chat, then try again.")).toBeTruthy();
     expect(app.queryByRole("option", { name: "fixture-profile" })).toBeNull();
     expect(writes.filter((write) => write.startsWith("child_run"))).toEqual([]);
+  });
+});
+
+// U7d: a spawn or cancel review that a route takes off screen while its request is in flight. the app holds the request above
+// every route, so the chat's review shows it again, and no route lets the same write reach zeta twice.
+// [what the user sees in the review afterwards: step chip, status line], or null for no review
+type Held = [string, string] | null;
+const busyText = "zeta is busy. wait for the parent to be idle, then try again.";
+const notConfirmed = "We could not confirm this. Check the Agents list before trying again.";
+const heldStates = {
+  pending: ["Confirming…", "finishing…"],
+  ok: null,
+  error: ["Not changed", busyText],
+  unknown: ["Result unknown", notConfirmed],
+  timeout: ["Result unknown", notConfirmed],
+} as const satisfies Record<string, Held>;
+type HeldState = keyof typeof heldStates;
+const otherChat = { ...chat, session_id: "other", title: "Other fixture chat", updated_at: "2026-01-02" };
+const nativeMatchMedia = window.matchMedia;
+// happy-dom answers false for a comma-separated media list; a browser matches when any part matches
+const narrowMedia = (query: string) => Object.defineProperty(nativeMatchMedia.call(window, query), "matches",
+  { value: query.split(",").some((part) => nativeMatchMedia.call(window, part.trim()).matches) });
+const happyViewport = (size: { width: number; height: number }) => (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM.setViewport(size);
+const reviewDialog = () => [...document.querySelectorAll<HTMLDialogElement>("dialog.confirmation-dialog")].find((node) => node.open) ?? null;
+const agentsDialog = () => document.querySelector<HTMLDialogElement>("dialog.chat-agents");
+const popTo = (url: string) => act(async () => { history.replaceState({}, "", url); dispatchEvent(new PopStateEvent("popstate")); });
+const loaded = (app: RenderResult, id: string) => waitFor(() => {
+  expect(new URLSearchParams(location.search).get("chat")).toBe(id);
+  expect(app.queryByText("loading chat…")).toBeNull();
+  expect(app.queryByRole("button", { name: "Agents" })).not.toBeNull();
+}, { timeout: 3000 });
+const pick = async (app: RenderResult, id: string) => { await click(await waitFor(() => select(app, `a[data-chat-id="${id}"]`))); await loaded(app, id); };
+const viaDrawer = async (app: RenderResult, id: string) => {
+  await click(app.getByRole("button", { name: "open menu" }));
+  await pick(app, id);
+  expect(app.container.querySelector(".app-shell.drawer-open")).toBeNull();
+};
+// back at the chat the user opens nothing: a review the chat still holds shows by itself, with its agents dialog under it
+const reopen = async (app: RenderResult) => { await act(async () => {}); return app; };
+// `leave` takes the review off screen (or tries to) and gives the app now shown; `back` returns to the chat.
+// `unmounts`: the route unmounts the review on 392f43e9
+type Route = { leave(app: RenderResult, reload: () => Promise<RenderResult>): Promise<RenderResult | void>; back(app: RenderResult): Promise<RenderResult>; unmounts: boolean };
+const unmountRoutes: Record<string, Route> = {
+  "Esc chain": { unmounts: false, back: async (app) => app, leave: async () => {
+    for (let press = 0; press < 5; press++) {
+      await keydown(document.activeElement ?? document.body, "Escape");
+      await act(async () => { fireEvent(reviewDialog()!, new Event("cancel", { cancelable: true })); });
+    }
+  } },
+  // chromium's close watcher on a repeated Esc: a cancel the page cannot stop on every dialog, top down, then a close
+  "nested Esc": { unmounts: false, back: async (app) => app, leave: async () => {
+    for (let press = 0; press < 5; press++) await act(async () => {
+      const group = [reviewDialog(), agentsDialog()].filter((node): node is HTMLDialogElement => !!node?.open);
+      group.forEach((node) => fireEvent(node, new Event("cancel", { cancelable: false })));
+      group.forEach((node) => node.close());
+    });
+  } },
+  "Back/Forward": { unmounts: true, leave: async (app) => { await popTo("/?chat=other"); await loaded(app, "other"); },
+    back: async (app) => { await popTo("/?chat=session"); await loaded(app, "session"); return reopen(app); } },
+  "chat switch": { unmounts: true, leave: (app) => pick(app, "other"), back: async (app) => { await pick(app, "session"); return reopen(app); } },
+  "drawer close at 390": { unmounts: true, leave: (app) => viaDrawer(app, "other"), back: async (app) => { await viaDrawer(app, "session"); return reopen(app); } },
+  // another place from the sidebar: the chat surface stays mounted under it, so this one never lost the review
+  "another place and back": { unmounts: false, leave: async (app) => {
+    await click(select(app, 'nav a[href="/agents"]'));
+    await waitFor(() => expect(location.pathname).toBe("/agents"));
+  }, back: async (app) => { await pick(app, "session"); return reopen(app); } },
+  // a reload keeps nothing in memory, so its review cannot come back: the Agents list is where to look
+  reload: { unmounts: true, leave: (_app, reload) => reload(), back: async (app) => { await loaded(app, "session"); return reopen(app); } },
+};
+// each write's review from the chat's Agents dialog, sent as far as zeta. `send` reviews and confirms it again
+const writeFlows = {
+  spawn: { method: "child_run_spawn", ok: { accepted: true, run_id: "new-fixture-run" },
+    after: [agentRun({ status: "running", accepts_follow_ups: false, current_step: "running" }), agentRun({ run_id: "new-fixture-run", description: "reviewed task", status: "running", accepts_follow_ups: false, current_step: "running" })],
+    list: ["fixture-profile fixture taskrunning", "fixture-profile reviewed taskrunning"], send: async (app: RenderResult) => {
+    if (!app.queryByRole("textbox", { name: "task" })) await click(app.getByRole("button", { name: "+ spawn agent" }));
+    await app.findByRole("option", { name: "fixture-profile" });
+    await change(app.getByRole("combobox", { name: "profile" }), "fixture-profile");
+    await change(app.getByRole("textbox", { name: "task" }), "reviewed task");
+    await act(async () => { fireEvent.submit((select(app, tag("agents.spawn")) as HTMLButtonElement).form!); });
+    await click(app.getByRole("checkbox", { name: "i reviewed the scope" }));
+    await act(async () => { fireEvent.submit(reviewDialog()!.querySelector("form")!); });
+  } },
+  cancel: { method: "child_run_cancel", ok: { accepted: true, run_id: "fixture-run", state: "cancelling" },
+    after: [agentRun({ status: "finishing", accepts_follow_ups: false, current_step: "finishing" })], list: ["fixture-profile fixture taskfinishing"], send: async (app: RenderResult) => {
+    if (!app.queryByRole("button", { name: "cancel run" })) await click(await waitFor(() => select(app, ".chat-agents-runs .agents-row")));
+    await click(await app.findByRole("button", { name: "cancel run" }));
+    await change(app.getByRole("textbox", { name: /type fixture-profile · ture-run to confirm/ }), "fixture-profile · ture-run");
+    await act(async () => { fireEvent.submit(reviewDialog()!.querySelector("form")!); });
+  } },
+} as const;
+
+const heldTable = (Object.keys(writeFlows) as Array<keyof typeof writeFlows>).flatMap((write) => Object.keys(unmountRoutes)
+  .flatMap((route) => (Object.keys(heldStates) as HeldState[]).map((state) => [write, route, state] as const)));
+test.each(heldTable)("a %s review off screen by %s while its request ends %s: zeta gets it once, and the chat shows the outcome", async (write, routeName, state) => {
+  const route = unmountRoutes[routeName]!;
+  const flow = writeFlows[write];
+  const narrow = routeName === "drawer close at 390";
+  const viewport = { width: innerWidth, height: innerHeight };
+  const realTimeout = globalThis.setTimeout;
+  // the review's own bound (40 s for both kinds) is the only timer this row moves; every other timer runs for real
+  const bounds: Array<() => void> = [];
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => ms === 40_000 ? (bounds.push(run), 0)
+    : realTimeout(run, ms, ...rest)) as typeof setTimeout;
+  if (narrow) { happyViewport({ width: 390, height: 844 }); window.matchMedia = narrowMedia; }
+  const replies: Array<(reply: object) => void> = [];
+  // zeta's catalog after the write applied
+  let committed = false;
+  try {
+    await withApp("controller", { ...agentOptions([flow.method], "running", {
+      status: () => ({ result: { state: "idle", session: { session_id: "session", cwd: "/fixture",
+        agent_catalog: [{ name: "fixture-profile", description: "fixture profile", tools: [] }] } } }),
+      resume: (params) => ({ result: { session: { session_id: params.session_id } } }),
+      [flow.method]: () => new Promise((reply) => { replies.push(reply); }),
+      agent_run_catalog: () => ({ result: { revision: "1", data: { items: committed ? flow.after : [agentRun({ status: "running", accepts_follow_ups: false, current_step: "running" })] } } }),
+    }), extraChat: otherChat }, async (first, _writes, requests, _emit, reload) => {
+      const sent = () => requests.filter((method) => method === flow.method).length;
+      await openAgents(first);
+      await flow.send(first);
+      await waitFor(() => expect(sent()).toBe(1));
+      expect(reviewDialog()?.querySelector(".confirmation-step")?.textContent).toBe("Confirming…");
+
+      const left = await route.leave(first, reload) ?? first;
+      if (route.unmounts) expect(reviewDialog(), "the route took the review off screen").toBeNull();
+      // the request ends while the review is off screen
+      const reply = { ok: { result: { data: flow.ok } }, error: { error: { code: -32004, message: "busy" } },
+        unknown: { result: { data: { accepted: false } } } }[state as "ok" | "error" | "unknown"];
+      if (reply) await act(async () => { replies[0]!(reply); });
+      if (state === "timeout") { expect(bounds).toHaveLength(1); await act(async () => { bounds[0]!(); }); }
+      const app = await route.back(left);
+
+      const shown: Held = routeName === "reload" ? null : heldStates[state];
+      // a settled success needs nothing from the user: the chat does not reopen its agents dialog
+      if (state === "ok" && route.unmounts) expect(agentsDialog(), "no reopen after a success").toBeNull();
+      await waitFor(() => {
+        const review = reviewDialog();
+        expect(review && [review.querySelector(".confirmation-step")?.textContent, review.querySelector(".confirmation-status")?.textContent]).toEqual(shown && [...shown]);
+      });
+      // the review is the top modal, over its agents dialog, and holds focus
+      if (shown) expect([agentsDialog()?.hasAttribute("data-covered"), reviewDialog()!.hasAttribute("data-covered"), reviewDialog()!.contains(document.activeElement)],
+        "review on top with focus").toEqual([true, false, true]);
+      if (shown) expect([...reviewDialog()!.querySelectorAll<HTMLInputElement>(".confirmation-proof input")].map((input) => input.type === "checkbox" ? input.checked : input.value),
+        "the proof the user gave").toEqual([write === "spawn" ? true : "fixture-profile · ture-run"]);
+      if (state === "pending" && shown) expect((reviewDialog()!.querySelector(".ui-button-primary") as HTMLButtonElement).disabled, "a pending review cannot be sent again").toBe(true);
+      // where focus goes when the review ends: its opener, or after a remount closed the spawn form, the form's toggle
+      const opener = write === "cancel" ? "cancel run" : route.unmounts ? "+ spawn agent" : "review spawn";
+      if (state === "pending" && shown) {
+        const reads = requests.filter((method) => method === "agent_run_catalog").length;
+        committed = true;
+        await act(async () => { replies[0]!({ result: { data: flow.ok } }); });
+        await waitFor(() => expect(reviewDialog(), "the commit closes the review").toBeNull());
+        expect(document.activeElement?.textContent, "focus after the commit").toBe(opener);
+        // the list on screen rereads once: a reader of a view the route unmounted reads nothing
+        await waitFor(() => expect([...document.querySelectorAll(".chat-agents-runs .agents-row")].map((row) => row.textContent), "the list after the commit").toEqual(flow.list));
+        expect(requests.filter((method) => method === "agent_run_catalog").length - reads, "catalog reads after the commit").toBe(1);
+      }
+      // the user sends the same write again while the first may still apply: zeta still gets one
+      if ((state === "unknown" || state === "timeout") && shown) {
+        await click(reviewDialog()!.querySelector<HTMLButtonElement>(".dialog-close")!);
+        expect(document.activeElement?.textContent, "focus after Close").toBe(opener);
+        await flow.send(app);
+        await act(async () => {});
+      }
+      expect(sent(), "requests zeta received").toBe(1);
+    });
+  } finally {
+    globalThis.setTimeout = realTimeout;
+    if (narrow) { happyViewport(viewport); window.matchMedia = nativeMatchMedia; }
+  }
+});
+
+// P-2: the header's page-code versions control said "History", which read as the chat's history
+test("the chat header opens the page's code versions as Versions", async () => {
+  await withApp("controller", { attached: true, http: (path) => path.endsWith("/versions") ? Response.json({ code: [], tools: [] }) : undefined }, async (app) => {
+    const versions = await app.findByRole("button", { name: "Versions" });
+    expect(app.queryByRole("button", { name: "History" })).toBeNull();
+    await click(versions);
+    expect(app.getByRole("dialog", { name: "Versions" })).toBeTruthy();
+  });
+});
+
+// U2c strict M1, m1: the sign-in review closed itself at the caller's 20 s login_start limit with focus on <body>, and Go back
+// lost focus too. now "Opening sign-in…" covers login_start, the review's 45 s bound is its only limit, and the review ends
+// on the owner's unknown line with focus kept in it; closing it gives focus back to the button that opened it
+test.each(["hung login_start", "go back"] as const)("sign-in review, %s: it never closes on its own, and focus comes back to its opener", async (path) => {
+  const realTimeout = globalThis.setTimeout;
+  const bounds: Array<() => void> = [];
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => ms === 45_000 ? (bounds.push(run), 0)
+    : realTimeout(run, ms, ...rest)) as typeof setTimeout;
+  const originalOpen = window.open;
+  window.open = (() => ({ opener: window, closed: false, close() {}, location: { replace() {} } })) as unknown as typeof window.open;
+  try {
+    await withApp("controller", { path: "/accounts", rpc: {
+      account_list: () => ({ result: { revision: "a".repeat(64), data: { accounts: [] } } }),
+      // zeta never answers; only the review's bound ends the wait
+      login_start: () => new Promise(() => {}),
+    } }, async (app, writes) => {
+      const opener = await app.findByRole("button", { name: "Sign in to Claude" });
+      await click(opener);
+      const dialog = app.getByRole("dialog", { name: "Review browser sign-in" });
+      if (path === "go back") {
+        await click(within(dialog).getByRole("button", { name: "Go back" }));
+        await act(async () => {});
+        expect(document.activeElement === opener, `focus: ${document.activeElement?.outerHTML.slice(0, 80)}`).toBe(true);
+        return;
+      }
+      await click(dialog.querySelector('input[type="checkbox"]')!);
+      await click(dialog.querySelector('button[type="submit"]')!);
+      await waitFor(() => expect(writes).toEqual(["login_start"]));
+      expect([dialog.querySelector(".confirmation-step")?.textContent, dialog.querySelector(".confirmation-status")?.textContent]).toEqual(["Confirming…", "Opening sign-in…"]);
+      // past the caller's old 20 s limit nothing changes: there is no other timer
+      expect(bounds).toHaveLength(1);
+      await act(async () => { bounds[0]!(); });
+      await waitFor(() => expect(dialog.querySelector(".confirmation-status")?.textContent).toBe("We could not confirm this. Check Accounts before trying again."));
+      expect(dialog.open && dialog.contains(document.activeElement), "the review stays, with focus in it").toBe(true);
+      await click(within(dialog.querySelector("footer")!).getByRole("button", { name: "Close" }));
+      await act(async () => {});
+      expect(app.queryByRole("dialog", { name: "Review browser sign-in" })).toBeNull();
+      const back = app.queryByRole("button", { name: "Sign in to Claude" });
+      expect(!!back && document.activeElement === back, `focus: ${document.activeElement?.outerHTML.slice(0, 80)}`).toBe(true);
+      expect(writes).toEqual(["login_start"]);
+    });
+  } finally { globalThis.setTimeout = realTimeout; window.open = originalOpen; }
+});
+
+// the chat shows a held spawn or cancel again only while it needs the user: a request in flight, or a result that is unknown
+// or failed. a settled success never reopens it, and it waits while the user types in a field
+test("a held agents review does not take focus from a field with typed text; it opens when the field loses focus", async () => {
+  await withApp("controller", { attached: true }, async (app) => {
+    await loaded(app, "session");
+    const field = app.getByRole("textbox", { name: "message" });
+    await change(field, "a draft in progress");
+    await act(async () => { field.focus(); });
+    const attempt = { level: 2, kind: "agentsSpawn", at: "session", title: "spawn an agent", action: "spawn agent", keep: "keep draft",
+      effect: "spawn worker", scope: "chat", current: "no child", after: "runs", undo: "no", proof: { kind: "scope" },
+      execute: () => new Promise(() => {}), checkResult: async () => ({ status: "unknown" }) } as unknown as Parameters<typeof tabReviews.send>[1];
+    await act(async () => { void tabReviews.send(reviewKey("agentsSpawn", "session"), attempt); });
+    expect([agentsDialog(), reviewDialog(), document.activeElement === field], "typing: nothing opens, focus stays").toEqual([null, null, true]);
+    await act(async () => { field.blur(); fireEvent.focusOut(field); });
+    await waitFor(() => expect(reviewDialog()?.querySelector(".confirmation-status")?.textContent).toBe("finishing…"));
   });
 });
 
@@ -1928,10 +2178,10 @@ test("at 390 the rename field takes the whole header: the crumb and actions step
   try {
     await withApp("controller", { attached: true }, async (app) => {
       const header = select(app, ".shell-header > .chat-header");
-      expect(display(header), "the crumb and actions show at rest").toEqual(["idleAgentsHistory: flex", "Home: block", "/: block"]);
+      expect(display(header), "the crumb and actions show at rest").toEqual(["idleAgentsVersions: flex", "Home: block", "/: block"]);
       await click(app.getByRole("button", { name: "Rename chat: Fixture chat" }));
       expect(getComputedStyle(select(app, ".chat-title-edit")).flexGrow).toBe("1");
-      expect(display(header), "the crumb and actions keep their room").toEqual(["idleAgentsHistory: none", "Home: none", "/: none"]);
+      expect(display(header), "the crumb and actions keep their room").toEqual(["idleAgentsVersions: none", "Home: none", "/: none"]);
     });
   } finally {
     styles.forEach((style) => style.remove());

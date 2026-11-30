@@ -92,7 +92,8 @@ export function withLiveRow(row: AgentRun, live: { status: string; summary?: str
 type Profile = { name: string; description: string; tools: string[] | null };
 export type ControlParent = { id: string; cwd: string; profiles: Profile[]; idle: boolean };
 export async function readControlParent(client: ZetaClient, signal: AbortSignal): Promise<ControlParent | null> {
-  const result: unknown = await client.request("status", {}, { signal, timeoutMs: 5000 });
+  // the caller's signal is the only limit: a review's write path runs on its bound
+  const result: unknown = await client.request("status", {}, { signal });
   const session = object(result) ? result.session : null;
   if (!object(session) || !text(session.session_id) || !text(session.cwd)) return null;
   const profiles = new Map<string, Profile>();
@@ -146,7 +147,7 @@ function parseReply(intent: Intent, reply: unknown): Outcome {
 
 /** Owns unresolved attempts across view and socket replacement. Checks are read-only. */
 export function createChildControls(connection: Pick<Connection, "client" | "withControl">, advertised = supportsRequest) {
-  type Attempt = { readonly identity: string; run: Promise<Outcome>; check: () => Promise<Outcome>; checking?: Promise<Outcome> };
+  type Attempt = { readonly identity: string; run: Promise<Outcome>; check: (signal: AbortSignal) => Promise<Outcome>; checking?: Promise<Outcome> };
   const attempts = new Map<string, Attempt>();
   return {
     operation(intent: Intent, refresh: () => void) {
@@ -156,10 +157,11 @@ export function createChildControls(connection: Pick<Connection, "client" | "wit
       const method = intent.kind === "spawn" ? "child_run_spawn" : "child_run_cancel";
       let before: Set<string> | undefined;
       let current: Attempt | undefined;
-      const check = async (): Promise<Outcome> => {
+      // `signal`: the review's bound, the one limit on these requests (Confirmation's owner aborts it)
+      const check = async (signal: AbortSignal): Promise<Outcome> => {
         const client = connection.client;
         if (!client) return unknown;
-        const rows = await readControlRoot(client, root, AbortSignal.timeout(8000));
+        const rows = await readControlRoot(client, root, signal);
         refresh();
         if (intent.kind === "cancel") {
           const state = rows.find((row) => row.runId === intent.row.runId)?.status;
@@ -169,14 +171,13 @@ export function createChildControls(connection: Pick<Connection, "client" | "wit
           row.agentType === intent.profile.name && row.description === intent.task);
         return matches.length === 1 ? spawned(intent) : unknown;
       };
-      const send = async (): Promise<Outcome> => {
+      const send = async (signal: AbortSignal): Promise<Outcome> => {
         const observer = connection.client;
         if (!observer || !supportsFeature(observer, controlFeature)) return fail("not-applied", newerControls);
         let dispatched = false;
         try {
           const result = await connection.withControl(async (client): Promise<Outcome> => {
             if (!supportsFeature(client, controlFeature) || !advertised(client, method)) return fail("not-applied", newerControls, true);
-            const signal = AbortSignal.timeout(16_000);
             if (intent.kind === "spawn") {
               const parent = await readControlParent(client, signal);
               const profile = parent?.profiles.find((entry) => entry.name === intent.profile.name);
@@ -189,7 +190,7 @@ export function createChildControls(connection: Pick<Connection, "client" | "wit
             const params = intent.kind === "spawn" ? { session_id: root, agent_type: intent.profile.name, task: intent.task, background: true }
               : { session_id: root, run_id: intent.row.runId, reason: "user_cancelled" };
             dispatched = true;
-            return parseReply(intent, await client.request(method, params, { signal, timeoutMs: 10_000 }));
+            return parseReply(intent, await client.request(method, params, { signal }));
           });
           if ("refused" in result) return fail("refused", displayControl(result.refused));
           if (result.value.status === "committed") refresh();
@@ -201,7 +202,7 @@ export function createChildControls(connection: Pick<Connection, "client" | "wit
         }
       };
       return {
-        execute() {
+        execute(signal: AbortSignal) {
           const existing = attempts.get(key);
           if (existing) {
             if (existing.identity !== identity) return Promise.resolve(fail("not-applied", intent.kind === "spawn"
@@ -210,7 +211,7 @@ export function createChildControls(connection: Pick<Connection, "client" | "wit
             current = existing;
             return existing.run;
           }
-          const entry: Attempt = { identity, check, run: send().then((result) => {
+          const entry: Attempt = { identity, check, run: send(signal).then((result) => {
             if (result.status !== "unknown") attempts.delete(key);
             return result;
           }) };
@@ -218,10 +219,10 @@ export function createChildControls(connection: Pick<Connection, "client" | "wit
           current = entry;
           return entry.run;
         },
-        checkResult() {
+        checkResult(signal: AbortSignal) {
           const entry = current ?? attempts.get(key);
           if (!entry || entry.identity !== identity || attempts.get(key) !== entry) return Promise.resolve(unknown);
-          return entry.checking ??= entry.run.then((result) => result.status === "unknown" ? entry.check() : result)
+          return entry.checking ??= entry.run.then((result) => result.status === "unknown" ? entry.check(signal) : result)
             .catch(() => unknown).then((result) => {
               entry.checking = undefined;
               if (result.status !== "unknown" && attempts.get(key) === entry) attempts.delete(key);

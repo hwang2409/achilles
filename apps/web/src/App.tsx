@@ -11,7 +11,8 @@ import { CodeFence } from "./chat/CodeFence";
 import { CompactTool, ToolDisclosure } from "./chat/CompactTool";
 import { renderers as chatRenderers } from "./chat/renderers";
 import { Approval, Fallback, Message, Notification, RunProvider, SubAgentNavigationProvider, Timeline, useItem, type ComposerProps, type Renderers, type TimelineViewport } from "@fulcrum/react";
-import { ChatAgents } from "./agents/ChatAgents";
+import { ChatAgents, heldAgentReview } from "./agents/ChatAgents";
+import { usePendingReviews } from "./surface/pendingReviews";
 import { BackgroundTasks, RUN_WORK_FEATURE, useBackgroundTasks } from "./chat/BackgroundTasks";
 import type { ChildControls } from "./agents/childControls";
 import type { ChildSendOwner } from "./agents/childSend";
@@ -305,6 +306,17 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   }), [client, readySessionId]);
   // another chat on screen closes the dialog in this render, so it never mounts or reopens for a chat that is not shown
   if (agents && readySessionId && agents.sessionId !== readySessionId) setAgents(null);
+  // a spawn or cancel review this chat still holds (Back, a chat switch or a closed drawer took it off screen) shows again
+  // when the chat is back, so the user sees its request end and cannot send it twice
+  // the store holds only a request in flight or a result that needs the user (unknown, failed); a success is gone, so it
+  // never reopens. it waits while the user types in a field, and opens when that field loses focus
+  const reviews = usePendingReviews();
+  const heldRun = useSyncExternalStore(useCallback((listener: () => void) => {
+    const stop = reviews.subscribe(listener);
+    document.addEventListener("focusout", listener);
+    return () => { stop(); document.removeEventListener("focusout", listener); };
+  }, [reviews]), () => readySessionId && !typing() ? JSON.stringify(heldAgentReview(reviews, readySessionId) ?? null) : "null");
+  if (!agents && readySessionId && heldRun !== "null") setAgents({ sessionId: readySessionId, run: (JSON.parse(heldRun) as { run?: string }).run, opener: null });
   // this chat's background tasks: only the tab that holds the chat can list or cancel them (zeta's run_work)
   const backgroundTasks = useBackgroundTasks(client, ready && !ready.controlledElsewhere ? ready.sessionId : undefined, canWrite && !!client && supportsFeature(client, RUN_WORK_FEATURE));
   const [tasksOpen, setTasksOpen] = useState<{ sessionId: string; opener: HTMLElement | null } | null>(null);
@@ -810,6 +822,13 @@ function StableText({ text, reserve }: { text: string; reserve: string[] }) {
   return <span className="stable-text"><span>{text}</span>{reserve.filter((other) => other !== text).map((other) => <span key={other} aria-hidden="true">{other}</span>)}</span>;
 }
 
+// a field the user has typed into has focus (a focusout fires before focus moves on, so it is read once the move is done)
+function typing() {
+  const field = document.activeElement;
+  if (!(field instanceof HTMLElement) || !field.matches("input:not([type=checkbox]):not([type=radio]), textarea, [contenteditable]:not([contenteditable=false])")) return false;
+  return ((field as HTMLInputElement).value ?? field.textContent ?? "").trim() !== "";
+}
+
 function ChatHeader({ page, docked, sessionId, title, state, stateLabel, onRename, onRenameRefused, onHistory, onAgents, tasks, onPageChanged, branch, canWrite, readOnlyReason }: { canWrite: boolean; readOnlyReason?: string; page: Page; docked: boolean; sessionId: string | null; title: string; state: string; stateLabel: string; onRename?: (sessionId: string, title: string) => void; onRenameRefused?: () => void; onHistory: (opener: HTMLElement | null) => void; onAgents?: (opener: HTMLElement | null) => void; tasks?: { count: number; open: (opener: HTMLElement | null) => void }; onPageChanged: () => void; branch?: ReactNode }) {
   const rename = useInlineRename();
   const titleControl = useRef<HTMLButtonElement>(null);
@@ -845,8 +864,8 @@ function ChatHeader({ page, docked, sessionId, title, state, stateLabel, onRenam
   const taskWords = tasks && `${tasks.count} ${tasks.count === 1 ? "task" : "tasks"}`;
   const agents = <>{tasks && <button type="button" className="chat-tasks-chip" aria-label={`${taskWords} running in the background`} onClick={(event) => tasks.open(event.currentTarget)}>{taskWords}</button>}
     {onAgents && <button type="button" onClick={(event) => onAgents(event.currentTarget)}>Agents</button>}</>;
-  if (docked) return <header className="chat-header"><div className="chat-heading"><span className="page-crumb" title={routeLabel}>Pages <span aria-hidden="true">/</span> {page.id === "home" ? routeLabel : <PageCrumbMenu page={page} onChanged={onPageChanged} canWrite={canWrite} readOnlyReason={readOnlyReason} />}</span><span aria-hidden="true">/</span>{titleNode}</div><div className="chat-actions">{branch}{agents}<button type="button" onClick={(event) => onHistory(event.currentTarget)}>History</button></div></header>;
-  return <header className="chat-header"><div className="chat-heading"><span title={routeLabel} aria-label={routeLabel}>{routeLabel}</span><span aria-hidden="true">/</span>{titleNode}</div><div className="chat-actions"><span className={`run-state state-${state}`} role="status" hidden={state === "idle"}>{stateLabel}</span>{branch}{agents}<button type="button" onClick={(event) => onHistory(event.currentTarget)}>History</button></div></header>;
+  if (docked) return <header className="chat-header"><div className="chat-heading"><span className="page-crumb" title={routeLabel}>Pages <span aria-hidden="true">/</span> {page.id === "home" ? routeLabel : <PageCrumbMenu page={page} onChanged={onPageChanged} canWrite={canWrite} readOnlyReason={readOnlyReason} />}</span><span aria-hidden="true">/</span>{titleNode}</div><div className="chat-actions">{branch}{agents}<button type="button" onClick={(event) => onHistory(event.currentTarget)}>Versions</button></div></header>;
+  return <header className="chat-header"><div className="chat-heading"><span title={routeLabel} aria-label={routeLabel}>{routeLabel}</span><span aria-hidden="true">/</span>{titleNode}</div><div className="chat-actions"><span className={`run-state state-${state}`} role="status" hidden={state === "idle"}>{stateLabel}</span>{branch}{agents}<button type="button" onClick={(event) => onHistory(event.currentTarget)}>Versions</button></div></header>;
 }
 
 const connectionHeadings: Partial<Record<ConnectionState["phase"], string>> = {
