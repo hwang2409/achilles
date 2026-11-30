@@ -31,6 +31,7 @@ from .pages import (
     RecordExists,
 )
 from .project_migration import RUN_CAP, SESSION_ID, MigrationRefused, prepare
+from .readme import first_paragraph, normal_absolute
 from .records import VersionConflict, call_record
 from .validation import ValidationError, error_document
 
@@ -214,6 +215,18 @@ async def _project_migration(request):
     except (MigrationRefused, OSError) as exc:  # nothing moves without a full backup
         result = {"refused": str(exc)}
     return JSONResponse(result, headers={"cache-control": "no-store"})
+
+
+async def _project_readme(request):
+    """The first paragraph of a project folder's README, or null. The shell already holds zeta's
+    controller token, which can run tools, so reading one README is no new power."""
+    if not _shell_authorized(request):
+        raise HTTPException(403, "shell request required")
+    path = request.query_params.get("path", "")
+    if not normal_absolute(path):  # never echo the path
+        raise HTTPException(400, "path must be an absolute, normalized folder path")
+    readme = await anyio.to_thread.run_sync(first_paragraph, path)
+    return JSONResponse({"readme": readme}, headers={"cache-control": "no-store"})
 
 
 class PageAuthMiddleware(BaseHTTPMiddleware):
@@ -544,6 +557,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
                 _parse_chat_cursor(request.query_params.get("before")),
                 request.query_params.get("q"),
                 request.query_params.get("include"),
+                request.query_params.get("page"),
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -553,7 +567,11 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             _chat_cursor(rows[-1]["updated_at"], rows[-1]["session_id"]) if has_more else None
         )
         approval_count = await anyio.to_thread.run_sync(store.approval_count)
-        return JSONResponse({"chats": rows, "next": next_cursor, "approval_count": approval_count})
+        result = {"chats": rows, "next": next_cursor, "approval_count": approval_count}
+        page = request.query_params.get("page")
+        if page is not None:
+            result["made_from"] = await anyio.to_thread.run_sync(store.page_creator, page)
+        return JSONResponse(result)
 
     async def unsent_chats(request):
         if not _same_origin(request):
@@ -864,6 +882,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         routes=[
             Route("/api/zeta/discovery", _discovery),
             Route("/api/zeta/project-migration", _project_migration, methods=["POST"]),
+            Route("/api/project-readme", _project_readme),
             Route("/api/pages", pages),
             Route("/api/chats", chats),
             Route("/api/chats/unsent", unsent_chats),

@@ -4,10 +4,16 @@ import type { AgentRun, Retry } from "./reads";
 
 type Run = Pick<AgentRun, "status" | "waiting" | "retry" | "currentStep" | "elapsedSeconds">;
 
+// zeta's step while it holds a run until a rate or subscription limit resets ("turn 3: rate-limited until 14:05 (…)")
+const LIMIT = /^(rate-limited|subscription limit) until ([^;(]+)/;
+const stepRest = (step: string) => (/^turn \d+: ([\s\S]*)$/.exec(step)?.[1] ?? step).trim();
+/** A running run held until a limit resets is paused, not working. */
+export const held = (run: Pick<AgentRun, "status" | "currentStep">) => run.status === "running" && LIMIT.test(stepRest(run.currentStep ?? ""));
+
 /** One plain word for a run's state, the same on every agents surface. */
-export function agentStateWord(run: Pick<AgentRun, "status" | "waiting" | "retry">): string {
+export function agentStateWord(run: Pick<AgentRun, "status" | "waiting" | "retry" | "currentStep">): string {
   if (run.waiting || run.status === "waiting") return "Needs you";
-  if (run.retry || run.status === "suspended") return "Paused";
+  if (run.retry || run.status === "suspended" || held(run)) return "Paused";
   switch (run.status) {
     case "running": case "finishing": return "Working";
     case "idle": return "Idle";
@@ -50,13 +56,12 @@ export const retryText = (retry: Retry, now: number) => retry.state === "stopped
 
 // zeta's live step text (agent/runner.py, core/agent_state.py, agent/run_consumer.py) in plain words
 function stepLine(step: string): string {
-  const turn = /^turn \d+: ([\s\S]*)$/.exec(step);
-  const rest = (turn ? turn[1]! : step).trim();
+  const rest = stepRest(step);
   const tool = /^tool: (\S+)(?: ([\s\S]*))?$/.exec(rest);
   if (tool) return phrase(tool[1]!, tool[2], 0);
   const approval = /^approval pending: (\S+)/.exec(rest);
   if (approval) return `Waiting for your approval to ${phrase(approval[1]!, undefined, 1)}`;
-  const limit = /^(rate-limited|subscription limit) until ([^;(]+)/.exec(rest);
+  const limit = LIMIT.exec(rest);
   if (limit) return `Paused: ${limit[1] === "rate-limited" ? "rate limited" : "subscription limit"} until ${limit[2]!.trim()}`;
   switch (rest) {
     case "": case "starting": case "admitting request": return "Starting";
@@ -82,7 +87,8 @@ export function doingLine(run: Run, now = Date.now()): string {
     case "running": case "finishing": return stepLine(step);
     case "waiting": return "Waiting for you";
     case "idle": return "Waiting for a follow-up";
-    case "completed": return run.elapsedSeconds !== undefined && run.elapsedSeconds >= 1 ? `Done · ${duration(run.elapsedSeconds)}` : "Done";
+    // the same "3 min" a list row's "5 min ago" uses: one time format per row
+    case "completed": return run.elapsedSeconds !== undefined && run.elapsedSeconds >= 60 ? `Done · ${span(run.elapsedSeconds * 1000)}` : "Done";
     case "failed": return /^lost/.test(step) ? "Stopped: its zeta process exited" : "Stopped with an error";
     case "canceled": return "Stopped";
     case "suspended":

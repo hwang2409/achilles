@@ -1,13 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { readSessionTitles } from "../sessions/reads";
-import { plainTitle } from "../sessions/SessionsModule";
+import { plainTitle } from "../text/plainTitle";
 import { Button } from "../surface/Button";
 import { ModuleState, ShellDockSlot } from "../surface/ModuleState";
 import { surfaceHref } from "../surface/routes";
 import { isTerminal } from "./childControls";
 import { agentStateWord, span, taskText } from "./doing";
-import { groupAgentRuns, type RunBranch } from "./groupAgentRuns";
+import { ACTIVE_RANK, groupAgentRuns, type RunBranch } from "./groupAgentRuns";
 import { supportsFeature } from "../zeta/connection";
 import { AGENT_REFRESH_MS, createAgentRunsReader, recoveryFeature, statusChoices, rowKey, sourceNote, unavailable, type AgentFilters, type AgentRun } from "./reads";
 import { AgentRunDetail, DoingLine, Elapsed, short, stamp } from "./AgentRunDetail";
@@ -35,6 +35,9 @@ export function AgentsModule({ client, connecting, retry, readRuns = createAgent
   const [refreshRequest, requestRefresh] = useState(0);
   const [roots, setRoots] = useState<string[]>([]);
   const [query, setQuery] = useState("");
+  // a chat's group the user opened or closed; the others follow the default (see laneOpen)
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const laneIds = useId();
   const [{ id, invalid }, setSelection] = useState(selection);
   const rowRefs = useRef(new Map<string, HTMLAnchorElement>());
   const search = useRef<HTMLInputElement>(null);
@@ -118,6 +121,10 @@ export function AgentsModule({ client, connecting, retry, readRuns = createAgent
   const matches = query.trim().toLowerCase();
   const shown = matches ? rows.filter((row) => [row.agentType, row.description, row.runId, titles.get(row.sessionId)].some((value) => value?.toLowerCase().includes(matches))) : rows;
   const lanes = groupAgentRuns(shown);
+  // a group opens by itself when a run in it needs the user or works, holds the chosen run, matches a search, or is
+  // small; a big finished batch stays one summary line until opened
+  const laneOpen = (lane: (typeof lanes)[number], index: number) => toggled.get(lane.sessionId) ??
+    (lane.rank <= ACTIVE_RANK || lane.count <= 5 || !!matches || lane.sessionId === chosen?.sessionId || (lanes.length === 1 && index === 0));
   const rootTitle = (root: string) => { const title = titles.get(root); return title ? plainTitle(title) : "Untitled chat"; };
   const refresh = () => requestRefresh((value) => value + 1);
   const renderRun = ({ run, depth }: RunBranch) => {
@@ -125,7 +132,7 @@ export function AgentsModule({ client, connecting, retry, readRuns = createAgent
     return <li key={key} className="agents-branch" style={{ marginInlineStart: `${Math.min(depth, 5) * 1.15}em` }}>
       <a ref={(element) => { if (element) rowRefs.current.set(key, element); else rowRefs.current.delete(key); }} className="agents-row" href={runHref(run)} onClick={follow} aria-current={id === key ? "page" : undefined} data-status={run.status} data-nested={depth > 0}>
         <div className="agents-row-copy">
-          <span className="agents-row-title">{taskText(run) || run.agentType || short(run.runId)}</span>
+          <span className="agents-row-title">{taskText(run) || (run.agentType !== "general" && run.agentType) || short(run.runId)}</span>
           <small>{run.agentType && run.agentType !== "general" && <span className="agents-profile">{run.agentType}</span>}<DoingLine row={run} /></small>
         </div>
         {isTerminal(run.status) && run.finishedAt !== undefined ? <span className="agents-elapsed" title={new Date(run.finishedAt).toLocaleString()}>{ago(Date.now() - run.finishedAt)}</span> : <Elapsed row={run} />}
@@ -163,11 +170,20 @@ export function AgentsModule({ client, connecting, retry, readRuns = createAgent
             {sourceNote[report.source] && <p title={sourceNote[report.source]!}>Some details need a newer zeta</p>}
           </div>
           {!lanes.length && <ModuleState kind="empty" title={matches || report.filters.status || report.filters.root || !report.complete || report.omitted ? "No agents match" : "No agents yet"} />}
-          {lanes.map((lane) => <section className="agents-lane" key={lane.sessionId}>
-            <h2><span title={titles.get(lane.sessionId) ?? lane.sessionId}>{rootTitle(lane.sessionId)}</span><small>{countText(lane.count, true)}</small></h2>
-            {!!lane.direct.length && <ul>{lane.direct.map(renderRun)}</ul>}
-            {!!lane.detached.length && <><h3>Started by an agent not in this list</h3><ul>{lane.detached.map(renderRun)}</ul></>}
-          </section>)}
+          {lanes.map((lane, index) => {
+            const open = laneOpen(lane, index);
+            const body = `${laneIds}-${index}`;
+            return <section className="agents-lane" key={lane.sessionId}>
+              <h2><Button variant="ghost" className="agents-lane-head" aria-expanded={open} aria-controls={open ? body : undefined}
+                onClick={() => setToggled((old) => new Map(old).set(lane.sessionId, !open))}>
+                <span title={titles.get(lane.sessionId) ?? lane.sessionId}>{rootTitle(lane.sessionId)}</span><small>{lane.summary}</small>
+              </Button></h2>
+              {open && <div id={body}>
+                {!!lane.direct.length && <ul>{lane.direct.map(renderRun)}</ul>}
+                {!!lane.detached.length && <><h3>Started by an agent not in this list</h3><ul>{lane.detached.map(renderRun)}</ul></>}
+              </div>}
+            </section>;
+          })}
           {!report.complete && <Button className="agents-more" disabled={!client || refreshing || paging} onClick={() => void reader?.more()}>{paging ? "Loading more…" : "Load more"}</Button>}
         </section>
         <AgentRunDetail chosen={chosen} parent={parent} title={chosen && rootTitle(chosen.sessionId)}

@@ -72,10 +72,10 @@ export function HistoryDialog({ pageId, credential, opener, onClose, onChanged, 
     <button type="button" data-write-surface={WRITE_SURFACE.historyRestore} disabled={!canWrite} title={!canWrite ? disabledReason : undefined} aria-describedby={`${key}-ask`} onClick={run}>confirm</button>
     <button type="button" onClick={cancelPending}>cancel</button>
   </li>;
-  return <Dialog className="history-dialog" title="History" actions={<span className="history-saved">Restore adds a new version</span>} opener={opener}
+  return <Dialog className="history-dialog" title="Versions" actions={<span className="history-saved">Restore adds a new version</span>} opener={opener}
     onClose={onClose} onEscape={() => { if (pending) cancelPending(); else onClose(); }}>
       <div ref={body} className="dialog-content">
-        <p ref={noteRef} tabIndex={-1} className={note?.error ? "history-note history-error" : "history-note"} role={note?.error ? "alert" : "status"}>{note?.text ?? (versions ? "" : "loading history…")}</p>
+        <p ref={noteRef} tabIndex={-1} className={note?.error ? "history-note history-error" : "history-note"} role={note?.error ? "alert" : "status"}>{note?.text ?? (versions ? "" : "loading versions…")}</p>
         {!canWrite && <p className="history-hint" role="note">{disabledReason ?? "this tab is read-only; take control to make changes"}</p>}
         {versions && <>
           <section className="history-group" aria-labelledby="history-code">

@@ -4,8 +4,11 @@ import { afterEach, expect, jest, spyOn, test } from "bun:test";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { AgentRunDetail } from "./AgentRunDetail";
 import { AgentsModule } from "./AgentsModule";
+import type { ChildControls } from "./childControls";
 import { createAgentRunsReader, type AgentRun } from "./reads";
-const { act, cleanup, fireEvent, render } = await import("@testing-library/react");
+import { withReviews } from "../surface/testReviews";
+const { act, cleanup, fireEvent, render: bare } = await import("@testing-library/react");
+const render = withReviews(bare);
 
 afterEach(() => { cleanup(); document.body.replaceChildren(); });
 
@@ -15,9 +18,11 @@ const lead = { run_id: "a:1", session_id: "a", parent_run_id: null, status: "run
   accepts_follow_ups: false, turns_used: 2, tool_count: 4, current_step: 'turn 3: tool: bash {"command":"ls"}', started_at: "2026-11-08T11:58:00Z", finished_at: null, elapsed_seconds: 120 };
 const settle = async () => { for (let tick = 0; tick < 20; tick++) await act(() => new Promise((resolve) => setTimeout(resolve, 0))); };
 
-async function place(items: unknown[]) {
-  const client = { features: ["agent_run_catalog_v1"], request: async (method: string) => {
-    if (method === "agent_run_catalog") return { revision: "sample", data: { items } };
+// pages: zeta's catalog pages in order, each but the last with a continuation
+async function place(...pages: unknown[][]) {
+  const client = { features: ["agent_run_catalog_v1"], request: async (method: string, params: { cursor?: string }) => {
+    const at = params.cursor ? Number(params.cursor) : 0;
+    if (method === "agent_run_catalog") return { revision: "sample", data: { items: pages[at], ...(at + 1 < pages.length && { next_cursor: String(at + 1) }) } };
     throw Object.assign(new Error("test rpc error"), { code: -32601 });
   } } as unknown as ZetaClient;
   const ui = render(<AgentsModule client={client} connecting={false} retry={() => {}} readRuns={(zeta) => createAgentRunsReader(zeta, () => true)} />);
@@ -59,7 +64,9 @@ test("the detail keeps ids and counters behind Details until it opens", () => {
   const ui = detail(row({ reply: "All **3** checks pass." }));
   const head = () => ui.container.querySelector(".agents-run-head")!.textContent!;
   for (const hidden of ["a:7", "tool calls", "turns", "parent run"]) expect(head()).not.toContain(hidden);
-  expect(head()).toContain("Done · 3m 10s");
+  // one time format: the doing line says how long, the meta line does not say it again another way
+  expect(head()).toContain("Done · 3 min");
+  expect(head()).not.toContain("3m 10s");
   // the reply reads as markdown, not its source
   expect(head()).toContain("All 3 checks pass.");
   fireEvent.click(ui.getByRole("button", { name: "Details" }));
@@ -121,4 +128,63 @@ test("a link to a run its chat does not have says so and links to the chat", asy
     expect(detail.textContent).toContain("This agent run is not available.");
     expect(detail.querySelector("a.ui-button")?.textContent).toBe("Open chat");
   } finally { history.pushState(null, "", "/"); }
+});
+
+// one chat ran 100 agents (one failed, one still working); another ran 3, all done (synthetic)
+const batch = (session: string, count: number, status = "completed") => Array.from({ length: count }, (_, index) => ({ ...lead, run_id: `${session}:${index}`, session_id: session,
+  status, agent_type: "general", description: `check item ${index}`, current_step: status, started_at: new Date(now - (200 - index) * 60_000).toISOString(),
+  finished_at: status === "completed" ? new Date(now - (199 - index) * 60_000).toISOString() : null }));
+const groups = (ui: ReturnType<typeof render>) => [...ui.container.querySelectorAll<HTMLButtonElement>(".agents-lane-head")];
+
+test("every chat shows on first load, as one summary line that opens and closes", async () => {
+  const busy = [...batch("a", 98), { ...batch("a", 99)[98]!, status: "failed", current_step: "failed" }, { ...batch("a", 100, "running")[99]! }];
+  // zeta pages one chat's runs before the next chat's: the second chat is on the second page
+  const ui = await place(busy, batch("b", 3));
+  expect(ui.container.querySelectorAll(".agents-lane")).toHaveLength(2);
+  const [first, second] = groups(ui);
+  // the chat with a run at work comes first and is open; the small finished one is open too
+  expect(first?.textContent).toContain("100 agents · 1 working · 98 done · 1 failed");
+  expect(first?.getAttribute("aria-expanded")).toBe("true");
+  expect(second?.textContent).toContain("3 agents · 3 done");
+  expect(second?.getAttribute("aria-expanded")).toBe("true");
+  // inside: the working run, then the failed one, then the newest
+  const titles = [...ui.container.querySelectorAll(`#${CSS.escape(first!.getAttribute("aria-controls")!)} .agents-row-title`)].map((title) => title.textContent);
+  expect(titles.slice(0, 3)).toEqual(["check item 99", "check item 98", "check item 97"]);
+  // the default profile says nothing
+  expect(ui.container.textContent).not.toContain("general");
+  fireEvent.click(first!);
+  expect(first?.getAttribute("aria-expanded")).toBe("false");
+  expect(first?.getAttribute("aria-controls")).toBeNull();
+  expect(ui.container.querySelectorAll(".agents-row")).toHaveLength(3);
+});
+
+test("a big finished batch starts closed: its summary, no rows", async () => {
+  const ui = await place([...batch("a", 31), { ...batch("a", 32)[31]!, status: "failed", current_step: "failed" }], batch("b", 2));
+  const [big] = groups(ui).filter((group) => group.textContent!.includes("32 agents"));
+  expect(big?.textContent).toContain("32 agents · 31 done · 1 failed");
+  expect(big?.getAttribute("aria-expanded")).toBe("false");
+  expect(ui.container.querySelectorAll(".agents-row")).toHaveLength(2);
+  fireEvent.click(big!);
+  expect(ui.container.querySelectorAll(".agents-row")).toHaveLength(34);
+});
+
+test("a run held at a rate limit reads Paused, and its time stops", async () => {
+  const held = { ...lead, current_step: "turn 2: rate-limited until 14:05 (provider asks 3m); checking again in 1m" };
+  const ui = await place([held]);
+  const row = ui.container.querySelector(".agents-row")!;
+  expect(row.querySelector(".agents-elapsed")).toBeNull();
+  expect(row.querySelector(".agents-state")?.textContent).toBe("Paused: rate limited until 14:05");
+  expect(ui.container.querySelector(".agents-lane-head")?.textContent).toContain("1 paused");
+});
+
+test("the detail of a run whose cancel is under way stays when the run leaves the chat's read", () => {
+  const run = row({ status: "running", finishedAt: undefined, currentStep: "turn 1: thinking" });
+  const props = { title: "release chat", id: run.runId, client: null, reportedAt: now, refreshing: false, refresh: () => {}, controls: {} as ChildControls };
+  const ui = render(<AgentRunDetail chosen={run} {...props} />);
+  expect(ui.getByRole("button", { name: "cancel run" })).toBeTruthy();
+  ui.rerender(<AgentRunDetail chosen={undefined} {...props} />);
+  expect(ui.queryByRole("button", { name: "cancel run" })).not.toBeNull();
+  // another run's link does not keep it
+  ui.rerender(<AgentRunDetail chosen={undefined} {...props} id="a:8" />);
+  expect(ui.queryByRole("button", { name: "cancel run" })).toBeNull();
 });

@@ -36,7 +36,7 @@ test("200 retrying rows share one page clock, which stops with the last row", as
     const ui = render(<ul>{Array.from({ length: 200 }, (_, index) => <li key={index}><RetryLine retry={retrying(40 + index)} /></li>)}</ul>);
     await act(async () => {});
     await act(async () => { clock += 10_000; jest.advanceTimersByTime(10_000); });
-    expect(ui.container.querySelector("li")?.textContent).toBe("provider unavailable · retries in 30s");
+    expect(ui.container.querySelector("li")?.textContent).toBe("Provider unavailable · retries in 30s");
     expect(started).toHaveBeenCalledTimes(1);
     ui.unmount();
     expect(stopped).toHaveBeenCalledTimes(1);
@@ -54,13 +54,13 @@ test("the page clock ticks on the whole second, so every tab shows the same seco
   const ui = render(<RetryLine retry={retrying(40)} />);
   try {
     await act(async () => {});
-    expect(ui.container.textContent).toBe("provider unavailable · retries in 40s");
+    expect(ui.container.textContent).toBe("Provider unavailable · retries in 40s");
     await act(async () => { clock += 699; jest.advanceTimersByTime(699); });
-    expect(ui.container.textContent).toBe("provider unavailable · retries in 40s");
+    expect(ui.container.textContent).toBe("Provider unavailable · retries in 40s");
     await act(async () => { clock += 1; jest.advanceTimersByTime(1); });
-    expect(ui.container.textContent).toBe("provider unavailable · retries in 39s");
+    expect(ui.container.textContent).toBe("Provider unavailable · retries in 39s");
     await act(async () => { clock += 1000; jest.advanceTimersByTime(1000); });
-    expect(ui.container.textContent).toBe("provider unavailable · retries in 38s");
+    expect(ui.container.textContent).toBe("Provider unavailable · retries in 38s");
   } finally { ui.unmount(); time.mockRestore(); jest.useRealTimers(); }
 });
 
@@ -102,8 +102,9 @@ test("a run that never ran a turn shows no elapsed time; one that ran shows it; 
     expect(fields({ ...working, turnsUsed: 1, elapsedSeconds: 5 }).value).toBe("5s");
     // read 4 s ago, at 15 s: the count goes on from there, whatever started_at says
     expect(fields({ ...working, startedAt: now - 600_000, elapsedSeconds: 15 }, 4000).value).toBe("19s");
-    // a finished one-turn child under 1 s did work: "<1s", not "0s"
-    expect(fields({ ...working, status: "completed", retry: undefined, finishedAt: now + 400, turnsUsed: 1, elapsedSeconds: 0.4 } as unknown as typeof working, 4000).value).toBe("<1s");
+    // a failed one-turn child under 1 s did work: "<1s", not "0s"; a done one says how long in its doing line only
+    expect(fields({ ...working, status: "completed", retry: undefined, finishedAt: now + 400, turnsUsed: 1, elapsedSeconds: 0.4 } as unknown as typeof working, 4000).labels).not.toContain("elapsed");
+    expect(fields({ ...working, status: "failed", retry: undefined, finishedAt: now + 400, turnsUsed: 1, elapsedSeconds: 0.4 } as unknown as typeof working, 4000).value).toBe("<1s");
     // stored agent state has no elapsed: none is made up from its start
     expect(fields({ ...working, startedAt: now - 5000, elapsedSeconds: undefined } as unknown as typeof working).labels).not.toContain("elapsed");
   } finally { time.mockRestore(); monotonic.mockRestore(); }
@@ -160,7 +161,7 @@ test("a running run whose history read fails after open shows the warning, not t
     await settle();
     await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
     expect(reads).toBe(2);
-    expect(ui.container.textContent).toContain("could not read child history from zeta.");
+    expect(ui.container.textContent).toContain("Could not read this agent's activity from zeta.");
     expect(ui.container.textContent).not.toContain("Reading activity");
   } finally { ui.unmount(); }
 });

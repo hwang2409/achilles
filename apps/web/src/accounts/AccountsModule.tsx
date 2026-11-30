@@ -5,7 +5,7 @@ import { ACCOUNT_LIST_IDLE_FEATURE, AccountReadError, accountStatus, OBSERVER_RE
 import { Confirmation, reviewText, type ReviewText } from "../surface/Confirmation";
 import { WRITE_SURFACE } from "../writeSurfaces";
 import { loginIdentity, type createAccountLogin, type LoginTarget } from "./accountLogin";
-import { AccountLoginStatus } from "./AccountLoginStatus";
+import { AccountLoginStatus, signInResult } from "./AccountLoginStatus";
 import "./accounts.css";
 import { Button } from "../surface/Button";
 
@@ -17,7 +17,6 @@ type Props = {
 };
 
 // The page's connection-owned status is the receipt for both operations.
-const startedReview = { status: "committed", receipt: reviewText("sign-in attempt checked") } as const;
 const resetTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: "h23" });
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
@@ -179,7 +178,7 @@ export function AccountsModule({ client, connecting, connection, login }: Props)
         <Button className="account-action" data-write-surface={WRITE_SURFACE.accountLogin}
           onClick={event => signIn({ provider: "codex" }, event.currentTarget)}>Sign in to Codex</Button>
       </div>}
-      {review && <Confirmation level={2} kind="accountLogin" external={{ onKeep: () => { setReview(null); review.opener.focus(); } }}
+      {review && <Confirmation level={2} kind="accountLogin" external={{ opener: () => review.opener, onKeep: () => setReview(null) }}
         action={review.target.account ? reviewText("Sign in again") : reviewText("Sign in")} keep={reviewText("Go back")}
         title={reviewText("Review browser sign-in")}
         effect={`start browser sign-in for ${loginIdentity(review.target)}` as ReviewText}
@@ -187,12 +186,11 @@ export function AccountsModule({ client, connecting, connection, login }: Props)
         current={rows.find(row => row.account === review.target.account)?.available ? reviewText("signed in, but zeta reports authentication failed") : reviewText("not available")} after={reviewText("credentials may be saved and the account becomes available")}
         undo={reviewText("cancel while pending; after credentials save, sign-out is not available from this page on this zeta")}
         proof={{ kind: "scope" }}
-        execute={async () => {
-          await login.start(review.target);
-          setReview(null);
-          requestAnimationFrame(focusTitle);
-          return startedReview;
-        }} checkResult={async () => startedReview} />}
+        execute={async (bound) => {
+          const result = signInResult(await login.start(review.target, bound));
+          if (result.status === "committed") { setReview(null); requestAnimationFrame(focusTitle); }
+          return result;
+        }} checkResult={async () => signInResult(login.snapshot())} />}
 
     </div>
   </ModuleFrame>;
