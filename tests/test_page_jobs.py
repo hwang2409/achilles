@@ -135,3 +135,20 @@ def test_job_tools_over_mcp(tmp_path):
         assert call("inspect_page_job", {"id": receipt["id"]})["error"] is None
         assert call("list_page_jobs", {})["jobs"][0]["id"] == receipt["id"]
         assert call("cancel_page_job", {"id": receipt["id"]})["status"] == "cancelled"
+
+
+def test_saturated_runtime_does_not_claim_job(jobs):
+    from achilles.page_runtime import _ACTIVE
+
+    receipt = jobs.enqueue("home", {"name": "count"})
+    assert _ACTIVE.acquire(blocking=False)
+    try:
+        assert _ACTIVE.acquire(blocking=False)
+        try:
+            assert not asyncio.run(jobs._attempt(jobs._ready()[0]))
+        finally:
+            _ACTIVE.release()
+    finally:
+        _ACTIVE.release()
+    row = jobs.inspect("home", receipt["id"])
+    assert (row["status"], row["attempt"], row["lease_expires_at"]) == ("queued", 0, None)

@@ -10,7 +10,6 @@ import logging
 import os
 import re
 import secrets
-import sqlite3
 import stat
 import subprocess
 import tempfile
@@ -456,7 +455,6 @@ class _Runner:
         except (
             PageRuntimeError,
             OSError,
-            sqlite3.Error,
             TimeoutError,
             EOFError,
             ValueError,

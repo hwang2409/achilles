@@ -195,6 +195,12 @@ class PageJobs:
         return _receipt(row)
 
     def capability(self, call, operations):
+        try:
+            return self._capability(call, operations)
+        except sqlite3.Error:
+            raise PageRuntimeError("job_store_unavailable") from None
+
+    def _capability(self, call, operations):
         lease = call.job
         is_enqueue = isinstance(operations, dict) and set(operations) == {"enqueue_job"}
         if lease is None and not is_enqueue:
@@ -273,6 +279,9 @@ class PageJobs:
                 output = await asyncio.shield(child)
         except (PageRuntimeError, ActivationError) as exc:
             error = str(exc)
+        except sqlite3.Error:
+            error = "job_store_unavailable"
+            raise
         except asyncio.CancelledError:
             error = "job_interrupted"
             raise

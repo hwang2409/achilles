@@ -183,9 +183,10 @@ def test_sqlite_is_owned_by_page_storage_modules():
     offenders = [
         path
         for path in source_root.rglob("*.py")
-        if path.name not in {"pages.py", "page_data.py"} and "import sqlite3" in path.read_text()
+        if path.name not in {"pages.py", "page_data.py", "page_jobs.py"}
+        and "import sqlite3" in path.read_text()
     ]
-    assert not offenders, "keep sqlite3 ownership in pages.py and page_data.py"
+    assert not offenders, "keep sqlite3 ownership in the page storage modules"
 
 
 def test_legacy_tool_uses_derived_output_schema_at_call_time(tmp_path):
