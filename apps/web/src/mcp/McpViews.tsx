@@ -4,15 +4,15 @@ import { Tabs } from "../surface/Tabs";
 import { OBSERVER_READ_REASON } from "../zeta";
 import { connectionsRoute, surfaceHref } from "../surface/routes";
 import { mcpScopes, type McpReads, type McpRow, type McpScope } from "./mcpReads";
-import type { McpTestResult } from "./mcpOwner";
+import { needsProjectTrust, type McpTestResult } from "./mcpOwner";
 import { Button } from "../surface/Button";
 
 const LIST = connectionsRoute.path;
 const labels = {
-  configured: "configured", disabled: "off", "pending trust": "needs trust",
+  configured: "configured", disabled: "off", "pending trust": "Needs trust",
   "skipped-missing-env": "missing configured environment", malformed: "invalid definition",
 };
-const statusOf = (row: McpRow) => row.status === "configured" && !row.trusted ? "pending trust" : row.status;
+const statusOf = (row: McpRow) => row.status !== "malformed" && needsProjectTrust(row) ? "pending trust" : row.status;
 const transportOf = (row: McpRow) => row.config.transport === "stdio" ? "local command"
   : row.config.transport === "streamable-http" ? "remote HTTP" : "not available";
 const detailPath = (row: McpRow) => `${LIST}/${row.scope}/${encodeURIComponent(row.name)}`;
