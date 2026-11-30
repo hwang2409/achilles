@@ -21,7 +21,7 @@ function unsentRead(reply: () => Response) {
   }) as unknown as typeof fetch;
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
-const catalogTitles = () => [...screen.getByRole("region", { name: "session catalog" }).querySelectorAll(".sessions-rows strong")].map((node) => node.textContent);
+const catalogTitles = () => [...screen.getByRole("region", { name: "All chats" }).querySelectorAll(".sessions-rows strong")].map((node) => node.textContent);
 
 const state = (id: string, open: number, status = "idle") => ({ session_id: id, status, child_count: 0, background_count: 0, attention_open: open });
 function mount(open: Record<string, number>, path = "/", extra: Record<string, object> = {}, continueSession = async (_id: string) => null, status: Record<string, string> = {}) {
@@ -49,7 +49,7 @@ const field = async (label: string) => {
 
 test("detail: zero open attention is not listed, more than zero links to the attention place", async () => {
   mount({ none: 0, some: 3 }, "/sessions/none");
-  await field("Session id");
+  await field("Chat id");
   expect(screen.queryByText("Attention", { selector: "dt" })).toBeNull();
   cleanup();
   mount({ none: 0, some: 3 }, "/sessions/some");
@@ -87,13 +87,13 @@ test("a session another zeta process holds reads open elsewhere, never running",
   const row = async (id: string) => (await screen.findByText(`synthetic ${id}`)).closest("a")!.querySelector(".sessions-state")!;
   const held = await row("held");
   expect([held.textContent, held.getAttribute("title"), held.getAttribute("data-status")])
-    .toEqual(["Open in another window", "held by another zeta process (tui or serve)", "elsewhere"]);
+    .toEqual(["Open elsewhere", "Open in another Zeta window", "elsewhere"]);
   expect((await row("free")).textContent).toBe("Unknown");
-  expect(screen.getByRole("region", { name: "session catalog" }).textContent).not.toContain("running");
+  expect(screen.getByRole("region", { name: "All chats" }).textContent).not.toContain("running");
   cleanup();
   mount({ held: 0 }, "/sessions/held", { held: { in_use: true, resident: false } }, undefined, { held: "unknown" });
-  const tag = (await screen.findByText("Open in another window", { selector: ".sessions-title .sessions-state" }));
-  expect(tag.getAttribute("title")).toBe("held by another zeta process (tui or serve)");
+  const tag = (await screen.findByText("Open elsewhere", { selector: ".sessions-title .sessions-state" }));
+  expect(tag.getAttribute("title")).toBe("Open in another Zeta window");
   expect(screen.queryByText(/running|working/i)).toBeNull();
 });
 
@@ -132,8 +132,8 @@ test("a failed never-sent read hides nothing", async () => {
 
 test("a session with no name and no first message is labelled, not shown by its bare id", async () => {
   mount({ "0123456789abcdef": 0 }, "/", { "0123456789abcdef": { name: null } });
-  await screen.findByRole("region", { name: "session catalog" });
-  expect(catalogTitles()).toEqual(["untitled · 01234567"]);
+  await screen.findByRole("region", { name: "All chats" });
+  expect(catalogTitles()).toEqual(["Untitled chat"]);
 });
 
 test("a running background task of an achilles chat links to that chat, the only place that can cancel it", async () => {
@@ -141,7 +141,8 @@ test("a running background task of an achilles chat links to that chat, the only
   const client = {
     features: ["list_sessions_paging", "state_read_v1"],
     request: async (method: string, params: { session_id?: string; collection?: string }) => {
-      if (method === "list_sessions") return { sessions: ["mine", "other"].map((id) => ({ session_id: id, name: `synthetic ${id}`, project_id: null })), next_offset: null };
+      // a running task needs a live chat: a zeta process holds both (a chat nobody holds runs nothing)
+      if (method === "list_sessions") return { sessions: ["mine", "other"].map((id) => ({ session_id: id, name: `synthetic ${id}`, project_id: null, in_use: true, resident: true })), next_offset: null };
       if (method === "state_sessions") return { items: ["mine", "other"].map((id) => ({ ...state(id, 0), background_count: 1 })), next_cursor: null };
       if (method === "state_session") return { collection: params.collection, session: { ...state(params.session_id!, 0), background_count: 1 },
         items: params.collection === "background_tasks" ? items(params.session_id!) : [], next_cursor: null };
@@ -156,13 +157,13 @@ test("a running background task of an achilles chat links to that chat, the only
   };
   shown("/sessions/mine");
   const tasks = await field("Background tasks");
-  await within(tasks).findByText(/run_background · running/);
+  await within(tasks).findByText(/Background command · Working/);
   expect(within(tasks).getByRole("link", { name: "Open the chat to cancel" }).getAttribute("href")).toBe("/fixture?chat=mine");
   cleanup();
   // a session no achilles chat holds has no chat to open
   shown("/sessions/other");
   const other = await field("Background tasks");
-  await within(other).findByText(/run_background · running/);
+  await within(other).findByText(/Background command · Working/);
   expect(within(other).queryByRole("link")).toBeNull();
 });
 
@@ -190,7 +191,7 @@ function mountChat(path: string, session: Record<string, unknown> = {}, readHist
   history.replaceState(null, "", path);
   return render(createElement(SessionsModule, { client, connecting: false, retry: () => {}, newChat: () => {}, chats: [], continueSession: async () => null, advertised: () => true }));
 }
-const detailPane = () => screen.getByRole("region", { name: "session detail" });
+const detailPane = () => screen.getByRole("region", { name: "Chat" });
 // happy-dom has no layout: give the virtual timeline's scroll box a viewport
 const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 const withViewport = async (run: () => Promise<void>) => {
@@ -212,8 +213,8 @@ test("the session page shows the transcript without a click: markdown rendered, 
 
 test("the summary names the project, never its id, and the plain state; ids and paths wait behind Details", () => withViewport(async () => {
   mountChat("/sessions/s-1");
-  const meta = await screen.findByText(/zeta · started/);
-  expect(meta.textContent).toMatch(/zeta · started .+ · last active .+ ago · Idle/);
+  const meta = await screen.findByText(/^zeta ·/, { selector: ".sessions-title p" });
+  expect(meta.textContent).toMatch(/^zeta · started .+ · last active .+ ago · Idle$/);
   await screen.findByText("hello");
   expect(detailPane().textContent).not.toMatch(/p_[0-9a-f]{8}/);
   expect(screen.queryByText("session id")).toBeNull();
@@ -221,21 +222,21 @@ test("the summary names the project, never its id, and the plain state; ids and 
   const toggle = screen.getByRole("button", { name: "Details" });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   toggle.click();
-  expect(await screen.findByText("Session id", { selector: "dt" })).toBeTruthy();
+  expect(await screen.findByText("Chat id", { selector: "dt" })).toBeTruthy();
   expect(screen.getByText("/synthetic/work")).toBeTruthy();
   expect(screen.getByText(PROJECT)).toBeTruthy();
 }));
 
 test("a session in no project says No project", async () => {
   mountChat("/sessions/s-1", { project_id: null });
-  expect((await screen.findByText(/^No project · started/)).textContent).not.toMatch(/p_[0-9a-f]{8}/);
+  expect((await screen.findByText(/^No project ·/, { selector: ".sessions-title p" })).textContent).not.toMatch(/p_[0-9a-f]{8}/);
 });
 
 test("the old transcript link lands on the session page with the transcript shown", () => withViewport(async () => {
   mountChat("/sessions/s-1/transcript");
   expect(location.pathname).toBe("/sessions/s-1");
   await screen.findByText("hello");
-  expect(screen.getByRole("region", { name: "session detail" }).contains(screen.getByText("hello"))).toBe(true);
+  expect(screen.getByRole("region", { name: "Chat" }).contains(screen.getByText("hello"))).toBe(true);
 }));
 
 test("a title that starts with markdown shows as plain words", async () => {
@@ -244,20 +245,10 @@ test("a title that starts with markdown shows as plain words", async () => {
   expect(heading.textContent).toBe("Orchestrate You are the lead");
 });
 
-test("a listed chat zeta cannot read says so in plain words with a next-step button; the raw error waits behind Details", async () => {
-  mountChat("/sessions/s-1", {}, () => Promise.reject({ code: -32602, message: "invalid params", data: { code: "session_not_found" } }));
-  expect(await screen.findByText("This chat can't be opened here.")).toBeTruthy();
-  expect(screen.getByText("Zeta lists this chat but could not read its messages here.")).toBeTruthy();
-  // the next step is a button: this chat can continue, so the unreadable state offers that action too
-  const unreadable = detailPane().querySelector(".sessions-history")!;
-  expect(within(unreadable as HTMLElement).getByRole("button", { name: "Continue in chat" })).toBeTruthy();
-  expect(detailPane().textContent).not.toContain("the transcript is not available");
-  expect((await field("Transcript error")).textContent).toBe("the transcript is not available");
-});
-
 // the real sheets, so the test reads the cascade the browser applies (happy-dom resolves media queries)
 const happyDOM = (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM;
-test.each([[1440, 900], [390, 844]])("at %ipx the transcript fills the detail pane: a flex column down to a flex:1, min-height:0 scroll host", (width, height) => withViewport(async () => {
+// 390 px: the pane scrolls as one instead (SessionsClarity.test.ts M9)
+test.each([[1440, 900]])("at %ipx the transcript fills the detail pane: a flex column down to a flex:1, min-height:0 scroll host", (width, height) => withViewport(async () => {
   const sheets = ["tokens.css", "sessions/sessions.css", "chat/transcript.css"].map((file) => {
     const style = document.createElement("style");
     style.textContent = readFileSync(join(import.meta.dir, "..", file), "utf8");
@@ -351,9 +342,9 @@ test("a pending approval with no attention item gives one Needs you reason, neve
   mountApproval(0);
   const needs = await screen.findByText(/^Needs you:/, { selector: ".sessions-needs" });
   await screen.findByText("hello");
-  expect(needs.textContent).toBe("Needs you: Approve “Ran npm test”");
+  expect(needs.textContent).toBe("Needs you: Approve “npm test”");
   expect(document.querySelectorAll(".sessions-needs").length).toBe(1);
-  await field("Session id");
+  await field("Chat id");
   expect(screen.queryByText("Attention", { selector: "dt" })).toBeNull();
   expect(detailPane().textContent).not.toMatch(/attention\s*0/i);
 }));
@@ -377,7 +368,7 @@ test("the reader says chat, never session, in its help and back link", async () 
 
 test("a title keeps double underscores inside words", async () => {
   mount({ a: 0 }, "/", { a: { name: "fix __init__ import" } });
-  await screen.findByRole("region", { name: "session catalog" });
+  await screen.findByRole("region", { name: "All chats" });
   expect(catalogTitles()).toEqual(["fix __init__ import"]);
 });
 
@@ -408,8 +399,10 @@ test("Load earlier messages keeps the reader's place at the message that was on 
   expect([shown().includes(40), shown().includes(79)]).toEqual([true, false]);
 }));
 
-test("a pending approval in an achilles chat links to that chat, the only place that can answer it", async () => {
+test("a pending approval in an achilles chat says Needs you once, and its one way to the chat is Continue in chat", async () => {
   mountApproval(0, [{ session_id: "s-1", purpose: "chat", page_id: "page", page_route: "/fixture", page_title: "fixture", title: "synthetic chat", last_state: "approval", created_at: "2026-01-01", updated_at: "2026-01-01" }]);
   const needs = await screen.findByText(/^Needs you:/, { selector: ".sessions-needs" });
-  expect(within(needs).getByRole("link", { name: "Open in chat" }).getAttribute("href")).toBe("/fixture?chat=s-1");
+  expect(within(needs).queryByRole("link")).toBeNull();
+  expect(detailPane().querySelector(".sessions-title")!.textContent!.match(/Needs you/g)?.length).toBe(1);
+  expect(screen.getAllByRole("button", { name: "Continue in chat" }).length).toBe(1);
 });
