@@ -8,7 +8,8 @@ const rich = (id = "a:1") => ({ run_id: id, session_id: "a", parent_run_id: null
 const catalog = (items: unknown[], next_cursor?: string) => ({ revision: "sample", data: { items, ...(next_cursor ? { next_cursor } : {}) } });
 const error = (code: number) => Object.assign(new Error("test rpc error"), { code });
 const stored = { run_id: "a:1", session_id: "a", parent_run_id: null, profile: "worker", status: "finished", background: null, started_ns: null, ended_ns: null };
-function setup(features: string[], replies: unknown[], methods = ["agent_run_catalog", "state_agents", "child_run_list"]) {
+// one page per first read unless a test reads more: most tests here are about Load more
+function setup(features: string[], replies: unknown[], methods = ["agent_run_catalog", "state_agents", "child_run_list"], firstPages = 1) {
   const calls: [string, unknown, AbortSignal | undefined][] = [];
   const client = { features, request: async (method: string, params: unknown, options?: { signal?: AbortSignal }) => {
     calls.push([method, params, options?.signal]);
@@ -17,7 +18,7 @@ function setup(features: string[], replies: unknown[], methods = ["agent_run_cat
     if (response instanceof Error) throw response;
     return response;
   } } as unknown as ZetaClient;
-  return { calls, reader: createAgentRunsReader(client, (method) => methods.includes(method), () => 42) };
+  return { calls, reader: createAgentRunsReader(client, (method) => methods.includes(method), () => 42, firstPages) };
 }
 
 // Only defer replies that a test needs to reorder; teardown resolves and drains them even on a failed assertion.
@@ -47,7 +48,7 @@ test("method rejection falls back to state then attached; invalid rows are not p
   expect(calls[1]?.[1]).toEqual({ limit: 100, cursor: null, session_id: "a", status: "finished" });
   expect(reader.snapshot().report).toMatchObject({ source: "state", omitted: 1, rows: [{ status: "completed", agentType: "worker" }] });
   expect(reader.snapshot().report?.rows[0]?.elapsedSeconds).toBeUndefined();
-  expect(sourceNote.state).toBe("full agent details need a newer zeta. showing stored agent state.");
+  expect(sourceNote.state).toBe("Full agent details need a newer zeta. Showing stored agent state.");
   await reader.refresh();
   expect(calls.slice(2).map(([method]) => method)).toEqual(["state_agents", "status", "child_run_list"]);
   expect(reader.snapshot().report).toMatchObject({ source: "attached", omitted: 1, complete: false });
@@ -103,6 +104,38 @@ test("a delayed continuation cannot append after refresh replaced its base", asy
     cancel();
     await deadline(more, "drain continuation on teardown");
   }
+});
+
+test("a first read takes a few pages, so a second chat behind one busy chat shows; a failed later page keeps the pages read", async () => {
+  const busy = Array.from({ length: 100 }, (_, index) => rich(`a:${index}`));
+  const other = [1, 2, 3].map((index) => ({ ...rich(`b:${index}`), session_id: "b" }));
+  const { reader, calls } = setup(["agent_run_catalog_v1"], [catalog(busy, "b-chat"), catalog(other)], undefined, 5);
+  await reader.refresh();
+  expect(calls.map(([, params]) => params)).toEqual([{ limit: 100 }, { limit: 100, cursor: "b-chat" }]);
+  expect(reader.snapshot().report).toMatchObject({ complete: true });
+  expect(new Set(reader.snapshot().report?.rows.map((row) => row.sessionId))).toEqual(new Set(["a", "b"]));
+  // at most five pages per read; a later page that fails leaves Load more at its cursor
+  const pages = Array.from({ length: 5 }, (_, index) => catalog([rich(`c:${index}`)], `p${index + 1}`));
+  const capped = setup(["agent_run_catalog_v1"], pages, undefined, 5);
+  await capped.reader.refresh();
+  expect(capped.calls).toHaveLength(5);
+  expect(capped.reader.snapshot().report).toMatchObject({ complete: false });
+  const failing = setup(["agent_run_catalog_v1"], [catalog([rich()], "next"), error(-32005), catalog([rich("a:2")])], undefined, 5);
+  await failing.reader.refresh();
+  expect(failing.reader.snapshot().warning).toBeUndefined();
+  expect(failing.reader.snapshot().report).toMatchObject({ complete: false, rows: [{ runId: "a:1" }] });
+  await failing.reader.more();
+  expect(failing.calls[2]?.[1]).toEqual({ limit: 100, cursor: "next" });
+  expect(failing.reader.snapshot().report?.rows.map((row) => row.runId)).toEqual(["a:1", "a:2"]);
+});
+
+test("the Working filter includes runs that are finishing", async () => {
+  const { reader, calls } = setup(["agent_run_catalog_v1"], [catalog([{ ...rich("a:1"), status: "running", finished_at: null }, { ...rich("a:2"), status: "finishing" }, rich("a:3")])]);
+  await reader.refresh({ status: "running" });
+  // the catalog filters by one state, so a Working read asks for all and keeps both moments of Working
+  expect(calls[0]?.[1]).toEqual({ limit: 100 });
+  expect(reader.snapshot().report?.rows.map((row) => row.runId)).toEqual(["a:1", "a:2"]);
+  expect(reader.snapshot().report?.omitted).toBe(0);
 });
 
 // zeta's provider-suspended row (child_runs.py: the five retry fields only when suspension_reason is provider_unavailable)
@@ -227,9 +260,41 @@ test("a finished run's outcome comes from its chat's transcript, the chat card's
   } } as unknown as ZetaClient;
   const signal = new AbortController().signal;
   // the receipt's stats suffix is not part of what the run said
-  expect(await readRunOutcome(client, { sessionId: "a", runId: "a:2" }, signal, () => true)).toBe("agent error: provider HTTP 400: synthetic");
+  expect(await readRunOutcome(client, { sessionId: "a", runId: "a:2", status: "failed" }, signal, () => true)).toBe("agent error: provider HTTP 400: synthetic");
   expect(calls.filter((call) => call === "session_history_read")).toHaveLength(1);
   // an older page holds the other run's ending
   pages.unshift({ messages: [], next_cursor: "older" });
-  expect(await readRunOutcome(client, { sessionId: "a", runId: "a:1" }, signal, () => true)).toBe("found 3 issues");
+  expect(await readRunOutcome(client, { sessionId: "a", runId: "a:1", status: "completed" }, signal, () => true)).toBe("found 3 issues");
+});
+
+// a chat whose transcript pages never end (synthetic); each page is one history read
+function endless(messages: (page: number) => unknown[], onRead: (page: number) => void = () => {}) {
+  let reads = 0;
+  const client = { features: ["session_history_read_v1"], request: async (method: string) => {
+    if (method === "status") return { session: null };
+    onRead(++reads);
+    return { messages: messages(reads), next_cursor: `older-${reads}` };
+  } } as unknown as ZetaClient;
+  return { client, reads: () => reads };
+}
+
+test("a failed run never shows the reply of an earlier episode that finished", async () => {
+  const pages = [{ messages: [completion("a:1", "completed", "found 3 issues")], next_cursor: null }];
+  const client = { features: ["session_history_read_v1"], request: async (method: string) => method === "status" ? { session: null } : pages[0] } as unknown as ZetaClient;
+  expect(await readRunOutcome(client, { sessionId: "a", runId: "a:1", status: "failed" }, new AbortController().signal, () => true)).toBeUndefined();
+  expect(await readRunOutcome(client, { sessionId: "a", runId: "a:1", status: "completed" }, new AbortController().signal, () => true)).toBe("found 3 issues");
+});
+
+test("the outcome read gives up after 8 pages", async () => {
+  const chat = endless(() => [completion("a:2", "completed", "another run")]);
+  expect(await readRunOutcome(chat.client, { sessionId: "a", runId: "a:1", status: "completed" }, new AbortController().signal, () => true)).toBeUndefined();
+  expect(chat.reads()).toBe(8);
+});
+
+test("the outcome read stops when its view closes", async () => {
+  const close = new AbortController();
+  const chat = endless(() => [], (page) => { if (page === 2) close.abort(); });
+  const read = readRunOutcome(chat.client, { sessionId: "a", runId: "a:1", status: "completed" }, close.signal, () => true);
+  expect(await read.then(() => "read on", () => "stopped")).toBe("stopped");
+  expect(chat.reads()).toBe(2);
 });

@@ -126,7 +126,7 @@ const baseline: Record<Category, Record<string, number>> = {
   },
   "raw spacing": {
     "accounts/accounts.css": 14,
-    "agents/agents.css": 31,
+    "agents/agents.css": 28,
     "chat/auth-error-recovery.css": 6,
     "chat/branches.css": 4,
     "chat/fulcrum-g1.css": 16,

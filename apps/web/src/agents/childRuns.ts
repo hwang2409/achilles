@@ -4,17 +4,17 @@ import { AGENT_REFRESH_MS, readAttachedRoot } from "./reads";
 
 export const childHistorySupported = (client: ZetaClient) =>
   supportsFeature(client, "child_runs") && supportsFeature(client, "child_run_history") && supportsRequest(client, "child_run_history");
-export const newerHistory = "child details need a newer zeta.";
+export const newerHistory = "Agent details need a newer zeta.";
 const notAttached = "Open its chat to see what this agent did.";
 const historyError = (error: unknown) => {
   if (error instanceof ChildRunHistoryError) {
     if (error.kind === "owner_not_active") return notAttached;
     if (error.kind === "not_negotiated") return newerHistory;
-    if (error.kind === "not_found") return "zeta could not find this child transcript.";
-    if (error.kind === "history_kept_changing") return "child history kept changing · retry";
-    if (error.kind === "corrupt_transcript") return "zeta could not read the stored child transcript.";
+    if (error.kind === "not_found") return "Zeta could not find what this agent did.";
+    if (error.kind === "history_kept_changing") return "Its activity kept changing · retry";
+    if (error.kind === "corrupt_transcript") return "Zeta could not read what this agent did.";
   }
-  return "could not read child history from zeta.";
+  return "Could not read this agent's activity from zeta.";
 };
 
 type Snapshot = {

@@ -56,7 +56,7 @@ test("a suspended child says when zeta retries, counts down, offers cancel and n
     for (let tick = 0; tick < 20; tick++) await act(async () => { await Promise.resolve(); });
     const row = ui.container.querySelector(".chat-agents-runs .agents-row")!;
     expect(row.querySelector(".agents-state")?.textContent).toBe("suspended");
-    expect(row.textContent).toContain("provider unavailable · retries in 40s");
+    expect(row.textContent).toContain("Provider unavailable · retries in 40s");
     expect(row.querySelector("time")?.getAttribute("dateTime")).toBe("2026-11-08T00:00:40.000Z");
     await act(async () => { clock += 5000; jest.advanceTimersByTime(5000); });
     expect(row.textContent).toContain("retries in 35s");

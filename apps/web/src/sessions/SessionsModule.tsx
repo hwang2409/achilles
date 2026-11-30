@@ -15,6 +15,7 @@ import { sessionOwned } from "../chat/continuation";
 import { WRITE_SURFACE } from "../writeSurfaces";
 import { pendingApprovals } from "../zeta/approvals";
 import { toolPhrase } from "../chat/toolPhrase";
+import { plainTitle } from "../text/plainTitle";
 import "./sessions.css";
 
 type ContinueSession = (id: string, signal: AbortSignal) => Promise<string | null>;
@@ -85,10 +86,6 @@ function StateTag({ state, held }: { state: SessionRow["status"]; held: boolean 
   if (state === "unknown" && held) return <span className="sessions-state" data-status="elsewhere" title="held by another zeta process (tui or serve)">{stateWord(state, held)}</span>;
   return <span className="sessions-state" data-status={state}>{stateWord(state, held)}</span>;
 }
-
-// a first message often starts with markdown ("# Orchestrate", "> quote", "**bold**"); a title shows the words only.
-// "__" stays: it is more often a name (`__init__`) than bold
-export const plainTitle = (title: string) => title.replace(/^\s*(?:(?:#{1,6}|>|[-*+]|\d+[.)])\s+)+/, "").replace(/\*\*|`/g, "").trim() || title;
 
 type ProjectNames = ReadonlyMap<string, string>;
 // shortcut: reads at most 20 pages of projects; a later project shows as "Unknown project" until zeta pages faster
