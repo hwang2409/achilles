@@ -2291,3 +2291,75 @@ def test_render_runner_failure_is_a_plain_error_and_kills_its_group(
     else:
         os.killpg(group, signal.SIGKILL)
         pytest.fail(f"process group {group} still had a live process")
+
+
+def _insert_chats(store: PageStore, page_id: str, count: int, start: int, prefix: str) -> None:
+    with store.transaction() as db:
+        db.execute(
+            "INSERT OR IGNORE INTO page(id,route,title,created_at,updated_at) VALUES(?,?,?,?,?)",
+            (page_id, f"/{page_id}", page_id, "2025-01-01", "2025-01-01"),
+        )
+        for index in range(count):
+            stamp = f"2025-01-01T00:{(start + index) // 60:02d}:{(start + index) % 60:02d}"
+            db.execute(
+                "INSERT INTO chat(session_id,page_id,title,created_at,updated_at) "
+                "VALUES(?,?,?,?,?)",
+                (f"{prefix}{index:03d}", page_id, f"{prefix} {index}", stamp, stamp),
+            )
+
+
+def test_chat_list_filters_by_page_newest_first(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    _insert_chats(store, "older", 3, 0, "a")
+    _insert_chats(store, "busy", 60, 10, "b")
+    client = chat_client()
+    listed = client.get("/api/chats?page=older&limit=50").json()
+    assert [row["session_id"] for row in listed["chats"]] == ["a002", "a001", "a000"]
+    assert listed["next"] is None
+    assert {row["page_route"] for row in listed["chats"]} == {"/older"}
+    # the open chat is named only for its own page
+    named = client.get("/api/chats?page=older&include=b000").json()["chats"]
+    assert [row["session_id"] for row in named] == ["a002", "a001", "a000"]
+    assert client.get("/api/chats?page=missing").json()["chats"] == []
+    assert client.get("/api/chats?page=missing").json()["made_from"] is None
+
+
+def test_page_chat_list_names_the_page_a_built_page_came_from(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    with store.transaction() as db:
+        db.execute(
+            "INSERT INTO page(id,route,title,created_at,updated_at,created_by_page_id) "
+            "VALUES('reading','/reading','reading list','2025-01-02','2025-01-02','home')"
+        )
+        # the chat that built it lives on home; the store does not record which chat built it
+        db.execute(
+            "INSERT INTO chat(session_id,page_id,title,created_at,updated_at,purpose) "
+            "VALUES('builder','home','make a reading list','2025-01-02','2025-01-02','page_build')"
+        )
+    client = chat_client()
+    listed = client.get("/api/chats?page=reading").json()
+    assert listed.get("made_from") == {"route": "/", "title": "home"}
+    assert listed["chats"] == []
+    assert client.get("/api/chats?page=home").json()["made_from"] is None
+    assert "made_from" not in client.get("/api/chats").json()
+
+
+def test_page_chat_list_pages_500_chats_by_cursor(tmp_path: Path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    _insert_chats(store, "big", 500, 0, "c")
+    _insert_chats(store, "other", 30, 600, "d")
+    client = chat_client()
+    seen: list[str] = []
+    stamps: list[str] = []
+    url = "/api/chats?page=big&limit=20"
+    pages = 0
+    while url:
+        listed = client.get(url).json()
+        pages += 1
+        assert len(listed["chats"]) == 20
+        seen.extend(row["session_id"] for row in listed["chats"])
+        stamps.extend(row["updated_at"] for row in listed["chats"])
+        url = listed["next"] and f"/api/chats?page=big&limit=20&before={listed['next']}"
+    assert pages == 25
+    assert seen == [f"c{index:03d}" for index in reversed(range(500))]
+    assert stamps == sorted(stamps, reverse=True)

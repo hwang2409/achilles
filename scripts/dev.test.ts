@@ -263,6 +263,7 @@ test("the real dev entry preserves MCP wiring and owns its process lifecycle", a
     cp(resolve(root, "pyproject.toml"), resolve(testRoot, "pyproject.toml")),
     cp(resolve(root, "uv.lock"), resolve(testRoot, "uv.lock")),
     cp(resolve(root, "scripts/dev.ts"), resolve(testRoot, "scripts/dev.ts")),
+    cp(resolve(root, "scripts/dockerEnv.ts"), resolve(testRoot, "scripts/dockerEnv.ts")),
     cp(resolve(root, "scripts/stop.ts"), resolve(testRoot, "scripts/stop.ts")),
     cp(resolve(root, "scripts/zetaEnv.ts"), resolve(testRoot, "scripts/zetaEnv.ts")),
     cp(resolve(root, "scripts/serveRoot.ts"), resolve(testRoot, "scripts/serveRoot.ts")),
@@ -298,7 +299,7 @@ test("the real dev entry preserves MCP wiring and owns its process lifecycle", a
   const fakeServer = resolve(temp, "server.ts");
   await writeFile(fakeServer, `import { appendFileSync } from "node:fs";
 const port = Number(process.argv[process.argv.indexOf("--port") + 1] ?? process.argv[2]);
-appendFileSync(process.env.FAKE_SERVER_PIDS!, JSON.stringify({ pid: process.pid, zeta_home: process.env.ACHILLES_ZETA_HOME ?? null }) + "\\n");
+appendFileSync(process.env.FAKE_SERVER_PIDS!, JSON.stringify({ pid: process.pid, zeta_home: process.env.ACHILLES_ZETA_HOME ?? null, docker: [process.env.DOCKER_HOST ?? null, process.env.DOCKER_CONTEXT ?? null] }) + "\\n");
 const server = Bun.serve({ port, hostname: "127.0.0.1", fetch(request) { return Response.json({ url: new URL(request.url).origin }); } });
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => { server.stop(true); process.exit(0); });
 await new Promise(() => {});
@@ -378,6 +379,8 @@ exec /usr/bin/git "$@"
     FAKE_ZETA_ENV: serveEnv,
     ZETA_TOOL_SUBPROCESS: "1",
     FAKE_PARENT_PID: String(process.pid),
+    ACHILLES_DOCKER_HOST: "unix:///achilles-test/docker.sock",
+    DOCKER_CONTEXT: "colima-proto",
   };
   const track = async (args: string[], options: Parameters<typeof Bun.spawn>[1]) => {
     const tracked = await spawnTracked(args, options);
@@ -416,8 +419,9 @@ exec /usr/bin/git "$@"
     managed.push(firstState);
     expect(alive(firstState.pid)).toBe(true);
     // the owned serve runs on ZETA_HOME, so achilles reads old chats' sessions from exactly that home
-    const firstServer = JSON.parse((await readFile(serverPids, "utf8")).trim().split("\n")[0]!) as { zeta_home: string | null };
+    const firstServer = JSON.parse((await readFile(serverPids, "utf8")).trim().split("\n")[0]!) as { zeta_home: string | null; docker: (string | null)[] };
     expect(firstServer.zeta_home).toBe(home);
+    expect(firstServer.docker, "achilles serve must run page builds on the explicit docker endpoint, not the current context").toEqual(["unix:///achilles-test/docker.sock", null]);
 
     const attached = await runDev({ ...baseEnv, ACHILLES_ZETA_DISCOVERY: resolve(achillesHome, "run/serve.json") });
     expect(attached.exitCode, attached.stderr).toBe(0);
@@ -680,6 +684,7 @@ test("web dependencies reinstall when apps/web changed even if the fulcrum build
   await Promise.all([
     cp(resolve(root, "fulcrum.rev"), resolve(testRoot, "fulcrum.rev")),
     cp(resolve(root, "scripts/dev.ts"), resolve(testRoot, "scripts/dev.ts")),
+    cp(resolve(root, "scripts/dockerEnv.ts"), resolve(testRoot, "scripts/dockerEnv.ts")),
     cp(resolve(root, "scripts/zetaEnv.ts"), resolve(testRoot, "scripts/zetaEnv.ts")),
     cp(resolve(root, "scripts/serveRoot.ts"), resolve(testRoot, "scripts/serveRoot.ts")),
     cp(resolve(root, "apps/web/package.json"), resolve(testRoot, "apps/web/package.json")),

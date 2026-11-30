@@ -23,7 +23,8 @@ test.each([
   [run("finishing", "finishing"), "Finishing up"],
   [run("running", "running follow-up"), "Working on a follow-up"],
   [run("idle", "idle, waiting for follow-up"), "Waiting for a follow-up"],
-  [run("completed", "completed", { elapsedSeconds: 190 }), "Done · 3m 10s"],
+  [run("completed", "completed", { elapsedSeconds: 190 }), "Done · 3 min"],
+  [run("completed", "completed", { elapsedSeconds: 40 }), "Done"],
   [run("failed", "failed"), "Stopped with an error"],
   [run("failed", "lost"), "Stopped: its zeta process exited"],
   [run("canceled", "canceled"), "Stopped"],
@@ -43,8 +44,9 @@ test.each([
 
 test("one state word per run, and never \"canceled\" for a run the user stopped", () => {
   expect([run("running"), run("finishing"), run("idle"), run("completed"), run("failed"), run("canceled"), run("suspended"), run("waiting"),
-    run("running", "", { waiting: "needs input" }), run("unknown")].map(agentStateWord))
-    .toEqual(["Working", "Working", "Idle", "Done", "Failed", "Stopped", "Paused", "Needs you", "Needs you", "Unknown"]);
+    run("running", "", { waiting: "needs input" }), run("unknown"), run("running", "turn 2: rate-limited until 14:05 (provider asks 3m)"),
+    run("running", "subscription limit until 16:00; account x")].map(agentStateWord))
+    .toEqual(["Working", "Working", "Idle", "Done", "Failed", "Stopped", "Paused", "Needs you", "Needs you", "Unknown", "Paused", "Paused"]);
 });
 
 test("the task drops a leading role word that repeats the profile", () => {

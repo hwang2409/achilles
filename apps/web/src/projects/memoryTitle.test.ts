@@ -37,3 +37,7 @@ test("memory title works without Intl.Segmenter and counts code points", async (
     Intl.Segmenter = segmenter;
   }
 });
+
+test("a short word before one very long word is cut by characters, not at the space", () => {
+  expect(memoryTitle(`a ${"b".repeat(200)}`)).toBe(`a ${"b".repeat(157)}…`);
+});

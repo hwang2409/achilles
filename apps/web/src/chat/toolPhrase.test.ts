@@ -21,6 +21,14 @@ test.each([
   ["achilles__read_page_file", { path: "src/Page.tsx" }, "Read page file Page.tsx"],
   ["achilles__create_page", { route: "/notes", title: "Notes" }, 'Created page "Notes"'],
   ["achilles__list_books", { status: "done" }, "List books"],
+  // camelCase names split into words (#400 m2)
+  ["memory__searchNodes", { query: "x" }, "Used search nodes (memory)"],
+  ["createIssue", {}, "Create issue"],
+  // a page's own tool named like a zeta tool reads by its own name (#400 m4)
+  ["achilles__finish", {}, "Finish"],
+  ["achilles__read", { path: "a.ts" }, "Read"],
+  // an empty description falls back to the prompt (#400 m5)
+  ["agent", { description: "", prompt: "x" }, "Started agent: x"],
   ["read", {}, "Read"],
   ["", null, "Used a tool"],
 ])("%s %j reads as %s", (name, args, expected) => {
@@ -31,4 +39,22 @@ test("a hostile argument stays one bounded line", () => {
   const phrase = toolPhrase("bash", { command: `echo ${"x".repeat(5_000)}\u0000\n` });
   expect(phrase.length).toBeLessThanOrEqual(164);
   expect(phrase).not.toMatch(/[\u0000-\u001f]/);
+});
+
+// the verb takes the tense of the call: running and failed calls never claim success (S6a strict M1, M3)
+test.each([
+  ["read", { path: "/repo/app.ts" }, "Reading app.ts", "Couldn't read app.ts"],
+  ["bash", { command: "npm test" }, "Running npm test", "Command failed: npm test"],
+  ["fetch", { url: "https://example.com/a" }, "Fetching example.com", "Couldn't fetch example.com"],
+  ["websearch", { query: "orca" }, 'Searching the web for "orca"', 'Couldn\'t search the web for "orca"'],
+  ["skill", { name: "ponytail" }, "Loading skill ponytail", "Couldn't load skill ponytail"],
+  ["agent", { description: "review" }, "Starting agent: review", "Couldn't start agent: review"],
+  ["achilles__write_page", {}, "Updating the page", "Couldn't update the page"],
+  ["achilles__render_page", {}, "Checking how the page looks", "Couldn't check how the page looks"],
+  ["achilles__create_page", { title: "Notes" }, 'Creating page "Notes"', 'Couldn\'t create page "Notes"'],
+  ["github__create_issue", {}, "Using create issue (github)", "Couldn't use create issue (github)"],
+  ["achilles__add_book", {}, "Add book", "Couldn't add book"],
+  ["mcp_discover", {}, "Looking up MCP tools", "Couldn't look up MCP tools"],
+])("%s %j: running %s, failed %s", (name, args, running, failed) => {
+  expect([toolPhrase(name, args, "running"), toolPhrase(name, args, "failed")]).toEqual([running, failed]);
 });
