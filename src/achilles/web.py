@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import shlex
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -20,6 +21,7 @@ from starlette.routing import Mount, Route
 
 from .mcp_server import build_mcp
 from .page_build import PageBuildError
+from .page_runtime import PageRuntime
 from .pages import (
     CHAT_PURPOSES,
     INSTRUCTIONS_MAX_BYTES,
@@ -239,8 +241,9 @@ class PageAuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-def create_app() -> Starlette:
+def create_app(bind_host: str | None = None) -> Starlette:
     store = PageStore(_home())
+    runtime = PageRuntime(store, bind_host)
     shell_token = secrets.token_urlsafe(32)
 
     async def page(request):
@@ -847,8 +850,17 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         )
 
     mcp, mcp_lifespan, notify_tools_changed = build_mcp(store)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with mcp_lifespan(app):
+            try:
+                yield
+            finally:
+                await runtime.aclose()
+
     app = Starlette(
-        lifespan=mcp_lifespan,
+        lifespan=lifespan,
         routes=[
             Route("/api/zeta/discovery", _discovery),
             Route("/api/zeta/project-migration", _project_migration, methods=["POST"]),
@@ -887,6 +899,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
     )
     app.state.shell_token = shell_token
     app.state.store = store
+    app.state.page_runtime = runtime
     app.state.migration_failed = {}
     return PageAuthMiddleware(app, store)
 

@@ -23,6 +23,9 @@ test = ["httpx>=0.27", "pytest>=8.0", "ruff>=0.8.0"]
 [tool.hatch.build.targets.wheel]
 packages = ["src/achilles"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"scripts/page-runner.ts" = "achilles/page-runner.ts"
+
 [tool.ruff]
 target-version = "py312"
 line-length = 100
