@@ -569,7 +569,7 @@ def test_session_mapping_is_atomic_and_private(monkeypatch, tmp_path: Path) -> N
     assert home.stat().st_mode & 0o777 == 0o700
     assert (home / "achilles.sqlite3").stat().st_mode & 0o777 == 0o600
     with sqlite3.connect(home / "achilles.sqlite3") as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 11
     for sidecar in (home / "achilles.sqlite3-wal", home / "achilles.sqlite3-shm"):
         if sidecar.exists():
             assert sidecar.stat().st_mode & 0o777 == 0o600
@@ -1907,7 +1907,7 @@ def test_chats_from_a_database_without_the_sent_marker_stay_listed(tmp_path: Pat
         "untitled": (True, None, None),
     }
     with sqlite3.connect(home / "achilles.sqlite3") as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 11
 
 
 def test_versions_lists_tool_versions_with_the_active_one(tmp_path: Path) -> None:
@@ -2195,6 +2195,36 @@ def _mcp(client, token: str):
         return client.post("/mcp/", headers=headers, json=body).json()["result"]
 
     return rpc
+
+
+def test_query_page_db_redacts_current_secret_before_result_limit(tmp_path, monkeypatch):
+    from test_page_secrets import _declare
+
+    from achilles import page_data
+
+    value = "x" * 256
+    store = PageStore(tmp_path / "achilles")
+    _declare(store)
+    store.change_page_secret("home", "API_KEY", value=value)
+    with sqlite3.connect(store.root / "pages" / "home" / "data.sqlite3") as db:
+        db.execute("CREATE TABLE test_values(value TEXT)")
+        db.execute("INSERT INTO test_values VALUES (?)", (value,))
+    token = store.ensure_credential("home")
+    with TestClient(homes.app(), client=("127.0.0.1", 1234)) as client:
+        rpc = _mcp(client, token)
+        query = {
+            "name": "query_page_db",
+            "arguments": {"sql": f'SELECT value AS "{value}" FROM test_values'},
+        }
+
+        def result():
+            return json.loads(rpc("tools/call", query)["content"][0]["text"])
+
+        with monkeypatch.context() as limits:
+            limits.setattr(page_data, "_RESULT_LIMIT", 64)
+            assert result() == {"columns": ["[redacted]"], "rows": [["[redacted]"]], "changes": 0}
+        store.change_page_secret("home", "API_KEY", revoke=True)
+        assert result() == {"columns": [value], "rows": [[value]], "changes": 0}
 
 
 def test_render_page_follows_the_edit_gate_and_own_page_rule(tmp_path: Path) -> None:

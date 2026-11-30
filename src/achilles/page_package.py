@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfoNotFoundError
 
 from .page_data import MIGRATION_PATH
 from .page_schedule import next_cron
+from .page_secrets import MAX_SECRETS, SECRET_NAME
 from .validation import ValidationError
 
 FILE_PATH = (
@@ -69,6 +70,7 @@ def validate_files(files):
             "migrations",
             "jobs",
             "schedules",
+            "secrets",
         }
         or type(manifest.get("format_version")) is not int
         or manifest["format_version"] != 1
@@ -97,6 +99,17 @@ def validate_files(files):
         invalid(
             "/files/page.json/migrations",
             "all migration files in increasing order with sql granted",
+        )
+    declared = manifest.get("secrets", [])
+    if (
+        not isinstance(declared, list)
+        or len(declared) > MAX_SECRETS
+        or (declared and "server" not in manifest)
+        or not all(isinstance(name, str) and re.fullmatch(SECRET_NAME, name) for name in declared)
+        or len(set(declared)) != len(declared)
+    ):
+        invalid(
+            "/files/page.json/secrets", "up to 32 unique uppercase secret names with a server entry"
         )
     routes = manifest.get("routes", [])
     if not isinstance(routes, list) or len(routes) > 64 or (routes and "server" not in manifest):

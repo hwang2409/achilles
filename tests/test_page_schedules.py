@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
@@ -52,6 +53,11 @@ def keys(store):
         return sorted(row[0] for row in db.execute("SELECT idempotency_key FROM page_job"))
 
 
+def stored(*plain):
+    # Enqueue stores keys only as hashes, since a key may carry a secret value.
+    return sorted("\n" + hashlib.sha256(key.encode()).hexdigest() for key in plain)
+
+
 @pytest.fixture
 def scheduled(tmp_path, monkeypatch):
     monkeypatch.setattr(
@@ -76,10 +82,10 @@ def test_exact_keys_and_restart_coalescing_with_two_contenders(scheduled):
     clock.now += 1
     first.tick_schedules()
     first.tick_schedules()
-    assert keys(store) == [
+    assert keys(store) == stored(
         "schedule:calendar:2026-01-01T00:01:00Z",
         "schedule:pulse:2026-01-01T00:01:00Z",
-    ]
+    )
     clock.now += 3601
     restarted = PageStore(store.root, clock=store.clock)
     second = queue(restarted)
@@ -92,12 +98,12 @@ def test_exact_keys_and_restart_coalescing_with_two_contenders(scheduled):
 
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(tick, [first, second]))
-    assert keys(store) == [
+    assert keys(store) == stored(
         "schedule:calendar:2026-01-01T00:01:00Z",
         "schedule:calendar:2026-01-01T00:02:00Z",
         "schedule:pulse:2026-01-01T00:01:00Z",
         "schedule:pulse:2026-01-01T00:02:00Z",
-    ]
+    )
     schedules = second.list_schedules("home")
     assert {row["next_run_at"] for row in schedules} == {"2026-01-01T01:02:00Z"}
     assert {row["last_run_at"] for row in schedules} == {"2026-01-01T00:02:00Z"}
@@ -126,7 +132,7 @@ def test_job_insert_and_cursor_rollback_together(scheduled):
     with store.transaction() as db:
         db.execute("DROP TRIGGER fail_cursor")
     jobs.tick_schedules()
-    assert keys(store) == ["schedule:pulse:2026-01-01T00:01:00Z"]
+    assert keys(store) == stored("schedule:pulse:2026-01-01T00:01:00Z")
 
 
 def test_failed_enqueue_and_changed_removed_restored_declarations(scheduled, monkeypatch):
@@ -163,7 +169,7 @@ def test_failed_enqueue_and_changed_removed_restored_declarations(scheduled, mon
     ]
     clock.now += 120
     jobs.tick_schedules()
-    assert keys(store) == ["schedule:pulse:2026-01-01T00:03:10Z"]
+    assert keys(store) == stored("schedule:pulse:2026-01-01T00:03:10Z")
     assert jobs.list_schedules("home")[0]["error"] is None
     store.restore_code("home", 1, 3)
     assert jobs.list_schedules("home")[0] == calendar | {"next_run_at": "2026-01-01T00:04:00Z"}
@@ -325,10 +331,10 @@ def test_schedule_keeps_ticking_during_live_attempt(scheduled, monkeypatch):
             await asyncio.wait_for(live.wait(), 5)
             clock.now += 60
             await asyncio.wait_for(queued_again.wait(), 5)
-            assert keys(store) == [
+            assert keys(store) == stored(
                 "schedule:pulse:2026-01-01T00:01:00Z",
                 "schedule:pulse:2026-01-01T00:02:00Z",
-            ]
+            )
         finally:
             await asyncio.wait_for(jobs.aclose(), 5)
         assert stopped.is_set()

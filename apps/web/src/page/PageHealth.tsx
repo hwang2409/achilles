@@ -3,6 +3,7 @@ import { shellHeaders } from "../shell";
 import { Button } from "../surface/Button";
 import { ModuleFrame, ModuleState } from "../surface/ModuleState";
 import { pagesRoute, surfaceHref } from "../surface/routes";
+import { PageSecrets } from "./PageSecrets";
 import "./page-health.css";
 
 type PageEvent = {
@@ -49,6 +50,7 @@ export function PageHealth({ pageId, revision, render }: { pageId: string; revis
   else if (revision) content = <RevisionDetails code={timeline.revision} />;
   else if (render) content = <RenderResult pageId={pageId} event={timeline.events.find((item) => item.kind === "render" && String(item.id) === render)} />;
   else content = <>
+    <PageSecrets key={pageId} pageId={pageId} />
     {!!timeline.schedules?.length && <section aria-label="Schedules">
       <h2>Schedules</h2>
       <ul className="health-events">

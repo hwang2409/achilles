@@ -25,8 +25,12 @@ function Frame({ pageId, credential, revision }: Props) {
       if (!acceptsBridgeMessage(event, frame.current?.contentWindow ?? null, pageId, revision)) return;
       const message = event.data;
       if (message.runtimeError) {
-        void fetch(`/api/pages/${encodeURIComponent(pageId)}/runtime-error`, { method: "POST", headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" }, body: JSON.stringify({ revision, error: String(message.runtimeError), line: message.line, column: message.column }) });
-        setError(String(message.runtimeError));
+        void fetch(`/api/pages/${encodeURIComponent(pageId)}/runtime-error`, { method: "POST", headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" }, body: JSON.stringify({ revision, error: String(message.runtimeError), line: message.line, column: message.column }) })
+          .then(async (response) => {
+            const report = response.ok ? await response.json() : null;
+            setError(typeof report?.error === "string" && report.error ? report.error : "runtime error");
+          })
+          .catch(() => setError("runtime error"));
         return;
       }
       // every call gets a reply, so the page's promise always settles; a failure rejects with {detail}

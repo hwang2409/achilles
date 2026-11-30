@@ -46,6 +46,12 @@ list every `migrations/NNNN_name.sql` file in `page.json` in strictly increasing
 
 `query_page_db({sql, parameters?})` is the page-bound MCP tool for one read-only statement. it returns the same result object (`changes: 0`) or `{error, statement_index?}`. it does not take a page or path selector and does not create a missing database.
 
+### page secrets
+
+list names, not values, in `page.json`, for example `"secrets": ["API_KEY"]`. names start with `A`–`Z` and contain only uppercase letters, digits, and underscores (up to 64 characters). a route or job export receives the declared and granted values as strings in its second argument, `ctx.secrets` (for example `ctx.secrets.API_KEY`). ask the user to set values in **Page health → Secrets**; `inspect_page` only shows declared, granted, and missing names. a missing or revoked grant stops the next route or job attempt with `secret_unavailable`; an invocation already running keeps its snapshot. jobs receive secrets through `ctx.secrets`, not through durable input: if input contains a granted value, achilles accepts the job but masks the exact value before storing or delivering that input.
+
+a grant lets the page use and transmit the value. achilles redacts exact values from collected server output and logs, not split, encoded, or transformed values. a page can deliberately write a granted value to its own SQL database; `query_page_db` redacts currently stored secret values, not values deleted or replaced after the write.
+
 ## eval harness
 
 see [EVALS.md](EVALS.md) for how to run one task or the suite, read the report, and add a task.
