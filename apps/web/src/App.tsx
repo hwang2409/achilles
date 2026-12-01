@@ -32,7 +32,7 @@ import { MAYBE_SENT_LABEL } from "./composer/composer-machine";
 import { draftStore } from "./draftStore";
 import { HistoryDialog } from "./page/HistoryDialog";
 import { ArchivedBar, PageCrumbMenu } from "./page/PageArchive";
-import { pageHealthHref } from "./page/PageHealth";
+import { HealthLink, useFailingJobs } from "./page/PageHealth";
 import { PageFrame } from "./page/PageFrame";
 import { EmptyChat } from "./EmptyChat";
 import { ModuleState } from "./surface/ModuleState";
@@ -871,7 +871,7 @@ function ChatHeader({ page, docked, sessionId, title, state, stateLabel, onRenam
   const taskWords = tasks && `${tasks.count} ${tasks.count === 1 ? "task" : "tasks"}`;
   const agents = <>{tasks && <button type="button" className="chat-tasks-chip" aria-label={`${taskWords} running in the background`} onClick={(event) => tasks.open(event.currentTarget)}>{taskWords}</button>}
     {onAgents && <button type="button" onClick={(event) => onAgents(event.currentTarget)}>Agents</button>}</>;
-  const health = <a className="health-link" href={pageHealthHref(page.id)}>Health</a>;
+  const health = <HealthLink pageId={page.id} failing={useFailingJobs(page.id)} />;
   // home is its own place (Home in the sidebar), so its crumb has no "Pages /"
   if (docked) return <header className="chat-header"><div className="chat-heading"><span className="page-crumb" title={routeLabel}>{page.id === "home" ? routeLabel : <>Pages <span aria-hidden="true">/</span> <PageCrumbMenu page={page} onChanged={onPageChanged} canWrite={canWrite} readOnlyReason={readOnlyReason} /></>}</span><span aria-hidden="true">/</span>{titleNode}</div><div className="chat-actions">{branch}{agents}{health}<button type="button" onClick={(event) => onHistory(event.currentTarget)}>Versions</button></div></header>;
   return <header className="chat-header"><div className="chat-heading"><span title={routeLabel} aria-label={routeLabel}>{routeLabel}</span><span aria-hidden="true">/</span>{titleNode}</div><div className="chat-actions"><span className={`run-state state-${state}`} role="status" hidden={state === "idle"}>{stateLabel}</span>{branch}{agents}{health}<button type="button" onClick={(event) => onHistory(event.currentTarget)}>Versions</button></div></header>;

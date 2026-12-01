@@ -328,6 +328,7 @@ def create_app(bind_host: str | None = None) -> Starlette:
         if row is None:
             raise HTTPException(404, "page not found")
         code = await anyio.to_thread.run_sync(store.page_code, row["id"])
+        failing = await anyio.to_thread.run_sync(store.failing_jobs, row["id"])
         # create_page always builds code: only home or a migrated block page lacks it
         unsupported = EMPTY_PAGE if not code and row["id"] != "home" else None
         if unsupported and store.block_model_backup.exists():
@@ -345,6 +346,7 @@ def create_app(bind_host: str | None = None) -> Starlette:
             }
             | {
                 "approval_mode": approval_mode(),
+                "failing_jobs": failing,
             }
             | {
                 "workspace": str(store.root / "pages" / row["id"] / "workspace"),
