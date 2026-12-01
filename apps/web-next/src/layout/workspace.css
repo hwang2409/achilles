@@ -5,7 +5,6 @@
 small { font-size: var(--text-small); }
 small { display: block; color: var(--fg-3); margin-top: var(--s-2); }
 .scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
-.transcript { display: flex; flex-direction: column; }
 .doc { width: min(var(--reading), calc(100% - var(--s-48))); margin: auto auto 0; padding: var(--s-20) 0 var(--s-24); font-size: var(--text-reading); line-height: var(--leading-reading); }
 .doc p { margin-block-end: var(--s-12); }
 .doc p > code { font-size: var(--text-ui); background: var(--g-3); border: var(--rule) solid var(--line); border-radius: var(--radius-inline); padding-inline: var(--s-4); }

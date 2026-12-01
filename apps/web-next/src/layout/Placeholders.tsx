@@ -1,10 +1,14 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { focusFirstVisible } from "./focus";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { newChat, newPage, pages, type Destination } from "./destinations";
 import { RouteLink, type OpenDestination } from "./RouteLink";
+import { createActiveChatOwner, type ActiveChatOwner } from "../chat/activeChatOwner";
+import { ChatTranscript } from "../chat/ChatTranscript";
+import { shellHeaders } from "../shell";
+import { liveConnection } from "../zeta/live";
 
 export function EmptyState({ open, showPalette }: { open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void }) {
   return <section className="empty"><div className="box">
@@ -54,14 +58,24 @@ export function ChatMenu({ id, item, close }: { id: string; item: Destination; c
   </>;
 }
 
+// shortcut: every chat tab shows the newest home chat until PR3d binds real chat rows to tabs
+function LiveChat() {
+  const [owner, setOwner] = useState<ActiveChatOwner | null>(null);
+  useEffect(() => {
+    const next = createActiveChatOwner(liveConnection(), { shellHeaders });
+    next.select({ pageKey: "home" });
+    setOwner(next);
+    return () => next.dispose();
+  }, []);
+  return owner && <ChatTranscript owner={owner} connection={liveConnection()} />;
+}
+
 export function Chat({ item, close }: { item: Destination; close: OpenDestination }) {
   return <>
     <ViewHeader title={item.title} context="fulcrum">
       <ChatMenu id="chat-menu" item={item} close={close} />
     </ViewHeader>
-    <div className="scroll transcript"><article className="doc" aria-label={item.title}>
-      <p className="placeholder">No messages in this preview.</p>
-    </article></div>
+    <LiveChat />
     <Composer />
   </>;
 }
