@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "./layout/Button";
 import { Icon } from "./layout/Icon";
@@ -22,7 +22,8 @@ import type { PageCatalogOwner } from "./pages/pageCatalogOwner";
 import type { PageDetailOwner } from "./pages/pageDetailOwner";
 import { PageTab, usePages } from "./pages/PageTab";
 import type { BuiltPage } from "./pages/buildActivity";
-import { followBuilds, isBuild } from "./pages/buildOwner";
+import { isBuild } from "./pages/buildOwner";
+import { createMode } from "./pages/createMode";
 import "./layout/tokens.css";
 import "./layout/chrome.css";
 import "./layout/workspace.css";
@@ -34,7 +35,6 @@ export function App({ catalog, pages, page, chat, connection }: {
   const { list, scopes } = useChatCatalog(catalog);
   const rows = useMemo(() => catalogRows(list.chats, scopes), [list.chats, scopes]);
   useEffect(() => catalog.start(), [catalog]);
-  useEffect(() => followBuilds(connection, chat, NEW_CHAT_PAGE), [connection, chat]);
   const { active, retitle } = workspace;
   const { lists: pageLists, rows: liveRows, titles: pageTitles, page: openPage } = usePages(pages, page, active, list.chats);
   // open tabs follow renames: chat rows by path, and page rows and the open page's detail
@@ -59,6 +59,10 @@ export function App({ catalog, pages, page, chat, connection }: {
   // the status bar and Home count the same approvals: the catalog's chats waiting for approval
   const approvals = rows.filter((row) => row.attention);
   const failing = pageLists.active.pages.filter((item) => item.failing_jobs > 0);
+  // create mode follows the active page; a chat, New page, or any other tab shows home's
+  useEffect(() => createMode.select(pageId ?? NEW_CHAT_PAGE), [pageId]);
+  const mode = useSyncExternalStore(createMode.subscribe, createMode.getSnapshot);
+  const modeTitle = mode.title || (mode.pageId === NEW_CHAT_PAGE ? "Home" : "this page");
   const readOnly = chatState.phase === "ready" && (chatState.sessionId === chatId || chatState.pageId === livePage) && chatState.access !== "controller";
   const mainRef = useRef<HTMLElement>(null);
   // a page build chat shows its build receipt; this tab's own New page build is one before the catalog lists it
@@ -70,6 +74,7 @@ export function App({ catalog, pages, page, chat, connection }: {
   // click passes its trigger (WebKit does not focus buttons on click); Ctrl+K passes the focused element.
   function showPalette(from: Element | null) {
     opener.current = from instanceof HTMLElement && from !== document.body ? from : null;
+    createMode.reload(); // another tab may have changed it
     setPalette(true);
   }
   // restore focus synchronously: a frame later leaves BODY focused for anyone reading right after Escape.
@@ -90,7 +95,13 @@ export function App({ catalog, pages, page, chat, connection }: {
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key === ".") {
+        event.preventDefault();
+        void createMode.toggle();
+        return;
+      }
+      if (event.key.toLowerCase() !== "k") return;
       event.preventDefault();
       if (palette) hidePalette();
       else showPalette(document.activeElement);
@@ -118,6 +129,8 @@ export function App({ catalog, pages, page, chat, connection }: {
       pages={{ list: pageLists.active, rows: liveRows, archived: pageLists.archived, more: () => pages.more("active"), reload: pages.reload }} />
     <Tabs active={active} tabs={workspace.tabs} open={menu ? navigateToContent : navigate} close={workspace.close} add={() => navigate(home)} />
     <main className="main" aria-label="achilles" ref={mainRef} tabIndex={-1}>
+      {mode.error && <div className="notice" role="alert"><p>{mode.error}</p>
+        <Button className="btn" aria-disabled={mode.pending || undefined} onClick={() => void createMode.toggle()}>{mode.pending ? "Retrying…" : "Retry"}</Button></div>}
       {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} approvals={approvals} failing={failing}
         notice={<ConnectionNotice connection={connection} view={view} />} /></>
         : active === settings ? <Settings open={navigate} />
@@ -126,7 +139,10 @@ export function App({ catalog, pages, page, chat, connection }: {
           openBuilt={openBuilt} chat={{ owner: chat, connection, view, keys }} />}
     </main>
     <Status view={view} readOnly={readOnly} approvals={approvals.length} />
-    {palette && <Palette catalog={catalog} pages={liveRows} close={hidePalette} open={(item) => {
+    {palette && <Palette catalog={catalog} pages={liveRows} close={hidePalette} actions={mode.on === null ? [] : [{
+      title: `Create mode: ${mode.on ? "on" : "off"} · ${modeTitle}`, meta: `turn ${mode.on ? "off" : "on"} · Ctrl/⌘ .`,
+      run: () => { hidePalette(); void createMode.toggle(); },
+    }]} open={(item) => {
       hidePalette();
       navigateToContent(item);
     }} />}

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Button } from "../layout/Button";
 import { readBuild, type Build, type BuiltPage, type RunStore } from "./buildActivity";
-import { end, openOnce } from "./buildOwner";
+import { openOnce } from "./buildOwner";
+import { createMode } from "./createMode";
 
 const LINE: Record<Build["state"], string> = {
   building: "Building the page…",
@@ -14,19 +15,17 @@ const LINE: Record<Build["state"], string> = {
 /**
  * The receipt of a page build chat: its progress, the pages it built, or why it failed with an explicit Try again.
  * `retry` sends the build's first message again in this chat, or is null while the composer cannot send it now.
- * A build this tab started opens its page once when the build is done; a build's end gives back its create mode lease.
+ * A build this tab started opens its page once when the build is done. It also shows its page's create mode, which the
+ * build turned on and which stays on until the user turns it off here, in the palette, or with Ctrl/Cmd+.
  */
 export function BuildReceipt({ pageId, sessionId, store, retry, open }: {
   pageId: string; sessionId: string; store: Pick<RunStore, "getState" | "getItem" | "subscribe">;
   retry: ((request: string) => void) | null; open: (page: BuiltPage) => void;
 }) {
   useSyncExternalStore(store.subscribe, store.getState); // a new store state renders the build again
+  const mode = useSyncExternalStore(createMode.subscribe, createMode.getSnapshot);
   const build = readBuild(store);
   const page = build?.pages.at(-1);
-  const ended = build?.state === "done" || build?.state === "failed" || build?.state === "unfinished";
-  useEffect(() => {
-    if (ended) void end(pageId, sessionId).catch((error: unknown) => console.error(error));
-  }, [ended, pageId, sessionId]);
   useEffect(() => {
     if (build?.state === "done" && page && openOnce(sessionId)) open(page);
   }, [build?.state, page?.id, sessionId]);
@@ -45,5 +44,11 @@ export function BuildReceipt({ pageId, sessionId, store, retry, open }: {
       tried.current = true;
       retry(build.request);
     }}>Try again</Button>}
+    {mode.pageId === pageId && mode.on !== null && <span className="build-mode">
+      <span>Create mode {mode.on ? "on" : "off"}</span>
+      <Button className="btn" aria-disabled={mode.pending || undefined} onClick={() => void createMode.toggle()}>
+        {mode.pending ? "Saving…" : mode.on ? "Turn off" : "Turn on"}
+      </Button>
+    </span>}
   </div>;
 }

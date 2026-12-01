@@ -11,7 +11,8 @@ import type { DeliveryOptions } from "./composerDelivery";
 import { draftStore } from "./draftStore";
 import { IMAGE_FEATURE, IMAGE_REQUEST } from "./images";
 import { completionSource } from "./completionSource";
-import { bind, end, isBuild, lease, unadopted } from "../pages/buildOwner";
+import { bind, unadopted } from "../pages/buildOwner";
+import { setCreateMode } from "../pages/createMode";
 
 /** `purpose: "page_build"`: the first send creates a page build chat (create mode on, never the page's mapped chat). */
 export type ComposerTarget = { pageId: string; sessionId: string | null; purpose?: "page_build" };
@@ -100,7 +101,6 @@ export function mountComposer(
     const resumed = purpose && unadopted();
     if (resumed) {
       createdId = resumed;
-      await lease(pageId, resumed, undefined, request);
       return await attachTo(client, resumed);
     }
     const signal = lifetime.signal;
@@ -113,9 +113,10 @@ export function mountComposer(
     const page = await read<{ workspace: string; approval_mode?: string; zeta_session_id: string | null; create_mode?: boolean }>(url);
     const { credential } = await read<{ credential: string }>(`${url}/credential`);
     if (!empty() || !current() || controller() !== client) throw new Error("the chat changed before it could be created");
-    // a build needs create_page: create mode goes on before zeta makes the session, so its first tool list has it
-    if (purpose) {
-      await lease(pageId, null, page.create_mode === true, request);
+    // a build needs create_page: create mode goes on before zeta makes the session, so its first tool list has it.
+    // it stays on: create mode is the page's setting, which the user turns off (palette, Ctrl/Cmd+., or the build receipt)
+    if (purpose && page.create_mode !== true) {
+      await setCreateMode(pageId, true, request);
       if (!empty() || !current() || controller() !== client) throw new Error("the chat changed before it could be created");
     }
     const attached = await creation.ensure({
@@ -148,23 +149,13 @@ export function mountComposer(
       if (intent.images && !(supportsFeature(client, IMAGE_FEATURE) && supportsRequest(client, IMAGE_REQUEST))) throw new Error("this zeta does not accept images");
       const existing = ready();
       if (!existing && !empty()) throw new Error("this chat is not attached");
-      // a build's sends need create mode; it ends with the build's turn (the receipt), or here when nothing runs
-      const build = purpose !== undefined || (existing !== undefined && isBuild(existing.sessionId));
-      let target: Ready;
+      const target = existing ?? await createFirst(client);
+      if (!current() || controller() !== client || !access().deliveryWritable) throw new Error("this chat is not writable");
       const id = intent.deliveryId ?? crypto.randomUUID();
-      try {
-        if (existing && build) await lease(pageId, existing.sessionId, undefined, request);
-        target = existing ?? await createFirst(client);
-        if (!current() || controller() !== client || !access().deliveryWritable) throw new Error("this chat is not writable");
-      } catch (error) {
-        if (build) void end(pageId, existing?.sessionId ?? createdId ?? null, request).catch(() => {});
-        throw error;
-      }
       try {
         await deliverChatMessage(client, target.sessionId, text, id, Boolean(existing && intent.steer), track, (deliveryId) => steerDropReason(target.store, deliveryId), undefined, intent.images);
       } catch (error) {
         if (error instanceof TurnEndedUnreadError) target.store.dispatch({ type: "delivery_status", delivery_id: id, method: "steer", status: "dropped", content: "", reason: "turn_end" });
-        if (build && !running()) void end(pageId, target.sessionId, request).catch(() => {});
         throw error;
       }
       const first = cutTitle(text.trim() ? text : intent.images?.map((image) => image.name).join(", ") ?? "");

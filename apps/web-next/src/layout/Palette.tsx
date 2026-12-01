@@ -7,11 +7,13 @@ import { rowDestination, useChatCatalog } from "../chat/ChatTree";
 import type { PageRow } from "../pages/pageCatalogOwner";
 import { pageRowDestination } from "../pages/PageTree";
 
-type Option = { item: Destination; row?: CatalogRow; page?: PageRow };
+/** A command that runs here instead of opening a destination. */
+export type PaletteAction = { title: string; meta: string; run: () => void };
+type Option = { item: Destination; row?: CatalogRow; page?: PageRow; action?: PaletteAction };
 const SEARCH_DELAY_MS = 150;
 
 // pages come from the same row model as the sidebar; the server has no page search, so this filters the loaded pages.
-export function Palette({ close, open, catalog, pages }: { close: () => void; open: OpenDestination; catalog: ChatCatalogOwner; pages: PageRow[] }) {
+export function Palette({ close, open, catalog, pages, actions = [] }: { close: () => void; open: OpenDestination; catalog: ChatCatalogOwner; pages: PageRow[]; actions?: PaletteAction[] }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
@@ -24,7 +26,9 @@ export function Palette({ close, open, catalog, pages }: { close: () => void; op
     .slice(0, term ? 8 : 5).map((row) => ({ item: rowDestination(row), row }));
   const local = (items: Destination[]): Option[] => items.filter(({ title }) => title.toLowerCase().includes(term)).map((item) => ({ item }));
   const pageOptions: Option[] = pages.filter((page) => page.title.toLowerCase().includes(term)).slice(0, term ? 4 : 3).map((page) => ({ item: pageRowDestination(page), page }));
-  const matches = [...pageOptions, ...chats, ...local(commands)];
+  const actionOptions: Option[] = actions.filter(({ title }) => title.toLowerCase().includes(term))
+    .map((action) => ({ item: { path: `action:${action.title}`, title: action.title, kind: "command" }, action }));
+  const matches = [...pageOptions, ...chats, ...local(commands), ...actionOptions];
   const selected = matches[index];
   const optionId = (i: number) => `palette-result-${i}`;
   useEffect(() => { dialog.current?.showModal(); }, []);
@@ -32,7 +36,7 @@ export function Palette({ close, open, catalog, pages }: { close: () => void; op
     const timer = setTimeout(() => catalog.search(term), term ? SEARCH_DELAY_MS : 0);
     return () => clearTimeout(timer);
   }, [catalog, term]);
-  const choose = (option: Option) => option.row && !option.row.usable ? setNote(OTHER_PROJECT) : open(option.item);
+  const choose = (option: Option) => option.action ? option.action.run() : option.row && !option.row.usable ? setNote(OTHER_PROJECT) : open(option.item);
 
   return <dialog ref={dialog} className="pal" aria-label="Command palette" onCancel={(event) => {
     event.preventDefault();
@@ -62,13 +66,13 @@ export function Palette({ close, open, catalog, pages }: { close: () => void; op
       </label>
       <ul className="list" id="palette-results" role="listbox" aria-label="Destinations">
         {matches.map((option, i) => {
-          const { item, row, page } = option;
+          const { item, row, page, action } = option;
           const start = term ? item.title.toLowerCase().indexOf(term) : -1;
           return <li className="r" id={optionId(i)} role="option" aria-selected={i === index} aria-disabled={row && !row.usable ? true : undefined}
             key={item.path} onClick={() => choose(option)}>
             <Icon small name={item.kind === "page" ? "file" : item.kind === "chat" ? "chat" : "cmd"} />
             <span className="t">{start >= 0 ? <>{item.title.slice(0, start)}<strong>{item.title.slice(start, start + term.length)}</strong>{item.title.slice(start + term.length)}</> : item.title}</span>
-            <span className="m">{row && (!row.usable || row.twin) ? row.meta : page?.meta ?? item.kind}</span>
+            <span className="m">{action?.meta ?? (row && (!row.usable || row.twin) ? row.meta : page?.meta ?? item.kind)}</span>
           </li>;
         })}
       </ul>

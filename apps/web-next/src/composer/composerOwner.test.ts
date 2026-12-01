@@ -7,6 +7,7 @@ import { createChatCreationOwner } from "./chatCreation";
 import { MAYBE_SENT } from "./composer-machine";
 import * as owner from "./composerOwner";
 import { mountComposer } from "./composerOwner";
+import { createCreateModeOwner } from "../pages/createMode";
 
 afterEach(() => sessionStorage.clear());
 
@@ -64,7 +65,7 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
       expect(JSON.parse(String(init?.body)).expected_session_id).toBeNull();
       return mappedElsewhere ? Response.json({ session_id: "other-chat" }, { status: 409 }) : new Response(null, { status: 204 });
     }
-    if (url === `/api/pages/${pageId}`) return Response.json({ workspace: "/synthetic", zeta_session_id: existingMapping ? "other-chat" : null, create_mode: createMode });
+    if (url === `/api/pages/${pageId}`) return Response.json({ id: pageId, route: "/", title: "Home", workspace: "/synthetic", zeta_session_id: existingMapping ? "other-chat" : null, create_mode: createMode });
     if (url.startsWith("/api/chats/") && init?.method === "PATCH") return new Response(null, { status: 204 });
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
@@ -191,7 +192,7 @@ test("a build whose chat was made but not saved keeps the prompt; only an explic
     expect(slot.delivery.getModel().queue).toMatchObject([{ text: "a synthetic reading list", failed: "could not save chat (503)" }]);
     expect(f.creation.status("build-partial", "page_build").pending).toMatchObject({ sessionId: f.id, purpose: "page_build", stage: "created" });
     await Promise.resolve();
-    expect(f.createMode).toBe(false); // nothing can call create_page, so the build gives create mode back
+    expect(f.createMode).toBe(true); // create mode is the page's setting: it stays on until the user turns it off
     // no automatic retry: nothing more goes out until the user asks
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(f.rpc.map(([method]) => method)).toEqual(["new_session"]);
@@ -223,24 +224,28 @@ test("a reload before the New page tab took its build chat resumes that chat: no
   } finally { slot.dispose(); again?.dispose(); }
 });
 
-test("a build's create mode ends with the build: a later ordinary home chat has no create authority", async () => {
-  const f = fixture("build-lease");
+test("New page turns create mode on once and leaves it on; the palette toggle turns it off", async () => {
+  const f = fixture("build-mode");
   const build = f.mount(null, "page_build");
   let ordinary: ReturnType<typeof f.mount> | undefined;
   try {
     build.delivery.edit("a synthetic reading list");
     await build.delivery.submit();
-    expect(f.createMode).toBe(true);
-    // the receipt saw the build's turn end
-    const { end } = await import("../pages/buildOwner");
-    await end("build-lease", f.id, f.request);
-    expect(f.createMode).toBe(false);
+    f.store.dispatch({ type: "run_end" }); // the build's turn ended: nothing turns create mode off
     build.dispose();
     ordinary = f.reload();
     ordinary.delivery.edit("an ordinary question");
     await ordinary.delivery.submit();
-    expect(f.writes.filter((write) => write.endsWith("/create-mode"))).toHaveLength(2);
+    expect(f.writes.filter((write) => write.endsWith("/create-mode"))).toHaveLength(1);
+    expect(f.createMode).toBe(true);
+    // the palette command (and Ctrl/Cmd+.) runs the create mode owner's toggle for home
+    const mode = createCreateModeOwner({ fetcher: f.request });
+    mode.select("build-mode");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mode.getSnapshot()).toMatchObject({ on: true, title: "Home" });
+    await mode.toggle();
     expect(f.createMode).toBe(false);
+    expect(mode.getSnapshot()).toMatchObject({ on: false, pending: false, error: null });
   } finally { build.dispose(); ordinary?.dispose(); }
 });
 
