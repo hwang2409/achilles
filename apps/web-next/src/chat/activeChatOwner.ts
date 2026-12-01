@@ -4,10 +4,11 @@ import { holdAttached, reclaimHeld, refreshParked } from "../zeta/parked";
 import { patchChat, writeRowState, type RowState } from "../zeta/rowState";
 import { ChatBusyError, CONTROLLED_RETRIES, loadSession, openHomeSession, pageBinding, ParkedLimitError, SessionControlledError, SessionNotFoundError, TooManyChatsError } from "../zeta/session";
 import { createTurnEndOwner, whenTurnEnds } from "../zeta/turnEnd";
-import { findChatRow } from "./chatRows";
+import { findChatRow, type ChatRow } from "./chatRows";
 
 type Page = { id: string; zeta_session_id: string | null; workspace: string; approval_mode?: string | null };
-type Target = { pageKey: string; sessionId?: string | null };
+// a chat tab names only its session: the owner finds its page.
+type Target = { pageKey: string; sessionId?: string | null } | { pageKey?: undefined; sessionId: string };
 type Ready = {
   phase: "ready"; pageId: string; sessionId: string; store: SessionLease["store"];
   access: "controller" | "observer" | "controlled_elsewhere";
@@ -16,10 +17,11 @@ type Ready = {
   title: string; autoTitle: string; sent: boolean;
 };
 export type ActiveChatSnapshot =
-  | { phase: "idle" | "offline" }
+  | { phase: "idle" }
+  | { phase: "offline"; previous: Ready | null }
   | { phase: "loading"; slow: boolean; previous: Ready | null }
   | { phase: "empty"; pageId: string }
-  | { phase: "missing"; pageId: string; sessionId: string; otherProject?: true }
+  | { phase: "missing"; pageId?: string; sessionId: string; otherProject?: true }
   | { phase: "error"; error: string; sessionId?: string }
   | { phase: "busy"; reason: "turn" | "parked_limit" | "resident_limit"; sessionId: string | null; parked?: string[]; previous: Ready | null }
   | Ready;
@@ -52,6 +54,8 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
   let socketLifetime = new AbortController();
   let cancelTurnWork: (() => void) | null = null;
   let retained: { lease: SessionLease; ready: Ready; lastState?: RowState | null } | null = null;
+  // the last chat of a lost socket: still readable while offline and while it reopens.
+  let stale: Ready | null = null;
   let disposed = false;
   // A late resume on the same socket must finish before a newer attachment can change the attached session.
   const attaching = new WeakMap<ZetaClient, { key: string; barrier?: Promise<void>; tail: Promise<void> }>();
@@ -60,7 +64,8 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
     for (const listener of [...listeners]) listener();
   };
   const release = () => { retained?.lease.release(); retained = null; };
-  const previous = () => retained ? { ...retained.ready, canWrite: false } : null;
+  const previous = () => { const ready = retained?.ready ?? stale; return ready ? { ...ready, canWrite: false } : null; };
+  const lose = () => { stale = retained?.ready ?? stale; release(); };
   const cancel = () => {
     attempt?.abort(); attempt = null;
     cancelTurnWork?.(); cancelTurnWork = null;
@@ -85,9 +90,10 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
     const finish = (next: ActiveChatSnapshot) => { release(); publish(next); };
     const slow = clock.setTimeout(() => { if (current()) publish({ phase: "loading", slow: true, previous: previous() }); }, ATTACH_SLOW_MS);
     signal.addEventListener("abort", () => clock.clearTimeout(slow), { once: true });
+    let known: ChatRow | null = null;
     const attach = async (page: Page) => {
       signal.throwIfAborted();
-      const selected = target.sessionId ? await findChatRow(fetcher, { sessionId: target.sessionId }, signal) : null;
+      const selected = target.sessionId ? known ?? await findChatRow(fetcher, { sessionId: target.sessionId }, signal) : null;
       if (target.sessionId && selected?.page_id !== page.id) {
         finish({ phase: "missing", pageId: page.id, sessionId: target.sessionId });
         return;
@@ -163,6 +169,7 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
           canWrite: controlled && !session.rebind && !session.pending,
         };
         const opened = retained = { lease, ready, lastState: row?.last_state };
+        stale = null;
         delete pending.lease;
         pinned = id;
         if (controlled) {
@@ -191,12 +198,17 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
       finish({ phase: "empty", pageId: page.id });
     };
     try {
-      const page = await readPage(target.pageKey, signal);
+      // a tab names only its session, so its page comes from the session's row
+      known = target.pageKey === undefined ? await findChatRow(fetcher, { sessionId: target.sessionId }, signal) : null;
+      signal.throwIfAborted();
+      const pageKey = target.pageKey ?? known?.page_id;
+      if (!pageKey) { finish({ phase: "missing", sessionId: target.sessionId! }); return; }
+      const page = await readPage(pageKey, signal);
       signal.throwIfAborted();
       if (writer && !supportsFeature(socket, "session_mcp_bindings")) throw new Error("this zeta does not support page tools");
       const prior = attaching.get(socket);
       // Retrying the same named chat does not swap sessions, so it can bypass its slow answer.
-      const key = JSON.stringify([target.pageKey, target.sessionId]);
+      const key = JSON.stringify([pageKey, target.sessionId]);
       const barrier = target.sessionId && prior?.key === key ? prior.barrier : prior?.tail;
       const run = barrier ? barrier.then(() => attach(page)) : attach(page);
       const drained = run.catch(() => {});
@@ -223,11 +235,11 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
   function start(retries: number) {
     cancel();
     if (!wanted) { release(); publish({ phase: "idle" }); return; }
-    if (!client || connection.state.phase !== "connected") { release(); publish({ phase: "offline" }); return; }
+    if (!client || connection.state.phase !== "connected") { lose(); publish({ phase: "offline", previous: previous() }); return; }
     const signal = (attempt = new AbortController()).signal;
     const socket = client;
     const writer = connection.state.authority === "controller";
-    const target = { ...wanted, sessionId: wanted.sessionId ?? pinned };
+    const target = { ...wanted, sessionId: wanted.sessionId ?? pinned } as Target;
     publish({ phase: "loading", slow: false, previous: previous() });
     if (!signal.aborted) void open(socket, target, writer, retries, signal);
   }
@@ -237,7 +249,7 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
     socketLifetime.abort();
     socketLifetime = new AbortController();
     client = connection.client;
-    release();
+    lose();
     if (wanted) start(CONTROLLED_RETRIES);
   });
   return {
@@ -248,6 +260,7 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
       const initial = !wanted;
       wanted = target && { ...target };
       pinned = null;
+      stale = null;
       start(initial ? CONTROLLED_RETRIES : 0);
     },
     retry() { if (!disposed && wanted) start(0); },

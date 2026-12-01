@@ -1,12 +1,19 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { App } from "./App";
+import { createActiveChatOwner } from "./chat/activeChatOwner";
 import { createChatCatalogOwner } from "./chat/chatCatalogOwner";
+import type { Connection } from "./zeta/connection";
 import { createPageCatalogOwner } from "./pages/pageCatalogOwner";
 import { createPageDetailOwner } from "./pages/pageDetailOwner";
 
 const catalog = () => createChatCatalogOwner({ fetcher: async () => Response.json({ chats: [], next: null }) });
-const owners = () => ({ pages: createPageCatalogOwner({ fetcher: async () => Response.json({ pages: [], next: null }) }), page: createPageDetailOwner() });
+// a zeta that never connects: home and its palette need no session
+const connection = { state: { phase: "connecting", attempt: 0, lost: false }, client: null, subscribe: () => () => {} } as unknown as Connection;
+const owners = () => ({
+  pages: createPageCatalogOwner({ fetcher: async () => Response.json({ pages: [], next: null }) }), page: createPageDetailOwner(),
+  connection, chat: createActiveChatOwner(connection, { shellHeaders: () => ({}) }),
+});
 
 afterEach(cleanup);
 

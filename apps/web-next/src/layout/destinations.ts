@@ -15,6 +15,11 @@ export function pageIdOf(item: Destination) {
   const match = item.kind === "page" && item.path !== newPage.path ? /^\/pages\/([^/]+)$/.exec(item.path) : null;
   try { return match ? decodeURIComponent(match[1]!) : null; } catch { return null; }
 }
+/** The session a chat tab shows, or null for the new-chat draft and every other tab. */
+export function chatIdOf(item: Destination) {
+  const match = item.kind === "chat" && item.path !== newChat.path ? /^\/chats\/([^/]+)$/.exec(item.path) : null;
+  try { return match ? decodeURIComponent(match[1]!) : null; } catch { return null; }
+}
 export function destination(path: string, title?: string) {
   const trimmed = path.replace(/(.)\/$/, "$1");
   const known = commands.find((item) => item.path === trimmed);

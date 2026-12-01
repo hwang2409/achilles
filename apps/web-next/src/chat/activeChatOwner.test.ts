@@ -485,3 +485,31 @@ test("a refused swap retains the old chat read-only until a retry succeeds", asy
     expect(f.releases).toEqual(["chat"]);
   } finally { f.owner.dispose(); }
 });
+
+test("a tab that names only its session opens it on that session's page; an unknown one is missing", async () => {
+  const f = fixture({ server: server({ rows: [row("other", "home"), row("chat", "p1")] }) });
+  try {
+    f.owner.select({ sessionId: "chat" });
+    expect(await phase(f.owner, "ready")).toMatchObject({ pageId: "p1", sessionId: "chat", canWrite: true });
+    expect(f.requests.filter(([method]) => method === "resume").map(([, p]) => p.session_id)).toEqual(["chat"]);
+    const pageReads = f.urls.filter((url) => url.startsWith("/api/pages/")).length;
+    f.owner.select({ sessionId: "gone" });
+    expect(await phase(f.owner, "missing")).toEqual({ phase: "missing", sessionId: "gone" });
+    expect(f.urls.filter((url) => url.startsWith("/api/pages/")).length).toBe(pageReads);
+    expect(f.requests.filter(([method]) => method === "resume").map(([, p]) => p.session_id)).toEqual(["chat"]);
+  } finally { f.owner.dispose(); }
+});
+
+test("a lost connection keeps the open chat readable until it reopens", async () => {
+  const f = fixture();
+  try {
+    f.owner.select({ sessionId: "chat" });
+    const ready = await phase(f.owner, "ready");
+    f.set(null);
+    expect(f.owner.getSnapshot()).toMatchObject({ phase: "offline", previous: { sessionId: "chat", canWrite: false } });
+    expect((f.owner.getSnapshot() as { previous: { store: unknown } }).previous.store).toBe(ready.store);
+    f.set(zeta().client);
+    expect(f.owner.getSnapshot()).toMatchObject({ phase: "loading", previous: { sessionId: "chat", store: ready.store } });
+    expect(await phase(f.owner, "ready")).toMatchObject({ sessionId: "chat", canWrite: true });
+  } finally { f.owner.dispose(); }
+});
