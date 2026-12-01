@@ -17,34 +17,64 @@ const themeLabel: Record<Theme, string> = { dark: "Dark", light: "Light", system
 const themeNote: Record<Theme, string> = { dark: "Always dark.", light: "Always light.", system: "Follows the OS setting." };
 const sections = [["general", "General"], ["model", "Model"], ["accounts", "Accounts"]] as const;
 type Section = (typeof sections)[number][0];
+const sectionOf = (hash: string) => sections.find(([id]) => `#${id}` === hash)?.[0] ?? null;
 
 // one sign-in owner per document: a sign-in started here keeps its status when Settings closes and opens again
 let login: ReturnType<typeof createAccountLogin> | null = null;
 const accountLogin = () => login ??= createAccountLogin(liveConnection());
 
+/** The address follows the open section. On a narrow screen opening one adds a history entry, so Back (and the
+ * in-app way up) returns to the list; elsewhere the entry is replaced. `pushed`: this tab added the current entry. */
+function sectionHistory(pushed: { current: boolean }, next: Section | null, narrow: boolean) {
+  if (next && narrow && !pushed.current) {
+    pushed.current = true;
+    history.pushState(null, "", `#${next}`);
+  } else if (next) history.replaceState(null, "", `#${next}`);
+  else if (pushed.current) {
+    pushed.current = false;
+    history.back();
+  } else history.replaceState(null, "", location.pathname + location.search);
+}
+
 /** Settings as a tab: a section list beside the open section; on a narrow screen the list, then one section at a time. */
 export function Settings({ open }: { open: OpenDestination }) {
   const [back] = useState(() => returnTarget(location.search));
-  const [section, setSection] = useState<Section>(() => back || location.hash === "#accounts" ? "accounts" : "general");
-  // narrow screens show the list or one section; arriving for Accounts goes straight to it
+  const [section, setSection] = useState<Section>(() => back ? "accounts" : sectionOf(location.hash) ?? "general");
+  // narrow screens show the list or one section; arriving for a section (#model, #accounts) goes straight to it
   const [drilled, setDrilled] = useState(section !== "general");
+  // whether this tab added the open section's history entry, so the in-app way up is Back
+  const pushed = useRef(false);
   const nav = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  // the address names the open section: Back, Forward, and a typed or linked hash open what it names
+  useEffect(() => {
+    const sync = () => {
+      const id = sectionOf(location.hash);
+      if (id) setSection(id);
+      else pushed.current = false;
+      setDrilled(id !== null);
+    };
+    addEventListener("popstate", sync);
+    return () => removeEventListener("popstate", sync);
+  }, []);
   const backLink = back && <RouteLink className="btn set-back" item={back} open={open}>Back to the {back.kind}</RouteLink>;
-  // on a narrow screen the clicked control hides with its column: focus goes to what the other column shows
-  const show = (next: boolean, from: HTMLElement) => {
-    flushSync(() => setDrilled(next));
-    if (from.offsetParent === null) (next ? body.current?.querySelector("h1") : nav.current?.querySelector<HTMLElement>("[aria-current]"))?.focus();
+  // on a narrow screen the clicked control hides with its column: focus goes to what the other column shows, and
+  // opening a section is a history entry, so Back returns to the list
+  const show = (next: Section | null, from: HTMLElement) => {
+    flushSync(() => { if (next) setSection(next); setDrilled(next !== null); });
+    const narrow = from.offsetParent === null;
+    sectionHistory(pushed, next, narrow);
+    if (narrow) (next ? body.current?.querySelector("h1") : nav.current?.querySelector<HTMLElement>("[aria-current]"))?.focus();
   };
   return <div className="set" data-drilled={drilled}>
     <nav ref={nav} className="set-nav" aria-label="Settings sections">
       <h1 className="set-nav-title">Settings</h1>
       {sections.map(([id, label]) => <Button key={id} className="row" aria-current={id === section ? "page" : undefined}
-        onClick={(event) => { setSection(id); show(true, event.currentTarget); }}>{label}<Icon name="right" small /></Button>)}
+        onClick={(event) => show(id, event.currentTarget)}>{label}<Icon name="right" small /></Button>)}
     </nav>
     <div ref={body} className="set-body"><div className="set-inner">
       <div className="set-top">
-        <Button className="btn set-up" onClick={(event) => show(false, event.currentTarget)}><Icon name="left" small />Settings</Button>
+        <Button className="btn set-up" onClick={(event) => show(null, event.currentTarget)}><Icon name="left" small />Settings</Button>
         {section === "accounts" && backLink}
       </div>
       {section === "general" ? <General /> : section === "model" ? <Model connection={liveConnection()} />

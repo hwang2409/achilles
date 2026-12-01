@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "./Button";
 import type { Connection, ConnectionState } from "../zeta/connection";
+import { serverReach } from "./serverReach";
 
 export const useConnection = (connection: Connection) => useSyncExternalStore(connection.subscribe, () => connection.state);
 
@@ -65,9 +66,11 @@ function useModeAnnouncement({ pageId, on, title }: StatusMode) {
 
 export function Status({ view, readOnly, approvals, mode }: { view: ConnectionView; readOnly: boolean; approvals: number; mode: StatusMode }) {
   const said = useModeAnnouncement(mode);
+  // zeta can be connected while the Achilles server is down: pages, the chat list, and page actions then fail
+  const server = useSyncExternalStore(serverReach.subscribe, serverReach.getSnapshot);
+  const word = server ? view.word : "achilles server is not reachable";
   return <footer className="status" aria-label="Workspace status">
-    {/* narrow widths hide "controller", the usual case; read-only stays */}
-    {!view.problem && view.word === "connected" && <span className={readOnly ? undefined : "context"}>{readOnly ? "read-only" : "controller"}</span>}
+    {server && !view.problem && view.word === "connected" && readOnly && <span>read-only</span>}
     <span className="grow" />
     {/* the shown page's create mode, a visible on/off toggle on every tab; only a change is announced */}
     {mode.on !== null && <Button className="mode" aria-label="Create mode" aria-pressed={mode.on} aria-disabled={mode.pending || undefined}
@@ -75,6 +78,6 @@ export function Status({ view, readOnly, approvals, mode }: { view: ConnectionVi
       {mode.on ? `create mode on · ${mode.title}` : "create mode off"}</Button>}
     <span className="sr-only" role="status">{said}</span>
     {approvals > 0 && <span className="attention">{approvals} {approvals === 1 ? "approval" : "approvals"}</span>}
-    <span className={view.problem ? "attention" : undefined} role="status">{view.word}</span>
+    <span className={view.problem || !server ? "attention" : undefined} role="status">{word}</span>
   </footer>;
 }

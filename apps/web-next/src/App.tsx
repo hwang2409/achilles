@@ -43,6 +43,7 @@ export function App({ catalog, pages, page, chat, connection }: {
   const { lists: pageLists, rows: liveRows, titles: pageTitles, page: openPage } = usePages(pages, page, active, list.chats);
   // open tabs follow renames: chat rows by path, and page rows and the open page's detail
   useEffect(() => retitle(new Map([...rows.map((row) => [rowDestination(row).path, row.title] as const), ...pageTitles])), [rows, pageTitles]);
+  useEffect(() => { document.title = active === home ? "achilles" : `${active.title} · achilles`; }, [active]);
   const [sidebar, setSidebar] = useState(true);
   const [menu, setMenu] = useState(false);
   const [palette, setPalette] = useState(false);

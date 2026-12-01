@@ -1,8 +1,8 @@
-import { useState, type ComponentProps } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { RouteLink, type OpenDestination } from "./RouteLink";
-import { newChat, newPage, settings, type Destination } from "./destinations";
+import { chatIdOf, newChat, newPage, pageIdOf, settings, type Destination } from "./destinations";
 import { ChatTree } from "../chat/ChatTree";
 import { PageTree } from "../pages/PageTree";
 
@@ -11,7 +11,12 @@ type Pages = Omit<ComponentProps<typeof PageTree>, "active" | "open" | "hidden">
 export function Sidebar({ active, open, showPalette, chats, pages }: {
   active: Destination; open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void; chats: Chats; pages: Pages;
 }) {
-  const [closed, setClosed] = useState({ chat: active.kind === "page", page: false });
+  const [closed, setClosed] = useState({ chat: false, page: false });
+  // the active chat or page shows in its group: opening one expands the group it lives in
+  useEffect(() => {
+    const kind = chatIdOf(active) !== null ? "chat" : pageIdOf(active) !== null ? "page" : null;
+    if (kind) setClosed((value) => value[kind] ? { ...value, [kind]: false } : value);
+  }, [active.path]);
   function toggle(kind: "chat" | "page") {
     setClosed((value) => ({ ...value, [kind]: !value[kind] }));
   }
@@ -48,9 +53,19 @@ export function Sidebar({ active, open, showPalette, chats, pages }: {
 export function Tabs({ active, tabs, open, close, add }: {
   active: Destination; tabs: Destination[]; open: OpenDestination; close: OpenDestination; add: () => void;
 }) {
+  const strip = useRef<HTMLUListElement>(null);
+  // the active tab scrolls fully into view in the strip only (scrollIntoView would also scroll the app)
+  useLayoutEffect(() => {
+    const list = strip.current, tab = list?.querySelector('[data-active="true"]');
+    if (!list || !tab) return;
+    const box = list.getBoundingClientRect(), item = tab.getBoundingClientRect();
+    if (item.left < box.left) list.scrollLeft -= box.left - item.left;
+    else if (item.right > box.right) list.scrollLeft += item.right - box.right;
+  }, [active.path, tabs.length]);
   return <nav className="tabs" aria-label="Open tabs">
     <h2 className="grp tabs-label">Open tabs<span className="n">{tabs.length}</span></h2>
-    <ul>{tabs.map((item) => <li className="tab" data-active={item.path === active.path} key={item.path}>
+    {/* a vertical wheel scrolls the strip sideways: a mouse without a horizontal wheel reaches every tab */}
+    <ul ref={strip} onWheel={(event) => { if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY; }}>{tabs.map((item) => <li className="tab" data-active={item.path === active.path} key={item.path}>
       <RouteLink item={item} open={open} title={item.title} aria-current={item.path === active.path ? "page" : undefined}>
         <span className="t">{item.title}</span>
       </RouteLink>
