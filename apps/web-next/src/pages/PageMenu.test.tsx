@@ -219,6 +219,56 @@ test("saving over instructions the agent changed meanwhile is refused, and Reloa
   } finally { ui.stop(); }
 });
 
+// a late save or reload never replaces text typed after it started: save keeps the newer draft, reload locks the field
+type Ui = Awaited<ReturnType<typeof openMenu>>;
+const lateRows: { name: string; files: Record<string, string>; held: "PUT" | "GET"; start: (ui: Ui, files: Record<string, string>) => Promise<void>; editable: boolean; final: string }[] = [
+  { name: "save", files: {}, held: "PUT", editable: true, final: "newer draft while saving",
+    start: async (ui) => {
+      fireEvent.change(textbox(ui.view, "Instructions"), { target: { value: "save this" } });
+      await act(async () => { fireEvent.click(ui.view.getByRole("button", { name: "Save" })); });
+    } },
+  { name: "reload", files: { reading: "old rules" }, held: "GET", editable: false, final: "agent edit",
+    start: async (ui, files) => {
+      files.reading = "agent edit";
+      fireEvent.change(textbox(ui.view, "Instructions"), { target: { value: "my rules" } });
+      await act(async () => { fireEvent.click(ui.view.getByRole("button", { name: "Save" })); });
+      await waitFor(() => expect(ui.view.getByRole("button", { name: "Reload" })).toBeTruthy());
+      window.confirm = () => true;
+      await act(async () => { fireEvent.click(ui.view.getByRole("button", { name: "Reload" })); });
+    } },
+];
+for (const row of lateRows) {
+  test(`a late ${row.name} never replaces text typed after it started`, async () => {
+    const files = { ...row.files };
+    const server = fakeServer([detailOf("reading", "Reading list")], files);
+    let arm = false;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await server.fetcher(input, init);
+      if (arm && String(input).endsWith("/instructions") && (init?.method ?? "GET") === row.held) { arm = false; await gate; }
+      return response;
+    }) as typeof fetch;
+    const ui = await openMenu(detailOf("reading", "Reading list"), server);
+    try {
+      await ui.choose("Instructions");
+      await waitFor(() => expect(ui.view.queryByRole("textbox", { name: "Instructions" })).not.toBeNull());
+      arm = true;
+      await row.start(ui, files);
+      const box = textbox(ui.view, "Instructions");
+      expect(box.readOnly).toBe(!row.editable);
+      if (row.editable) fireEvent.change(box, { target: { value: row.final } });
+      await act(async () => { release(); await gate; });
+      await waitFor(() => expect(server.calls.at(-1)?.method).toBe(row.held));
+      await act(async () => {});
+      expect(textbox(ui.view, "Instructions").value).toBe(row.final);
+      expect(textbox(ui.view, "Instructions").readOnly).toBe(false);
+      // the newer draft is still unsaved against what the save wrote
+      if (row.editable) { expect(files.reading).toBe("save this"); expect(ui.view.getByRole("button", { name: "Save" }).getAttribute("aria-disabled")).toBeNull(); }
+    } finally { ui.stop(); release(); }
+  });
+}
+
 // rename and archive: the one PATCH, then the lists and the detail read again
 
 test("rename sends the trimmed title once, the list reads it back, and focus returns to the menu button", async () => {

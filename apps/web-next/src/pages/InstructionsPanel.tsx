@@ -23,6 +23,8 @@ export function InstructionsPanel({ pageId, close }: { pageId: string; close: ()
   const [saving, setSaving] = useState(false);
   const [changed, setChanged] = useState(false);
   const [loads, setLoads] = useState(0);
+  // a confirmed reload replaces the text, so the field is read-only until it lands: nothing typed meanwhile is lost
+  const [reloading, setReloading] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const hintId = useId();
   useEffect(() => {
@@ -30,7 +32,8 @@ export function InstructionsPanel({ pageId, close }: { pageId: string; close: ()
     void fetch(url(pageId), { cache: "no-store" })
       .then(async (response) => { if (!response.ok) throw new Error(await failure(response, "Could not load the instructions")); return response.json() as Promise<Instructions>; })
       .then((body) => { if (current) { focusText.current = true; setSaved(body); setText(body.text); } })
-      .catch((caught) => { if (current) setNote({ text: caught instanceof Error ? caught.message : String(caught), error: true }); });
+      .catch((caught) => { if (current) setNote({ text: caught instanceof Error ? caught.message : String(caught), error: true }); })
+      .finally(() => { if (current) setReloading(false); });
     return () => { current = false; };
   }, [pageId, loads]);
   // a fresh read puts focus in the text; the field renders only once the read lands
@@ -44,8 +47,9 @@ export function InstructionsPanel({ pageId, close }: { pageId: string; close: ()
   const save = async () => {
     if (!saved || saving || !dirty) return;
     setSaving(true);
+    const sent = text;
     try {
-      const response = await fetch(url(pageId), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, base: saved.etag }) });
+      const response = await fetch(url(pageId), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: sent, base: saved.etag }) });
       if (!response.ok) {
         const message = await failure(response, "Could not save the instructions");
         const stale = response.status === 409 && message === CHANGED_ON_DISK;
@@ -54,21 +58,22 @@ export function InstructionsPanel({ pageId, close }: { pageId: string; close: ()
         return;
       }
       const body = await response.json() as Instructions;
-      setSaved(body); setText(body.text);
+      // text typed while the save was in flight stays, and stays unsaved against the new etag
+      setSaved(body); setText((now) => now === sent ? body.text : now);
       setNote({ text: body.exists ? "Saved" : "Instructions removed", error: false });
     } catch { setNote({ text: "Could not save: achilles is not reachable.", error: true }); }
     finally { setSaving(false); }
   };
   const reload = () => {
     if (dirty && !window.confirm(DISCARD)) return;
-    setChanged(false); setNote(null); setLoads((count) => count + 1);
+    setChanged(false); setNote(null); setReloading(true); setLoads((count) => count + 1);
   };
   const leave = () => { if (!dirty || window.confirm(DISCARD)) close(); };
   return <PagePanel title="Instructions" close={leave} wide
     onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(); } }}>
     <p id={hintId} className="panel-hint">Zeta reads these from AGENTS.md in this page's workspace. Applies to new chats and to chats when you open them again.</p>
     {saved
-      ? <textarea ref={textRef} data-autofocus className="instructions-text" aria-label="Instructions" aria-describedby={hintId} rows={14} value={text} spellCheck
+      ? <textarea ref={textRef} data-autofocus className="instructions-text" aria-label="Instructions" aria-describedby={hintId} rows={14} value={text} readOnly={reloading} spellCheck
         onChange={(event) => { setText(event.target.value); if (!changed) setNote(null); }} />
       : !note && <p className="panel-hint" role="status">Loading instructions…</p>}
     <div className="panel-actions">
