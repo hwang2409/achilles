@@ -15,6 +15,11 @@
 .opt small { color: var(--fg-3); }
 .set-value { flex: none; max-width: 50%; text-align: end; color: var(--fg-0); font-size: var(--text-tab); overflow-wrap: anywhere; }
 .set-value-dim { color: var(--fg-3); }
+/* a switch: a native checkbox, drawn as a firm track with a square knob */
+.switch { appearance: none; flex: none; position: relative; width: var(--s-40); height: var(--s-24); margin: 0; border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); background: var(--g-3); cursor: pointer; }
+.switch::after { content: ""; position: absolute; inset: var(--s-2) auto var(--s-2) var(--s-2); width: calc(50% - var(--s-4)); border-radius: var(--radius-inline); background: var(--fg-3); }
+.switch:checked { border-color: var(--inv-bg); background: var(--inv-bg); }
+.switch:checked::after { inset-inline-start: auto; inset-inline-end: var(--s-2); background: var(--inv-fg); }
 .select-wrap { display: grid; align-items: center; justify-items: end; flex: none; }
 .select-wrap > * { grid-area: 1 / 1; }
 .select-wrap svg { margin-inline-end: var(--s-8); pointer-events: none; }
@@ -70,6 +75,7 @@
   .set .btn, .set summary { min-height: var(--touch); }
   .opt { flex-wrap: wrap; }
   .set-value { max-width: 100%; }
+  .switch { width: 3.5rem; height: var(--s-40); }
   .select-wrap select { min-width: auto; min-height: var(--touch); font-size: var(--text-input); }
   .account-rows li { grid-template-columns: minmax(0, 1fr); }
 }

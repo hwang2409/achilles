@@ -8,6 +8,7 @@ import { Sidebar, Tabs } from "./layout/WorkspaceChrome";
 import { ChatMenu, EmptyState, ViewHeader } from "./layout/Placeholders";
 import { ConnectionNotice, connectionView, Status, useConnection } from "./layout/Status";
 import { Settings } from "./settings/Settings";
+import { useSettings } from "./settings/settingsStore";
 import { chatIdOf, home, newChat, newPage, settings, type Destination } from "./layout/destinations";
 import { useWorkspace } from "./layout/useWorkspace";
 import { focusFirstVisible } from "./layout/focus";
@@ -42,6 +43,8 @@ export function App({ catalog, pages, page, chat, connection }: {
   const paletteTriggers = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
   const isChat = active.kind === "chat";
   const view = connectionView(useConnection(connection));
+  const { enterSends, vim } = useSettings();
+  const keys = { enterSends, vim };
   const chatState = useActiveChat(chat);
   const chatId = chatIdOf(active);
   // one owner for the app: it follows the active tab, so an inactive chat tab holds no session in zeta. a new chat holds
@@ -108,7 +111,7 @@ export function App({ catalog, pages, page, chat, connection }: {
       {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} approvals={approvals} failing={failing}
         notice={<ConnectionNotice connection={connection} view={view} />} /></>
         : active === settings ? <Settings open={navigate} />
-        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={(from, to) => { workspace.replace(from, to); catalog.reload(); }} owner={chat} connection={connection} view={view} keys={{ enterSends: true, vim: false }} />
+        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={(from, to) => { workspace.replace(from, to); catalog.reload(); }} owner={chat} connection={connection} view={view} keys={keys} />
         : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} />}
     </main>
     <Status view={view} readOnly={readOnly} approvals={approvals.length} />
