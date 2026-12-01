@@ -17,7 +17,6 @@ import { WRITE_SURFACE } from "../writeSurfaces";
 import { pendingApprovals } from "../zeta/approvals";
 import { toolPhraseParts } from "../chat/toolPhrase";
 import { plainTitle } from "../text/plainTitle";
-import { readablePagesProject } from "../zeta/project";
 import "./sessions.css";
 
 type ContinueSession = (id: string, signal: AbortSignal) => Promise<string | null>;
@@ -92,12 +91,8 @@ function StateTag({ state, held }: { state: SessionRow["status"]; held: boolean 
 /** another zeta process (the tui, or another serve) holds the chat: only it can continue it */
 const heldElsewhere = (row: SessionRow) => row.inUse && !row.resident;
 
-// zeta serve reads only the chats of the project it runs in.
-// until the user decides whether chats of other projects show here, they are listed with a calm note: false hides them
-const SHOW_OTHER_PROJECT_CHATS = true;
-/** a chat of another zeta project (made in the zeta tui): this page cannot read or continue it */
-const otherProjectChat = (row: SessionRow, readableProjectId: string | undefined) =>
-  readableProjectId !== undefined && typeof row.project === "string" && row.project !== readableProjectId;
+/** zeta lists this chat, but its current serve scope cannot read or continue it. */
+const otherProjectChat = (row: SessionRow) => row.inScope === false && !row.resident;
 
 type ProjectNames = ReadonlyMap<string, string>;
 // shortcut: reads at most 20 pages of projects; a later project shows as "Unknown project" until zeta pages faster
@@ -153,7 +148,6 @@ export function SessionsModule({ client, connecting, retry, newChat, chats, cont
     if (id) restore.current = id;
   }, [id, view]);
 
-  const readableProjectId = readablePagesProject(client);
   const rows = data?.items ?? [];
   const row = rows.find((one) => one.id === id);
   const owned = new Set(chats.map((chat) => chat.session_id));
@@ -171,9 +165,9 @@ export function SessionsModule({ client, connecting, retry, newChat, chats, cont
     </div> : <>
       {!client && <p className="sessions-notice" role="status">Zeta is offline · showing chats from {stamp(data.reportedAt)} <Button onClick={retry}>Retry now</Button></p>}
       <div className="sessions-split" data-detail={detailRequested}>
-        <SessionCatalog result={{ data, error, refreshing, refresh }} online={!!client} id={id} owned={owned} unsent={unsent} names={names} readableProjectId={readableProjectId} search={search} rowRefs={rowRefs} follow={follow} detailRequested={detailRequested}>
+        <SessionCatalog result={{ data, error, refreshing, refresh }} online={!!client} id={id} owned={owned} unsent={unsent} names={names} search={search} rowRefs={rowRefs} follow={follow} detailRequested={detailRequested}>
           <DetailPane id={id} row={row} view={view} invalid={invalid} complete={data.complete} reader={reader} names={names}
-            other={!!row && otherProjectChat(row, readableProjectId)} chat={row && chats.find((chat) => chat.session_id === row.id)} detail={detail} follow={follow} continueSession={continueSession} />
+            other={!!row && otherProjectChat(row)} chat={row && chats.find((chat) => chat.session_id === row.id)} detail={detail} follow={follow} continueSession={continueSession} />
         </SessionCatalog>
       </div>
     </>}
@@ -183,13 +177,13 @@ export function SessionsModule({ client, connecting, retry, newChat, chats, cont
 const any = "Any";
 type Follow = (event: MouseEvent<HTMLAnchorElement>, url: string) => void;
 type CatalogResult = ReturnType<typeof useRead<Awaited<ReturnType<SessionsReader["catalog"]>>>>;
-function SessionCatalog({ result, online, id, owned, unsent, names, readableProjectId, search, rowRefs, follow, detailRequested, children }: {
-  result: CatalogResult & { data: NonNullable<CatalogResult["data"]> }; online: boolean; id?: string; owned: Set<string>; unsent?: Set<string>; names?: ProjectNames; readableProjectId?: string;
+function SessionCatalog({ result, online, id, owned, unsent, names, search, rowRefs, follow, detailRequested, children }: {
+  result: CatalogResult & { data: NonNullable<CatalogResult["data"]> }; online: boolean; id?: string; owned: Set<string>; unsent?: Set<string>; names?: ProjectNames;
   search: RefObject<HTMLInputElement | null>; rowRefs: RefObject<Map<string, HTMLAnchorElement>>; follow: Follow;
   detailRequested: boolean; children: ReactNode;
 }) {
   const { data, error, refreshing, refresh } = result;
-  const rows = data.items.filter((one) => one.id === id || ((!!one.preview || !unsent?.has(one.id)) && (SHOW_OTHER_PROJECT_CHATS || !otherProjectChat(one, readableProjectId))));
+  const rows = data.items.filter((one) => one.id === id || ((!!one.preview || !unsent?.has(one.id))));
   const [query, setQuery] = useState("");
   const [projectFilter, setProject] = useState(any);
   const [statusFilter, setStatus] = useState(any);
@@ -216,7 +210,7 @@ function SessionCatalog({ result, online, id, owned, unsent, names, readableProj
       detail={rows.length ? "Search for a title, first message or full id, or clear the filters." : data.complete ? "Chats show here after Zeta saves them." : "The list is incomplete."}
       action={rows.length ? { label: "Clear filters", run: () => { setQuery(""); setProject(any); setStatus(any); search.current?.focus(); } } : undefined} />
       : <ul className="sessions-rows">{shown.map((one) => <li key={one.id}>
-        <a className="sessions-row" ref={(node) => { if (node) rowRefs.current.set(one.id, node); else rowRefs.current.delete(one.id); }}
+        <a className={`sessions-row${otherProjectChat(one) ? " sessions-row-other" : ""}`} ref={(node) => { if (node) rowRefs.current.set(one.id, node); else rowRefs.current.delete(one.id); }}
           href={href(one.id)} aria-current={one.id === id ? "page" : undefined} onClick={(event) => follow(event, href(one.id))}>
           <strong title={one.title}>{plainTitle(one.title)}</strong>
           <span className="sessions-row-time">{one.updated && <time dateTime={one.updated}>{timeLabel(one.updated)}</time>}</span>
@@ -225,7 +219,7 @@ function SessionCatalog({ result, online, id, owned, unsent, names, readableProj
           <small className="sessions-row-meta"><StateTag state={one.status} held={one.inUse} />
             {!!one.state?.attention && <> · <span className="sessions-row-attention">{one.state.attention} open<span className="sessions-visually-hidden">
               {one.state.attention === 1 ? " decision" : " decisions"}</span></span></>}
-            {[projectName(one.project), owned.has(one.id) && "In a page", otherProjectChat(one, readableProjectId) && "Open it in Zeta"].filter(Boolean).map((part) => ` · ${part}`)}</small>
+            {[projectName(one.project), owned.has(one.id) && "In a page", otherProjectChat(one) && "Other project · open it in Zeta"].filter(Boolean).map((part) => ` · ${part}`)}</small>
         </a>
       </li>)}</ul>}
   </section>

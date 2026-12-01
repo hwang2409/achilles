@@ -3,7 +3,7 @@ import type { ZetaClient } from "@fulcrum/zeta";
 import { createSessionsReader, readError } from "./reads";
 
 const signal = () => new AbortController().signal;
-const row = (id: string, project_id: string | null = null) => ({ session_id: id, name: `session ${id}`, project_id });
+const row = (id: string, project_id: string | null = null, in_scope?: boolean | null) => ({ session_id: id, name: `session ${id}`, project_id, ...(in_scope === undefined ? {} : { in_scope }) });
 const state = (id: string, status: string) => ({ session_id: id, status, child_count: 0, background_count: 1, attention_count: 5, attention_open: 2, title: "not authoritative" });
 function serve(fn: (method: string, params: Record<string, unknown>) => unknown, features = ["list_sessions_paging", "state_read_v1", "session_history_read_v1"]) {
   const calls: [string, Record<string, unknown>][] = [];
@@ -13,14 +13,14 @@ function serve(fn: (method: string, params: Record<string, unknown>) => unknown,
 
 test("walks short pages and joins by exact id; bad rows are omitted, not idle", async () => {
   const { reader, calls } = serve((method, p) => method === "list_sessions" ? p.offset === 0 ? {
-    sessions: [row("a"), { ...row("bad"), project_id: {} }], next_offset: 2,
+    sessions: [row("a", null, false), row("unknown", null, null), { ...row("bad"), project_id: {} }], next_offset: 2,
   } : { sessions: [row("ab"), row("b")], next_offset: null } : p.cursor === null ? {
     items: [state("ab", "running"), state("b", "bogus")], next_cursor: "older",
   } : { items: [state("orphan", "idle")], next_cursor: null });
   const reply = await reader.catalog(signal());
   // attention shows open decisions (attention_open), not every stored record (attention_count)
-  expect(reply.items.map(({ id, title, status, state }) => [id, title, status, state?.tasks, state?.attention])).toEqual([
-    ["a", "session a", "unknown", undefined, undefined], ["ab", "session ab", "running", 1, 2], ["b", "session b", "unknown", undefined, undefined],
+  expect(reply.items.map(({ id, title, status, state, inScope }) => [id, title, status, inScope, state?.tasks, state?.attention])).toEqual([
+    ["a", "session a", "unknown", false, undefined, undefined], ["unknown", "session unknown", "unknown", null, undefined, undefined], ["ab", "session ab", "running", undefined, 1, 2], ["b", "session b", "unknown", undefined, undefined, undefined],
   ]);
   expect([reply.omitted, reply.complete]).toEqual([2, false]);
   expect(calls.map(([method, p]) => [method, p.offset ?? p.cursor])).toEqual([
@@ -75,6 +75,7 @@ test.each([
   { name: "other in the same project (both null)", attached: row("b"), method: "session_history_read" },
   { name: "idle scope allows the read", attached: null, method: "session_history_read" },
   { name: "session outside the read scope", attached: null, method: "session_history_read", failure: { code: -32602, data: { code: "session_not_found" } }, error: "the transcript is not available" },
+  { name: "session outside the new read scope", attached: null, method: "session_history_read", failure: { code: -32602, data: { code: "session_out_of_scope" } }, error: "the transcript is not available" },
   { name: "invalid parameters are not session_not_found", attached: null, method: "session_history_read", failure: { code: -32602, data: { code: "invalid_params" } }, error: "could not read from zeta" },
   { name: "serve cannot read while idle", attached: null, method: "session_history_read", failure: { code: -32005, data: { code: "state_unavailable" } }, error: "zeta could not read this data right now" },
   { name: "method not implemented", attached: row("b"), method: "session_history_read", failure: { code: -32601 }, error: "needs a newer zeta to read this transcript without opening the session" },

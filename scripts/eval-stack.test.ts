@@ -71,7 +71,7 @@ test("a setup child that exits but leaves a background process returns at once a
   const marker = await mkdtemp(join("/tmp", "achilles-eval-leftover-")); const path = process.env.PATH;
   // `uv sync` exits at once but leaves a background child on its stdout, as a stuck descendant would; achilles serve then fails,
   // so the stack closes and returns its cleanup proof
-  await writeFile(join(marker, "uv"), `#!/bin/sh\n[ "$1 $2" = "sync --inexact" ] && { echo synced; (sleep 30) & exit 0; }\n[ "$1 $2" = "run --no-sync" ] && exit 1\nexec ${JSON.stringify(Bun.which("uv")!)} "$@"\n`); await chmod(join(marker, "uv"), 0o755);
+  await writeFile(join(marker, "uv"), `#!/bin/sh\n[ "$1 $2" = "sync --inexact" ] && { echo synced; (/bin/sleep 30) & exit 0; }\n[ "$1 $2" = "run --no-sync" ] && exit 1\nexec ${JSON.stringify(Bun.which("uv")!)} "$@"\n`); await chmod(join(marker, "uv"), 0o755);
   process.env.PATH = `${marker}:${path}`;
   try {
     const outcome = await startEvalStack({ model: "ollama/qwen3:4b", accountHome: marker }).then(() => "started", (error: Error & { cleanup?: { leftovers?: Array<{ command: string; processes: string[] }> } }) => error);

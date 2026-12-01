@@ -18,7 +18,7 @@ test("only an explicit other-project chat that this serve does not hold is unusa
     { in_scope: false },
   ), now);
   expect(rows.map((row) => [row.sessionId, row.usable, row.meta])).toEqual([
-    ["in", true, "15:07"], ["out", false, "other project"], ["held", true, "15:07"],
+    ["in", true, "15:07"], ["out", false, "other project · open it in zeta"], ["held", true, "15:07"],
     ["unknown", true, "15:07"], ["unlisted", true, "15:07"], ["odd", true, "15:07"],
   ]);
 });
@@ -32,7 +32,7 @@ test("scope arriving later greys a row without moving or rekeying any row", () =
   expect(after.map((row) => row.usable)).toEqual([true, false, true]);
   // an approval on an unusable row is not shown as attention: the row cannot be opened to answer it
   expect(catalogRows([{ ...chats[1]!, last_state: "approval" }], scopes({ session_id: "two", in_scope: false }), now)[0])
-    .toMatchObject({ attention: false, meta: "other project" });
+    .toMatchObject({ attention: false, meta: "other project · open it in zeta" });
 });
 
 test("chats that share a title stay distinguishable; a later page repeating a row does not duplicate it", () => {

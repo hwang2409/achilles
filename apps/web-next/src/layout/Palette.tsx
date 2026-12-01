@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { commands, pages, type Destination } from "./destinations";
 import type { OpenDestination } from "./RouteLink";
-import { catalogRows, type CatalogRow, type ChatCatalogOwner } from "../chat/chatCatalogOwner";
-import { OTHER_PROJECT, rowDestination, useChatCatalog } from "../chat/ChatTree";
+import { catalogRows, OTHER_PROJECT, type CatalogRow, type ChatCatalogOwner } from "../chat/chatCatalogOwner";
+import { rowDestination, useChatCatalog } from "../chat/ChatTree";
 
 type Option = { item: Destination; row?: CatalogRow };
 const SEARCH_DELAY_MS = 150;

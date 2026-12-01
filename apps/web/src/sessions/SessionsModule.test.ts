@@ -29,7 +29,7 @@ function mount(open: Record<string, number>, path = "/", extra: Record<string, o
   const client = {
     features: ["list_sessions_paging", "state_read_v1"],
     request: async (method: string, params: { session_id?: string; collection?: string }) => {
-      if (method === "list_sessions") return { sessions: ids.map((id) => ({ session_id: id, name: `synthetic ${id}`, project_id: null, ...extra[id] })), next_offset: null };
+      if (method === "list_sessions") return { sessions: ids.map((id) => ({ session_id: id, name: `synthetic ${id}`, project_id: null, in_scope: true, ...extra[id] })), next_offset: null };
       if (method === "state_sessions") return { items: ids.map((id) => state(id, open[id]!, status[id])), next_cursor: null };
       if (method === "state_session") return { collection: params.collection, session: state(params.session_id!, open[params.session_id!]!, status[params.session_id!]), items: [], next_cursor: null };
       if (method === "status") return { session: null };
@@ -79,6 +79,15 @@ test("a session held by another process keeps the owned notice", async () => {
   mount({ other: 0 }, "/sessions/other", { other: { in_use: true, resident: false } });
   const button = await screen.findByRole("button", { name: "Continue in chat" });
   expect([button.hasAttribute("disabled"), !!(await screen.findByText(sessionOwned))]).toEqual([true, true]);
+});
+
+test("an unknown scope does not make a chat unavailable", async () => {
+  const continued: string[] = [];
+  mount({ unknown: 0 }, "/sessions/unknown", { unknown: { in_scope: null } }, async (id) => { continued.push(id); return null; });
+  const button = await screen.findByRole("button", { name: "Continue in chat" });
+  expect(screen.queryByText("Other project · open it in Zeta")).toBeNull();
+  button.click();
+  expect(continued).toEqual(["unknown"]);
 });
 
 test("a session another zeta process holds reads open elsewhere, never running", async () => {
@@ -280,7 +289,7 @@ test("Load earlier messages at the top reads the next session_history_read page 
   const client = {
     features: ["list_sessions_paging", "state_read_v1", "session_history_read_v1"],
     request: async (method: string, params: { session_id?: string; collection?: string; cursor?: string }) => {
-      if (method === "list_sessions") return { sessions: [{ session_id: "s-1", name: "synthetic chat", project_id: null }], next_offset: null };
+      if (method === "list_sessions") return { sessions: [{ session_id: "s-1", name: "synthetic chat", project_id: null, in_scope: true }], next_offset: null };
       if (method === "state_sessions") return { items: [state("s-1", 0)], next_cursor: null };
       if (method === "state_session") return { collection: params.collection, session: state("s-1", 0), items: [], next_cursor: null };
       if (method === "state_projects") return { items: [], next_cursor: null, as_of_ns: 1 };
@@ -325,7 +334,7 @@ function mountApproval(open: number, chats: readonly object[] = []) {
   const client = {
     features: ["list_sessions_paging", "state_read_v1", "session_history_read_v1"],
     request: async (method: string, params: { session_id?: string; collection?: string }) => {
-      if (method === "list_sessions") return { sessions: [{ session_id: "s-1", name: "synthetic chat", project_id: null }], next_offset: null };
+      if (method === "list_sessions") return { sessions: [{ session_id: "s-1", name: "synthetic chat", project_id: null, in_scope: true }], next_offset: null };
       if (method === "state_sessions") return { items: [state("s-1", open, "approval")], next_cursor: null };
       if (method === "state_session") return { collection: params.collection, session: state("s-1", open, "approval"), items: [], next_cursor: null };
       if (method === "state_projects") return { items: [], next_cursor: null, as_of_ns: 1 };
@@ -378,7 +387,7 @@ test("Load earlier messages keeps the reader's place at the message that was on 
   const client = {
     features: ["list_sessions_paging", "state_read_v1", "session_history_read_v1"],
     request: async (method: string, params: { session_id?: string; collection?: string; cursor?: string }) => {
-      if (method === "list_sessions") return { sessions: [{ session_id: "s-1", name: "synthetic chat", project_id: null }], next_offset: null };
+      if (method === "list_sessions") return { sessions: [{ session_id: "s-1", name: "synthetic chat", project_id: null, in_scope: true }], next_offset: null };
       if (method === "state_sessions") return { items: [state("s-1", 0)], next_cursor: null };
       if (method === "state_session") return { collection: params.collection, session: state("s-1", 0), items: [], next_cursor: null };
       if (method === "state_projects") return { items: [], next_cursor: null, as_of_ns: 1 };
