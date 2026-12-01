@@ -1,14 +1,18 @@
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { RouteLink, type OpenDestination } from "./RouteLink";
-import { chats, newChat, newPage, pages, settings, type Destination } from "./destinations";
+import { newChat, newPage, pages, settings, type Destination } from "./destinations";
+import { ChatTree } from "../chat/ChatTree";
 
-export function Sidebar({ active, open, showPalette }: { active: Destination; open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void }) {
+type Chats = Omit<ComponentProps<typeof ChatTree>, "active" | "open" | "hidden">;
+export function Sidebar({ active, open, showPalette, chats }: { active: Destination; open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void; chats: Chats }) {
   const [closed, setClosed] = useState({ chat: active.kind === "page", page: false });
   function toggle(kind: "chat" | "page") {
     setClosed((value) => ({ ...value, [kind]: !value[kind] }));
   }
+
+  const visiblePages = closed.chat ? pages : pages.slice(0, 8);
 
   return <aside className="side" id="workspace-sidebar" aria-label="Workspace sidebar">
     <div className="side-tools">
@@ -22,22 +26,25 @@ export function Sidebar({ active, open, showPalette }: { active: Destination; op
       }} aria-label="Toggle all groups" title="Toggle all groups"><Icon small name="fold" /></Button>
     </div>
     <nav className="tree" aria-label="Chats and pages">
-      {([['chat', 'Chats', chats], ['page', 'Pages', pages]] as const).map(([kind, label, items]) => {
-        const visible = kind === "page" && !closed.chat ? items.slice(0, 8) : items;
-        return <div className="group" key={kind}>
-          <Button className="grp" aria-expanded={!closed[kind]} aria-controls={`sidebar-${kind}`} onClick={() => toggle(kind)}>
-            <Icon small name={closed[kind] ? "right" : "down"} />{label}<span className="n">{items.length}</span>
-          </Button>
-          <ul id={`sidebar-${kind}`} hidden={closed[kind]} aria-label={label}>
-            {visible.map((item) => <li key={item.path}>
-              <RouteLink item={item} open={open} className="row" title={item.title} aria-current={item === active ? "page" : undefined}>
-                <span className="t">{item.title}</span>{item.meta && <span className={item.meta === "approval" ? "m attention" : "m"}>{item.meta}</span>}
-              </RouteLink>
-            </li>)}
-            {visible.length < items.length && <li><Button className="row" onClick={() => setClosed({ chat: true, page: false })}>{items.length - visible.length} more</Button></li>}
-          </ul>
-        </div>;
-      })}
+      <div className="group">
+        <Button className="grp" aria-expanded={!closed.chat} aria-controls="sidebar-chat" onClick={() => toggle("chat")}>
+          <Icon small name={closed.chat ? "right" : "down"} />Chats{(chats.rows.length > 0 || chats.list.phase === "ready") && <span className="n">{chats.rows.length}{chats.list.next ? "+" : ""}</span>}
+        </Button>
+        <ChatTree {...chats} active={active} open={open} hidden={closed.chat} />
+      </div>
+      <div className="group">
+        <Button className="grp" aria-expanded={!closed.page} aria-controls="sidebar-page" onClick={() => toggle("page")}>
+          <Icon small name={closed.page ? "right" : "down"} />Pages<span className="n">{pages.length}</span>
+        </Button>
+        <ul id="sidebar-page" hidden={closed.page} aria-label="Pages">
+          {visiblePages.map((item) => <li key={item.path}>
+            <RouteLink item={item} open={open} className="row" title={item.title} aria-current={item.path === active.path ? "page" : undefined}>
+              <span className="t">{item.title}</span>{item.meta && <span className="m">{item.meta}</span>}
+            </RouteLink>
+          </li>)}
+          {visiblePages.length < pages.length && <li><Button className="row" onClick={() => setClosed({ chat: true, page: false })}>{pages.length - visiblePages.length} more</Button></li>}
+        </ul>
+      </div>
       <RouteLink className="row narrow-settings" item={settings} open={open}><Icon small name="sliders" />Settings</RouteLink>
     </nav>
   </aside>;
@@ -48,8 +55,8 @@ export function Tabs({ active, tabs, open, close, add }: {
 }) {
   return <nav className="tabs" aria-label="Open tabs">
     <h2 className="grp tabs-label">Open tabs<span className="n">{tabs.length}</span></h2>
-    <ul>{tabs.map((item) => <li className="tab" data-active={item === active} key={item.path}>
-      <RouteLink item={item} open={open} title={item.title} aria-current={item === active ? "page" : undefined}>
+    <ul>{tabs.map((item) => <li className="tab" data-active={item.path === active.path} key={item.path}>
+      <RouteLink item={item} open={open} title={item.title} aria-current={item.path === active.path ? "page" : undefined}>
         <span className="t">{item.title}</span>
       </RouteLink>
       <Button className="tab-close" aria-label={`Close ${item.title}`} onClick={(event) => {

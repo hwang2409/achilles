@@ -2,9 +2,7 @@
 .empty .box { width: min(100%, var(--empty-width)); margin-inline: auto; }
 .empty h1 { margin-bottom: var(--s-14); color: var(--fg-2); font-size: var(--text-reading); font-weight: 400; }
 .empty-action { display: flex; width: 100%; min-height: var(--ribbon-control); align-items: center; justify-content: space-between; gap: var(--s-8); font-size: var(--text-label); }
-.empty h2 { display: flex; justify-content: space-between; margin-top: var(--s-28); padding-bottom: var(--s-6); border-bottom: var(--rule) solid var(--line); color: var(--fg-3); font-size: var(--text-small); font-weight: 400; }
-.empty-item { display: grid; grid-template-columns: var(--hint-column) minmax(0, 1fr); gap: var(--s-8); padding-block: var(--s-8); border-bottom: var(--rule) solid var(--line); overflow-wrap: anywhere; }
-.empty-item > span:first-child, small { font-size: var(--text-small); }
+small { font-size: var(--text-small); }
 small { display: block; color: var(--fg-3); margin-top: var(--s-2); }
 .scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .doc { width: min(var(--reading), calc(100% - var(--s-48))); margin: auto auto 0; padding: var(--s-20) 0 var(--s-24); font-size: var(--text-reading); line-height: var(--leading-reading); }

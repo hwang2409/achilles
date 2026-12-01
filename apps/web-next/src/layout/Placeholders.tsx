@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { focusFirstVisible } from "./focus";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
-import { chats, newChat, newPage, pages, type Destination } from "./destinations";
+import { newChat, newPage, pages, type Destination } from "./destinations";
 import { RouteLink, type OpenDestination } from "./RouteLink";
 import { createActiveChatOwner, type ActiveChatOwner } from "../chat/activeChatOwner";
 import { ChatTranscript } from "../chat/ChatTranscript";
@@ -16,9 +16,6 @@ export function EmptyState({ open, showPalette }: { open: OpenDestination; showP
     <RouteLink className="empty-action" item={newChat} open={open}>New chat</RouteLink>
     <RouteLink className="empty-action" item={newPage} open={open}>New page</RouteLink>
     <Button className="empty-action" onClick={showPalette}>Go to chat, page, or command<kbd>⌘K</kbd></Button>
-    <h2>Waiting on you <span>2</span></h2>
-    <RouteLink className="empty-item" item={chats[0]} open={open}><span className="attention">approval</span><span><code>git push origin fix/eval-wait</code><small>{chats[0].title}</small></span></RouteLink>
-    <RouteLink className="empty-item" item={chats[1]} open={open}><span>question</span><span>Keep the old /budget route as a redirect?<small>{chats[1].title}</small></span></RouteLink>
   </div></section>;
 }
 
@@ -74,9 +71,8 @@ function LiveChat() {
 }
 
 export function Chat({ item, close }: { item: Destination; close: OpenDestination }) {
-  const example = item === chats[0];
   return <>
-    <ViewHeader title={item.title} context="fulcrum" detail={example ? "1 agent" : undefined}>
+    <ViewHeader title={item.title} context="fulcrum">
       <ChatMenu id="chat-menu" item={item} close={close} />
     </ViewHeader>
     <LiveChat />
