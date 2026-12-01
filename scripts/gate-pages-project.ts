@@ -12,7 +12,7 @@ export async function seedOldChat(discovery: { port: number; controller_token: s
   await mkdir(workspace, { recursive: true, mode: 0o700 });
   const client = createClient(await webSocketTransport(`ws://127.0.0.1:${discovery.port}`, ["zeta.v1", `zeta.bearer.${discovery.controller_token}`]));
   return await closeAfter("old chat: client", async () => {
-    await client.hello(["multi_controller", "session_cwd"], "controller");
+    await client.hello(["multi_controller", "session_cwd", "state_read_v1"], "controller");
     const session = (await client.request("new_session", { cwd: workspace }) as { session?: { session_id?: unknown; project_id?: unknown } }).session;
     if (typeof session?.session_id !== "string" || session.project_id != null) throw new Error(`old chat was not created project-less: ${JSON.stringify(session?.project_id)}`);
     // switch away, so zeta closes the old chat now instead of holding it for this socket's reconnect grace
