@@ -29,8 +29,22 @@
 .transcript [data-part="code-fence"] { margin: 0 0 var(--s-12); border: var(--rule) solid var(--line); border-radius: var(--radius-panel); background: var(--g-3); overflow: hidden; }
 .transcript [data-part="code-fence-head"] { display: flex; align-items: center; justify-content: space-between; min-height: var(--control); padding-inline: var(--s-12) var(--s-4); border-bottom: var(--rule) solid var(--line); color: var(--fg-3); font: var(--text-small) / 1 var(--font-mono); }
 .transcript [data-part="code-fence-head"] button { min-width: var(--control); min-height: var(--control); padding-inline: var(--s-8); border: 0; border-radius: var(--radius-control); background: none; color: var(--fg-2); font: inherit; cursor: pointer; }
-.transcript [data-part="md-code-block"] { margin: 0; padding: var(--s-10) var(--s-12); border: 0; background: transparent; color: var(--fg-1); font: var(--text-tab) / var(--leading-reading) var(--font-mono); tab-size: 2; overflow-x: auto; user-select: text; }
+/* a fence with no language has no head: the block is its own box */
+.transcript [data-part="md-code-block"] { margin: 0 0 var(--s-12); padding: var(--s-10) var(--s-12); border: var(--rule) solid var(--line); border-radius: var(--radius-panel); background: var(--g-3); color: var(--fg-1); font: var(--text-tab) / var(--leading-reading) var(--font-mono); tab-size: 2; overflow-x: auto; user-select: text; }
+/* fulcrum gives a bare code block the cursor gutter back so it lines up with the column's boxes; the framed fence too */
+.transcript [data-part="message"] > [data-part="code-fence"] { margin-inline-end: calc(-1 * var(--cursor-gutter)); }
+.transcript [data-part="code-fence"] [data-part="md-code-block"] { margin: 0; border: 0; border-radius: 0; background: transparent; }
 .transcript [data-part="code-fence"] [data-part="md-code-block"]::before { display: none; }
+/* a scroll box clips an outer ring (code-fence hides overflow), so its ring sits inside */
+.transcript :is([data-part="md-code-block"], [data-part="md-table"]):focus-visible { outline-offset: calc(-1 * var(--s-2)); }
+/* boxes that scroll sideways show a firm bar where the browser draws a styled one: overlay bars hide that long lines go on */
+.transcript [data-part="timeline"] *::-webkit-scrollbar { width: var(--s-8); height: var(--s-8); }
+.transcript [data-part="timeline"] *::-webkit-scrollbar-track { background: transparent; }
+.transcript [data-part="timeline"] *::-webkit-scrollbar-thumb { border-radius: 0; background: var(--fg-3); }
+.transcript [data-part="timeline"] *::-webkit-scrollbar-corner { background: transparent; }
+@supports not selector(::-webkit-scrollbar) {
+  .transcript [data-part="timeline"] * { scrollbar-width: thin; scrollbar-color: var(--fg-3) transparent; }
+}
 .transcript [data-part="md-table"] { display: block; width: fit-content; max-width: 100%; margin: 0 0 var(--s-12); overflow-x: auto; border: var(--rule) solid var(--line); border-radius: var(--radius-panel); border-collapse: collapse; font-size: var(--text-label); line-height: var(--leading-ui); }
 .transcript [data-part="md-table"] :is(th, td) { padding: var(--s-6) var(--s-12); border: 0 solid var(--line); border-width: var(--rule) 0 0 var(--rule); text-align: start; }
 .transcript [data-part="md-table"] tr > :first-child { border-inline-start-width: 0; }
@@ -130,8 +144,21 @@
   .transcript [data-part="item"][data-kind="error"] summary,
   .transcript [data-part="tool-raw"] summary,
   .transcript [data-part="jump-to-latest"],
-  .transcript .auth-actions .btn { min-height: var(--s-40); }
+  .transcript .auth-actions .btn,
+  .transcript :is([data-part="tool-body"], [data-part="md-code-block"]) button { min-height: var(--s-40); }
   .transcript .approval .btn { min-height: var(--touch); }
+  /* a failed step reads in full on a phone: the phrase wraps beside its mark, the error wraps on its own line */
+  .transcript [data-part="tool-header"]:has(> .compact-tool-error) { flex-wrap: wrap; row-gap: 0; padding-block: var(--s-4); }
+  .transcript [data-part="tool-header"]:has(> .compact-tool-error) > [data-part="tool-phrase"] { max-width: calc(100% - var(--s-24)); }
+  .transcript [data-part="tool"][data-state="failed"] > summary > [data-part="tool-phrase"],
+  .transcript .compact-tool-error { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+  .transcript .compact-tool-error { flex-basis: 100%; margin-inline-start: 0; }
+}
+/* a touch browser shows no scroll sign before a swipe, and a phone column cuts most lines: code wraps there.
+   a wrapped line hangs 2ch, so a diff's +/- column stays clear of the text */
+@media (max-width: 53rem), (pointer: coarse) {
+  .transcript [data-part="md-code-block"]:not([data-size="large"]) { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .transcript [data-part="md-code-block"]:not([data-size="large"]) > code { display: block; text-indent: 2ch hanging each-line; }
 }
 @media (pointer: coarse) {
   .transcript [data-part="tool-header"],
