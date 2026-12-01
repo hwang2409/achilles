@@ -108,7 +108,7 @@ export function Composer({ slot, draft, reason, locked, meta, note, keys, label 
         onMouseUp={(event) => { slash.caretMoved(); paths.sync(event.currentTarget); }}
         onBlur={paths.close} />}
       <div className="comp-meta">
-        <span id={`${id}-status`} className="comp-status" data-problem={status.problem && !why || undefined} role={status.problem && !why ? "alert" : "status"}>{shown || meta}</span>
+        <span id={`${id}-status`} className="comp-status" data-problem={status.problem && !why || undefined} role={status.problem && !why ? "alert" : "status"}>{shown || meta}<span className="sr-only">{paths.note}</span></span>
         <input ref={files} type="file" accept="image/*" multiple hidden tabIndex={-1} onChange={(event) => { addFiles([...event.target.files ?? []]); event.target.value = ""; }} />
         <Button className="ib" aria-label="Attach images" title={draftReadOnly ? why ?? undefined : "Attach images"} aria-disabled={draftReadOnly || undefined} aria-describedby={why ? `${id}-status` : undefined}
           onClick={() => { if (!draftReadOnly) files.current?.click(); }}><Icon small name="clip" /></Button>
