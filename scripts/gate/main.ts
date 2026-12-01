@@ -6,6 +6,9 @@ import { createHarness, root, zeta, zetaRef } from "./harness";
 import { chatJourneys, type Gate } from "./chat";
 import { gateAccountSwitch } from "./auth";
 import { gateCapacity, gateNoEmptyChat, gatePark } from "./sessions";
+import { pageJourneys, seedPages } from "./pages";
+import { gateNotifications } from "./notify";
+import { dockerEnv, ensureDockerImage } from "../dockerEnv";
 
 // the real-zeta gate on the new UI (apps/web-next), served as apps/web/dist: CI stages the new build there (the
 // temporary gate-next job; PR7 moves the new app into apps/web and deletes the old gate).
@@ -14,6 +17,10 @@ if (await readFile(served, "utf8").catch(() => "") !== await readFile(join(root,
   throw new Error("apps/web/dist is not the apps/web-next build: build apps/web-next, then copy its dist to apps/web/dist");
 const { chromium } = await import(pathToFileURL(join(root, "apps/web-next/node_modules/playwright/index.mjs")).href);
 
+// pull the page build image up front: the build journey then measures the build, not a cold pull, and missing docker fails here by name
+const buildImage = (await readFile(join(root, "src/achilles/page_build.py"), "utf8")).match(/^_BUILD_IMAGE = "([^"]+)"$/m)?.[1];
+if (!buildImage) throw new Error("src/achilles/page_build.py has no _BUILD_IMAGE");
+await ensureDockerImage(buildImage, process.env);
 const harness = await createHarness();
 const { temp, zetaHome, achillesHome, ownDiscovery, cwd, secrets, readDiscovery, start, waitFor, waitForExit, startAchilles, logs, frameLog } = harness;
 const journeys: { name: string; ms: number }[] = [];
@@ -63,7 +70,8 @@ try {
   const release = join(temp, "release");
   await mkdir(release);
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    // achilles runs page builds in docker on the same daemon as the pull above
+    ...dockerEnv(process.env),
     ZETA_TOOL_SUBPROCESS: undefined,
     PYTHONPATH: zeta,
     ZETA_HOME: zetaHome,
@@ -91,6 +99,7 @@ try {
   await waitFor(async () => await Bun.file(ownDiscovery).exists(), "chat zeta discovery");
   const own = await readDiscovery(ownDiscovery);
   for (const key of ["controller_token", "observer_token"]) if (typeof own[key] === "string") secrets.push(own[key]);
+  await seedPages(start, waitForExit, env);
   let app = await startAchilles(env, "achilles");
   const gate: Gate = {
     tab: openTab, origin: harness.origin, waitFor, release: (name) => writeFile(join(release, name), "release"),
@@ -101,6 +110,7 @@ try {
     },
   };
   await chatJourneys(gate, journey);
+  await pageJourneys(gate, journey, { achillesHome, releaseDir: release, secrets });
 
   // the scripted zetas below answer only their own journey: the browser reaches them through a routed discovery
   const scripted = async (name: string, script: string, extra: NodeJS.ProcessEnv = {}) => {
@@ -129,6 +139,8 @@ try {
   const empty = await scripted("empty", "no-empty-chat-server.py");
   await journey("no empty chat on load", () => gateNoEmptyChat(gate, empty.discovery, empty.home));
   await stop(empty.child);
+  // last: its fixture chats have no zeta session behind them
+  await journey("notifications", () => gateNotifications(browser!, harness.origin, waitFor));
 
   const captured = [...logs.values()].join("\n");
   if (secrets.some((secret) => captured.includes(secret))) throw new Error("captured output contains a zeta token");
