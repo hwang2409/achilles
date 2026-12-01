@@ -6,7 +6,7 @@ import { ConnectionNotice, useConnection, type ConnectionView } from "../layout/
 import { Composer, type ComposerKeys } from "../composer/Composer";
 import { draftStore } from "../composer/draftStore";
 import { useComposerDelivery } from "../composer/useComposerDelivery";
-import { draftLocked } from "../composer/composerOwner";
+import type { ComposerAccess } from "../composer/composerOwner";
 import { createApprovalDecider } from "../zeta/approvals";
 import type { Connection } from "../zeta/connection";
 import type { ActiveChatOwner, ActiveChatSnapshot } from "./activeChatOwner";
@@ -26,9 +26,9 @@ const shownChat = (chat: ActiveChatSnapshot, sessionId: string | null): Ready | 
 };
 
 /** Why this tab cannot write to the chat now, in the status bar's words when the connection is the cause. */
-function writeReason(view: ConnectionView, chat: ActiveChatSnapshot, ready: Ready | null): string {
+function writeReason(view: ConnectionView, chat: ActiveChatSnapshot, ready: Ready | null, access: ComposerAccess | null): string {
   if (view.problem) return view.word;
-  if (ready?.access === "controlled_elsewhere") return "read-only · this chat is open in another tab or app";
+  if (access?.reason === "controlled_elsewhere") return "read-only · this chat is open in another tab or app";
   if (ready?.rebind) return "page tools refresh when the turn ends";
   if (ready?.pendingApprovalMode) return "the approval setting changes when the turn ends";
   if (ready && chat.phase === "ready" && !ready.canWrite) return "read-only";
@@ -79,7 +79,8 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
 
   const client = state.phase === "connected" && state.authority === "controller" ? connection.client : null;
   const store = chat.phase === "ready" && chat.canWrite ? chat.store : null;
-  const reason = writeReason(view, chat, ready);
+  const access = slot?.access() ?? null;
+  const reason = writeReason(view, chat, ready, access);
   const approvals = useMemo<Approvals>(() => ({
     decide: client && store ? createApprovalDecider(client, store) : null,
     reason: view.action === "take" ? `${reason}. take control above to answer.` : ready?.access === "controlled_elsewhere" ? "answer it in the tab or app that has this chat." : reason,
@@ -106,6 +107,6 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
         <ChatTranscript owner={owner} connection={connection} sessionId={sessionId} />
       </AuthRecoveryContext.Provider>
     </ApprovalContext.Provider>
-    <Composer slot={slot} draft={draftStore.get(sessionId ?? `new:${NEW_CHAT_PAGE}`)} reason={reason} locked={draftLocked(state, ready?.access)} meta={ready?.model ?? null} note={note} keys={keys} />
+    <Composer slot={slot} draft={draftStore.get(sessionId ?? `new:${NEW_CHAT_PAGE}`)} reason={reason} locked={!access?.draftWritable} meta={ready?.model ?? null} note={note} keys={keys} />
   </>;
 }

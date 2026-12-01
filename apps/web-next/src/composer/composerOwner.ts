@@ -13,13 +13,31 @@ import { draftStore } from "./draftStore";
 import { IMAGE_FEATURE, IMAGE_REQUEST } from "./images";
 import { completionSource } from "./completionSource";
 
-/** The draft is locked while another tab or app controls zeta or the chat. A tab that lost its connection keeps editing
- * its own draft: it is still the controller, and the draft goes out when it reconnects. */
-export const draftLocked = (state: ConnectionState, access: "controller" | "observer" | "controlled_elsewhere" | undefined) =>
-  state.phase === "connected" && (state.authority !== "controller" || (access !== undefined && access !== "controller"));
-
 export type ComposerTarget = { pageId: string; sessionId: string | null };
 type Ready = Extract<ActiveChatSnapshot, { phase: "ready" }>;
+
+/** `draftWritable`: the draft and its images; `deliveryWritable`: send, retry, edit or cancel a queued row, stop.
+ * `reason` names why delivery is not writable: the last known access, `unknown` access, the `connection`, or the `chat` (it refuses writes now). */
+export type ComposerAccess = {
+  draftWritable: boolean; deliveryWritable: boolean;
+  reason: "observer" | "controlled_elsewhere" | "unknown" | "connection" | "chat" | null;
+};
+
+/** The one writability rule for a composer. The draft is this tab's while it is the chat's last known controller, also while
+ * the connection is down (the draft goes out after the reconnect); another tab's or app's draft, or an unknown one, is read-only.
+ * Delivery needs a live controller connection and a chat that takes writes now. */
+export function composerAccess(state: ConnectionState, chat: ActiveChatSnapshot, { pageId, sessionId }: ComposerTarget): ComposerAccess {
+  const kept = chat.phase === "ready" ? chat : chat.phase === "loading" || chat.phase === "busy" || chat.phase === "offline" ? chat.previous : null;
+  const shown = kept && kept.pageId === pageId && kept.sessionId === sessionId ? kept : null;
+  const fresh = sessionId === null && chat.phase === "empty" && chat.pageId === pageId;
+  const connected = state.phase === "connected";
+  // a live observer connection or a refused takeover means another tab or app controls zeta, whatever the chat last said
+  const access = (connected && state.authority !== "controller") || state.phase === "controller_taken" ? "observer"
+    : shown?.access ?? (fresh && connected ? "controller" : undefined);
+  const deliveryWritable = access === "controller" && connected && (fresh || (shown === chat && chat.canWrite));
+  const reason = deliveryWritable ? null : access === undefined ? "unknown" : access !== "controller" ? access : connected ? "chat" : "connection";
+  return { draftWritable: access === "controller", deliveryWritable, reason };
+}
 let liveCreation: ReturnType<typeof createChatCreationOwner> | undefined;
 
 /** Mounts one slot for the selected chat. The empty slot owns its first send through settlement,
@@ -46,8 +64,8 @@ export function mountComposer(
     return !sessionId && chat.phase === "empty" && chat.pageId === pageId;
   };
   const running = () => ready()?.store.getState().turn === "running";
-  const lockDraft = () => draftLocked(connection.state, ready()?.access);
-  const state = (): DeliveryOptions["state"] => !current() || !controller() || !(ready()?.canWrite || empty()) ? "read-only" : running() ? "steerable" : "idle";
+  const access = () => composerAccess(connection.state, activeChat.getSnapshot(), { pageId, sessionId: sessionId ?? createdId ?? null });
+  const state = (): DeliveryOptions["state"] => !current() || !access().deliveryWritable ? "read-only" : running() ? "steerable" : "idle";
 
   async function createFirst(client: ZetaClient): Promise<Ready> {
     const signal = lifetime.signal;
@@ -92,17 +110,17 @@ export function mountComposer(
   }
 
   const options = (): DeliveryOptions => ({
-    state: state(), lockDraft: lockDraft(), onCommand, defaultValue: draftStore.get(key), isTurnRunning: running,
+    state: state(), lockDraft: !access().draftWritable, onCommand, defaultValue: draftStore.get(key), isTurnRunning: running,
     onDraftChange: (text) => draftStore.set(key, text),
     onDraftSubmit: (text) => draftStore.confirm(key, text),
     async onSubmit(text, intent, track) {
       const client = controller();
-      if (!client || !current()) throw new Error("zeta is not writable");
+      if (!current() || !access().deliveryWritable || !client) throw new Error("zeta is not writable");
       if (intent.images && !(supportsFeature(client, IMAGE_FEATURE) && supportsRequest(client, IMAGE_REQUEST))) throw new Error("this zeta does not accept images");
       const existing = ready();
       if (!existing && !empty()) throw new Error("this chat is not attached");
       const target = existing ?? await createFirst(client);
-      if (!current() || controller() !== client || !ready()?.canWrite) throw new Error("this chat is not writable");
+      if (!current() || controller() !== client || !access().deliveryWritable) throw new Error("this chat is not writable");
       const id = intent.deliveryId ?? crypto.randomUUID();
       try {
         await deliverChatMessage(client, target.sessionId, text, id, Boolean(existing && intent.steer), track, (deliveryId) => steerDropReason(target.store, deliveryId), undefined, intent.images);
@@ -116,7 +134,7 @@ export function mountComposer(
     async onStop() {
       const chat = ready();
       const client = controller();
-      if (!chat?.canWrite || !client || !current()) throw new Error("this chat is not writable");
+      if (!current() || !access().deliveryWritable || !chat || !client) throw new Error("this chat is not writable");
       await client.request("abort", { session_id: chat.sessionId });
     },
   });
@@ -158,9 +176,10 @@ export function mountComposer(
   const detach = delivery.attach();
   return {
     delivery,
+    access,
     completions: completionSource(() => {
       const chat = ready(); const client = controller();
-      return current() && client && chat?.canWrite ? { client, sessionId: chat.sessionId } : undefined;
+      return current() && access().deliveryWritable && client && chat ? { client, sessionId: chat.sessionId } : undefined;
     }),
     dispose() {
       if (!current()) return;

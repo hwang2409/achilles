@@ -5,6 +5,7 @@ import type { ActiveChatSnapshot } from "../chat/activeChatOwner";
 import type { Connection, ConnectionState } from "../zeta/connection";
 import { createChatCreationOwner } from "./chatCreation";
 import { MAYBE_SENT } from "./composer-machine";
+import * as owner from "./composerOwner";
 import { mountComposer } from "./composerOwner";
 
 function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false, existingMapping = false } = {}) {
@@ -67,6 +68,11 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
       for (const listener of [...sockets]) listener();
     },
     loseReply() { failSend = true; },
+    /** the active chat changes to `next` (built from the ready chat this fixture opens) */
+    chat(next: (ready: Extract<ActiveChatSnapshot, { phase: "ready" }>) => ActiveChatSnapshot) {
+      chat = next(ready() as Extract<ActiveChatSnapshot, { phase: "ready" }>);
+      for (const listener of [...selections]) listener();
+    },
   };
 }
 
@@ -136,4 +142,68 @@ test("an empty selection cannot replace an existing home mapping", async () => {
     expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "session_settings", "send"]);
     expect(f.rpc[2][1]).toMatchObject({ session_id: f.id, text: "first prompt" });
   } finally { slot.dispose(); }
+});
+
+type Snapshot = ActiveChatSnapshot;
+type Ready = Extract<Snapshot, { phase: "ready" }>;
+
+// fail-first: on d41ffaad an observer tab whose zeta connection dropped could overwrite the shared draft, its images, and its queue.
+test("composer access: one rule for the draft and for delivery, across control and connection changes", async () => {
+  const f = fixture("composer-access", { existing: true });
+  const slot = f.mount();
+  try {
+    // a controller tab with a draft, an image, and a maybe-sent row
+    f.loseReply();
+    slot.delivery.edit("held");
+    await slot.delivery.submit();
+    slot.delivery.edit("my draft");
+    await slot.delivery.addImages([new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })]);
+    const kept = () => { const { draft, images, queue } = slot.delivery.getModel(); return JSON.stringify({ draft, images, queue }); };
+    const before = kept();
+    expect(slot.delivery.getModel()).toMatchObject({ draft: "my draft", images: [{ name: "shot.png" }], queue: [{ text: "held" }] });
+    // another tab takes control, then this tab's connection drops
+    f.network("observer");
+    f.chat((chat) => ({ ...chat, access: "observer", canWrite: false }));
+    f.network("offline");
+    f.chat((chat) => ({ phase: "offline", previous: { ...chat, access: "observer", canWrite: false } }));
+    const [held] = slot.delivery.getModel().queue;
+    slot.delivery.edit("overwritten");
+    slot.delivery.removeImage(0);
+    await slot.delivery.addImages([new File([new Uint8Array([1])], "b.png", { type: "image/png" })]);
+    await slot.delivery.retry(held!.id); slot.delivery.restore(held!.id); slot.delivery.cancel(held!.id); slot.delivery.cancel();
+    await slot.delivery.submit(); await slot.delivery.stop();
+    expect(kept()).toBe(before);
+    expect(localStorage.getItem("achilles:draft:session-composer-access")).not.toBe("overwritten");
+  } finally { slot.dispose(); }
+
+  const target = { pageId: "p", sessionId: "s" };
+  const store = createRunStore((flush) => flush());
+  const chat = (access: Ready["access"], canWrite = access === "controller"): Ready => ({ phase: "ready", pageId: "p", sessionId: "s", store, access, canWrite,
+    rebind: false, pendingApprovalMode: null, settingsUnknown: false, model: null, cwd: null, title: "t", autoTitle: "t", sent: false });
+  const retained = (access: Ready["access"]) => ({ ...chat(access), canWrite: false });
+  const controller: ConnectionState = { phase: "connected", authority: "controller" };
+  const observer: ConnectionState = { phase: "connected", authority: "observer" };
+  const down: ConnectionState[] = [
+    { phase: "connecting", attempt: 1, lost: true },
+    { phase: "dropped", attempt: 1, retryAt: 0, lost: true },
+    { phase: "not_running", attempt: 1, retryAt: 0, lost: true },
+  ];
+  const rows: [string, ConnectionState, Snapshot, Partial<owner.ComposerAccess>, (typeof target | { pageId: string; sessionId: null })?][] = [
+    ["connected controller", controller, chat("controller"), { draftWritable: true, deliveryWritable: true, reason: null }],
+    ["connected observer", observer, chat("observer"), { draftWritable: false, deliveryWritable: false, reason: "observer" }],
+    ["controlled elsewhere", controller, chat("controlled_elsewhere"), { draftWritable: false, deliveryWritable: false, reason: "controlled_elsewhere" }],
+    ["new chat, connected controller", controller, { phase: "empty", pageId: "p" }, { draftWritable: true, deliveryWritable: true, reason: null }, { pageId: "p", sessionId: null }],
+    ["new chat, offline", down[0]!, { phase: "offline", previous: null }, { draftWritable: false, deliveryWritable: false, reason: "unknown" }, { pageId: "p", sessionId: null }],
+    ["unknown access: the chat is opening", controller, { phase: "loading", slow: false, previous: null }, { draftWritable: false, deliveryWritable: false, reason: "unknown" }],
+    ["unknown access: another chat is shown", controller, { ...chat("controller"), sessionId: "other" }, { draftWritable: false, deliveryWritable: false, reason: "unknown" }],
+    ["another tab took control at reconnect", { phase: "controller_taken", attempt: 1, retryAt: 0, lost: true }, { phase: "offline", previous: retained("controller") }, { draftWritable: false, deliveryWritable: false }],
+    ...down.flatMap((state): typeof rows => [
+      [`${state.phase} controller`, state, { phase: "offline", previous: retained("controller") }, { draftWritable: true, deliveryWritable: false, reason: "connection" }],
+      [`${state.phase} controller, reopening`, state, { phase: "loading", slow: false, previous: retained("controller") }, { draftWritable: true, deliveryWritable: false }],
+      [`${state.phase} observer`, state, { phase: "offline", previous: retained("observer") }, { draftWritable: false, deliveryWritable: false, reason: "observer" }],
+      [`${state.phase} controlled elsewhere`, state, { phase: "busy", reason: "turn", sessionId: "s", previous: retained("controlled_elsewhere") }, { draftWritable: false, deliveryWritable: false, reason: "controlled_elsewhere" }],
+      [`${state.phase} unknown`, state, { phase: "offline", previous: null }, { draftWritable: false, deliveryWritable: false, reason: "unknown" }],
+    ]),
+  ];
+  for (const [name, state, snapshot, expected, at = target] of rows) expect([name, owner.composerAccess(state, snapshot, at)]).toMatchObject([name, expected]);
 });
