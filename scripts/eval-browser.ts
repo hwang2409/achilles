@@ -87,7 +87,7 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
       const record = (direction: Frame["direction"]) => (event: { payload: unknown }) => { tab.ring.record(id, direction, String(event.payload)); try { tab.frames.push({ socket: id, direction, value: JSON.parse(String(event.payload)) }); } catch { return; } for (const listener of tab.onFrame) listener(); };
       socket.on("framesent", record("sent")); socket.on("framereceived", record("received"));
     });
-    if (options.faults) await proxyDiscovery(tab);
+    if (options.faults) await page.routeWebSocket(() => true, (socket: any) => routeFaults(tab, socket));
     await page.goto(`${options.origin}${pageAddress(route, pageId)}`, { waitUntil: "domcontentloaded", timeout: READY_MS });
     await ready(tab); tabs.set(step.chat, tab); return tab;
   }
@@ -128,72 +128,29 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
     if (await group.getAttribute("aria-expanded") === "false") await group.click();
     await tab.page.getByRole("list", { name: "Chats" }).locator(`a[href="/chats/${encodeURIComponent(tab.sessionId)}"]`).click(); await ready(tab);
   }
-  // the page's socket to zeta runs through this harness proxy: the page reads its discovery here, so it connects to the
-  // proxy, which passes every frame through as is, except for the first send or steer of the armed fault's text.
-  // playwright's routeWebSocket under bun stopped answering every page call in CI (the page itself kept running)
-  let proxy: ReturnType<typeof Bun.serve> | undefined;
-  type Proxied = { tab: Tab; target: string; protocols: string[]; origin: string | null; fromPage?: (message: string) => void; closeZeta?: () => void };
-  const proxied = new Map<string, Omit<Proxied, "protocols" | "origin">>();
-  // a code the page side may send; zeta's own close codes are 4000-4999
-  const closeCode = (code: number) => code === 1000 || (code >= 3000 && code <= 4999) ? code : undefined;
-  function startProxy() {
-    return proxy ??= Bun.serve<Proxied, never>({
-      hostname: "127.0.0.1", port: 0,
-      fetch(request, server) {
-        const route = proxied.get(new URL(request.url).pathname.slice(1));
-        if (!route) return new Response(null, { status: 404 });
-        const protocols = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map(value => value.trim()).filter(Boolean);
-        // zeta answers with the first protocol the page offers (zeta.v1); the bearer protocol goes on to zeta
-        const upgraded = server.upgrade(request, { data: { ...route, protocols, origin: request.headers.get("origin") }, headers: protocols[0] ? { "sec-websocket-protocol": protocols[0] } : {} });
-        return upgraded ? undefined : new Response(null, { status: 400 });
-      },
-      websocket: {
-        open(page) { routeFaults(page); },
-        message(page, message) { page.data.fromPage?.(String(message)); },
-        close(page) { page.data.closeZeta?.(); },
-      },
-    });
-  }
-  function routeFaults(page: import("bun").ServerWebSocket<Proxied>) {
-    const { tab, target, protocols, origin } = page.data;
-    const zeta = new WebSocket(target, { protocols, headers: origin ? { origin } : {} } as any);
-    const waiting: string[] = [];
-    const toZeta = (message: string) => zeta.readyState === WebSocket.OPEN ? zeta.send(message) : waiting.push(message);
-    const close = () => { page.close(); zeta.close(); };
-    const reply = (id: unknown, body: Record<string, unknown>) => page.send(JSON.stringify({ jsonrpc: "2.0", id, ...body }));
-    page.data.closeZeta = () => zeta.close();
-    zeta.onopen = () => { for (const message of waiting.splice(0)) zeta.send(message); };
-    zeta.onclose = (event) => page.close(closeCode(event.code), event.reason);
-    page.data.fromPage = (message: string) => {
-      const fault = tab.fault; let frame: any; try { frame = JSON.parse(message); } catch {}
-      if (!fault || !["send", "steer"].includes(frame?.method) || frame.params?.text !== fault.text) return toZeta(message);
+  // the page's socket to zeta, passed through as is, except for the first send or steer of the armed fault's text
+  function routeFaults(tab: Tab, socket: any) {
+    const server = socket.connectToServer();
+    const close = () => { socket.close(); server.close(); };
+    const reply = (id: unknown, body: Record<string, unknown>) => socket.send(JSON.stringify({ jsonrpc: "2.0", id, ...body }));
+    socket.onMessage((message: string) => {
+      const fault = tab.fault; let frame: any; try { frame = JSON.parse(String(message)); } catch {}
+      if (!fault || !["send", "steer"].includes(frame?.method) || frame.params?.text !== fault.text) return server.send(message);
       fault.sent.push({ method: frame.method, delivery_id: frame.params.delivery_id });
-      if (fault.fired) return toZeta(message);
+      if (fault.fired) return server.send(message);
       fault.fired = true; log(`fault ${fault.kind} on ${frame.method}`);
       if (fault.kind === "dropped") return reply(frame.id, { result: droppedAnswer });
       if (fault.kind === "evicted_unknown") return reply(frame.id, { error: evictedAnswer("unknown") });
       if (fault.kind === "closed_before_send") return close();
       // zeta takes it; its answer is replaced by -32010 with the outcome, or the socket closes before the answer
       fault.answer = { id: frame.id, ...(fault.kind === "closed_after_send" ? {} : { outcome: fault.kind === "evicted_queued" ? "queued" : "delivered" }) };
-      toZeta(message);
-    };
-    zeta.onmessage = (event) => {
-      const message = String(event.data);
-      const answer = tab.fault?.answer; let frame: any; if (answer) try { frame = JSON.parse(message); } catch {}
-      if (!answer || frame?.id !== answer.id || !("result" in frame || "error" in frame)) return page.send(message);
+      server.send(message);
+    });
+    server.onMessage((message: string) => {
+      const answer = tab.fault?.answer; let frame: any; if (answer) try { frame = JSON.parse(String(message)); } catch {}
+      if (!answer || frame?.id !== answer.id || !("result" in frame || "error" in frame)) return socket.send(message);
       tab.fault!.answer = undefined;
       return answer.outcome ? reply(answer.id, { error: evictedAnswer(answer.outcome) }) : close();
-    };
-  }
-  // the page's zeta discovery, with its socket address pointed at the proxy
-  async function proxyDiscovery(tab: Tab) {
-    const port = startProxy().port;
-    await tab.page.route(`${options.origin}/api/zeta/discovery`, async (route: any) => {
-      const response = await route.fetch();
-      if (!response.ok()) return route.fulfill({ response });
-      const discovery = await response.json(); const key = crypto.randomUUID();
-      proxied.set(key, { tab, target: discovery.url });
-      return route.fulfill({ response, json: { ...discovery, url: `ws://127.0.0.1:${port}/${key}` } });
     });
   }
   // what a faulted step leaves: every send of its text, and its row on the page if one is shown; a failed row is
@@ -307,7 +264,6 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
     async stop() { for (const tab of tabs.values()) await tab.page.getByRole("button", { name: "Stop the running turn", exact: true }).click({ timeout: 2_000 }).catch(() => undefined); },
     // a browser that does not close in time is killed with its process, so a stuck page never holds the run
     async close() {
-      proxy?.stop(true); proxy = undefined;
       const closing = browser; browser = undefined; if (!closing) return;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const closed = await Promise.race([closing.close().then(() => true), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), READY_MS); })]).finally(() => clearTimeout(timer));
