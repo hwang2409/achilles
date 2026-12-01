@@ -52,6 +52,8 @@ map a named webhook to a declared job in `page.json`: `"webhooks": {"incoming": 
 
 send JSON by `POST` to the returned `/api/hooks/<public-id>` path with `Authorization: Bearer <bearer>`. the job gets `{body, headers}`; only a normalized JSON content type is forwarded. a declared delivery ID header is required on every request, and retries with the same ID get the original `202` receipt; achilles remembers the newest 1000 delivery IDs per hook. without that declaration each request queues a new job. requests have a 1 MiB limit, including the stored input envelope.
 
+a job named by a webhook gets 3 attempts when its `page.json` entry omits `max_attempts`, because the sender already has its `202` and will not resend. a failed job keeps its thrown message (up to 2 KiB) and the last 16 KiB of its attempt's logs, with secret values masked; `inspect_page_job` and page health show both, and `list_page_jobs` shows the message. a failed job keeps its stored input: retry it with **Retry with same input** in page health, `retry_page_job({id})` from the page's MCP session, or `POST /api/pages/<id>/jobs/<job-id>/retry` from the shell. a retry queues a new job on the active revision and leaves the failed one unchanged.
+
 achilles serves webhooks on loopback. for external delivery, keep achilles on loopback and configure a reverse proxy with TLS that exposes only `/api/hooks/*` and sends a loopback `Host` upstream. do not expose the shell, discovery, MCP or page runtime routes.
 
 ### live page events
@@ -61,7 +63,7 @@ achilles serves webhooks on loopback. for external delivery, keep achilles on lo
 - `{type: "event", id, page_id, revision, kind, state, created_at, trace_id, summary, detail}` is a timeline entry. `id` is a decimal string. `revision` and `trace_id` may be null. the timeline includes events from earlier revisions, such as jobs pinned to older code.
 - `{type: "reset", page_id, oldest_id}` means the cursor fell behind retention. refresh job or app state from its source of truth; the retained events follow the reset. `oldest_id` is null if no entries remain.
 
-jobs can call `await ctx.job.progress(percent)` with an integer from 0 through 100. it writes a `kind: "job"` entry with a `progress N%` summary, subject to the same host call budget as SQL and enqueue. it does not change the job's status. queued, running, progress, and terminal events share the `trace_id` in the enqueue receipt. use the trace to match events to a job; use durable job or app state, not the bounded timeline, to decide what work is complete.
+jobs can call `await ctx.job.progress(percent)` with an integer from 0 through 100. it writes a `kind: "job"` entry with a `progress N%` summary, subject to the same host call budget as SQL and enqueue. it does not change the job's status. queued, running, progress, and terminal events share the `trace_id` in the enqueue receipt. when a job succeeds, its queued, running and progress entries are removed, so it keeps one timeline entry; failed attempts keep all of theirs. successful route calls write no timeline entry; failed ones do. use the trace to match events to a job; use durable job or app state, not the bounded timeline, to decide what work is complete.
 
 ### page secrets
 
