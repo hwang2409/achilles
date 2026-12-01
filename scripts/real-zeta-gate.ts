@@ -263,7 +263,7 @@ try {
   const serveAuth = async (scripted: boolean) => {
     const child = start("uv", ["run", "--project", zeta, "zeta", "serve", "--port", "0", "--ws", "0", "--ws-origin", origin, "--provider", "claude"], zetaEnv({
       ...authEnv, ZETA_TEST_SCRIPTED_PROVIDER: scripted ? "1" : "0",
-    }, { tempRoot: temp }), cwd);
+    }, { tempRoot: temp }), join(temp, "auth-achilles", "pages"));
     await waitFor(async () => await Bun.file(authDiscovery).exists(), "switch-then-reply zeta discovery");
     const discovery = await readDiscovery(authDiscovery);
     const ps = await Bun.$`ps eww -p ${discovery.pid ?? child.pid!}`.quiet().nothrow();
@@ -476,7 +476,7 @@ try {
     "uv",
     ["run", "--project", zeta, "zeta", "serve", "--port", "0", "--ws", "0", "--ws-origin", origin, "--provider", "codex"],
     zetaEnv(env, { tempRoot: temp }),
-    cwd,
+    join(achillesHome, "pages"),
   );
   await waitFor(async () => await Bun.file(sharedDiscovery).exists(), "shared zeta discovery");
   const shared = await readDiscovery(sharedDiscovery);
