@@ -90,7 +90,7 @@ def query(store, statement):
 def test_webhook_manifest_rejects_invalid_declarations(declaration):
     with pytest.raises(ValidationError) as invalid:
         validate_files(package(declaration))
-    assert invalid.value.path == "/files/page.json/webhooks"
+    assert invalid.value.path.startswith("/files/page.json/webhooks")
 
 
 def test_ingress_authentication_and_bounds(hook_app, monkeypatch):
@@ -381,3 +381,84 @@ def test_revocation_wins_against_a_request_already_reading_its_body(hook_app, mo
         rejected = pending.result(timeout=5)
         assert (rejected.status_code, rejected.json()) == (401, {"error": "webhook_unauthorized"})
     assert query(store, "SELECT id FROM page_job") == []
+
+
+@pytest.mark.parametrize(
+    ("change", "path", "shape"),
+    [
+        # The three wrong shapes the wave-2 proof agent guessed first.
+        ({"webhooks": [{"name": "incoming", "job": "work"}]}, "/webhooks", '{"<name>":{"job"'),
+        ({"jobs": [{"name": "work", "handler": "work"}]}, "/jobs/0", '"max_attempts"?:1-10'),
+        ({"routes": [{"name": "r", "method": "GET", "path": "/r"}]}, "/routes/0", '"export"}'),
+    ],
+)
+def test_manifest_diagnostics_name_the_field_and_show_the_shape(change, path, shape):
+    files = package({})
+    files["page.json"] = json.dumps(json.loads(files["page.json"]) | change)
+    with pytest.raises(ValidationError) as invalid:
+        validate_files(files)
+    assert invalid.value.path == "/files/page.json" + path
+    assert shape in invalid.value.expected
+
+
+def test_write_page_example_manifest_is_valid():
+    from achilles.mcp_server import PAGE_JSON_EXAMPLE
+
+    files = {
+        "page.json": json.dumps(PAGE_JSON_EXAMPLE),
+        "package.json": '{"dependencies":{}}',
+        "src/main.tsx": "/* synthetic */",
+        "server/index.ts": "/* synthetic */",
+        "migrations/0001_init.sql": "CREATE TABLE note (body TEXT);",
+    }
+    validate_files(files)
+
+
+def test_test_delivery_uses_the_ingress_path_without_the_bearer(hook_app):
+    application, store = hook_app
+    peer, *_ = store.create_page("/peer", "Peer", None, "home", [])
+    with local(application) as client:
+        rpc = _mcp(client, store.ensure_credential("home"))
+
+        def send(name="incoming", **arguments):
+            result = rpc(
+                "tools/call",
+                {
+                    "name": "configure_page_webhook",
+                    "arguments": {"name": name, "action": "test", **arguments},
+                },
+            )
+            return result.get("isError", False), json.loads(result["content"][0]["text"])
+
+        assert send(body={}, delivery_id="d1") == (True, {"error": "webhook_disabled"})
+        bearer = issue(client, application)["bearer"]
+        failed, sent = send(body={"note": "synthetic"}, delivery_id="d1")
+        assert not failed and set(sent) == {"receipt_id", "job_id"}
+        assert sent["receipt_id"] == sent["job_id"] and bearer not in json.dumps(sent)
+        assert send(body={"note": "again"}, delivery_id="d1") == (False, sent)
+        assert send(body={}) == (True, {"error": "invalid_delivery_id"})
+        assert send(body={"key": bearer}, delivery_id="d2") == (
+            True,
+            {"error": "invalid_webhook_body"},
+        )
+        assert send("missing", body={}) == (True, {"error": "webhook_not_found"})
+        peer_rpc = _mcp(client, store.ensure_credential(peer["id"]))
+        other = peer_rpc(
+            "tools/call",
+            {
+                "name": "configure_page_webhook",
+                "arguments": {"name": "incoming", "action": "test", "body": {}},
+            },
+        )
+        assert json.loads(other["content"][0]["text"]) == {"error": "webhook_not_found"}
+    assert query(store, "SELECT id,name,input FROM page_job") == [
+        (
+            sent["job_id"],
+            "work",
+            json.dumps(
+                {"body": {"note": "synthetic"}, "headers": {"content-type": "application/json"}},
+                separators=(",", ":"),
+                sort_keys=True,
+            ),
+        )
+    ]
