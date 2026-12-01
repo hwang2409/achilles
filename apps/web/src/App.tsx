@@ -475,7 +475,8 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   const openFailed = openFailure(active.state, active.creationError);
   const openFrame = openFailed ?? (retryOf && active.state.phase === "loading" ? retryOf : null);
   // with zeta down, or a chat that cannot open, the page itself still shows beside the chat panel's notice
-  const addressPage = useAddressPage(!landing && !activePage && (Boolean(openFrame) || Boolean(failure && !lost)), homeAlias);
+  // (a gone page is not read again: achilles already said it is gone)
+  const addressPage = useAddressPage(!landing && !activePage && ((openFrame !== null && openFrame.kind !== "page-missing") || Boolean(failure && !lost)), homeAlias);
   const addressSurface = addressPage && hasSurface(addressPage.page) ? <PageSurface page={addressPage.page} credential={addressPage.credential} /> : undefined;
   // a frame's Try again: the frame stays while it runs. a failed create's frame stays by itself (its error stays until
   // the retry settles), so it never sets retryOf: a later Start over must not bring back a "Trying…" frame
