@@ -1,0 +1,174 @@
+import "../test-dom";
+import { afterEach, expect, test } from "bun:test";
+import { useSyncExternalStore } from "react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import type { PathCompletionResult, SlashCommandInfo } from "@fulcrum/zeta";
+import { Composer, type ComposerSlot } from "./Composer";
+import { createComposerDelivery, type SendIntent } from "./composerDelivery";
+import { MAYBE_SENT } from "./composer-machine";
+import { PATH_DEBOUNCE_MS } from "./pathCompletion";
+
+const mounted: (() => void)[] = [];
+afterEach(() => { cleanup(); mounted.splice(0).forEach((detach) => detach()); });
+
+const row = (name: string, description: string): SlashCommandInfo => ({ name, description, kind: "builtin", source: "builtin", client_only: false, unavailable: null });
+const commands = [row("help", "list commands"), row("compact", "compact the context now"), row("status", "show session status")];
+const paths: PathCompletionResult = { kind: "entries", entries: [{ text: "xs/", display: "@xs/", kind: "directory", startPosition: -1 }], truncated: false };
+
+function Harness({ slot, enterSends = true }: { slot: Omit<ComposerSlot, "model">; enterSends?: boolean }) {
+  const model = useSyncExternalStore(slot.delivery.subscribe, slot.delivery.getModel);
+  return <Composer slot={{ ...slot, model }} draft="" reason={null} meta={null} note={null} keys={{ enterSends }} />;
+}
+
+/** A composer over a real delivery owner; `onSubmit` is zeta's send (it may track a delivery id, then fail). */
+function mount({ slash = commands as SlashCommandInfo[] | null, complete, onSubmit, enterSends }: {
+  slash?: SlashCommandInfo[] | null; complete?: (text: string) => Promise<PathCompletionResult>;
+  onSubmit?: (text: string, intent: SendIntent, track: (id: string) => void) => unknown; enterSends?: boolean;
+} = {}) {
+  const ran: { name: string; arg: string }[] = [];
+  const sent: [string, SendIntent][] = [];
+  const delivery = createComposerDelivery({
+    state: "idle", defaultValue: "", onDraftChange: () => {}, onDraftSubmit: () => {},
+    onSubmit: async (text, intent, track) => { sent.push([text, intent]); await onSubmit?.(text, intent, track); },
+    onCommand: (command) => { ran.push(command); return true; },
+  });
+  const detach = delivery.attach();
+  mounted.push(detach);
+  const completions = {
+    slash: async () => slash, run: async () => null,
+    paths: async (text: string) => complete ? complete(text) : { kind: "unavailable" } as PathCompletionResult,
+  } as unknown as ComposerSlot["completions"];
+  const ui = render(<Harness slot={{ delivery, completions }} enterSends={enterSends} />);
+  const field = ui.container.querySelector("textarea")!;
+  const type = (value: string) => act(async () => { fireEvent.change(field, { target: { value } }); });
+  const key = (k: string, init: KeyboardEventInit = {}) => act(async () => { fireEvent.keyDown(field, { key: k, ...init }); });
+  const options = (label = "commands") => [...ui.container.querySelectorAll(`[role="listbox"][aria-label="${label}"] [role="option"]`)];
+  const selected = () => ui.container.querySelector('[role="option"][aria-selected="true"]')?.querySelector("span")?.textContent ?? null;
+  return { ui, field, type, key, options, selected, ran, sent, delivery };
+}
+
+test("typing / lists the session's commands, and the field points at the chosen one", async () => {
+  const c = mount();
+  await c.type("/");
+  expect(c.options().map((option) => option.textContent)).toEqual(["/helplist commands", "/compactcompact the context now", "/statusshow session status"]);
+  expect(c.field.getAttribute("aria-expanded")).toBe("true");
+  expect(c.field.getAttribute("aria-activedescendant")).toBe(c.options()[0]!.id);
+  await c.type("/st");
+  expect(c.options().map((option) => option.querySelector("span")!.textContent)).toEqual(["/status"]);
+});
+
+test("arrows, tab, and a click never run a command; enter runs the chosen one", async () => {
+  const c = mount();
+  await c.type("/");
+  await c.key("ArrowDown");
+  expect(c.selected()).toBe("/compact");
+  await c.key("ArrowUp");
+  await c.key("ArrowUp");
+  expect(c.selected()).toBe("/status");
+  await c.key("Tab");
+  expect(c.field.value).toBe("/status ");
+  await c.type("/");
+  await act(async () => { fireEvent.click(c.options()[1]!); });
+  expect(c.field.value).toBe("/compact ");
+  // a side-effecting command waits for the user's enter
+  expect(c.ran).toEqual([]);
+  await c.type("/co");
+  await c.key("Enter");
+  expect(c.ran).toEqual([{ name: "compact", arg: "" }]);
+  expect(c.sent).toEqual([]);
+});
+
+test("escape closes the menu and keeps the draft; enter then runs the typed draft; typing opens it again", async () => {
+  const c = mount();
+  await c.type("/he");
+  await c.key("Escape");
+  expect(c.options()).toEqual([]);
+  expect(c.field.value).toBe("/he");
+  expect(c.field.hasAttribute("aria-expanded")).toBe(false);
+  await c.key("Enter");
+  expect(c.ran).toEqual([{ name: "he", arg: "" }]);
+  await c.type("/h");
+  expect(c.options()).toHaveLength(1);
+});
+
+test("no command list (an older zeta) shows no menu", async () => {
+  const c = mount({ slash: null });
+  await c.type("/");
+  expect(c.options()).toEqual([]);
+  expect(c.field.hasAttribute("aria-expanded")).toBe(false);
+});
+
+test("enter on an exact name runs that name, even when a longer name that starts with it is listed first", async () => {
+  const c = mount({ slash: [row("project-instructions", "edit AGENTS.md"), row("project", "show the project")] });
+  await c.type("/project");
+  expect(c.selected()).toBe("/project");
+  await c.key("Enter");
+  expect(c.ran).toEqual([{ name: "project", arg: "" }]);
+});
+
+test("with both lists on, / opens only the slash menu, a later @x opens only the path list, and enter with neither sends", async () => {
+  const asked: string[] = [];
+  const c = mount({ complete: async (text) => { asked.push(text); return paths; } });
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, PATH_DEBOUNCE_MS + 30)));
+  const pathList = () => c.ui.container.querySelector('[role="listbox"][aria-label="path completions"]');
+  await c.type("/");
+  await settle();
+  expect(c.options()).not.toEqual([]);
+  expect(pathList()).toBeNull();
+  expect(asked).toEqual([]);
+  await c.key("ArrowDown");
+  await c.key("Enter");
+  expect(c.ran).toEqual([{ name: "compact", arg: "" }]);
+
+  await act(async () => { fireEvent.change(c.field, { target: { value: "look at @x", selectionStart: 10, selectionEnd: 10 } }); });
+  await settle();
+  expect(c.options()).toEqual([]);
+  expect(pathList()).not.toBeNull();
+  expect(c.field.getAttribute("aria-controls")).toBe(pathList()!.id);
+  await c.key("Enter");
+  // enter took the path, not the send
+  expect(c.field.value).toBe("look at @xs/");
+  expect(c.sent).toEqual([]);
+  await c.key("Escape");
+  expect(pathList()).toBeNull();
+  await c.key("Enter");
+  expect(c.sent.map(([text]) => text)).toEqual(["look at @xs/"]);
+});
+
+test("send with Enter off: Enter is a new line, and Ctrl or Command+Enter sends", async () => {
+  const c = mount({ enterSends: false });
+  await c.type("first line");
+  await c.key("Enter");
+  expect(c.sent).toEqual([]);
+  await c.key("Enter", { ctrlKey: true });
+  expect(c.sent.map(([text]) => text)).toEqual(["first line"]);
+  await c.type("second");
+  await c.key("Enter", { metaKey: true });
+  expect(c.sent.map(([text]) => text)).toEqual(["first line", "second"]);
+});
+
+// resend protection: a send that may have reached zeta is never sent again by itself, has no edit (an edit would send
+// the text again under a new id), and an explicit retry reuses its delivery id, once, however often it is pressed.
+test("a maybe-sent message waits for an explicit retry, which reuses its delivery id once", async () => {
+  let lose = true;
+  const c = mount({ onSubmit: async (_text, _intent, track) => {
+    track("delivery-1");
+    if (lose) throw new Error("socket closed");
+  } });
+  await c.type("send once");
+  await c.key("Enter");
+  const rowText = () => c.ui.container.querySelector(".comp-queue li")?.textContent ?? "";
+  expect(rowText()).toContain("maybe not sent");
+  expect(c.ui.container.querySelector(".comp-status")?.textContent).toBe(MAYBE_SENT);
+  expect(c.ui.container.querySelector('[aria-label="Edit: send once"]')).toBeNull();
+  // nothing goes out again by itself: not on an empty Enter, not on a new message
+  await c.key("Enter");
+  await c.type("next message");
+  await c.key("Enter");
+  expect(c.sent.map(([text]) => text)).toEqual(["send once"]);
+  lose = false;
+  const retry = c.ui.getByRole("button", { name: "Retry: send once" });
+  await act(async () => { fireEvent.click(retry); fireEvent.click(retry); });
+  expect(c.sent.map(([text, intent]) => [text, intent.deliveryId])).toEqual([["send once", undefined], ["send once", "delivery-1"], ["next message", undefined]]);
+  expect(c.ui.container.querySelector(".comp-queue")).toBeNull();
+});
