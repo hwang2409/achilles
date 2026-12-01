@@ -49,6 +49,15 @@ test("failures come first, then recent activity, then schedules, webhooks, and s
   expect(within(view.getByRole("region", { name: "Recent activity" })).getByText("job-j0")).toBeTruthy();
 });
 
+test("the first unretried failure opens by default, even when a newer failure was already retried", async () => {
+  const jobs = [job("j3", "failed", { retried_by: { id: "j4", status: "running" } }), job("j2", "failed")];
+  serve((call) => route(call, () => Response.json(timeline({ jobs }))));
+  const view = render(createElement(PageHealth, { pageId: "p1" }));
+  const failure = within(await view.findByRole("region", { name: "Failures" }));
+  expect(failure.getByText("job-j2").closest("details")!.open).toBe(true);
+  expect(failure.getByText("job-j3").closest("details")!.open).toBe(false);
+});
+
 test("a page without schedules, webhooks, or secrets shows no admin sections", async () => {
   serve((call) => call.url.endsWith("/secrets") ? Response.json([]) : Response.json(timeline({ schedules: [], webhooks: [], jobs: [] })));
   const view = render(createElement(PageHealth, { pageId: "p1" }));
