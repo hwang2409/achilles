@@ -1,18 +1,25 @@
-import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ActiveChatOwner } from "../chat/activeChatOwner";
+import type { DeliveryOptions } from "./composerDelivery";
 import { mountComposer, type ComposerTarget } from "./composerOwner";
 
 const idle = () => null;
 const unsubscribe = () => () => {};
 
-export function useComposerDelivery(activeChat: ActiveChatOwner, { pageId, sessionId }: ComposerTarget) {
-  const [mounted, setMounted] = useState<{ activeChat: ActiveChatOwner; pageId: string; sessionId: string | null; slot: ReturnType<typeof mountComposer> } | null>(null);
+/** No slot while `target` is null (the chat's page is not known yet). `onCommand` may change on every render: the slot calls the latest. */
+export function useComposerDelivery(activeChat: ActiveChatOwner, target: ComposerTarget | null, onCommand?: DeliveryOptions["onCommand"]) {
+  const pageId = target?.pageId ?? null;
+  const sessionId = target?.sessionId ?? null;
+  const command = useRef(onCommand);
+  command.current = onCommand;
+  const [mounted, setMounted] = useState<{ activeChat: ActiveChatOwner; pageId: string | null; sessionId: string | null; slot: ReturnType<typeof mountComposer> } | null>(null);
   useLayoutEffect(() => {
-    const slot = mountComposer(activeChat, { pageId, sessionId });
+    if (pageId === null) return;
+    const slot = mountComposer(activeChat, { pageId, sessionId }, { onCommand: (parsed, draft) => command.current?.(parsed, draft) ?? false });
     setMounted({ activeChat, pageId, sessionId, slot });
     return slot.dispose;
   }, [activeChat, pageId, sessionId]);
-  const slot = mounted?.activeChat === activeChat && mounted.pageId === pageId && mounted.sessionId === sessionId ? mounted.slot : null;
+  const slot = pageId !== null && mounted?.activeChat === activeChat && mounted.pageId === pageId && mounted.sessionId === sessionId ? mounted.slot : null;
   const model = useSyncExternalStore(slot?.delivery.subscribe ?? unsubscribe, slot?.delivery.getModel ?? idle, idle);
   return slot && model ? { ...slot, model } : null;
 }

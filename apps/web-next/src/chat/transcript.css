@@ -91,6 +91,10 @@
 .transcript .approval header { display: flex; justify-content: space-between; gap: var(--s-8); padding: var(--s-10) var(--s-14) 0; color: var(--fg-3); font-size: var(--text-small); }
 .transcript .approval-command { margin: var(--s-8) var(--s-14) 0; padding: var(--s-8) var(--s-10); border-radius: var(--radius-control); background: var(--g-3); color: var(--fg-0); font: var(--text-tab) / var(--leading-ui) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .transcript .approval p { margin: 0; padding: var(--s-8) var(--s-14) var(--s-12); color: var(--fg-2); }
+.transcript .approval-actions { display: flex; flex-wrap: wrap; gap: var(--s-8); padding: 0 var(--s-14) var(--s-12); }
+.transcript .approval-actions + p { padding-top: 0; }
+.transcript .approval [aria-disabled="true"] { color: var(--fg-3); cursor: default; }
+.transcript .approval .btn.primary[aria-disabled="true"] { background: var(--g-4); }
 .transcript .approval-line { margin: 0; color: var(--fg-3); font: var(--text-tab) / var(--leading-ui) var(--font-mono); }
 
 /* jump to latest: a plain outline control in its own lane */

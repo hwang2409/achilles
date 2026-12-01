@@ -60,6 +60,13 @@ export function useWorkspace() {
     if (same(active, tab)) open(tabs[index - 1] ?? tabs[index + 1] ?? home, true);
   }
 
+  /** `from` became `to` (a new chat's first send created it): the tab and the address change in place, with no new history entry. */
+  function replace(from: Destination, to: Destination) {
+    if (location.pathname === from.path) history.replaceState(null, "", to.path);
+    setActive((current) => same(current, from) ? to : current);
+    setTabs((current) => current.some((tab) => same(tab, to)) ? current.filter((tab) => !same(tab, from)) : current.map((tab) => same(tab, from) ? to : tab));
+  }
+
   /** Gives open chat tabs their current catalog titles (keyed by path). */
   function retitle(titles: ReadonlyMap<string, string>) {
     const fix = (tab: Destination) => {
@@ -70,5 +77,5 @@ export function useWorkspace() {
     setActive(fix);
   }
 
-  return { active, tabs, open, close, retitle };
+  return { active, tabs, open, close, replace, retitle };
 }

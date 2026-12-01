@@ -14,7 +14,7 @@ import { focusFirstVisible } from "./layout/focus";
 import { catalogRows, type ChatCatalogOwner } from "./chat/chatCatalogOwner";
 import { rowDestination, useChatCatalog } from "./chat/ChatTree";
 import type { ActiveChatOwner } from "./chat/activeChatOwner";
-import { ChatWorkspace } from "./chat/ChatWorkspace";
+import { ChatWorkspace, NEW_CHAT_PAGE } from "./chat/ChatWorkspace";
 import { useActiveChat } from "./chat/useActiveChat";
 import type { Connection } from "./zeta/connection";
 import type { PageCatalogOwner } from "./pages/pageCatalogOwner";
@@ -45,8 +45,10 @@ export function App({ catalog, pages, page, chat, connection }: {
   const view = connectionView(useConnection(connection));
   const chatState = useActiveChat(chat);
   const chatId = chatIdOf(active);
-  // one owner for the app: it follows the active tab, so an inactive chat tab holds no session in zeta
-  useEffect(() => chat.select(chatId === null ? null : { sessionId: chatId }), [chat, chatId]);
+  // one owner for the app: it follows the active tab, so an inactive chat tab holds no session in zeta. a new chat holds
+  // none either: its first send creates one.
+  const newChatOpen = active.path === newChat.path;
+  useEffect(() => chat.select(chatId !== null ? { sessionId: chatId } : newChatOpen ? { pageKey: NEW_CHAT_PAGE, fresh: true } : null), [chat, chatId, newChatOpen]);
   // the status bar and Home count the same approvals: the catalog's chats waiting for approval
   const approvals = rows.filter((row) => row.attention);
   const failing = pageLists.active.pages.filter((item) => item.failing_jobs > 0);
@@ -107,7 +109,7 @@ export function App({ catalog, pages, page, chat, connection }: {
       {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} approvals={approvals} failing={failing}
         notice={<ConnectionNotice connection={connection} view={view} />} /></>
         : active === settings ? <Settings theme={theme} setTheme={setTheme} />
-        : isChat ? <ChatWorkspace item={active} close={workspace.close} owner={chat} connection={connection} view={view} />
+        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={workspace.replace} owner={chat} connection={connection} view={view} keys={{ enterSends: true }} />
         : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} />}
     </main>
     <Status view={view} readOnly={readOnly} approvals={approvals.length} />
