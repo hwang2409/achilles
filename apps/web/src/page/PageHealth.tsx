@@ -15,7 +15,7 @@ type PageEvent = {
   summary: string;
   detail: string;
 };
-type Job = { id: string; name: string; status: string; attempt: number; max_attempts: number; trace_id: string; error: string | null; logs: string; output_preview: string | null };
+type Job = { id: string; name: string; status: string; attempt: number; max_attempts: number; trace_id: string; error: string | null; message: string | null; logs: string; output_preview: string | null };
 type Schedule = { name: string; job: string; enabled: boolean; last_run_at: string | null; next_run_at: string | null; error: string | null };
 type Webhook = { name: string; job: string; path: string; enabled: boolean; last_received_at: string | null };
 type Timeline = {
@@ -71,6 +71,28 @@ function WebhookRow({ pageId, hook }: { pageId: string; hook: Webhook }) {
   </li>;
 }
 
+function JobRetry({ pageId, jobId, done }: { pageId: string; jobId: string; done: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  async function retry() {
+    setBusy(true);
+    setError(false);
+    try {
+      const response = await fetch(`/api/pages/${encodeURIComponent(pageId)}/jobs/${encodeURIComponent(jobId)}/retry`, { method: "POST", headers: shellHeaders() });
+      if (!response.ok) throw new Error();
+      done();
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div>
+    <Button disabled={busy} onClick={() => void retry()}>retry with same input</Button>
+    {error && <p role="alert">could not retry this job. try again.</p>}
+  </div>;
+}
+
 export function PageHealth({ pageId, revision, render }: { pageId: string; revision?: string; render?: string }) {
   const href = pageHealthHref(pageId);
   const [attempt, setAttempt] = useState(0);
@@ -117,6 +139,8 @@ export function PageHealth({ pageId, revision, render }: { pageId: string; revis
           <div className="health-detail">
             <p>Job {job.id}<br />Trace {job.trace_id}</p>
             {job.error && <p>{job.error}</p>}
+            {job.message && <pre>{job.message}</pre>}
+            {job.status === "failed" && <JobRetry pageId={pageId} jobId={job.id} done={() => setAttempt(attempt + 1)} />}
             {job.logs && <><p>Logs</p><pre>{job.logs}</pre></>}
             {job.output_preview !== null && <><p>Output preview</p><pre>{job.output_preview}</pre></>}
           </div>
