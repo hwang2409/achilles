@@ -114,10 +114,10 @@ describe("EmptyChat starters", () => {
     expect(calls).toEqual(["send:Explain what Reading list shows", "send:Change how Reading list looks", "toggle", "send:Add a tool to Reading list"]);
   });
 
-  test("home is named Home in the heading, not by its stored title", async () => {
+  test("home is named by its stored title, as on Pages and Health", async () => {
     const result = await renderEmptyChat({ sessionId: "session-hh", send: async () => {}, toggleCreateMode: async () => {} });
 
-    expect(result.getByRole("heading").textContent).toBe("New chat on Home");
+    expect(result.getByRole("heading").textContent).toBe("New chat on home");
   });
 
   test("a page with tools offers its first two tools, sent as shown, without create mode", async () => {

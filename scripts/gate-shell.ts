@@ -13,10 +13,10 @@ export async function gateShell(
   const places = page.getByRole("navigation", { name: "places" });
   const grouped = await places.locator("section").evaluateAll((sections) => sections.map((section) => [section.getAttribute("aria-label"), [...section.querySelectorAll("a")].map((link) => link.querySelector("span")?.textContent)]));
   // Accounts, Connections and Telemetry are pages of Settings, never places of their own
-  const expected = [["work", ["chats", "pages", "agents", "sessions", "projects"]], ["library", ["skills", "agent profiles"]], ["manage", ["settings"]]];
+  const expected = [["work", ["home", "pages", "agents", "sessions", "projects"]], ["library", ["skills", "agent profiles"]], ["manage", ["settings"]]];
   if (JSON.stringify(grouped) !== JSON.stringify(expected)) throw new Error(`unexpected place order: ${JSON.stringify(grouped)}`);
-  // the gate seeds home with compiled code, so home is a page and selects Pages
-  if (!(await places.getByRole("link", { name: "pages", exact: true }).getAttribute("aria-current"))) throw new Error("home page did not select pages");
+  // the address decides the place: "/" is Home, page or not
+  if (!(await places.getByRole("link", { name: "home", exact: true }).getAttribute("aria-current"))) throw new Error("home page did not select home");
   if (await page.locator(".sidebar .page-list").count() || await page.locator(".sidebar").getByRole("button", { name: "settings", exact: true }).count()) throw new Error("sidebar duplicated a stable place");
   if (await places.locator("small:not(.waiting-count)").count()) throw new Error("a place shows a catalog count");
   await page.keyboard.press(appShortcut("k"));
@@ -264,7 +264,7 @@ export async function gateCreatePlace(tab: Page, origin: string, gateWait: GateW
   const facts = tab.getByTestId("build-facts");
   const savedApproval = await tab.evaluate(() => JSON.parse(localStorage.getItem("achilles-settings") ?? "{}").autoApproveDefault);
   const expectedApproval = (await readHome()).approval_mode === "ask" || savedApproval === false ? "ask before running tools" : "auto-approve tools";
-  const expectedFacts = `create on · runs in a new chat · ${expectedApproval}`;
+  const expectedFacts = `runs in a new chat · ${expectedApproval}`;
   await gateWait.playwright(facts.filter({ hasText: expectedFacts }), "waitFor");
   const build = tab.locator(".create-form-actions button[type=submit]");
   const actionWidths = () => tab.locator(".new-chat, .create-form-actions button[type=submit]").evaluateAll((buttons) =>

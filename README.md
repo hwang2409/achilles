@@ -22,6 +22,55 @@ a page's own chat can edit that page without create mode; create mode is needed 
 
 pages are React/TypeScript packages compiled by achilles. `create_page` accepts source and npm dependencies, or creates a minimal React shell when the package is omitted. `write_page` appends a compiled revision, and `restore_version` restores code or a data tool by appending another revision so history is never rewritten.
 
+`write_page({files, expected_revision?})` accepts a path-to-text map. include `package.json` with a `dependencies` object, the listed source files, and `page.json`. for example:
+
+```json
+{
+  "format_version": 1,
+  "client": "src/Page.tsx",
+  "server": "server/handlers.ts",
+  "routes": [{"name": "total", "method": "GET", "path": "/total", "export": "total"}],
+  "capabilities": ["sql"],
+  "migrations": ["migrations/0001_init.sql"]
+}
+```
+
+server handlers receive `(request, ctx)` and return `{status, headers, body}` with a JSON body. the client calls `window.achilles.server.request('/total')`. only a revision with the `sql` grant gets these server-side helpers:
+
+- `await ctx.sql(sql, parameters = [])` runs one statement; bind values with `?`, not string interpolation. it returns `{columns, rows, changes}`. `rows` contains arrays in column order; `changes` is the affected-row count for direct writes when reported by SQLite, zero for reads.
+- `await ctx.transaction([{sql, parameters}, ...])` runs up to 32 statements in order and returns an array of the same results. if any statement fails, all writes in that call roll back. errors have `code` and, when applicable, a zero-based `statementIndex`.
+
+parameters and results use JSON strings, numbers, and null. blobs are not returned directly; use `hex()` for binary results. for exact 64-bit integers outside JavaScript's safe integer range, bind decimal strings and return the values as text. calls are bounded by time, statement size, and result size (1,000 rows and 512 KiB of encoded row/column data per call). schema changes belong in migrations. attach/detach, extensions, file functions, explicit transaction control, and unsafe pragmas are not allowed.
+
+list every `migrations/NNNN_name.sql` file in `page.json` in strictly increasing number order. achilles tests pending migrations on a copy before activation, then applies them atomically with a digest ledger. don't edit applied files or add a migration before one that's already applied. restoring old code does not roll back its database. the database and its snapshots stay on the host, outside the runner and revision package.
+
+`query_page_db({sql, parameters?})` is the page-bound MCP tool for one read-only statement. it returns the same result object (`changes: 0`) or `{error, statement_index?}`. it does not take a page or path selector and does not create a missing database.
+
+### inbound webhooks
+
+map a named webhook to a declared job in `page.json`: `"webhooks": {"incoming": {"job": "refresh", "delivery_id_header": "X-Delivery-ID"}}`. the hook starts disabled. issue a bearer in page health, or call `configure_page_webhook({name: "incoming", action: "rotate"})` from that page's MCP session. save the new bearer when it appears; it is not shown again. use `revoke` to disable the hook. rotating or revoking does not cancel jobs already queued.
+
+send JSON by `POST` to the returned `/api/hooks/<public-id>` path with `Authorization: Bearer <bearer>`. the job gets `{body, headers}`; only a normalized JSON content type is forwarded. a declared delivery ID header is required on every request, and retries with the same ID get the original `202` receipt; achilles remembers the newest 1000 delivery IDs per hook. without that declaration each request queues a new job. requests have a 1 MiB limit, including the stored input envelope.
+
+a job named by a webhook gets 3 attempts when its `page.json` entry omits `max_attempts`, because the sender already has its `202` and will not resend. a failed job keeps its thrown message (up to 2 KiB) and the last 16 KiB of its attempt's logs, with secret values masked; `inspect_page_job` and page health show both, and `list_page_jobs` shows the message. a failed job keeps its stored input: retry it with **Retry with same input** in page health, `retry_page_job({id})` from the page's MCP session, or `POST /api/pages/<id>/jobs/<job-id>/retry` from the shell. a retry queues a new job on the active revision and leaves the failed one unchanged; retrying the same failed job again returns that first retry instead of queueing another.
+
+achilles serves webhooks on loopback. for external delivery, keep achilles on loopback and configure a reverse proxy with TLS that exposes only `/api/hooks/*` and sends a loopback `Host` upstream. do not expose the shell, discovery, MCP or page runtime routes.
+
+### live page events
+
+`window.achilles.events.subscribe(listener)` returns an unsubscribe function. the first pull in a frame replays the retained timeline, then new events arrive in order. listeners share that feed. the shell authenticates each bounded poll and keeps the bearer outside the frame. if a listener returns a promise, the frame waits for it before pulling more events. unsubscribe when the view no longer needs updates.
+
+- `{type: "event", id, page_id, revision, kind, state, created_at, trace_id, summary, detail}` is a timeline entry. `id` is a decimal string. `revision` and `trace_id` may be null. the timeline includes events from earlier revisions, such as jobs pinned to older code.
+- `{type: "reset", page_id, oldest_id}` means the cursor fell behind retention. refresh job or app state from its source of truth; the retained events follow the reset. `oldest_id` is null if no entries remain.
+
+jobs can call `await ctx.job.progress(percent)` with an integer from 0 through 100. it writes a `kind: "job"` entry with a `progress N%` summary, subject to the same host call budget as SQL and enqueue. it does not change the job's status. queued, running, progress, and terminal events share the `trace_id` in the enqueue receipt. when a job succeeds, its queued, running and progress entries are removed, so it keeps one timeline entry; failed attempts keep all of theirs. successful route calls write no timeline entry; failed ones do. use the trace to match events to a job; use durable job or app state, not the bounded timeline, to decide what work is complete.
+
+### page secrets
+
+list names, not values, in `page.json`, for example `"secrets": ["API_KEY"]`. names start with `A`–`Z` and contain only uppercase letters, digits, and underscores (up to 64 characters). a route or job export receives the declared and granted values as strings in its second argument, `ctx.secrets` (for example `ctx.secrets.API_KEY`). ask the user to set values in **Page health → Secrets**; `inspect_page` only shows declared, granted, and missing names. a missing or revoked secret does not stop the page: later route and job calls still run, but that name is absent from `ctx.secrets`, and the timeline shows one `Secret unavailable: NAME` error each time the set of unavailable names changes. an invocation already running keeps its snapshot. jobs receive secrets through `ctx.secrets`, not through durable input: if input contains a granted value, achilles accepts the job but masks the exact value before storing or delivering that input.
+
+a grant lets the page use and transmit the value. achilles redacts exact values from collected server output and logs, not split, encoded, or transformed values. a page can deliberately write a granted value to its own SQL database; `query_page_db` redacts currently stored secret values, not values deleted or replaced after the write.
+
 ## eval harness
 
 see [EVALS.md](EVALS.md) for how to run one task or the suite, read the report, and add a task.

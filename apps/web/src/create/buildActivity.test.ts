@@ -230,11 +230,11 @@ test("open page: a new-tab click is the browser's, Space opens like a button", (
   } finally { shell.close(); }
 });
 
-test("a build that needs you is counted once in the chats badge", async () => {
+test("a build that needs you is counted once in the home badge", async () => {
   const build = { ...chat, last_state: "approval" as const };
   const shell = mountShell({ needsYou: 1, sessionId: build.session_id, waiting: 1, chats: [build] });
   try {
-    const badge = () => shell.view.container.querySelector('a[aria-label="chats"] .waiting-count')?.textContent;
+    const badge = () => shell.view.container.querySelector('a[aria-label="home"] .waiting-count')?.textContent;
     for (let i = 0; i < 50 && !shell.view.container.querySelector(".chat-row"); i++) await flush();
     expect(badge()).toBe("1");
   } finally { shell.close(); }
@@ -320,6 +320,13 @@ test("flag present: a build this tab never saw run is done with no receipt (quie
   const zeta = serveZeta({ status: () => idle("newer"), read: () => rows(done) });
   const hook = await mount(zeta);
   expect(rowOf(hook)).toEqual({ label: "done", receipt: null });
+});
+
+// M7: a build that changed an existing page (no create_page) ended cleanly; it read "unfinished" in the tab that watched it
+test("a live build that ended with no create_page shows no badge, like any finished chat", async () => {
+  const hook = await mount(serveZeta({ status: () => idle(), history: () => ({ messages: [call(), end], next_before: null }) }), [chat], []);
+  expect(rowOf(hook)).toEqual({ label: null, receipt: null });
+  expect(hook.result.current.rows[0]!.state).toBe("unfinished");
 });
 
 test("rows with no turn end are no claim: a remembered building shows no badge", async () => {

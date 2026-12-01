@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { AgentSurface } from "../App";
 import { useBuildActivity, type BuildActivity } from "../create/buildActivity";
 import { AppShell, type AppShellProps } from "../AppShell";
+import { PageHealth } from "../page/PageHealth";
 import { PagesLanding } from "../page/PagesLanding";
 import { LibraryModule } from "../library/LibraryModule";
 import { TelemetryModule } from "../telemetry/TelemetryModule";
@@ -181,9 +182,10 @@ function CatalogShell({ renderShell, route, connectionStatus, banner, children, 
   reload.current = nav.catalog.reload;
   useEffect(() => notify ? subscribeRowWrites(() => reload.current()) : undefined, [notify]);
   const newChat = () => location.assign(surfaceHref(chatsRoute.path) + newChatIntent);
+  const health = route.id === "pages" && /^\/pages\/health\/(home|[a-f0-9]{24})(?:\/(revision|render)\/([0-9]{1,18}))?\/?$/.exec(location.pathname);
   return renderShell({ current: route, nav, banner, connectionStatus,
     newChat: { available: connectionStatus.connected, run: newChat },
-    children: () => route.id === "pages" ? <PagesLanding catalog={nav.pageCatalog} reload={nav.reloadPages} more={nav.morePages} />
+    children: () => route.id === "pages" ? health ? <PageHealth pageId={health[1]} revision={health[2] === "revision" ? health[3] : undefined} render={health[2] === "render" ? health[3] : undefined} /> : <PagesLanding catalog={nav.pageCatalog} reload={nav.reloadPages} more={nav.morePages} />
       : sessions ? <SessionsModule {...sessions} newChat={newChat} chats={nav.recentChats} /> : children,
   });
 }
