@@ -3,7 +3,8 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { createRunStore } from "@fulcrum/core";
 import { fromZetaHistory, type ZetaClient } from "@fulcrum/zeta";
-import { chatDestination } from "../layout/destinations";
+import { draftStore } from "../composer/draftStore";
+import { chatDestination, newChat } from "../layout/destinations";
 import { connectionView } from "../layout/Status";
 import type { Connection, ConnectionState } from "../zeta/connection";
 import type { ActiveChatOwner, ActiveChatSnapshot } from "./activeChatOwner";
@@ -13,7 +14,8 @@ import { ChatWorkspace } from "./ChatWorkspace";
 const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get() { return this.matches('[data-part="timeline-scroll"]') ? 600 : height?.get?.call(this) ?? 0; } });
 afterAll(() => { if (height) Object.defineProperty(HTMLElement.prototype, "clientHeight", height); else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight"); });
-afterEach(() => { cleanup(); document.body.replaceChildren(); localStorage.clear(); });
+// the draft store is the app's one store: a new chat's draft must not reach other test files
+afterEach(() => { cleanup(); document.body.replaceChildren(); draftStore.set("new:home", ""); localStorage.clear(); });
 
 const call = { id: "c-1", name: "write_file", arguments: { path: "notes.md", content: "synthetic" } };
 
@@ -57,4 +59,30 @@ test("control moves away between render and click: approve, deny, and the accoun
   await click(/^Allow once/);
   expect(sent()).toEqual(["approve"]);
   store.dispose();
+});
+
+test("text typed into a new chat while it opens stays in the box when it opens; nothing sends before then", async () => {
+  let chat: ActiveChatSnapshot = { phase: "loading", slow: false, previous: null };
+  const listeners = new Set<() => void>();
+  const owner = { getSnapshot: () => chat, subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
+    select() {}, retry() {} } as unknown as ActiveChatOwner;
+  const rpc: string[] = [];
+  const client = { features: [], async request(method: string) { rpc.push(method); return {}; } } as unknown as ZetaClient;
+  const state: ConnectionState = { phase: "connected", authority: "controller" };
+  const connection = { state, client, startCommand: "zeta serve", subscribe: () => () => {}, retryNow() {}, takeControl: async () => null } as Connection;
+
+  const ui = render(<div style={{ height: "600px", display: "flex", flexDirection: "column" }}>
+    <ChatWorkspace item={newChat} close={() => {}} replace={() => {}} owner={owner} connection={connection}
+      view={connectionView(state)} keys={{ enterSends: true, vim: false }} />
+  </div>);
+  await act(async () => {});
+  const box = ui.getByRole("textbox", { name: "Message zeta" }) as HTMLTextAreaElement;
+  await act(async () => { fireEvent.change(box, { target: { value: "typed while opening" } }); });
+  await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+  expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toBe("opening the chat");
+  expect(rpc).toEqual([]);
+
+  chat = { phase: "empty", pageId: "home" };
+  await act(async () => { for (const listener of listeners) listener(); });
+  expect((ui.getByRole("textbox", { name: "Message zeta" }) as HTMLTextAreaElement).value).toBe("typed while opening");
 });
