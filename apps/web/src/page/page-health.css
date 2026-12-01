@@ -12,7 +12,7 @@
 /* the Health entry reads like its neighbours; a failing page adds a red dot and a count */
 .page-health-link { color: inherit; text-decoration: none; display: inline-flex; align-items: baseline; gap: var(--g1-space-2); }
 .health-failing { color: var(--g1-danger); white-space: nowrap; }
-.health-failing::before { content: ""; display: inline-block; width: .5em; height: .5em; margin-inline-end: .35em; border-radius: 50%; background: currentColor; vertical-align: .08em; }
+.health-failing::before { content: ""; display: inline-block; width: var(--g1-status-mark); height: var(--g1-status-mark); margin-inline-end: var(--g1-space-1); border-radius: var(--g1-radius-dot); background: currentColor; vertical-align: .12em; }
 .health-events { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--g1-border); }
 .health-events li { border-bottom: 1px solid var(--g1-border); }
 .health-schedule { padding: var(--g1-space-2); overflow-wrap: anywhere; }
