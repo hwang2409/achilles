@@ -3,6 +3,7 @@ import { Icon } from "./Icon";
 
 type Theme = "dark" | "light" | "system";
 const key = "achilles.theme";
+const themeNote: Record<Theme, string> = { dark: "Always dark.", light: "Always light.", system: "Follows the OS setting." };
 
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>(() => {
@@ -33,7 +34,7 @@ export function Settings({ theme, setTheme }: { theme: Theme; setTheme: (theme: 
     <div className="set-body"><div className="set-inner">
       <h1>General</h1>
       <h2>Appearance</h2>
-      <Field label="Theme" description="System follows the OS setting."><Select aria-label="Theme" value={theme} onChange={(event) => {
+      <Field label="Theme" description={themeNote[theme]}><Select aria-label="Theme" value={theme} onChange={(event) => {
         const value = event.target.value;
         if (value === "dark" || value === "light" || value === "system") setTheme(value);
       }}><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></Select></Field>
