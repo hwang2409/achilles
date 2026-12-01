@@ -635,7 +635,8 @@ class PageStore:
             CHECK(status IN ('queued','running','succeeded','failed','cancelled')),
           attempt INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL,
           available_at REAL NOT NULL, lease_owner TEXT, lease_expires_at REAL,
-          trace_id TEXT NOT NULL, output TEXT, error TEXT, logs TEXT NOT NULL DEFAULT '',
+          trace_id TEXT NOT NULL, output TEXT, error TEXT, message TEXT,
+          logs TEXT NOT NULL DEFAULT '',
           created_at REAL NOT NULL, updated_at REAL NOT NULL,
           FOREIGN KEY(page_id,pinned_revision) REFERENCES code_revision(page_id,version),
           UNIQUE(page_id,name,idempotency_key)
@@ -729,6 +730,7 @@ class PageStore:
         )
         ensure_column(db, "audit", "actor", "TEXT")
         ensure_column(db, "audit", "record_id", "TEXT")
+        ensure_column(db, "page_job", "message", "TEXT")
         stamp = now()
         db.execute(
             "INSERT OR IGNORE INTO page(id,route,title,created_at,updated_at) VALUES ('home','/','home',?,?)",  # noqa: E501
@@ -1251,7 +1253,19 @@ class PageStore:
                 for entry in manifest.get(field, [])
             ):
                 return {}
-            return self.secrets.snapshot(db, page_id, declared)
+            values, missing = self.secrets.snapshot(db, page_id, declared)
+            # Warn once per change of the missing set, not once per call.
+            summary = "Secret unavailable: " + ", ".join(missing)
+            last = db.execute(
+                "SELECT summary FROM page_event WHERE page_id=? AND kind='secret' "
+                "ORDER BY id DESC LIMIT 1",
+                (page_id,),
+            ).fetchone()
+            if missing and (last is None or last["summary"] != summary):
+                append_page_event(
+                    db, page_id, revision, kind="secret", state="error", summary=summary
+                )
+            return values
 
     def record_runner_event(
         self,
@@ -1293,14 +1307,15 @@ class PageStore:
             return False
         return True
 
-    def record_handler_event(self, page_id, revision, *, state, summary, detail, trace_id):
+    def record_handler_event(self, page_id, revision, *, summary, detail, trace_id):
+        """Record a failed route call. Successful calls write no row."""
         with self.transaction() as db:
             append_page_event(
                 db,
                 page_id,
                 revision,
                 kind="handler",
-                state=state,
+                state="error",
                 summary=summary,
                 detail=detail,
                 trace_id=trace_id,

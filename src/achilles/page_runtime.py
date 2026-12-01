@@ -23,7 +23,7 @@ from typing import Any
 from .page_activation import ActivationError
 from .page_build import _BUILD_IMAGE
 from .page_data import PageDataError
-from .page_secrets import SecretRedactor, SecretUnavailable
+from .page_secrets import SecretRedactor
 from .pages import PageStore, page_manifest
 
 _BODY = 1024 * 1024
@@ -54,8 +54,9 @@ _CHILD_ERRORS = {
 
 
 class PageRuntimeError(Exception):
-    def __init__(self, code: str):
+    def __init__(self, code: str, message: str | None = None):
         self.code = code
+        self.message = message  # a job handler's redacted thrown message, if any
         super().__init__(code)
 
 
@@ -297,17 +298,26 @@ class _Invocation:
 
     def accept(self, frame: dict, now: float) -> None:
         self.authenticate(frame, now)
-        if len(frame) != (8 if self.logs is not None else 7) or (
-            self.logs is not None
-            and (not isinstance(frame.get("logs"), str) or len(frame["logs"]) > _LOG_BYTES)
+        message = frame.get("message")
+        if (
+            len(frame) != (8 if self.logs is not None else 7) + ("message" in frame)
+            or (
+                self.logs is not None
+                and (not isinstance(frame.get("logs"), str) or len(frame["logs"]) > _LOG_BYTES)
+            )
+            or (
+                "message" in frame
+                and (frame.get("error") != "handler_failed" or not isinstance(message, str))
+            )
         ):
             raise PageRuntimeError("runner_unavailable")
         redact = (self.redactor or SecretRedactor()).redact
         if self.logs is not None:
             logs = redact(frame["logs"])
             if self.job is not None:
-                logs = redact(self.job.clean_logs(logs))
-            self.logs(logs[:_LOG_CHARS])
+                self.logs(redact(self.job.clean_logs(logs)))
+            else:
+                self.logs(logs[:_LOG_CHARS])
         if "value" in frame and len(_json(frame["value"])) <= _BODY:
             value = redact(frame["value"])
             if self.job is not None:
@@ -317,7 +327,11 @@ class _Invocation:
             else:
                 self.result.set_result((None, value))
         elif isinstance(frame.get("error"), str) and frame["error"] in _CHILD_ERRORS:
-            self.result.set_result((frame["error"], None))
+            if message and self.job is not None:
+                message = redact(self.job.clean_message(redact(message)))
+            else:
+                message = None  # route errors stay codes
+            self.result.set_result((frame["error"], message))
         else:
             raise PageRuntimeError("runner_unavailable")
 
@@ -595,8 +609,6 @@ class _Runner:
             values = await asyncio.to_thread(
                 self.runtime.store.invocation_secrets, self.page, self.revision, name
             )
-        except SecretUnavailable:
-            raise PageRuntimeError("secret_unavailable") from None
         except KeyError:
             raise PageRuntimeError("page_not_found") from None
         if job_lease is not None:
@@ -668,7 +680,7 @@ class _Runner:
             values.clear()
             call.redactor = None
         if error:
-            raise PageRuntimeError(error)
+            raise PageRuntimeError(error, value)
         return value
 
 

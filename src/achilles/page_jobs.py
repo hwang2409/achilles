@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from .page_activation import ActivationError
-from .page_routes import _redact
+from .page_routes import _redact, _scrub
 from .page_runtime import _BODY, PageRuntimeError, _json
 from .page_schedule import next_run
 from .pages import append_page_event, page_manifest
@@ -23,6 +23,9 @@ LEASE_MARGIN = 120
 RENEW_SECONDS = 30
 POLL_SECONDS = 0.25
 DELIVERY = "at-least-once; enqueue keys do not deduplicate effects"
+LOG_TAIL_CHARS = 16 * 1024
+MESSAGE_CHARS = 2048
+WEBHOOK_ATTEMPTS = 3
 _LOG = logging.getLogger(__name__)
 
 
@@ -76,7 +79,7 @@ def _receipt(row, redact):
 def _summary(row, redact):
     return (
         _receipt(row, redact)
-        | {"error": redact(row["error"])}
+        | {"error": redact(row["error"]), "message": redact(row["message"])}
         | {
             key: row[key]
             for key in (
@@ -143,13 +146,12 @@ class PageJobs:
             ).fetchone()
             if prior:
                 return _receipt(prior, redact)
-        job = (
-            next((j for j in page_manifest(code).get("jobs", []) if j["name"] == name), None)
-            if code
-            else None
-        )
+        manifest = page_manifest(code) if code else {}
+        job = next((j for j in manifest.get("jobs", []) if j["name"] == name), None)
         if job is None:
             raise PageRuntimeError("job_not_found")
+        # A webhook sender cannot resend a delivery achilles already accepted, so retry it.
+        hooked = any(hook["job"] == name for hook in manifest.get("webhooks", {}).values())
         stamp = time.time()
         row = db.execute(
             "INSERT INTO page_job (id,page_id,pinned_revision,name,input,idempotency_key,status,"
@@ -163,7 +165,7 @@ class PageJobs:
                 name,
                 payload.decode(),
                 stored_key,
-                job.get("max_attempts", 1),
+                job.get("max_attempts", WEBHOOK_ATTEMPTS if hooked else 1),
                 stamp,
                 secrets.token_hex(16),
                 stamp,
@@ -172,6 +174,18 @@ class PageJobs:
         ).fetchone()
         _event(db, row, "info", "queued", redact)
         return _receipt(row, redact)
+
+    def retry(self, page, job_id):
+        """Queue a new job with a failed job's stored input, on the active revision."""
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT name,input,status FROM page_job WHERE page_id=? AND id=?", (page, job_id)
+            ).fetchone()
+            if row is None:
+                raise PageRuntimeError("job_not_found")
+            if row["status"] != "failed":
+                raise PageRuntimeError("job_not_failed")
+            return self._enqueue(db, page, {"name": row["name"], "input": json.loads(row["input"])})
 
     def inspect(self, page, job_id):
         with self.store.transaction() as db:
@@ -190,7 +204,7 @@ class PageJobs:
     def list(self, page, *, health=False):
         fields = (
             "id,name,status,pinned_revision,trace_id,attempt,max_attempts,available_at,"
-            "lease_expires_at,created_at,updated_at,error"
+            "lease_expires_at,created_at,updated_at,error,message"
         )
         if health:
             fields += ",logs,output"
@@ -381,7 +395,7 @@ class PageJobs:
             for row in db.execute("SELECT * FROM page_job WHERE status='running'").fetchall():
                 self._settle(db, row, "job_interrupted")
 
-    def _settle(self, db, row, error, *, output=None, logs="", terminal=False):
+    def _settle(self, db, row, error, *, output=None, logs="", message=None, terminal=False):
         redact = self.store.secrets.redactor(db, row["page_id"]).redact
         stamp = time.time()
         retry = error and not terminal and row["attempt"] < row["max_attempts"]
@@ -389,11 +403,29 @@ class PageJobs:
         available = stamp + min(60, 2 ** row["attempt"]) if retry else stamp
         updated = db.execute(
             "UPDATE page_job SET status=?,available_at=?,lease_owner=NULL,lease_expires_at=NULL,"
-            "error=?,output=?,logs=?,updated_at=? "
+            "error=?,message=?,output=?,logs=?,updated_at=? "
             "WHERE id=? AND status='running' AND lease_owner=? RETURNING *",
-            (status, available, redact(error), output, logs, stamp, row["id"], row["lease_owner"]),
+            (
+                status,
+                available,
+                redact(error),
+                redact(message),
+                output,
+                redact(logs),
+                stamp,
+                row["id"],
+                row["lease_owner"],
+            ),
         ).fetchone()
         if updated:
+            if status == "succeeded":
+                # A succeeded job keeps one timeline row: drop its queued, running and progress
+                # rows. Error rows from earlier attempts stay.
+                db.execute(
+                    "DELETE FROM page_event WHERE page_id=? AND kind='job' AND trace_id=? "
+                    "AND state='info'",
+                    (updated["page_id"], updated["trace_id"]),
+                )
             _event(
                 db,
                 updated,
@@ -405,7 +437,7 @@ class PageJobs:
 
     async def _attempt(self, row):
         lease = _Lease(self, row)
-        error, output = None, None
+        error, output, message = None, None, None
         child = asyncio.create_task(self._invoke(lease))
         try:
             next_renew = time.monotonic() + RENEW_SECONDS
@@ -423,7 +455,7 @@ class PageJobs:
             if error is None:
                 output = await asyncio.shield(child)
         except (PageRuntimeError, ActivationError) as exc:
-            error = str(exc)
+            error, message = str(exc), getattr(exc, "message", None)
         except sqlite3.Error:
             error = "job_store_unavailable"
             raise
@@ -436,7 +468,7 @@ class PageJobs:
                 with suppress(asyncio.CancelledError, ActivationError, PageRuntimeError):
                     await child
             if lease.claimed and lease.cleanup_ok:
-                await asyncio.to_thread(lease.finish, error, output)
+                await asyncio.to_thread(lease.finish, error, output, message)
         return lease.claimed
 
     async def _invoke(self, lease):
@@ -582,10 +614,17 @@ class _Lease:
                 == 1
             )
 
-    clean_logs = staticmethod(_redact)
     clean_output = staticmethod(_redact_value)
 
-    def finish(self, error, output):
+    @staticmethod
+    def clean_logs(logs):
+        return _scrub(logs)[-LOG_TAIL_CHARS:]
+
+    @staticmethod
+    def clean_message(message):
+        return _scrub(message)[:MESSAGE_CHARS]
+
+    def finish(self, error, output, message=None):
         try:
             wire = _json(output) if not error else None
         except RecursionError:
@@ -604,11 +643,11 @@ class _Lease:
                 error,
                 output=wire.decode() if wire is not None else None,
                 logs="\n".join(self.logs),
+                message=message if error and error != "job_lease_lost" else None,
                 terminal=error
                 in (
                     "revision_schema_stale",
                     "page_not_found",
                     "export_not_found",
-                    "secret_unavailable",
                 ),
             )

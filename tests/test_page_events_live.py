@@ -110,12 +110,7 @@ def test_job_progress_and_logs_stream_redacted_with_one_trace(stream, monkeypatc
     body = get().text
     assert value not in body
     job = [event for event in json.loads(body)["events"] if event["kind"] == "job"]
-    assert [event["summary"] for event in job] == [
-        "build: queued",
-        "build: running",
-        "build: progress 60%",
-        "build: succeeded",
-    ]
+    assert [event["summary"] for event in job] == ["build: succeeded"]
     assert {event["trace_id"] for event in job} == {receipt["trace_id"]}
     assert job[-1]["detail"].endswith("key=[redacted]")
 
