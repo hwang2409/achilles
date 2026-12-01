@@ -4,15 +4,19 @@ import { destination, home, type Destination } from "./destinations";
 const MAX_TABS = 8;
 const tabKey = "achilles.open-tabs";
 
+// tabs are the same destination when their paths match: chat titles change, chat routes do not.
+const same = (a: Destination, b: Destination) => a.path === b.path;
 function include(tabs: Destination[], active: Destination) {
-  return tabs.some((tab) => tab === active) ? tabs : [...tabs.slice(-(MAX_TABS - 1)), active];
+  return tabs.some((tab) => same(tab, active)) ? tabs : [...tabs.slice(-(MAX_TABS - 1)), active];
 }
 
 function restoreTabs(active: Destination) {
   try {
     const saved: unknown = JSON.parse(sessionStorage.getItem(tabKey) ?? "[]");
     if (Array.isArray(saved)) {
-      return include([...new Set(saved.filter((path): path is string => typeof path === "string").map(destination))].slice(0, MAX_TABS), active);
+      const tabs = saved.filter((tab): tab is [string, string] => Array.isArray(tab) && typeof tab[0] === "string" && typeof tab[1] === "string")
+        .map(([path, title]) => same(destination(path), active) ? active : destination(path, title));
+      return include(tabs.filter((tab, index) => tabs.findIndex((other) => same(other, tab)) === index).slice(0, MAX_TABS), active);
     }
   } catch { /* storage is optional */ }
   return [active];
@@ -23,15 +27,17 @@ export function useWorkspace() {
   const [tabs, setTabs] = useState(() => restoreTabs(active));
   useEffect(() => {
     const sync = () => {
-      const next = destination(location.pathname);
-      setActive(next);
-      setTabs((open) => include(open, next));
+      setTabs((open) => {
+        const next = open.find((tab) => same(tab, destination(location.pathname))) ?? destination(location.pathname);
+        setActive(next);
+        return include(open, next);
+      });
     };
     window.addEventListener("popstate", sync);
     return () => window.removeEventListener("popstate", sync);
   }, []);
   useEffect(() => {
-    try { sessionStorage.setItem(tabKey, JSON.stringify(tabs.map((tab) => tab.path))); }
+    try { sessionStorage.setItem(tabKey, JSON.stringify(tabs.map((tab) => [tab.path, tab.title]))); }
     catch { /* storage is optional */ }
   }, [tabs]);
 
@@ -43,15 +49,26 @@ export function useWorkspace() {
     setActive(next);
     // leaving the home tab turns it into the destination, so it does not stay open beside it.
     if (active === home && next !== home) {
-      setTabs((current) => include(current.includes(next) ? current.filter((tab) => tab !== home) : current.map((tab) => tab === home ? next : tab), next));
-    } else setTabs((current) => include(current, next));
+      setTabs((current) => include(current.some((tab) => same(tab, next)) ? current.filter((tab) => tab !== home) : current.map((tab) => tab === home ? next : tab), next));
+    } else setTabs((current) => include(current.map((tab) => same(tab, next) ? next : tab), next));
   }
 
+  // closing a tab only removes it here: the chat itself keeps running in zeta.
   function close(tab: Destination) {
-    const index = tabs.indexOf(tab);
-    setTabs((current) => current.filter((item) => item !== tab));
-    if (active === tab) open(tabs[index - 1] ?? tabs[index + 1] ?? home, true);
+    const index = tabs.findIndex((item) => same(item, tab));
+    setTabs((current) => current.filter((item) => !same(item, tab)));
+    if (same(active, tab)) open(tabs[index - 1] ?? tabs[index + 1] ?? home, true);
   }
 
-  return { active, tabs, open, close };
+  /** Gives open chat tabs their current catalog titles (keyed by path). */
+  function retitle(titles: ReadonlyMap<string, string>) {
+    const fix = (tab: Destination) => {
+      const title = titles.get(tab.path);
+      return title && title !== tab.title ? { ...tab, title } : tab;
+    };
+    setTabs((current) => current.some((tab) => fix(tab) !== tab) ? current.map(fix) : current);
+    setActive(fix);
+  }
+
+  return { active, tabs, open, close, retitle };
 }
