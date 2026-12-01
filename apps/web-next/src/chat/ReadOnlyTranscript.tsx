@@ -1,8 +1,8 @@
 import type { createRunStore } from "@fulcrum/core";
-import { Fallback, RunProvider, subAgentRow, Timeline, toolSummary, useItem, type Renderers, type TimelineViewport, type ToolItem } from "@fulcrum/react";
+import { Fallback, RunProvider, subAgentRow, Timeline, toolSummary, useItem, useItemSelector, useRunStatus, type Renderers, type TimelineViewport, type ToolItem } from "@fulcrum/react";
 import type { ComponentProps } from "react";
 import { ApprovalActions } from "./ApprovalActions";
-import { ToolDisclosure } from "./CompactTool";
+import { ToolDisclosure, useOneTabStop } from "./CompactTool";
 import { renderers } from "./renderers";
 import "@fulcrum/react/styles.css";
 import "@fulcrum/highlight/styles.css";
@@ -42,8 +42,20 @@ function SubAgentRow({ id }: { id: string }) {
   </div>;
 }
 
-// no user renderer: fulcrum's default user row has no "branch from here"
-const readRenderers: Renderers = { ...renderers, approval: ReadApproval, sub_agent: SubAgentRow };
+// a steer zeta has not read yet is the composer's "next step" row: it shows here once zeta settles it (read or dropped)
+function UserRow({ id }: { id: string }) {
+  const pending = useItemSelector(id, (item) => item?.type === "user" && item.event.type === "user_message" && item.event.mode === "steer" && !item.event.delivery_status);
+  const ref = useOneTabStop<HTMLDivElement>(pending);
+  return pending ? <div ref={ref} data-part="row-empty" hidden /> : <Fallback id={id} />;
+}
+
+/** One quiet line under the transcript while a turn runs, so a turn that has not written anything yet still shows. */
+function TurnActivity() {
+  return useRunStatus() === "running" ? <p className="turn-activity" role="status">Working…</p> : null;
+}
+
+// fulcrum's default user row (Fallback) has no "branch from here"
+const readRenderers: Renderers = { ...renderers, user: UserRow, approval: ReadApproval, sub_agent: SubAgentRow };
 
 /** The chat's transcript: no composer or branch; approval answers only through an ApprovalContext. Its parent must give it a definite height. */
 export function ReadOnlyTranscript({ store, loadMedia, sessionId, cwd, initialViewport }: {
@@ -54,6 +66,7 @@ export function ReadOnlyTranscript({ store, loadMedia, sessionId, cwd, initialVi
   return <div className="transcript">
     <RunProvider store={store} loadMedia={loadMedia}><ToolDisclosure sessionId={sessionId} cwd={cwd}>
       <Timeline renderers={readRenderers} virtual initialViewport={initialViewport} aria-label="transcript" />
+      <TurnActivity />
     </ToolDisclosure></RunProvider>
   </div>;
 }

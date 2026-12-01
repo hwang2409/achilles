@@ -1,6 +1,8 @@
 /* The chat transcript: fulcrum's parts in the monochrome reading column. Tokens: layout/tokens.css. */
-.transcript { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; }
-.transcript > [data-part="timeline-frame"] { height: 100%; }
+.transcript { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+.transcript > [data-part="timeline-frame"] { flex: 1 1 0; min-height: 0; }
+/* the running turn's quiet line: its own row under the scroll box, in the reading column */
+.transcript > .turn-activity { flex: none; width: min(var(--reading), calc(100% - var(--s-48))); margin: 0 auto; padding-block: var(--s-4) var(--s-8); background: var(--g-2); color: var(--fg-3); font: var(--text-small) / var(--leading-ui) var(--font-ui); }
 .transcript [data-part="timeline"] { padding-block: var(--s-24) var(--s-16); background: var(--g-2); font: var(--text-reading) / var(--leading-reading) var(--font-ui); font-variant-ligatures: normal; }
 /* virtual rows are absolutely placed and ignore the timeline padding, so each row takes the reading column itself */
 .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: min(var(--reading), calc(100% - var(--s-48))); margin-inline: auto; }
