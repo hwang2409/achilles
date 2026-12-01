@@ -7,8 +7,11 @@ import { createTurnEndOwner, whenTurnEnds } from "../zeta/turnEnd";
 import { findChatRow, type ChatRow } from "./chatRows";
 
 type Page = { id: string; zeta_session_id: string | null; workspace: string; approval_mode?: string | null };
-// a chat tab names only its session: the owner finds its page.
-type Target = { pageKey: string; sessionId?: string | null } | { pageKey?: undefined; sessionId: string };
+// a chat tab names only its session: the owner finds its page. `fresh`: a new chat, so attach none of the page's chats.
+type Target = { pageKey: string; sessionId?: string | null; fresh?: true } | { pageKey?: undefined; sessionId: string; fresh?: undefined };
+// a session names one chat whatever page key came with it, so a tab that names the chat a new-chat send created keeps it attached
+const sameTarget = (a: Target | null, b: Target | null) =>
+  a?.sessionId || b?.sessionId ? a?.sessionId === b?.sessionId : a?.pageKey === b?.pageKey && a?.fresh === b?.fresh;
 type Ready = {
   phase: "ready"; pageId: string; sessionId: string; store: SessionLease["store"];
   access: "controller" | "observer" | "controlled_elsewhere";
@@ -98,8 +101,8 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
         finish({ phase: "missing", pageId: page.id, sessionId: target.sessionId });
         return;
       }
-      const newest = target.sessionId ? null : await findChatRow(fetcher, { pageId: page.id }, signal);
-      const ids = target.sessionId ? [target.sessionId] : new Set([newest?.session_id, page.zeta_session_id]);
+      const newest = target.sessionId || target.fresh ? null : await findChatRow(fetcher, { pageId: page.id }, signal);
+      const ids = target.sessionId ? [target.sessionId] : target.fresh ? [] : new Set([newest?.session_id, page.zeta_session_id]);
       const serverMode = page.approval_mode ?? null;
       const auth = writer && [...ids].some(Boolean) ? await credentialOf(page, signal) : null;
       if (writer) {
@@ -256,7 +259,7 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     select(target: Target | null) {
-      if (disposed || (wanted?.pageKey === target?.pageKey && wanted?.sessionId === target?.sessionId)) return;
+      if (disposed || sameTarget(wanted, target)) return;
       const initial = !wanted;
       wanted = target && { ...target };
       pinned = null;

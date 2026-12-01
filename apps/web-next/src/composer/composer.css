@@ -1,0 +1,56 @@
+/* the chat's one message box: a flat bordered field in the reading column. Tokens: layout/tokens.css. */
+.comp-wrap { flex: none; padding-bottom: var(--compose-padding); }
+.comp { position: relative; width: min(var(--reading), calc(100% - var(--s-48))); margin-inline: auto; border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); background: var(--g-2); }
+.comp:focus-within { border-color: var(--fg-3); }
+.comp textarea { resize: none; display: block; width: 100%; min-height: var(--touch); max-height: 40dvh; padding: var(--s-10) var(--s-14) var(--s-4); background: none; border: 0; font-size: var(--text-reading); line-height: var(--leading-reading); }
+.comp textarea:focus-visible { outline: none; }
+.comp textarea::placeholder { color: var(--fg-3); opacity: 1; }
+/* the vim box: CodeMirror in the same reading size and padding as the plain box */
+.comp-vim { position: relative; padding: var(--s-10) var(--s-14) var(--s-4); font-size: var(--text-reading); line-height: var(--leading-reading); }
+.comp-vim .cm-editor { max-height: 40dvh; background: transparent; color: inherit; }
+.comp-vim .cm-editor.cm-focused { outline: none; }
+.comp-vim .cm-scroller { overflow: auto; font: inherit; line-height: inherit; }
+.comp-vim .cm-content { min-height: calc(var(--touch) - var(--s-14)); padding: 0; caret-color: var(--fg-0); white-space: pre-wrap; overflow-wrap: anywhere; }
+.comp-vim .cm-line { padding: 0; }
+.comp-vim .cm-cursor { border-left-color: var(--fg-0); }
+.comp-vim .cm-fat-cursor { background: var(--fg-1) !important; color: var(--g-2) !important; }
+.comp-vim .cm-selectionBackground, .comp-vim .cm-content ::selection { background: var(--g-4) !important; }
+.comp-vim[data-empty]::before { content: attr(data-placeholder); position: absolute; color: var(--fg-3); pointer-events: none; }
+.comp-meta { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-6) var(--s-6) var(--s-14); color: var(--fg-3); font-size: var(--text-meta); }
+.comp-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comp-status[data-problem] { color: var(--fg-0); }
+.comp .ib { color: var(--fg-2); }
+.comp .ib[aria-disabled="true"] { color: var(--fg-3); cursor: default; }
+.comp-images { display: flex; flex-wrap: wrap; gap: var(--s-8); padding: var(--s-10) var(--s-14) 0; }
+.comp-images li { display: flex; align-items: center; gap: var(--s-2); }
+.comp-images img { width: var(--touch); height: var(--touch); object-fit: cover; border: var(--rule) solid var(--line); border-radius: var(--radius-control); }
+
+/* slash commands and @paths: one floating list above the box */
+.comp-list { position: absolute; inset: auto 0 calc(100% + var(--s-4)); max-height: 40dvh; overflow: auto; padding: var(--s-4); background: var(--g-2); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); }
+.comp-list [role="option"] .mono { font-size: var(--text-tab); }
+.comp-list [role="option"] { display: flex; align-items: baseline; gap: var(--s-12); min-height: var(--control); padding: var(--s-6) var(--s-8); border-radius: var(--radius-control); cursor: pointer; font-size: var(--text-label); }
+.comp-list [role="option"][aria-selected="true"] { background: var(--g-4); color: var(--fg-0); }
+.comp-list .m { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); font-size: var(--text-meta); }
+.comp-list > .m { display: block; padding: var(--s-6) var(--s-8); }
+
+/* submitted messages wait above the box, in send order */
+.comp-queue { padding: 0; list-style: none; width: min(var(--reading), calc(100% - var(--s-48))); margin: 0 auto var(--s-8); border-top: var(--rule) solid var(--line); }
+.comp-queue li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-8); min-height: var(--control); padding-block: var(--s-4); border-bottom: var(--rule) solid var(--line); font-size: var(--text-label); }
+.comp-queue .q-label { flex: none; width: var(--wait-label); color: var(--fg-3); font-size: var(--text-meta); }
+.comp-queue [data-failed] .q-label { color: var(--fg-0); }
+.comp-queue .q-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-1); }
+.comp-queue .q-why { flex-basis: 100%; padding-inline-start: calc(var(--wait-label) + var(--s-8)); color: var(--fg-2); font-size: var(--text-meta); }
+.comp-note { width: min(var(--reading), calc(100% - var(--s-48))); margin: var(--s-6) auto 0; color: var(--fg-2); font-size: var(--text-meta); white-space: pre-wrap; max-height: 30dvh; overflow: auto; }
+.comp-note.problem { color: var(--fg-0); }
+
+@media (hover: hover) and (pointer: fine) {
+  .comp-list [role="option"]:hover { background: var(--hover); }
+}
+@media (max-width: 53rem) {
+  .comp, .comp-queue, .comp-note { width: calc(100% - var(--s-16) * 2); }
+  .comp textarea, .comp-vim { font-size: var(--text-input); }
+  .comp-wrap { padding-bottom: var(--s-8); }
+  /* narrow screens are touch screens: every composer target is at least 40px */
+  .comp .ib, .comp-queue .ib { width: var(--touch); height: var(--touch); }
+  .comp-queue li, .comp-list [role="option"] { min-height: var(--touch); }
+}

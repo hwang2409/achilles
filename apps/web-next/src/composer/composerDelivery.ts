@@ -29,6 +29,8 @@ export type DeliveryOptions = {
   onDraftChange: (text: string) => void;
   onDraftSubmit: (sent: string) => void;
   isTurnRunning?: () => boolean;
+  /** another tab or app controls the chat: the draft and its images are its, so this tab does not change them */
+  lockDraft?: boolean;
   /** Runs a local slash command instead of sending to the model; `draft` is the exact text it came from. Returns true when the draft should be cleared. */
   onCommand?: (command: { name: string; arg: string }, draft: string) => boolean;
 };
@@ -114,21 +116,25 @@ export function createComposerDelivery(options: DeliveryOptions, rows: Omit<Queu
         apply({ type: "edit", draft: defaultValue }, false);
       void drain();
     },
+    // checked when the action runs, not only by the disabled controls: control can move between a render and a click
     edit(draft) {
+      if (current.lockDraft) return;
       apply({ type: "edit", draft });
     },
     async addImages(files) {
-      if (!files.length) return;
+      if (!files.length || current.lockDraft) return;
       const read = await readImages(files, model.images);
+      if (current.lockDraft) return;
       apply("error" in read ? { type: "image-error", message: read.error } : { type: "add-images", images: read.images });
     },
     removeImage(index) {
+      if (current.lockDraft) return;
       apply({ type: "remove-image", index });
     },
     async submit() {
-      if (!mounts) return;
+      if (!mounts || current.state === "read-only") return;
       apply({ type: "state", state: current.state });
-      if (current.onCommand && current.state !== "read-only") {
+      if (current.onCommand) {
         const parsed = parseComposerInput(model.draft);
         if (parsed.kind === "command") {
           // a slash command never reaches the model; the handler keeps or clears the draft
@@ -146,14 +152,17 @@ export function createComposerDelivery(options: DeliveryOptions, rows: Omit<Queu
       apply({ type: "echo", deliveryId });
     },
     async retry(id) {
+      if (current.state === "read-only") return;
       apply({ type: "retry", id });
       await drain();
     },
     restore(id) {
+      if (current.state === "read-only") return;
       apply({ type: "restore", id });
       void drain();
     },
     cancel(id) {
+      if (current.state === "read-only") return;
       apply(id === undefined ? { type: "cancel-last" } : { type: "cancel", id });
       void drain();
     },
@@ -168,7 +177,7 @@ export function createComposerDelivery(options: DeliveryOptions, rows: Omit<Queu
     },
     attached: () => mounts > 0,
     async stop() {
-      if (!current.onStop || !mounts) return;
+      if (!current.onStop || !mounts || current.state === "read-only") return;
       const effect = apply({ type: "stop" });
       if (effect?.type !== "stop") return;
       try {

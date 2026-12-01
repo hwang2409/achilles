@@ -46,16 +46,6 @@ export function ViewHeader({ title, context, detail, children }: { title?: strin
   </header>;
 }
 
-function Composer({ page = false }: { page?: boolean }) {
-  return <div className="comp-wrap"><div className="comp" aria-label="Composer preview">
-    <textarea aria-label={page ? "Change this page" : "Message zeta"} placeholder={page ? "Change this page" : "Message zeta"} disabled />
-    <div className="comp-meta"><span>opus 4.5</span><span className="grow" />
-      <Button className="ib" disabled aria-label="Attach file"><Icon small name="clip" /></Button>
-      <Button className="ib" disabled aria-label="Send message"><Icon small name="up" /></Button>
-    </div>
-  </div></div>;
-}
-
 // rendered twice (chat header on desktop, mobile bar on narrow); CSS shows exactly one, so ids differ.
 export function ChatMenu({ id, item, close }: { id: string; item: Destination; close: OpenDestination }) {
   return <>
@@ -86,7 +76,6 @@ export function Page({ item }: { item: Destination }) {
       <div className="scroll"><div className="doc">
         <p>No messages in this preview.</p>
       </div></div>
-      <Composer page />
     </aside>
   </div>;
 }

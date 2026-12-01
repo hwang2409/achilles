@@ -20,6 +20,9 @@ export function pendingApprovals(store: ApprovalStore): ApprovalItem[] {
   });
 }
 
+/** zeta no longer holds this request (it timed out or ended while this tab was away): no answer can reach it */
+export class ApprovalExpired extends Error { constructor() { super("this approval expired while you were disconnected"); } }
+
 export function createApprovalDecider(client: ApprovalClient, store: WritableApprovalStore) {
   return async (method: ApprovalMethod, requestId: string, always = false) => {
     try {
@@ -27,7 +30,7 @@ export function createApprovalDecider(client: ApprovalClient, store: WritableApp
       store.dispatch({ type: "approval_end", request_id: requestId, data: { decision: method === "approve" ? "allow" : "deny" } });
       return result;
     } catch (error) {
-      if ((error as { code?: unknown }).code === -32006) throw new Error("this approval expired while you were disconnected");
+      if ((error as { code?: unknown }).code === -32006) throw new ApprovalExpired();
       throw error;
     }
   };

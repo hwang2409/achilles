@@ -73,6 +73,11 @@ function General() {
       const size = sizes.find((value) => value === Number(event.target.value));
       if (size) updateSettings({ size });
     }}>{sizes.map((size) => <option key={size} value={size}>{size} px</option>)}</Select></Field>
+    <h2>Message box</h2>
+    <Field label="Send with Enter" description={settings.enterSends ? "Enter sends. Shift+Enter starts a new line." : "Enter starts a new line. Ctrl or Command+Enter sends."}>
+      <input type="checkbox" role="switch" className="switch" aria-label="Send with Enter" checked={settings.enterSends} onChange={(event) => updateSettings({ enterSends: event.target.checked })} /></Field>
+    <Field label="Vim keys" description="Escape goes to normal mode. Escape again leaves the box.">
+      <input type="checkbox" role="switch" className="switch" aria-label="Vim keys" checked={settings.vim} onChange={(event) => updateSettings({ vim: event.target.checked })} /></Field>
   </section>;
 }
 

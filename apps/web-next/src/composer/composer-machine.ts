@@ -105,6 +105,18 @@ export function composerActivity(model: ComposerModel): { sending: boolean; queu
   return { sending: Boolean(inFlight(model)), queued: waiting, failed: Boolean(head?.failed), held: Boolean(head?.failed && head.held) };
 }
 
+/** The one status line the composer shows, and whether it is a problem. */
+export function composerStatus(model: ComposerModel): { text: string; problem?: true } {
+  if (model.error) return { text: model.error.text, problem: true };
+  if (model.stopping) return { text: "stopping" };
+  if (model.held && model.queue.length) return { text: "the rest wait for your next enter" };
+  if (inFlight(model)) return { text: model.send?.steer ? "next step" : "sending" };
+  if (model.queue[0]?.images && !model.queue[0].failed && model.state === "steerable") return { text: "images go when the turn ends" };
+  if (model.queue[0]?.failed && model.queue[0].held) return { text: MAYBE_SENT, problem: true };
+  if (model.queue[0]?.failed) return { text: "a message was not sent. retry, edit, or cancel it", problem: true };
+  return { text: "" };
+}
+
 const start = (model: ComposerModel, item: QueuedMessage, steer: boolean): ComposerTransition => {
   const attempt = model.nextAttempt;
   return {

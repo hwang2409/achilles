@@ -105,7 +105,24 @@
 .transcript .approval header { display: flex; justify-content: space-between; gap: var(--s-8); padding: var(--s-10) var(--s-14) 0; color: var(--fg-3); font-size: var(--text-small); }
 .transcript .approval-command { margin: var(--s-8) var(--s-14) 0; padding: var(--s-8) var(--s-10); border-radius: var(--radius-control); background: var(--g-3); color: var(--fg-0); font: var(--text-tab) / var(--leading-ui) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .transcript .approval p { margin: 0; padding: var(--s-8) var(--s-14) var(--s-12); color: var(--fg-2); }
+.transcript .approval-actions { display: flex; flex-wrap: wrap; gap: var(--s-8); padding: 0 var(--s-14) var(--s-12); }
+/* fulcrum resets buttons inside the transcript: the answers keep the app's outline and primary buttons */
+.transcript .approval .btn { min-height: var(--control); padding-inline: var(--s-10); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); background: transparent; color: var(--fg-1); font: var(--text-tab) / 1 var(--font-ui); }
+.transcript .approval .btn.primary { border-color: var(--inv-bg); background: var(--inv-bg); color: var(--inv-fg); }
+.transcript .approval-actions + p { padding-top: 0; }
+.transcript .approval [aria-disabled="true"] { color: var(--fg-3); cursor: default; }
+.transcript .approval .btn.primary[aria-disabled="true"] { border-color: var(--line-2); background: var(--g-4); color: var(--fg-3); }
 .transcript .approval-line { margin: 0; color: var(--fg-3); font: var(--text-tab) / var(--leading-ui) var(--font-mono); }
+
+/* auth recovery under the newest auth error: a plain outlined block, grayscale */
+.transcript .auth-recovery { margin-top: var(--s-8); padding: var(--s-10) var(--s-14) var(--s-12); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); color: var(--fg-2); font: var(--text-label) / var(--leading-ui) var(--font-ui); }
+.transcript .auth-recovery h2 { margin: 0 0 var(--s-4); color: var(--fg-0); font-size: var(--text-label); font-weight: 600; }
+.transcript .auth-recovery p { margin: 0 0 var(--s-8); overflow-wrap: anywhere; }
+.transcript .auth-recovery code { color: var(--fg-1); font: var(--text-tab) / 1 var(--font-mono); }
+.transcript .auth-actions { display: flex; flex-wrap: wrap; gap: var(--s-8); margin-bottom: var(--s-8); }
+.transcript .auth-actions .btn { display: inline-flex; align-items: center; min-height: var(--control); padding-inline: var(--s-10); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); color: var(--fg-1); font: var(--text-tab) / 1 var(--font-ui); }
+.transcript .auth-actions .btn.primary { border-color: var(--inv-bg); background: var(--inv-bg); color: var(--inv-fg); }
+.transcript .auth-actions .btn[aria-disabled="true"] { color: var(--fg-3); cursor: default; }
 
 /* jump to latest: a plain outline control in its own lane */
 .transcript [data-part="jump-to-latest"] { min-height: var(--control); padding-inline: var(--s-10); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); background: var(--g-2); color: var(--fg-1); font: var(--text-tab) / 1 var(--font-ui); }
@@ -116,7 +133,8 @@
 @media (hover: hover) and (pointer: fine) {
   .transcript [data-part="tool-header"]:hover [data-part="tool-phrase"],
   .transcript [data-part="code-fence-head"] button:hover { color: var(--fg-0); }
-  .transcript [data-part="jump-to-latest"]:hover { background: var(--hover); }
+  .transcript [data-part="jump-to-latest"]:hover,
+  .transcript .approval .btn:not(.primary, [aria-disabled="true"]):hover { background: var(--hover); }
 }
 @media (max-width: 53rem) {
   .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: calc(100% - var(--s-16) * 2); }
@@ -126,7 +144,9 @@
   .transcript [data-part="item"][data-kind="error"] summary,
   .transcript [data-part="tool-raw"] summary,
   .transcript [data-part="jump-to-latest"],
+  .transcript .auth-actions .btn,
   .transcript :is([data-part="tool-body"], [data-part="md-code-block"]) button { min-height: var(--s-40); }
+  .transcript .approval .btn { min-height: var(--touch); }
   /* a failed step reads in full on a phone: the phrase wraps beside its mark, the error wraps on its own line */
   .transcript [data-part="tool-header"]:has(> .compact-tool-error) { flex-wrap: wrap; row-gap: 0; padding-block: var(--s-4); }
   .transcript [data-part="tool-header"]:has(> .compact-tool-error) > [data-part="tool-phrase"] { max-width: calc(100% - var(--s-24)); }

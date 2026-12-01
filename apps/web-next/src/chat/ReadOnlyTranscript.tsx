@@ -1,6 +1,7 @@
 import type { createRunStore } from "@fulcrum/core";
 import { Fallback, RunProvider, subAgentRow, Timeline, toolSummary, useItem, type Renderers, type TimelineViewport, type ToolItem } from "@fulcrum/react";
 import type { ComponentProps } from "react";
+import { ApprovalActions } from "./ApprovalActions";
 import { ToolDisclosure } from "./CompactTool";
 import { renderers } from "./renderers";
 import "@fulcrum/react/styles.css";
@@ -9,7 +10,7 @@ import "./transcript.css";
 
 const DECISION = { approve: "allowed", deny: "denied", abort: "stopped" } as const;
 
-/** An approval without actions: pending is the one ochre block in a transcript; a decided one is a quiet line. */
+/** An approval: pending is the one ochre block in a transcript, with answers only under an ApprovalContext; a decided one is a quiet line. */
 function ReadApproval({ id }: { id: string }) {
   const item = useItem(id);
   if (item?.type !== "approval" || item.request.type !== "approval_request") return <Fallback id={id} />;
@@ -24,6 +25,7 @@ function ReadApproval({ id }: { id: string }) {
     <header><span className="attention">approval needed</span><span>{name}</span></header>
     {command && <pre className="approval-command"><code>{command}</code></pre>}
     <p>Waiting for approval to run {name}.</p>
+    <ApprovalActions requestId={item.request.request_id} tool={name} />
   </section>;
 }
 
@@ -43,7 +45,7 @@ function SubAgentRow({ id }: { id: string }) {
 // no user renderer: fulcrum's default user row has no "branch from here"
 const readRenderers: Renderers = { ...renderers, approval: ReadApproval, sub_agent: SubAgentRow };
 
-/** The chat's transcript without writes: no composer, branch, or approval actions. Its parent must give it a definite height. */
+/** The chat's transcript: no composer or branch; approval answers only through an ApprovalContext. Its parent must give it a definite height. */
 export function ReadOnlyTranscript({ store, loadMedia, sessionId, cwd, initialViewport }: {
   store: ReturnType<typeof createRunStore>; loadMedia?: ComponentProps<typeof RunProvider>["loadMedia"]; sessionId: string; cwd: string | null;
   /** where a new store opens; without it, at the newest message */

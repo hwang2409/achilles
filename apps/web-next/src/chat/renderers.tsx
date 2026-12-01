@@ -1,5 +1,6 @@
 import { createHighlighter } from "@fulcrum/highlight";
 import { Markdown, type Fences, type MarkdownProps } from "@fulcrum/markdown/react";
+import { useContext } from "react";
 import { Fallback, Message, Notification, useItem, useItemSelector, type Renderers } from "@fulcrum/react";
 import { CodeFence } from "./CodeFence";
 import { CompactTool, useOneTabStop } from "./CompactTool";
@@ -7,6 +8,7 @@ import { showsNothing } from "./toolRowState";
 import { withChildRecovery } from "./ChildRecoveryNotice";
 import { continuationNotification } from "./continuation";
 import { accountsHref } from "../accounts/returnPath";
+import { AuthRecovery, AuthRecoveryContext } from "./AuthRecovery";
 
 const highlight = createHighlighter();
 addEventListener("pagehide", () => highlight.dispose(), { once: true });
@@ -14,6 +16,7 @@ const fences: Fences = new Proxy({}, { get: () => CodeFence });
 export const RichMarkdown = (props: MarkdownProps) => <Markdown {...props} highlight={highlight} fences={fences} />;
 export function ErrorRow({ id }: { id: string }) {
   const item = useItem(id);
+  const recovery = useContext(AuthRecoveryContext);
   const error = item?.type === "error" && item.event.type === "error" ? item.event.error : undefined;
   const code = error?.code;
   const plain = code !== "auth_error" && error ? providerErrorLine(error.message) : undefined;
@@ -22,7 +25,8 @@ export function ErrorRow({ id }: { id: string }) {
     <div>{plain}</div>
     <details><summary>Details</summary><div style={rawText}>{error!.message}</div></details>
   </div>;
-  return <><Fallback id={id} />{code === "auth_error" && <a href={accountsHref(location.pathname)}>Open accounts</a>}</>;
+  // the newest auth error of a chat tab gets its recovery; an older one (or a read-only transcript) only the link
+  return <><Fallback id={id} />{code === "auth_error" && (recovery?.id === id ? <AuthRecovery id={id} /> : <a href={accountsHref(location.pathname)}>Open accounts</a>)}</>;
 }
 // as fulcrum's own error row draws its text: wrapped, never one wide line
 const rawText = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
