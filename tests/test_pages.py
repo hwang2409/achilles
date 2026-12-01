@@ -558,6 +558,38 @@ def test_page_list_order_survives_setting_toggles(built, tmp_path) -> None:
     assert [page["route"] for page in store.pages(limit=1, before=cursor)[0]] == ["/reading"]
 
 
+def test_page_title_search_matches_literally_and_skips_archived(built, tmp_path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    store.set_create_mode("home", True)
+    ids = {
+        title: store.create_page(f"/{route}", title)[0]["id"]
+        for route, title in [
+            ("a", "Reading list"),
+            ("b", "50% done"),
+            ("c", "plan_b"),
+            ("d", "planxb"),
+            ("e", "back\\slash"),
+            ("f", "old reading"),
+        ]
+    }
+    store.update_page(ids["old reading"], archived=True)
+
+    def titles(query: str, **options) -> list[str]:
+        return [page["title"] for page in store.pages(query=query, **options)[0]]
+
+    assert titles("READING") == ["Reading list"]
+    assert titles("READING", archived=True) == ["old reading"]
+    assert titles("%") == ["50% done"]
+    assert titles("_") == ["plan_b"]
+    assert titles("\\") == ["back\\slash"]
+    assert titles("plan") == ["planxb", "plan_b"]
+    first, cursor = store.pages(limit=1, query="plan")
+    assert [page["title"] for page in first] == ["planxb"]
+    assert [page["title"] for page in store.pages(limit=1, before=cursor, query="plan")[0]] == [
+        "plan_b"
+    ]
+
+
 @pytest.mark.parametrize(
     "route, allowed",
     [

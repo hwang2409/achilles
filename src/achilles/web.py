@@ -649,6 +649,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
                 limit,
                 _parse_page_cursor(request.query_params.get("before")),
                 archived == "1",
+                request.query_params.get("q"),
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
