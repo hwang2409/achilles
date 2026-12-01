@@ -17,7 +17,8 @@ export function ApprovalActions({ requestId, tool }: { requestId: string; tool: 
   const [sending, setSending] = useState<Action | null>(null);
   const [error, setError] = useState<{ text: string; expired: boolean } | null>(null);
   if (!approvals) return null;
-  if (error?.expired) return <p role="alert">{error.text}</p>;
+  // the answers go away: focus that was on one stays in the card, on the reason
+  if (error?.expired) return <p role="alert" tabIndex={-1} ref={(note) => { if (note && document.activeElement === document.body) note.focus(); }}>{error.text}</p>;
   const { decide, reason } = approvals;
   const answer = (action: Action) => async () => {
     if (!decide || sending) return;

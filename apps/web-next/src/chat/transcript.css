@@ -92,9 +92,12 @@
 .transcript .approval-command { margin: var(--s-8) var(--s-14) 0; padding: var(--s-8) var(--s-10); border-radius: var(--radius-control); background: var(--g-3); color: var(--fg-0); font: var(--text-tab) / var(--leading-ui) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .transcript .approval p { margin: 0; padding: var(--s-8) var(--s-14) var(--s-12); color: var(--fg-2); }
 .transcript .approval-actions { display: flex; flex-wrap: wrap; gap: var(--s-8); padding: 0 var(--s-14) var(--s-12); }
+/* fulcrum resets buttons inside the transcript: the answers keep the app's outline and primary buttons */
+.transcript .approval .btn { min-height: var(--control); padding-inline: var(--s-10); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); background: transparent; color: var(--fg-1); font: var(--text-tab) / 1 var(--font-ui); }
+.transcript .approval .btn.primary { border-color: var(--inv-bg); background: var(--inv-bg); color: var(--inv-fg); }
 .transcript .approval-actions + p { padding-top: 0; }
 .transcript .approval [aria-disabled="true"] { color: var(--fg-3); cursor: default; }
-.transcript .approval .btn.primary[aria-disabled="true"] { background: var(--g-4); }
+.transcript .approval .btn.primary[aria-disabled="true"] { border-color: var(--line-2); background: var(--g-4); color: var(--fg-3); }
 .transcript .approval-line { margin: 0; color: var(--fg-3); font: var(--text-tab) / var(--leading-ui) var(--font-mono); }
 
 /* jump to latest: a plain outline control in its own lane */
@@ -106,7 +109,8 @@
 @media (hover: hover) and (pointer: fine) {
   .transcript [data-part="tool-header"]:hover [data-part="tool-phrase"],
   .transcript [data-part="code-fence-head"] button:hover { color: var(--fg-0); }
-  .transcript [data-part="jump-to-latest"]:hover { background: var(--hover); }
+  .transcript [data-part="jump-to-latest"]:hover,
+  .transcript .approval .btn:not(.primary, [aria-disabled="true"]):hover { background: var(--hover); }
 }
 @media (max-width: 53rem) {
   .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: calc(100% - var(--s-16) * 2); }
@@ -116,6 +120,7 @@
   .transcript [data-part="item"][data-kind="error"] summary,
   .transcript [data-part="tool-raw"] summary,
   .transcript [data-part="jump-to-latest"] { min-height: var(--s-40); }
+  .transcript .approval .btn { min-height: var(--touch); }
 }
 @media (pointer: coarse) {
   .transcript [data-part="tool-header"],
