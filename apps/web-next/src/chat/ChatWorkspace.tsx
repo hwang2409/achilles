@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ChatMenu, ViewHeader } from "../layout/Placeholders";
+import { TabMenu, ViewHeader } from "../layout/Placeholders";
 import { chatDestination, chatIdOf, type Destination } from "../layout/destinations";
 import type { OpenDestination } from "../layout/RouteLink";
 import { ConnectionNotice, useConnection, type ConnectionView } from "../layout/Status";
@@ -20,9 +20,10 @@ const noSubscribe = () => () => {};
 export const NEW_CHAT_PAGE = "home";
 type Ready = Extract<ActiveChatSnapshot, { phase: "ready" }>;
 
-const shownChat = (chat: ActiveChatSnapshot, sessionId: string | null): Ready | null => {
+// with no session named, the chat a first send just created on this page
+const shownChat = (chat: ActiveChatSnapshot, sessionId: string | null, pageId: string | null): Ready | null => {
   const kept = chat.phase === "ready" ? chat : chat.phase === "loading" || chat.phase === "busy" || chat.phase === "offline" ? chat.previous : null;
-  return kept && (kept.sessionId === sessionId || (sessionId === null && chat.phase === "ready" && kept.pageId === NEW_CHAT_PAGE)) ? kept : null;
+  return kept && (kept.sessionId === sessionId || (sessionId === null && chat.phase === "ready" && kept.pageId === pageId)) ? kept : null;
 };
 
 /** Why this tab cannot write to the chat now, in the status bar's words when the connection is the cause. */
@@ -44,13 +45,30 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
   owner: ActiveChatOwner; connection: Connection; view: ConnectionView; keys: ComposerKeys;
 }) {
   const sessionId = chatIdOf(item);
-  const chat = useActiveChat(owner);
-  useConnection(connection); // a control change rerenders the access below
-  const ready = shownChat(chat, sessionId);
+  const ready = shownChat(useActiveChat(owner), sessionId, NEW_CHAT_PAGE);
   // a named chat's page comes from its first open, and stays through reconnects so the slot (and its draft) stays mounted
   const pages = useRef(new Map<string, string>());
   if (sessionId && ready) pages.current.set(sessionId, ready.pageId);
   const pageId = sessionId === null ? NEW_CHAT_PAGE : pages.current.get(sessionId) ?? null;
+  return <>
+    <ViewHeader title={item.title} context="fulcrum">
+      <TabMenu id="chat-menu" item={item} close={close} />
+    </ViewHeader>
+    <ConnectionNotice connection={connection} view={view} />
+    <ChatPane owner={owner} connection={connection} view={view} keys={keys} pageId={pageId} sessionId={sessionId}
+      adopt={(chat) => replace(item, chatDestination(chat.sessionId, chat.title))} />
+  </>;
+}
+
+/** One chat's transcript, approvals, and composer. `pageId` null: the chat's page is not known yet, so no composer slot.
+ * With `sessionId` null the first send creates the page's chat; `adopt` gets that chat once the send settles. */
+export function ChatPane({ owner, connection, view, keys, pageId, sessionId, adopt, label }: {
+  owner: ActiveChatOwner; connection: Connection; view: ConnectionView; keys: ComposerKeys;
+  pageId: string | null; sessionId: string | null; adopt: (chat: Ready) => void; label?: string;
+}) {
+  const chat = useActiveChat(owner);
+  useConnection(connection); // a control change rerenders the access below
+  const ready = shownChat(chat, sessionId, pageId);
   const [note, setNote] = useState<{ text: string; problem?: boolean } | null>(null);
   const commandRun = useRef(0);
   useEffect(() => { commandRun.current++; setNote(null); }, [sessionId]);
@@ -72,9 +90,9 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
   const sent = useRef(false);
   if (sessionId === null && slot?.model.sending) sent.current = true;
   useEffect(() => {
-    if (sessionId !== null || !sent.current || slot?.model.sending || chat.phase !== "ready" || chat.pageId !== NEW_CHAT_PAGE) return;
+    if (sessionId !== null || !sent.current || slot?.model.sending || chat.phase !== "ready" || chat.pageId !== pageId) return;
     sent.current = false;
-    replace(item, chatDestination(chat.sessionId, chat.title));
+    adopt(chat);
   }, [sessionId, slot?.model.sending, chat]);
 
   // composerAccess decides every write: approvals and the account switch act through the slot's writer, read again at click time
@@ -99,15 +117,11 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
   } : null, [authId, ready?.sessionId, writer, target?.client, reason]);
 
   return <>
-    <ViewHeader title={item.title} context="fulcrum">
-      <ChatMenu id="chat-menu" item={item} close={close} />
-    </ViewHeader>
-    <ConnectionNotice connection={connection} view={view} />
     <ApprovalContext.Provider value={approvals}>
       <AuthRecoveryContext.Provider value={authRecovery}>
         <ChatTranscript owner={owner} connection={connection} sessionId={sessionId} />
       </AuthRecoveryContext.Provider>
     </ApprovalContext.Provider>
-    <Composer slot={slot} draft={draftStore.get(sessionId ?? `new:${NEW_CHAT_PAGE}`)} reason={reason} locked={!access?.draftWritable} meta={ready?.model ?? null} note={note} keys={keys} />
+    <Composer slot={slot} draft={draftStore.get(sessionId ?? `new:${pageId}`)} reason={reason} locked={!access?.draftWritable} meta={ready?.model ?? null} note={note} keys={keys} label={label} />
   </>;
 }

@@ -17,16 +17,14 @@ type Chat = ReturnType<typeof useActiveChat>;
 
 // why offline: the connection notice above the transcript says it, so this line does not repeat it.
 function statusLine(chat: Chat, sessionId: string | null) {
-  if (sessionId === null) return "No messages yet.";
   switch (chat.phase) {
     case "loading": return chat.slow ? "Still opening the chat." : "Opening the chat.";
     case "busy": return BUSY[chat.reason];
-    case "empty": return "No messages yet.";
-    case "missing": return chat.otherProject ? "This chat belongs to another project. Open it in zeta." : "This chat no longer exists.";
     case "error": return `Could not open this chat. ${chat.error}`;
     case "offline": return "Waiting for zeta to open this chat.";
-    default: return "";
+    case "missing": if (sessionId !== null) return chat.otherProject ? "This chat belongs to another project. Open it in zeta." : "This chat no longer exists.";
   }
+  return sessionId === null || chat.phase === "empty" ? "No messages yet." : "";
 }
 
 // the owner keeps the last chat while it switches; another tab's transcript never shows under this one
