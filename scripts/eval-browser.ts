@@ -22,7 +22,6 @@ const QUIET_MS = 4_000;
 const droppedAnswer = { accepted: false, duplicate: true, status: "dropped" };
 const evictedAnswer = (outcome: string) => ({ code: -32010, message: "delivery id already used", data: { outcome } });
 const log = (line: string) => process.stderr.write(`eval browser: ${line}\n`);
-const SETTINGS_KEY = "achilles-settings";
 const toolName = (event: Record<string, any>) => event.data?.tool_call?.name ?? event.tool_call?.name ?? event.data?.name;
 const userText = (row: any) => row.role === "user" ? JSON.stringify(row.content ?? "") : "";
 // the turn of every text the step sent has ended: each text is in a user row, and a served_turn_end follows the last one
@@ -41,19 +40,30 @@ export function answerProbe(answer: string) {
   return line.slice(0, 60).trim();
 }
 
-export function createBrowserDriver(options: { chromium: any; origin: string; ask: boolean; signal: AbortSignal; observer: () => EvalProtocol; failure: () => Error | undefined; faults?: boolean }) {
+// the page is not ready while a status says it loads, opens, or connects, or while a notice or the status bar names a
+// connection problem (`.notice` and `.attention` statuses, Status.tsx); a status hidden from view does not count
+export const NOT_READY_STATUS = /loading|opening|connecting|waiting for zeta/i;
+export function pageSettled(page: any, timeout: number) {
+  return page.waitForFunction((pattern: string) => ![...document.querySelectorAll('[role="status"]')].some(status => status.checkVisibility()
+    && (new RegExp(pattern, "i").test(status.textContent ?? "") || status.matches(".notice, .attention"))), NOT_READY_STATUS.source, { timeout });
+}
+
+export function createBrowserDriver(options: { chromium: any; origin: string; signal: AbortSignal; observer: () => EvalProtocol; failure: () => Error | undefined; faults?: boolean }) {
   let browser: any; let chain: Promise<unknown> = Promise.resolve(); let chainError: unknown;
   const tabs = new Map<string, Tab>(); const bySession = new Map<string, Tab>(); const reloads: Record<string, unknown>[] = []; const deliveryFaults: Record<string, unknown>[] = [];
   const seenRequests = new Set<unknown>(); let armed: Armed | undefined; let wake: () => void = () => {};
   const queue = (action: () => Promise<void>) => { chain = chain.then(action).catch(error => { chainError ??= error; wake(); }); };
 
+  // the chat's or page chat's message box (its label differs) and a settled page
+  const box = (tab: Tab) => tab.page.getByRole("form", { name: "Message composer" }).getByRole("textbox");
+  const queued = (tab: Tab) => tab.page.getByRole("list", { name: "Submitted messages" }).getByRole("listitem");
   async function ready(tab: Tab) {
-    await tab.page.getByRole("textbox", { name: "message", exact: true }).waitFor({ timeout: READY_MS });
-    await tab.page.locator('.connection-state, .connection-banner, [role="status"]:has-text("loading chat…")').waitFor({ state: "hidden", timeout: READY_MS });
+    await box(tab).waitFor({ timeout: READY_MS });
+    await pageSettled(tab.page, READY_MS);
   }
   // types into the page's own composer; a missing composer names what the page shows instead, for diagnosis
   async function type(tab: Tab, text: string) {
-    const field = tab.page.getByRole("textbox", { name: "message", exact: true });
+    const field = box(tab);
     try { await field.fill(text); } catch (error) {
       const shown = await tab.page.locator("body").innerText({ timeout: 2_000 }).catch(() => "");
       throw new Error(`${(error as Error).message.split("\n")[0]}; the page shows: ${JSON.stringify(shown.replace(/\s+/g, " ").slice(-600))}`);
@@ -66,7 +76,6 @@ export function createBrowserDriver(options: { chromium: any; origin: string; as
     const existing = tabs.get(step.chat); if (existing) return existing;
     browser ??= await options.chromium.launch({ headless: true });
     const context = await browser.newContext(); context.setDefaultTimeout(READY_MS);
-    if (options.ask) await context.addInitScript(([key]: string[]) => localStorage.setItem(key, JSON.stringify({ autoApproveDefault: false })), [SETTINGS_KEY]);
     const page = await context.newPage(); const tab: Tab = { page, frames: [], sockets: 0, sessionId: "", chat: step.chat, pageId, ends: 0, onFrame: new Set(), ring: createFrameRing(60) };
     page.on("websocket", (socket: any) => {
       const id = ++tab.sockets;
@@ -96,22 +105,20 @@ export function createBrowserDriver(options: { chromium: any; origin: string; as
     }
     if (step.new_chat) await newChat(tab, step.new_chat, row);
   }
-  // the reloaded page took over the running chat; the user clicks "new chat" and sends text written for that new chat.
+  // the reloaded page took over the running chat; the user opens a new chat and sends text written for that new chat.
   // records every send or steer of that text and whether the page still shows it, then goes back to the running chat
-  // the way a user would ("open it" on the notice), so the turn's approvals can still be answered on its card
+  // the way a user would (back), so the turn's approvals can still be answered on its card
   async function newChat(tab: Tab, text: string, row: Record<string, unknown>) {
     const before = tab.frames.length;
-    await tab.page.getByRole("button", { name: "new chat" }).first().click();
-    // done when the page shows why no chat started, or a new chat's empty view
-    await tab.page.locator('.create-mode-alert:has-text("still running"), .empty-chat').first().waitFor({ timeout: READY_MS });
-    await ready(tab); await type(tab, text); row.new_chat_typed = true;
+    await tab.page.getByRole("navigation", { name: "Workspace shortcuts" }).getByRole("link", { name: "New chat", exact: true }).click();
+    await tab.page.waitForURL((url: URL) => url.pathname === "/chats/new", { timeout: READY_MS });
+    await box(tab).waitFor({ timeout: READY_MS }); await type(tab, text); row.new_chat_typed = true;
     // the page answers an Enter at once: a send, a steer, or a failed row; zeta answers a request within this wait
     await tab.page.waitForTimeout(2_000);
     // read when the record is graded, so a send of the text that comes later (at the turn's end) counts too
     Object.defineProperty(row, "new_chat_sent", { enumerable: true, get: () => tab.frames.slice(before).filter(frame => frame.direction === "sent" && ["send", "steer"].includes(frame.value.method) && frame.value.params?.text === text).map(frame => ({ method: frame.value.method, session_id: frame.value.params.session_id })) });
-    row.new_chat_visible = (await tab.page.locator("#message-composer").innerText()).includes(text) || (await tab.page.getByRole("textbox", { name: "message", exact: true }).inputValue()).includes(text);
-    const open = tab.page.locator(".create-mode-alert").getByRole("button", { name: "open it" });
-    if (await open.count()) { await open.click(); await ready(tab); }
+    row.new_chat_visible = await queued(tab).filter({ hasText: text }).count() > 0 || (await box(tab).inputValue()).includes(text);
+    await tab.page.goBack(); await ready(tab);
   }
   // the page's socket to zeta, passed through as is, except for the first send or steer of the armed fault's text
   function routeFaults(tab: Tab, socket: any) {
@@ -142,12 +149,12 @@ export function createBrowserDriver(options: { chromium: any; origin: string; as
   // then cancelled, so the next step's send can go out
   async function recordFault(step: TaskStep, tab: Tab) {
     const fault = tab.fault!; tab.fault = undefined;
-    const row = tab.page.locator('[data-part="composer-queued"]').filter({ has: tab.page.locator('[data-part="composer-queued-text"]', { hasText: fault.text }) }).first();
-    // a maybe-sent row has no error line (only its hint): read it only when it is there, without waiting for it
-    const error = row.locator('[data-part="composer-queued-error"]');
-    const shown = await row.count() ? { label: await row.locator('[data-part="composer-queued-label"]').innerText(), error: await error.count() ? await error.innerText() : null } : null;
+    const row = queued(tab).filter({ hasText: fault.text }).first();
+    // a failed row's error, or a maybe-sent row's hint: read it only when it is there, without waiting for it
+    const why = row.locator(".q-why");
+    const shown = await row.count() ? { label: await row.locator(".q-label").innerText(), error: await why.count() ? await why.innerText() : null } : null;
     deliveryFaults.push({ step: step.id, page_id: tab.pageId, chat: step.chat, fault: fault.kind, text: fault.text, fired: fault.fired, sent: fault.sent, shown });
-    if (shown) await row.locator('[data-part="composer-queued-cancel"]').click();
+    if (shown) await row.getByRole("button", { name: /^Cancel message: / }).click();
   }
   // a frame the page already has, or the first matching one it receives before the ready deadline
   function waitFrame(tab: Tab, find: () => Frame | undefined) {
@@ -177,8 +184,8 @@ export function createBrowserDriver(options: { chromium: any; origin: string; as
     decide(sessionId: string, requestId: string, decision: "approve" | "deny") {
       const tab = bySession.get(sessionId); if (!tab) return;
       queue(async () => {
-        const card = tab.page.locator('[data-part="approval"][data-state="pending"]').first();
-        try { await card.getByRole("button", { name: decision, exact: true }).click({ timeout: READY_MS }); }
+        const card = tab.page.getByRole("status", { name: /^Waiting for approval to run / }).first();
+        try { await card.getByRole("button", { name: decision === "approve" ? "Allow once" : "Deny", exact: true }).click({ timeout: READY_MS }); }
         catch (error) { throw new Error(`approval card for request ${requestId} did not show on the page: ${(error as Error).message.split("\n")[0]}`); }
       });
     },
@@ -196,7 +203,7 @@ export function createBrowserDriver(options: { chromium: any; origin: string; as
       await type(tab, step.prompt!);
       // zeta never got the text, so no turn starts: the page settles on a failed row; the quiet wait shows any resend
       if (fault === "evicted_unknown" || fault === "closed_before_send") {
-        await tab.page.locator('[data-part="composer-queued"][data-failed]').filter({ hasText: step.prompt! }).first().waitFor({ timeout: READY_MS });
+        await queued(tab).and(tab.page.locator("[data-failed]")).filter({ hasText: step.prompt! }).first().waitFor({ timeout: READY_MS });
         await ready(tab); await tab.page.waitForTimeout(QUIET_MS); await recordFault(step, tab); log(`${step.id}: settled with no turn`);
         return { sessionId: tab.sessionId, prior, history: await observer.sessionHistory(tab.sessionId), check: async () => {} };
       }
@@ -231,11 +238,11 @@ export function createBrowserDriver(options: { chromium: any; origin: string; as
         if (!row?.fired) return;
         const probe = answer ? answerProbe(answer) : "";
         // the page side repeats plainText: a function passed to the page cannot close over this module
-        row.answer_visible = Boolean(probe) && await tab.page.waitForFunction((needle: string) => (document.querySelector(".transcript") as HTMLElement | null)?.innerText.replace(/[*_#`>|[\]()~-]/g, "").replace(/\s+/g, " ").toLowerCase().includes(needle), probe, { timeout: 10_000 }).then(() => true, () => false);
+        row.answer_visible = Boolean(probe) && await tab.page.waitForFunction((needle: string) => (document.querySelector('[aria-label="transcript"]') as HTMLElement | null)?.innerText.replace(/[*_#`>|[\]()~-]/g, "").replace(/\s+/g, " ").toLowerCase().includes(needle), probe, { timeout: 10_000 }).then(() => true, () => false);
       } };
     },
     // a turn-cap or failure stop: press the page's own stop button, so nothing keeps running for the page
-    async stop() { for (const tab of tabs.values()) await tab.page.locator('[data-part="composer-stop"]').click({ timeout: 2_000 }).catch(() => undefined); },
+    async stop() { for (const tab of tabs.values()) await tab.page.getByRole("button", { name: "Stop the running turn", exact: true }).click({ timeout: 2_000 }).catch(() => undefined); },
     // a browser that does not close in time is killed with its process, so a stuck page never holds the run
     async close() {
       const closing = browser; browser = undefined; if (!closing) return;
