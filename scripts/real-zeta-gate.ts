@@ -476,6 +476,7 @@ try {
     "uv",
     ["run", "--project", zeta, "zeta", "serve", "--port", "0", "--ws", "0", "--ws-origin", origin, "--provider", "codex"],
     zetaEnv(env, { tempRoot: temp }),
+    cwd,
   );
   await waitFor(async () => await Bun.file(sharedDiscovery).exists(), "shared zeta discovery");
   const shared = await readDiscovery(sharedDiscovery);

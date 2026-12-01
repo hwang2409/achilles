@@ -28,12 +28,12 @@ function state(v: unknown) {
 
 function metadata(v: unknown) {
   if (!isObject(v) || !nonempty(v.session_id) || (v.project_id !== undefined && project(v.project_id) === undefined) ||
-      (v.in_use !== undefined && typeof v.in_use !== "boolean") || (v.resident !== undefined && typeof v.resident !== "boolean") ||
+      (v.in_use !== undefined && typeof v.in_use !== "boolean") || (v.resident !== undefined && typeof v.resident !== "boolean") || (v.in_scope !== undefined && typeof v.in_scope !== "boolean") ||
       (v.parent_session_id !== undefined && project(v.parent_session_id) === undefined) ||
       ["name", "model", "provider", "cwd", "first_message_preview"].some((key) => v[key] != null && typeof v[key] !== "string")) return;
   return { id: v.session_id, title: text(v.name) ?? text(v.first_message_preview) ?? "Untitled chat", name: text(v.name), preview: text(v.first_message_preview), project: project(v.project_id),
     model: text(v.model), provider: text(v.provider), cwd: text(v.cwd), created: date(v.created_at), updated: date(v.updated_at),
-    parent: project(v.parent_session_id), inUse: v.in_use === true, resident: v.resident === true };
+    parent: project(v.parent_session_id), inUse: v.in_use === true, resident: v.resident === true, inScope: typeof v.in_scope === "boolean" ? v.in_scope : undefined };
 }
 
 type SessionState = NonNullable<ReturnType<typeof state>>;
@@ -291,7 +291,7 @@ export function createSessionsReader(client: ZetaClient, advertised = (method: s
           if (rpcCode(error) === -32009 && attempt === 0) { prior = undefined; continue; }
           if (rpcCode(error) === -32601 && kind === "other") throw new ReadLimit(oldHistory);
           if (rpcCode(error) === -32602 && kind === "other" && isObject(error) && isObject(error.data) &&
-              error.data.code === "session_not_found") throw new TranscriptMissing("the transcript is not available");
+              (error.data.code === "session_not_found" || error.data.code === "session_out_of_scope")) throw new TranscriptMissing("the transcript is not available");
           throw error;
         }
       }
