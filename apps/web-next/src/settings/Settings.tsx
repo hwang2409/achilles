@@ -69,7 +69,7 @@ function General() {
       const theme = themes.find((value) => value === event.target.value);
       if (theme) updateSettings({ theme });
     }}>{themes.map((theme) => <option key={theme} value={theme}>{themeLabel[theme]}</option>)}</Select></Field>
-    <Field label="Transcript text size" description="Applies to the transcript and composer. Interface text stays 13 px."><Select aria-label="Transcript text size" value={settings.size} onChange={(event) => {
+    <Field label="Transcript text size" description="Applies to the transcript and the message box."><Select aria-label="Transcript text size" value={settings.size} onChange={(event) => {
       const size = sizes.find((value) => value === Number(event.target.value));
       if (size) updateSettings({ size });
     }}>{sizes.map((size) => <option key={size} value={size}>{size} px</option>)}</Select></Field>
