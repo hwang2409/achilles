@@ -3161,6 +3161,12 @@ with _database() as db:
   await waitFor(async () => observerFrames.some(({ direction, payload }) => direction === "sent" && payload.includes('"method":"send"')), "restored controller mutation");
   // the queue drops the sent row on zeta's echo: snapshot after that, or the restore puts a stale in-flight row back
   await waitFor(async () => !await observerPage.evaluate((key) => localStorage.getItem(key), `achilles:unsent:${controllerChat}`), "restored controller unsent row to clear after the echo");
+  // wait for the turn's visible run state to become idle: branch order is written after each turn settles, so an
+  // unsent-row echo alone can still race the branch-order update from this live tab.
+  await waitFor(async () => observerPage.evaluate(() => {
+    const status = document.querySelector<HTMLElement>(".run-state");
+    return !status || status.hidden;
+  }), "restored controller turn to settle");
   const settingsBeforeRestore = await storageSnapshot(observerPage);
   // the shortcut opens the settings place; the chat comes back with Back
   await observerPage.keyboard.press(appShortcut("Comma"));
