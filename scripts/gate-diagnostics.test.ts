@@ -1,32 +1,7 @@
 import { expect, test } from "bun:test";
-import { closeAfter, controlSnapshot, createFrameRing, createGateWait, desktopPageChatProof, diagnostic, redactArtifact, storageDiff } from "./gate-diagnostics";
+import { closeAfter, controlSnapshot, createFrameRing, createGateWait, diagnostic, redactArtifact } from "./gate-diagnostics";
 
 const fake = "fake-secret-token";
-
-test("desktop page chat proof uses the docked surface, not the mobile bar", () => {
-  expect(desktopPageChatProof({
-    mobileQuery: false,
-    barVisible: false,
-    docked: true,
-    surfaceVisible: true,
-    surfaceRole: null,
-    surfaceAriaModal: null,
-    evidenceVisible: true,
-    evidenceHit: true,
-    evidenceInsideSurface: true,
-  })).toBe(true);
-  expect(desktopPageChatProof({
-    mobileQuery: false,
-    barVisible: false,
-    docked: true,
-    surfaceVisible: true,
-    surfaceRole: null,
-    surfaceAriaModal: null,
-    evidenceVisible: false,
-    evidenceHit: false,
-    evidenceInsideSurface: false,
-  })).toBe(false);
-});
 
 test("diagnostics redact all secret-shaped values", () => {
   const input = {
@@ -101,24 +76,6 @@ test("websocket diagnostics keep and collapse safe delivery status fields", () =
     { direction: "received", method: "delivery_status", delivery_id: "delivery-8", status: "queued", count: 2 },
   ]);
   expect(JSON.stringify(ring.snapshot())).not.toContain(fake);
-});
-
-test("storage diff names keys only before, only after, and changed values; key order alone is no diff", () => {
-  expect(storageDiff(JSON.stringify({ a: "1", b: "2" }), JSON.stringify({ b: "2", a: "1" }))).toBe("");
-  expect(storageDiff(JSON.stringify({ gone: "x", same: "s", moved: "old" }), JSON.stringify({ moved: "new", same: "s", added: "y".repeat(5) }), 3))
-    .toBe("only before: gone=x\nonly after: added=yyy...\nchanged: moved: old -> new");
-});
-
-test("only storageSnapshot in gate-diagnostics.ts dumps localStorage; chromium lists keys in hash order, so a string compare of two dumps is flaky", async () => {
-  // any spread of localStorage or JSON.stringify(localStorage), on one line or many; no dump exists outside the helper, so none can be string-compared
-  const dump = /\.\.\.\s*localStorage\b|JSON\.stringify\(\s*localStorage\b/g;
-  const found: string[] = [];
-  for (const name of new Bun.Glob("*.ts").scanSync(import.meta.dir)) {
-    if (name === "gate-diagnostics.ts" || name.endsWith(".test.ts")) continue;
-    const text = await Bun.file(`${import.meta.dir}/${name}`).text();
-    for (const match of text.matchAll(dump)) found.push(`${name}:${text.slice(0, match.index).split("\n").length}`);
-  }
-  expect(found, `dump localStorage with storageSnapshot(page) and compare dumps with storageDiff (scripts/gate-diagnostics.ts): ${found.join(", ")}`).toEqual([]);
 });
 
 test("closeAfter keeps the first error and logs the close error", async () => {

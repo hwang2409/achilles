@@ -1,39 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
-import type { Page } from "../apps/web/node_modules/playwright";
 
 const SECRET_KEYS = /token|authorization|headers|mcp_bindings|credential|secret|password/i;
-export const appShortcut = (key: string) => `ControlOrMeta+${key}`;
-
-export type DesktopPageChatProof = {
-  mobileQuery: boolean;
-  barVisible: boolean;
-  docked: boolean;
-  surfaceVisible: boolean;
-  surfaceRole?: string | null;
-  surfaceAriaModal?: string | null;
-  evidenceVisible: boolean;
-  evidenceHit: boolean;
-  evidenceInsideSurface: boolean;
-};
-
-export function desktopPageChatProof(state: DesktopPageChatProof): boolean {
-  return !state.mobileQuery && !state.barVisible && state.docked && state.surfaceVisible && !state.surfaceRole && !state.surfaceAriaModal && state.evidenceVisible && state.evidenceHit && state.evidenceInsideSurface;
-}
-
-// the python server polls control.json while it holds zeta's turn: a reader must never see a partial file
-export async function writeControl(path: string, document: unknown): Promise<void> {
-  const temporary = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
-  try {
-    await writeFile(temporary, JSON.stringify(document), { flag: "wx", mode: 0o600 });
-    await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
-
 type FrameSummary = { direction: "received" | "sent"; method?: string; event?: string; delivery_id?: string; status?: string; error_code?: number | string; count?: number };
 
 type AsyncMethod = (...args: never[]) => Promise<unknown>;
@@ -163,22 +130,6 @@ export const redactArtifact = (line: string, secrets: readonly string[] = [], ho
       match.slice(key.length).includes("[redacted]") ? match : quote ? `${key}${quote}[redacted]${quote}` : `${key}[redacted]`);
   return home.length > 1 ? text.split(home).join("~") : text;
 };
-
-/** the one localStorage dump in the gate scripts; compare two dumps only with storageDiff, never as strings (chromium lists keys in hash order) */
-export const storageSnapshot = (page: Page): Promise<string> =>
-  page.evaluate(() => JSON.stringify({ ...localStorage }));
-
-/** key-level diff of two storageSnapshot dumps, for every gate storage compare; "" when both hold the same keys and values, in any order */
-export function storageDiff(before: string, after: string, limit = 200): string {
-  const [a, b] = [before, after].map((dump) => JSON.parse(dump) as Record<string, string>);
-  const cut = (value: string) => value.length > limit ? `${value.slice(0, limit)}...` : value;
-  const lines = [
-    ...Object.keys(a).filter((key) => !(key in b)).map((key) => `only before: ${key}=${cut(a[key])}`),
-    ...Object.keys(b).filter((key) => !(key in a)).map((key) => `only after: ${key}=${cut(b[key])}`),
-    ...Object.keys(a).filter((key) => key in b && a[key] !== b[key]).map((key) => `changed: ${key}: ${cut(a[key])} -> ${cut(b[key])}`),
-  ];
-  return lines.join("\n");
-}
 
 /** Runs `body`, then `close`. An error in cleanup never hides the real failure: when `body` threw, a `close` error is
  * logged with `label` and the body's error is thrown. With no earlier error, a `close` error is thrown. */
