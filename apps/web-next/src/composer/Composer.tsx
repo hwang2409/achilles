@@ -121,7 +121,7 @@ export function Composer({ slot, draft, reason, locked, meta, note, closeNote = 
       </ul>}
       {keys.vim ? <VimField value={value} label={label} describedBy={`${id}-status`} readOnly={draftReadOnly} keys={keys} handle={vimBox}
         onEdit={edit} onSubmit={submit} onMode={(mode, note) => setVimMode({ mode, note })} />
-      : draftReadOnly ? <textarea ref={field} rows={1} value={value} placeholder={why ?? label} aria-label={label} aria-describedby={`${id}-status`} readOnly />
+      : draftReadOnly ? <textarea ref={field} rows={1} value={value} placeholder={why ? "" : label} aria-label={label} aria-describedby={`${id}-status`} readOnly />
       : <textarea ref={field} rows={1} value={value} placeholder={label} aria-label={label} aria-describedby={`${id}-status`} aria-autocomplete="list"
         {...paths.field} {...slash.field}
         onChange={onChange} onKeyDown={onKeyDown}
