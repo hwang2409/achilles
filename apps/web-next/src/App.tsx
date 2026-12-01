@@ -5,25 +5,29 @@ import { Icon } from "./layout/Icon";
 import { Palette } from "./layout/Palette";
 import { RouteLink } from "./layout/RouteLink";
 import { Sidebar, Status, Tabs } from "./layout/WorkspaceChrome";
-import { Chat, ChatMenu, EmptyState, Page, ViewHeader } from "./layout/Placeholders";
+import { Chat, ChatMenu, EmptyState, ViewHeader } from "./layout/Placeholders";
 import { Settings, useTheme } from "./layout/Settings";
 import { home, newChat, newPage, settings, type Destination } from "./layout/destinations";
 import { useWorkspace } from "./layout/useWorkspace";
 import { focusFirstVisible } from "./layout/focus";
 import { catalogRows, type ChatCatalogOwner } from "./chat/chatCatalogOwner";
 import { rowDestination, useChatCatalog } from "./chat/ChatTree";
+import type { PageCatalogOwner } from "./pages/pageCatalogOwner";
+import type { PageDetailOwner } from "./pages/pageDetailOwner";
+import { PageTab, usePages } from "./pages/PageTab";
 import "./layout/tokens.css";
 import "./layout/chrome.css";
 import "./layout/workspace.css";
 
-export function App({ catalog }: { catalog: ChatCatalogOwner }) {
+export function App({ catalog, pages, page }: { catalog: ChatCatalogOwner; pages: PageCatalogOwner; page: PageDetailOwner }) {
   const workspace = useWorkspace();
   const { list, scopes } = useChatCatalog(catalog);
   const rows = useMemo(() => catalogRows(list.chats, scopes), [list.chats, scopes]);
   useEffect(() => catalog.start(), [catalog]);
-  const { retitle } = workspace;
-  useEffect(() => retitle(new Map(rows.map((row) => [rowDestination(row).path, row.title]))), [rows]);
-  const { active } = workspace;
+  const { active, retitle } = workspace;
+  const { lists: pageLists, rows: liveRows, titles: pageTitles } = usePages(pages, page, active, list.chats);
+  // open tabs follow renames: chat rows by path, and page rows and the open page's detail
+  useEffect(() => retitle(new Map([...rows.map((row) => [rowDestination(row).path, row.title] as const), ...pageTitles])), [rows, pageTitles]);
   const [theme, setTheme] = useTheme();
   const [sidebar, setSidebar] = useState(true);
   const [menu, setMenu] = useState(false);
@@ -78,13 +82,15 @@ export function App({ catalog }: { catalog: ChatCatalogOwner }) {
       <span className="grow" />
       <RouteLink className="rb" item={settings} open={navigate} title="Settings" aria-label="Settings" aria-current={active === settings ? "page" : undefined}><Icon name="sliders" /></RouteLink>
     </nav>
-    <Sidebar active={active} open={navigate} showPalette={clickPalette} chats={{ list, rows, more: catalog.more, reload: catalog.reload }} />
+    <Sidebar active={active} open={navigate} showPalette={clickPalette} chats={{ list, rows, more: catalog.more, reload: catalog.reload }}
+      pages={{ list: pageLists.active, rows: liveRows, archived: pageLists.archived, more: () => pages.more("active"), reload: pages.reload }} />
     <Tabs active={active} tabs={workspace.tabs} open={navigate} close={workspace.close} add={() => navigate(home)} />
     <main className="main" aria-label="achilles">
-      {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} /></> : active === settings ? <Settings theme={theme} setTheme={setTheme} /> : isChat ? <Chat item={active} close={workspace.close} /> : <Page item={active} />}
+      {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} /></> : active === settings ? <Settings theme={theme} setTheme={setTheme} /> : isChat ? <Chat item={active} close={workspace.close} />
+        : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} />}
     </main>
     <Status isChat={isChat} />
-    {palette && <Palette catalog={catalog} close={hidePalette} open={(item) => {
+    {palette && <Palette catalog={catalog} pages={liveRows} close={hidePalette} open={(item) => {
       hidePalette();
       navigate(item);
     }} />}

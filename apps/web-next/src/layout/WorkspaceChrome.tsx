@@ -2,17 +2,19 @@ import { useState, type ComponentProps } from "react";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { RouteLink, type OpenDestination } from "./RouteLink";
-import { newChat, newPage, pages, settings, type Destination } from "./destinations";
+import { newChat, newPage, settings, type Destination } from "./destinations";
 import { ChatTree } from "../chat/ChatTree";
+import { PageTree } from "../pages/PageTree";
 
 type Chats = Omit<ComponentProps<typeof ChatTree>, "active" | "open" | "hidden">;
-export function Sidebar({ active, open, showPalette, chats }: { active: Destination; open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void; chats: Chats }) {
+type Pages = Omit<ComponentProps<typeof PageTree>, "active" | "open" | "hidden">;
+export function Sidebar({ active, open, showPalette, chats, pages }: {
+  active: Destination; open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void; chats: Chats; pages: Pages;
+}) {
   const [closed, setClosed] = useState({ chat: active.kind === "page", page: false });
   function toggle(kind: "chat" | "page") {
     setClosed((value) => ({ ...value, [kind]: !value[kind] }));
   }
-
-  const visiblePages = closed.chat ? pages : pages.slice(0, 8);
 
   return <aside className="side" id="workspace-sidebar" aria-label="Workspace sidebar">
     <div className="side-tools">
@@ -34,16 +36,9 @@ export function Sidebar({ active, open, showPalette, chats }: { active: Destinat
       </div>
       <div className="group">
         <Button className="grp" aria-expanded={!closed.page} aria-controls="sidebar-page" onClick={() => toggle("page")}>
-          <Icon small name={closed.page ? "right" : "down"} />Pages<span className="n">{pages.length}</span>
+          <Icon small name={closed.page ? "right" : "down"} />Pages{(pages.rows.length > 0 || pages.list.phase === "ready") && <span className="n">{pages.rows.length}{pages.list.next ? "+" : ""}</span>}
         </Button>
-        <ul id="sidebar-page" hidden={closed.page} aria-label="Pages">
-          {visiblePages.map((item) => <li key={item.path}>
-            <RouteLink item={item} open={open} className="row" title={item.title} aria-current={item.path === active.path ? "page" : undefined}>
-              <span className="t">{item.title}</span>{item.meta && <span className="m">{item.meta}</span>}
-            </RouteLink>
-          </li>)}
-          {visiblePages.length < pages.length && <li><Button className="row" onClick={() => setClosed({ chat: true, page: false })}>{pages.length - visiblePages.length} more</Button></li>}
-        </ul>
+        <PageTree {...pages} active={active} open={open} hidden={closed.page} />
       </div>
       <RouteLink className="row narrow-settings" item={settings} open={open}><Icon small name="sliders" />Settings</RouteLink>
     </nav>

@@ -5,7 +5,9 @@ import type { RowState } from "../zeta/rowState";
 /** One `/api/chats` row: the chats achilles knows, newest first. */
 export type ApiChat = {
   session_id: string;
+  page_id: string;
   page_title: string;
+  purpose: "chat" | "page_build";
   title: string | null;
   first_title: string | null;
   updated_at: string;

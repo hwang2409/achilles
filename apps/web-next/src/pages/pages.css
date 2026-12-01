@@ -1,0 +1,13 @@
+.page-state p { margin-bottom: var(--s-14); color: var(--fg-2); }
+.pg .tree-action { padding-inline: var(--s-4); }
+.archive ul { margin-block: var(--s-20); border-top: var(--rule) solid var(--line); }
+.archive-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-16); padding-block: var(--s-6); border-bottom: var(--rule) solid var(--line); }
+.archive-row a { flex: 1; min-width: 0; min-height: var(--control); display: flex; flex-direction: column; justify-content: center; padding-inline: var(--s-8); margin-inline-start: calc(var(--s-8) * -1); border-radius: var(--radius-control); }
+.archive-row .t, .archive-row .m { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archive-row .t { color: var(--fg-0); }
+.archive-row .m { color: var(--fg-3); font-size: var(--text-meta); }
+.archive-row p { flex-basis: 100%; color: var(--fg-1); font-size: var(--text-meta); }
+.archive .btn[aria-disabled="true"] { color: var(--fg-3); cursor: default; }
+@media (max-width: 53rem) {
+  .archive .btn, .archive-row a, .pg .tree-action { min-height: var(--touch); }
+}
