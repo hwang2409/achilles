@@ -26,7 +26,7 @@ const endsOpen = (blocks: readonly Block[]): boolean => {
 };
 // fulcrum reads a fence with no closing line as still streaming (a live viewer that follows its tail). A finished
 // message can still end inside a fence (zeta cuts long history text), so it gets the closing line it lost.
-export function closeFence(source: string) {
+function closeFence(source: string) {
   if (!endsOpen(parseMarkdown(source))) return source;
   for (const mark of ["`", "~"]) {
     const closed = `${source}\n${mark.repeat(64)}\n`;
