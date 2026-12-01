@@ -238,6 +238,19 @@ test.each(["not listed", "lost in Zeta"])("a named missing session never opens a
   } finally { f.owner.dispose(); }
 });
 
+test.each(["controller", "observer"] as const)("zeta's session_out_of_scope refusal shows the chat as another project's (%s)", async (role) => {
+  const f = fixture({ role, rpc(method) {
+    // a writer is refused at resume; an observer skips resume and is refused at the history read
+    if (method === "resume" || method === "session_history_and_subscribe") throw Object.assign(new Error("out of scope"), { code: -32602, data: { code: "session_out_of_scope", session_id: "chat" } });
+    return DEFAULT;
+  } });
+  try {
+    f.owner.select(explicit);
+    expect(await phase(f.owner, "missing")).toEqual({ phase: "missing", pageId: "home", sessionId: "chat", otherProject: true });
+    expect(f.methods()).not.toContain("new_session");
+  } finally { f.owner.dispose(); }
+});
+
 test.each(["observer", "controlled_elsewhere"] as const)("%s joins read-only without settings or row writes", async (access) => {
   const f = fixture({ role: access === "observer" ? "observer" : "controller", server: server({ mode: "ask" }), rpc(method, params) {
     // Refusal naming another session skips the reload grace retries.

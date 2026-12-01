@@ -54,8 +54,7 @@ kbd { font: var(--text-meta)/1 var(--font-ui); letter-spacing: .06em; color: var
 .row .m:not(.attention) { color: var(--fg-3); }
 .row[aria-current], .set-nav .row:first-child { background: var(--g-4); color: var(--fg-0); }
 .row[aria-disabled="true"] { color: var(--fg-3); cursor: default; }
-.row-note { display: none; padding: var(--s-2) var(--s-8) var(--s-6) var(--s-24); font-size: var(--text-meta); color: var(--fg-2); }
-.row[aria-disabled="true"]:is(:focus-visible, [data-explained="true"]) + .row-note { display: block; }
+.row-note { padding: 0 var(--s-8) var(--s-6) var(--s-24); font-size: var(--text-meta); color: var(--fg-3); }
 .tree-note { color: var(--fg-3); }
 .tree-action { flex: none; min-height: var(--tree-row); padding-inline: var(--s-8); border-radius: var(--radius-control); color: var(--fg-1); text-decoration: underline; text-underline-offset: var(--s-2); }
 .tree-more { color: var(--fg-2); }
