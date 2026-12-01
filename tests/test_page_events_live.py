@@ -21,7 +21,8 @@ def stream(monkeypatch, tmp_path):
             "VALUES('other','/other','other','then','then')"
         )
         db.execute("UPDATE page SET active_code_revision=1")
-    app = homes.app(bind_host="127.0.0.1")
+    # Keep runtime recovery from settling the job leases these tests claim directly.
+    app = homes.app()
     with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 1234)) as client:
 
         def get(page="home", *, after=None, headers=None, revision=1):
