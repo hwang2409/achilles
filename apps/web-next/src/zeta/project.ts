@@ -83,7 +83,8 @@ export function moveOldChats(projectId: string, open: () => Promise<ZetaClient>,
 async function moveOnce(projectId: string, open: () => Promise<ZetaClient>, prepare: typeof prepareOnServer): Promise<MoveResult | "done" | null> {
   const prepared = await prepare(projectId);
   if (prepared.done === true || typeof prepared.not_configured === "string") return "done";
-  if (typeof prepared.refused === "string") { warnOnce(`achilles old chats stay outside zeta project ${projectId}: server refused migration`); return null; }
+  // this reason comes from the local backup preparation, not from a zeta RPC.
+  if (typeof prepared.refused === "string") { warnOnce(`achilles old chats stay outside zeta project ${projectId}: ${prepared.refused}`); return null; }
   const ids = Array.isArray(prepared.sessions) ? prepared.sessions.filter((id): id is string => typeof id === "string") : [];
   if (!ids.length) return null;
   const client = await open();

@@ -1,5 +1,4 @@
 import type { ZetaClient } from "@fulcrum/zeta";
-import { shellHeaders } from "../shell";
 
 /**
  * The one owner of a chat row's state in the sidebar: what the row shows, and the `last_state` achilles stores for every
@@ -69,7 +68,7 @@ export function subscribeRowWrites(listener: (remote: boolean) => void) {
 
 /** Every chat PATCH: an answered write loads the list again here and in the other tabs of this browser. */
 export async function patchChat(sessionId: string, body: object, fetchFn: typeof fetch = fetch): Promise<Response> {
-  const response = await fetchFn(`/api/chats/${encodeURIComponent(sessionId)}`, { method: "PATCH", headers: { ...shellHeaders(), "content-type": "application/json" }, body: JSON.stringify(body) });
+  const response = await fetchFn(`/api/chats/${encodeURIComponent(sessionId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (response.ok) { notify(false); channel?.postMessage(sessionId); }
   return response;
 }

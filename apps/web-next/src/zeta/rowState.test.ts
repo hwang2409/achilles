@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import * as shell from "../shell";
 import { parkedRows, refreshParked, takeParkedEvent } from "./parked";
-import { forgetRowWrites, keepRowWrites, rowState, subscribeRowWrites, verifyChatStates, writeShownState, type RowState } from "./rowState";
+import { forgetRowWrites, keepRowWrites, patchChat, rowState, subscribeRowWrites, verifyChatStates, writeShownState, type RowState } from "./rowState";
 
 // achilles' chat rows as the server keeps them: each state write adds 1 to state_version, and a write with an expected
 // row is a compare-and-set (the row unchanged when it changed since the read), as in PageStore.update_chat
@@ -27,6 +28,22 @@ beforeEach(() => {
   }) as typeof fetch;
 });
 afterEach(() => { globalThis.fetch = realFetch; });
+
+test("chat PATCH sends JSON but not the captured shell credential", async () => {
+  const auth = spyOn(shell, "shellHeaders").mockReturnValue({ "X-Achilles-Shell": "fixture-shell-token" });
+  let headers = new Headers();
+  const send = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    headers = new Headers(init?.headers);
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  try {
+    await patchChat("c", { last_state: "idle" }, send);
+    expect(headers.get("content-type")).toBe("application/json");
+    expect(headers.has("X-Achilles-Shell")).toBe(false);
+  } finally {
+    auth.mockRestore();
+  }
+});
 
 const event = (data: object) => JSON.stringify({ jsonrpc: "2.0", method: "event", params: { event: "parked_session_changed", session_id: "c", data } });
 type Step =
