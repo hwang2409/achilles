@@ -25,6 +25,7 @@
 .sessions-row-time { text-align: end; }
 .sessions-row[aria-current="page"] { border-left-color: var(--g1-selection); background: var(--g1-selected); }
 .sessions-row strong { font-weight: 500; }
+.sessions-row-other { opacity: .58; }
 .sessions-row[aria-current="page"] strong { font-weight: 650; }
 .sessions-row small, .sessions-row time { color: var(--fulcrum-muted); font-variant-numeric: tabular-nums; }
 .sessions-row time, .sessions-row .sessions-state { font-size: inherit; }

@@ -352,7 +352,7 @@ function createBuildReader(memory: Memory, publish: (live: Live) => void, reload
     // The build became zeta's attached session (plain invalid_params): the live pass reads it now. Every other -32602
     // (session_not_found: absent, another project, project versus none, a child id) is no claim, like -32005.
     else if (code === -32602 && errorData(error)?.code === "invalid_params") run();
-    // The queue holds at most QUEUE_MAX: the next builds on screen join as it drains.
+    // The queue holds at most QUEUE_MAX: the next builds on screen join as it drains. zeta may report session_out_of_scope when a build is outside this serve's project.
     enqueue();
     changed();
   };
