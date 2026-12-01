@@ -171,7 +171,7 @@ test("an empty selection cannot replace an existing home mapping", async () => {
 const zetaRefuses = (code: number) => Object.assign(new Error(`refused ${code}`), { code });
 const accepted = { accepted: true };
 const delivered = { status: "delivered" };
-type Step = "enter" | "open" | "offline" | "controller";
+type Step = "enter" | "open" | "fail" | "cancel" | "offline" | "controller";
 // fail-first on d0f590ba: send -> -32004 -> steer -> -32005 stopped with "no turn is running" (the gate's queued note),
 // and Enter while a new chat opened did nothing: the text stayed in the box and was never sent
 test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; replies?: Record<string, unknown[]>; steps?: Step[]; methods: string[]; queue?: unknown[] }]>([
@@ -186,6 +186,7 @@ test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; r
   ["disconnect at the steer's status: maybe sent", { existing: true, running: true, replies: { steer: [accepted], delivery_status: [new Error("socket closed")] }, methods: ["steer", "delivery_status"], queue: [{ text: "hello", failed: MAYBE_SENT }] }],
   ["Enter while the new chat opens: it waits, then sends once", { opening: true, steps: ["enter", "open"], methods: ["new_session", "session_settings", "send"] }],
   ["Enter while the new chat opens, then a disconnect: it waits for the reconnect", { opening: true, steps: ["enter", "offline", "controller", "open"], methods: ["new_session", "session_settings", "send"] }],
+  ["Enter while the new chat opens, then the open fails: nothing sends, and the row can be cancelled", { opening: true, steps: ["enter", "fail", "cancel"], methods: [] }],
   ["duplicate Enter: one send", { existing: true, steps: ["enter", "enter"], methods: ["send"] }],
 ])("delivery: %s", async (_, { existing = false, opening = false, running = false, replies, steps = ["enter"], methods, queue = [] }) => {
   const f = fixture(`delivery-${existing}-${opening}`, { existing, opening, replies });
@@ -197,6 +198,8 @@ test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; r
     for (const step of steps) {
       if (step === "enter") sends.push(slot.delivery.submit());
       else if (step === "open") f.activeChat.select({ pageKey: `delivery-${existing}-${opening}` });
+      else if (step === "fail") f.chat(() => ({ phase: "error", error: "page not found" }));
+      else if (step === "cancel") slot.delivery.cancel(1);
       else f.network(step);
     }
     await Promise.all(sends);

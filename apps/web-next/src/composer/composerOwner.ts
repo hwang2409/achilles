@@ -74,8 +74,10 @@ export function mountComposer(
     if (!current()) return "read-only";
     const now = access();
     if (now.deliveryWritable) return running() ? "steerable" : "idle";
-    // only a new chat that opens waits: its draft is this tab's, and it takes writes once open (see composerAccess)
-    return now.draftWritable && now.reason === "chat" && !sessionId && !createdId ? "waiting" : "read-only";
+    // only a new chat waits, on this tab's controller connection: while it opens, and after its open failed (its rows can be
+    // cancelled, and they go out if a retry opens it)
+    const phase = activeChat.getSnapshot().phase;
+    return !sessionId && !createdId && controller() && (phase === "loading" || phase === "error") ? "waiting" : "read-only";
   };
   /** This tab's write target, read when an action runs: the controlling client and the attached chat, only while `access` allows delivery. */
   const writer = () => {

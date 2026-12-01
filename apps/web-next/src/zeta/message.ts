@@ -119,22 +119,25 @@ async function deliverOnce(
   onAccepted: () => void,
   images?: ComposerImage[],
 ): Promise<"send" | "steer"> {
-  const first: "send" | "steer" = steer && !images ? "steer" : "send";
-  let used = first;
   // tracked before the request: zeta echoes an accepted message before it answers
   track(deliveryId);
+  // images start a turn or are refused: there is no steer to fall back to
+  if (images) {
+    accepted(await client.request("send_images", { session_id: sessionId, text, images, delivery_id: deliveryId }, { intent }));
+    onAccepted();
+    return "send";
+  }
+  let used: "send" | "steer" = steer ? "steer" : "send";
+  // zeta serve-protocol: "A `send` that arrives right after `turn_end` either starts the turn that carries the steer,
+  // or gets `-32004` because that turn has already started; the client should then retry the text as a `steer`."
+  // A turn can also end between the two (-32005 for the steer). A refused request records no delivery ID, so each
+  // switch reuses it; turns that keep starting and ending under it stop after MAX_SWITCHES and show zeta's refusal.
   for (let switches = 0; ; switches++) {
     try {
-      accepted(await client.request(images ? "send_images" : used, { session_id: sessionId, text, ...(images ? { images } : {}), delivery_id: deliveryId }, { intent }));
+      accepted(await client.request(used, { session_id: sessionId, text, delivery_id: deliveryId }, { intent }));
       break;
     } catch (error) {
-      // images start a turn or are refused: there is no steer to fall back to
-      if (error instanceof DroppedDuplicateError || images) throw error;
-      // zeta serve-protocol: "A `send` that arrives right after `turn_end` either starts the turn that carries the steer,
-      // or gets `-32004` because that turn has already started; the client should then retry the text as a `steer`."
-      // A turn can also end between the two (-32005 for the steer). A refused request records no delivery ID, so each
-      // switch reuses it; turns that keep starting and ending under it stop after MAX_SWITCHES and show zeta's refusal.
-      if (switches >= MAX_SWITCHES || errorCode(error) !== (used === "steer" ? NO_TURN : TURN_RUNNING)) throw error;
+      if (error instanceof DroppedDuplicateError || switches >= MAX_SWITCHES || errorCode(error) !== (used === "steer" ? NO_TURN : TURN_RUNNING)) throw error;
       used = used === "steer" ? "send" : "steer";
     }
   }

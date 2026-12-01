@@ -89,7 +89,7 @@ const busy = (model: ComposerModel) => model.sending || model.queue.length > 0;
 export function submitAction(model: ComposerModel): "send" | "queue" | null {
   if (!canSend(model.state) && model.state !== "waiting") return null;
   if (!model.draft.trim() && !model.images.length) return model.held && model.queue.length ? "queue" : null;
-  return busy(model) || model.state === "waiting" ? "queue" : "send";
+  return busy(model) ? "queue" : "send";
 }
 
 /** The in-flight message, if any. */
