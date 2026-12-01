@@ -17,12 +17,14 @@ function Frame({ pageId, credential, revision, onReload }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [unbuilt, setUnbuilt] = useState(false);
   useLayoutEffect(() => {
     const lifetime = new AbortController();
     let polling = false;
     const onMessage = async (event: MessageEvent) => {
       if (!acceptsBridgeMessage(event, frame.current?.contentWindow ?? null, pageId, revision)) return;
       const message = event.data;
+      if (message.frameError) return setUnbuilt(true);
       if (message.runtimeError) {
         void fetch(`/api/pages/${encodeURIComponent(pageId)}/runtime-error`, { method: "POST", headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" }, body: JSON.stringify({ revision, error: String(message.runtimeError), line: message.line, column: message.column }) })
           .then(async (response) => {
@@ -88,6 +90,7 @@ function Frame({ pageId, credential, revision, onReload }: Props) {
       removeEventListener("message", onMessage);
     };
   }, [credential, pageId, revision]);
+  if (unbuilt) return <div className="page-frame"><FrameNotice kind="unbuilt" onReload={onReload} /></div>;
   return <div className="page-frame">
     {error ? <FrameNotice kind="error" detail={error} onReload={onReload} /> : !loaded && <FrameNotice kind="loading" />}
     <iframe ref={frame} onLoad={() => setLoaded(true)} title="custom page" sandbox="allow-scripts allow-forms allow-downloads allow-modals" src={`/api/pages/${encodeURIComponent(pageId)}/frame`} />

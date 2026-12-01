@@ -33,8 +33,9 @@ export function PageWorkspace({ item, page, phase, detail, catalog, chat, close,
   if (sessionId !== held) hold(sessionId);
   const [show, setShow] = useState<"chat" | "page">("chat");
   const building = usePageBuilding(snapshot, page.id, detail);
-  const state = [building && "building", page.code && `revision ${page.code.version}`, page.failing_jobs && `${page.failing_jobs} failing`]
+  const parts = [building && "building", page.code && `revision ${page.code.version}`, page.failing_jobs && `${page.failing_jobs} failing`]
     .filter(Boolean).join(" · ");
+  const state = parts.charAt(0).toUpperCase() + parts.slice(1);
 
   return <div className="page-ws">
     <div className="page-switch" role="group" aria-label="Show">
@@ -51,7 +52,7 @@ export function PageWorkspace({ item, page, phase, detail, catalog, chat, close,
         <PageCanvas page={page} detail={detail} />
       </section>
       <aside className="pchat" aria-label="Page chat">
-        <h2>page chat</h2>
+        <h2>Page chat</h2>
         <ConnectionNotice connection={chat.connection} view={chat.view} />
         <ChatPane owner={chat.owner} connection={chat.connection} view={chat.view} keys={chat.keys} label="Change this page"
           pageId={sessionId === undefined ? null : page.id} sessionId={sessionId ?? null} adopt={(opened) => hold(opened.sessionId)} />

@@ -40,8 +40,11 @@
 .comp-queue [data-failed] .q-label { color: var(--fg-0); }
 .comp-queue .q-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-1); }
 .comp-queue .q-why { flex-basis: 100%; padding-inline-start: calc(var(--wait-label) + var(--s-8)); color: var(--fg-2); font-size: var(--text-meta); }
-.comp-note { width: min(var(--reading), calc(100% - var(--s-48))); margin: var(--s-6) auto 0; color: var(--fg-2); font-size: var(--text-meta); white-space: pre-wrap; max-height: 30dvh; overflow: auto; }
-.comp-note.problem { color: var(--fg-0); }
+/* a command's output: a bounded block above the box, so the box keeps its place at the bottom */
+.comp-note { display: flex; align-items: flex-start; gap: var(--s-8); width: min(var(--reading), calc(100% - var(--s-48))); margin: 0 auto var(--s-8); padding: var(--s-6) var(--s-6) var(--s-6) var(--s-14); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); background: var(--g-1); }
+.comp-note pre { flex: 1; min-width: 0; max-height: 24dvh; overflow: auto; margin: 0; padding-block: var(--s-4); color: var(--fg-2); font: var(--text-meta)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.comp-note[data-problem] pre { color: var(--fg-0); }
+.comp-note .ib { flex: none; color: var(--fg-2); }
 
 @media (hover: hover) and (pointer: fine) {
   .comp-list [role="option"]:hover { background: var(--hover); }
@@ -51,6 +54,7 @@
   .comp textarea, .comp-vim { font-size: var(--text-input); }
   .comp-wrap { padding-bottom: var(--s-8); }
   /* narrow screens are touch screens: every composer target is at least 40px */
-  .comp .ib, .comp-queue .ib { width: var(--touch); height: var(--touch); }
+  .comp-note pre { max-height: 20dvh; }
+  .comp .ib, .comp-queue .ib, .comp-note .ib { width: var(--touch); height: var(--touch); }
   .comp-queue li, .comp-list [role="option"] { min-height: var(--touch); }
 }

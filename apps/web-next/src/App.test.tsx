@@ -89,3 +89,21 @@ test("Ctrl or Command+. does not change create mode behind an open dialog", asyn
     globalThis.fetch = realFetch;
   }
 });
+
+test("the palette finds a page beyond the loaded rows through the server's title search", async () => {
+  const queries: string[] = [];
+  const pages = createPageCatalogOwner({ fetcher: async (input) => {
+    const q = new URL(String(input), "http://achilles.test").searchParams.get("q");
+    if (q !== null) queries.push(q);
+    const plant = { id: "p108", route: "/plant", title: "Plant watering schedule", updated_at: "", archived_at: null, failing_jobs: 0 };
+    return Response.json({ pages: q?.includes("plant") ? [plant] : [], next: q === null ? "more" : null });
+  } });
+  render(<App catalog={catalog()} {...owners()} pages={pages} />);
+  fireEvent.click(screen.getAllByRole("button", { name: "Open command palette" })[1]);
+  const input = await screen.findByRole("combobox");
+  fireEvent.change(input, { target: { value: "pla" } });
+  fireEvent.change(input, { target: { value: "Plant" } });
+  expect((await screen.findByRole("option", { name: /Plant watering schedule/ })).textContent).toContain("page");
+  expect(queries).toEqual(["plant"]);
+  expect(screen.queryByText("No matches")).toBeNull();
+});

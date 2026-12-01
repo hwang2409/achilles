@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { Button } from "../layout/Button";
 import { chatDestination, type Destination } from "../layout/destinations";
 import { RouteLink, type OpenDestination } from "../layout/RouteLink";
+import { useShowMore } from "../layout/focus";
 import type { CatalogRow, ChatCatalogOwner, ChatList } from "./chatCatalogOwner";
 
 export const useChatCatalog = (owner: ChatCatalogOwner) => useSyncExternalStore(owner.subscribe, owner.getSnapshot);
@@ -13,7 +14,8 @@ export function ChatTree({ list, rows, active, open, more, reload, hidden }: {
   list: ChatList; rows: CatalogRow[]; active: Destination; open: OpenDestination;
   more: () => void; reload: () => void; hidden: boolean;
 }) {
-  return <ul id="sidebar-chat" hidden={hidden} aria-label="Chats" aria-busy={list.phase === "loading"}>
+  const showMore = useShowMore(rows.length, list.more, more);
+  return <ul ref={showMore.list} id="sidebar-chat" hidden={hidden} aria-label="Chats" aria-busy={list.phase === "loading"}>
     {rows.map((row) => {
       const item = rowDestination(row);
       const meta = <span className={row.attention ? "m attention" : "m"}>{row.meta}</span>;
@@ -39,7 +41,7 @@ export function ChatTree({ list, rows, active, open, more, reload, hidden }: {
       <span className="t">Could not load chats</span><Button className="tree-action" onClick={reload}>Retry</Button>
     </li>}
     {list.phase === "ready" && list.next && <li>
-      <Button className="row tree-more" onClick={more} aria-disabled={list.more === "loading"}>
+      <Button className="row tree-more" onClick={showMore.more} aria-disabled={list.more === "loading"}>
         {list.more === "loading" ? "Loading more…" : list.more === "error" ? "Could not load more · Retry" : "Show more"}
       </Button>
     </li>}

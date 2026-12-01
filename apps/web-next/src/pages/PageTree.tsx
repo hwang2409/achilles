@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { Button } from "../layout/Button";
 import { archivedPages, pageDestination, type Destination } from "../layout/destinations";
 import { RouteLink, type OpenDestination } from "../layout/RouteLink";
+import { useShowMore } from "../layout/focus";
 import type { PageCatalogOwner, PageList, PageRow } from "./pageCatalogOwner";
 
 export const usePageCatalog = (owner: PageCatalogOwner) => useSyncExternalStore(owner.subscribe, owner.getSnapshot);
@@ -15,7 +16,8 @@ export function PageTree({ list, rows, archived, active, open, more, reload, hid
   more: () => void; reload: () => void; hidden: boolean;
 }) {
   const archivedLabel = archivedCount(archived);
-  return <ul id="sidebar-page" hidden={hidden} aria-label="Pages" aria-busy={list.phase === "loading"}>
+  const showMore = useShowMore(rows.length, list.more, more);
+  return <ul ref={showMore.list} id="sidebar-page" hidden={hidden} aria-label="Pages" aria-busy={list.phase === "loading"}>
     {rows.map((row) => {
       const item = pageRowDestination(row);
       return <li key={row.id}>
@@ -30,7 +32,7 @@ export function PageTree({ list, rows, archived, active, open, more, reload, hid
       <span className="t">Could not load pages</span><Button className="tree-action" onClick={reload}>Retry</Button>
     </li>}
     {list.phase === "ready" && list.next && <li>
-      <Button className="row tree-more" onClick={more} aria-disabled={list.more === "loading"}>
+      <Button className="row tree-more" onClick={showMore.more} aria-disabled={list.more === "loading"}>
         {list.more === "loading" ? "Loading more…" : list.more === "error" ? "Could not load more · Retry" : "Show more"}
       </Button>
     </li>}

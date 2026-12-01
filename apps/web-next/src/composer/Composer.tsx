@@ -16,12 +16,13 @@ export type ComposerKeys = { enterSends: boolean; vim: boolean };
 
 /**
  * The chat's one message box. `slot` is null while the chat opens; `reason` says why this tab cannot send now (it shows
- * only while the slot is read-only); `locked`: another tab or app controls the chat, so the draft and images are read-only; `meta` is the quiet line under the box (the model); `note` is a command's output.
+ * only while the slot is read-only); `locked`: another tab or app controls the chat, so the draft and images are read-only; `meta` is the quiet line under the box (the model); `note` is a command's output, shown above the box until `closeNote`
+ * (its close button, Esc, or the next send).
  * Every action stays focusable: an unavailable one says why instead of disappearing.
  */
-export function Composer({ slot, draft, reason, locked, meta, note, keys, label = "Message zeta", autoFocus = false }: {
+export function Composer({ slot, draft, reason, locked, meta, note, closeNote = () => {}, keys, label = "Message zeta", autoFocus = false }: {
   slot: ComposerSlot | null; draft: string; reason: string | null; locked: boolean; meta: string | null;
-  note: { text: string; problem?: boolean } | null; keys: ComposerKeys; label?: string;
+  note: { text: string; problem?: boolean } | null; closeNote?: () => void; keys: ComposerKeys; label?: string;
   /** focus the box once, when it first takes typing (it is read-only while the chat opens) */
   autoFocus?: boolean;
 }) {
@@ -37,7 +38,8 @@ export function Composer({ slot, draft, reason, locked, meta, note, keys, label 
   const delivery = slot?.delivery;
   const value = model?.draft ?? draft;
   const edit = (next: string) => { typed.current = next; delivery?.edit(next); };
-  const submit = () => void delivery?.submit();
+  // a send or a new command replaces the last command's output
+  const submit = () => { closeNote(); void delivery?.submit(); };
   const slash = useSlashMenu(id, value, slot?.completions.slash, edit, submit);
   const paths = usePathList(id, slot?.completions.paths, (next, at) => { caret.current = at; edit(next); });
   useLayoutEffect(() => {
@@ -71,6 +73,8 @@ export function Composer({ slot, draft, reason, locked, meta, note, keys, label 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.onKeyDown(event) || paths.onKeyDown(event)) return;
     const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+    // Esc closes the command output first (the box's wrapper does it), then cancels the last queued message
+    if (event.key === "Escape" && note) return;
     if (event.key === "Escape" && model && !value && model.queue.length && model.queue.at(-1) !== inFlight(model) && !composing) {
       event.preventDefault();
       delivery?.cancel();
@@ -93,8 +97,17 @@ export function Composer({ slot, draft, reason, locked, meta, note, keys, label 
     return () => { if (document.activeElement === button || document.activeElement === document.body) focusBox(); };
   };
 
-  return <div className="comp-wrap">
+  return <div className="comp-wrap" onKeyDown={(event) => {
+    if (event.key !== "Escape" || !note || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    closeNote();
+    focusBox();
+  }}>
     {model && delivery && <Queue model={model} delivery={delivery} focus={focusBox} why={why} />}
+    {note && <section className="comp-note" data-problem={note.problem || undefined} aria-label="Command output">
+      <pre role={note.problem ? "alert" : "status"}>{note.text}</pre>
+      <Button className="ib" aria-label="Close command output" title="Close (Esc)" onClick={() => { closeNote(); focusBox(); }}><Icon small name="x" /></Button>
+    </section>}
     <form className="comp" aria-label="Message composer" data-state={model?.state ?? "opening"} aria-busy={model?.sending || model?.stopping || undefined}
       onSubmit={(event) => { event.preventDefault(); focusBox(); submit(); }}
       onPaste={onPaste} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={onDrop}>
@@ -108,7 +121,7 @@ export function Composer({ slot, draft, reason, locked, meta, note, keys, label 
       </ul>}
       {keys.vim ? <VimField value={value} label={label} describedBy={`${id}-status`} readOnly={draftReadOnly} keys={keys} handle={vimBox}
         onEdit={edit} onSubmit={submit} onMode={(mode, note) => setVimMode({ mode, note })} />
-      : draftReadOnly ? <textarea ref={field} rows={1} value={value} placeholder={label} aria-label={label} aria-describedby={`${id}-status`} readOnly />
+      : draftReadOnly ? <textarea ref={field} rows={1} value={value} placeholder={why ? "" : label} aria-label={label} aria-describedby={`${id}-status`} readOnly />
       : <textarea ref={field} rows={1} value={value} placeholder={label} aria-label={label} aria-describedby={`${id}-status`} aria-autocomplete="list"
         {...paths.field} {...slash.field}
         onChange={onChange} onKeyDown={onKeyDown}
@@ -127,7 +140,6 @@ export function Composer({ slot, draft, reason, locked, meta, note, keys, label 
           aria-describedby={why ? `${id}-status` : undefined}><Icon small name="up" /></Button>
       </div>
     </form>
-    {note && <p className={note.problem ? "comp-note problem" : "comp-note"} role={note.problem ? "alert" : "status"}>{note.text}</p>}
   </div>;
 }
 

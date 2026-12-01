@@ -13,6 +13,9 @@ export class TurnEndedUnreadError extends SendRefused {}
 // drops that mean "the turn ended before zeta read it": `turn_end`, and `disconnect` while this connection still answers
 // (zeta found no controller to start the next turn). A stop, a clear, a failed turn, or a restart is never resent.
 const UNREAD_DROPS = new Set(["turn_end", "disconnect"]);
+// the user's Stop dropped the steer: an expected end, not a failed send. The transcript shows it as "not delivered", so the
+// composer lets it go ("stopped") and the messages behind it send.
+const STOPPED = "abort";
 
 const TURN_RUNNING = -32004;
 const NO_TURN = -32005;
@@ -34,13 +37,17 @@ export async function deliverChatMessage(
   onAccepted: () => void = () => {},
   // sent with the text as one `send_images` (never a steer): a resend carries the same images
   images?: ComposerImage[],
-): Promise<"send" | "steer"> {
+): Promise<"send" | "steer" | "stopped"> {
   // the delivery id is the message's intent: a resend with a fresh id takes over its row instead of adding one
   const intent = deliveryId;
   try {
     return await deliverOnce(client, sessionId, text, deliveryId, steer, track, intent, onAccepted, images);
   } catch (error) {
-    if (error instanceof DroppedSteerDeliveryError && UNREAD_DROPS.has(await dropReason(deliveryId) ?? "")) return await sendUnreadSteer(client, sessionId, text, track, intent);
+    if (error instanceof DroppedSteerDeliveryError) {
+      const reason = await dropReason(deliveryId) ?? "";
+      if (UNREAD_DROPS.has(reason)) return await sendUnreadSteer(client, sessionId, text, track, intent);
+      if (reason === STOPPED) return "stopped";
+    }
     const outcome = classify(error);
     if (outcome === "sent") return steer ? "steer" : "send";
     if (outcome !== "resend") throw outcome === "maybe" ? new Error(MAYBE_SENT) : refusal(error);
