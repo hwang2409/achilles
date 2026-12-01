@@ -284,7 +284,7 @@ jobs:
       - run: rm -rf apps/web/dist && cp -R apps/web-next/dist apps/web/dist
       - name: browser eval tasks on the new UI
         timeout-minutes: 10
-        run: DEBUG=pw:protocol DEBUG_FILE=$PWD/.cache/eval-next-protocol.log EVAL_BACKEND=scripted BASE=none REPORT_DIR=.cache/eval-next scripts/eval-watchdog.sh 120 bun scripts/eval.ts --suite browser-controller-slot,bridge-update-delete,review-and-annotate,own-page-edit-create-off,render-after-visual-change,new-chat-during-running-turn,resend-only-on-dropped
+        run: sudo apt-get install -y -q strace >/dev/null && DEBUG=pw:protocol DEBUG_FILE=$PWD/.cache/eval-next-protocol.log EVAL_BACKEND=scripted BASE=none REPORT_DIR=.cache/eval-next scripts/eval-watchdog.sh 120 strace -f -Z -tt -e trace=write,writev,read -o $PWD/.cache/eval-next-strace.log bun scripts/eval.ts --suite browser-controller-slot,bridge-update-delete,review-and-annotate,own-page-edit-create-off,render-after-visual-change,new-chat-during-running-turn,resend-only-on-dropped
       - name: readiness refuses a loading page on the new UI
         timeout-minutes: 5
         run: |
@@ -313,6 +313,7 @@ jobs:
             .cache/eval-next/
             .cache/eval-next-loading/
             .cache/eval-next-protocol.log
+            .cache/eval-next-strace.log
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
