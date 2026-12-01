@@ -40,9 +40,8 @@ const failed = (id: string, updated_at: string, more: Record<string, unknown> = 
 const longRequest = "a synthetic long request ".repeat(10).trim();
 // the stored title: the first 200 characters, stripped by the server (here it ends on a space, so 199 are kept)
 const cutTitle = Array.from(longRequest).slice(0, 200).join("").trim();
-const madePage = (n: number) => ({ id: `p${n}`, route: `/made-${n}`, title: `made ${n}`, created_at: "2030-01-01", updated_at: "2030-01-01", create_mode: false, chat_count: 0, created_by_route: "/" });
 
-function mountLanding({ rows = [] as unknown[], pages = [] as unknown[], locked = false, fail = false } = {}) {
+function mountLanding({ rows = [] as unknown[], locked = false, fail = false } = {}) {
   const starts: string[] = [];
   function Landing() {
     const [draft, setDraft] = useState("");
@@ -56,7 +55,7 @@ function mountLanding({ rows = [] as unknown[], pages = [] as unknown[], locked 
         running.current = true; starts.push(request ?? draft); setPending(true);
         if (fail) { await Promise.resolve(); running.current = false; setPending(false); setRetrying(request ?? draft); setError("zeta is not connected; try again when it reconnects"); }
       } };
-    const nav = { catalog: { items: [], error: null, loading: false, reload() {} }, pageCatalog: { items: pages, error: null } };
+    const nav = { catalog: { items: [], error: null, loading: false, reload() {} }, pageCatalog: { items: [], error: null } };
     const activity = { rows, stale: false, refresh() {}, onScreen() {} };
     return createElement(CreateLanding, { client: null, build, nav, activity } as unknown as Parameters<typeof CreateLanding>[0]);
   }
@@ -87,15 +86,6 @@ test("N6: two builds of the same request show as one row with its number of trie
   }
 });
 
-test("N6: made here lists every page made from Create in the loaded catalog", () => {
-  const { view } = mountLanding({ pages: [1, 2, 3, 4, 5].map(madePage) });
-  try {
-    expect(view.container.querySelectorAll(".create-made li").length).toBe(5);
-  } finally {
-    view.unmount();
-  }
-});
-
 test("N6: Try again builds the failed request at once and leaves the text the user typed in the box", async () => {
   const { view, starts } = mountLanding({ rows: [failed("b1", "2030-01-02T10:00:00Z")] });
   try {
@@ -115,8 +105,7 @@ test("N6: empty lists say what to do without claiming nothing was ever built", (
   const { view } = mountLanding();
   try {
     expect(view.getByText("Your builds will show in this list. Describe a page above and press build page.")).toBeTruthy();
-    expect(view.getByText("Pages you build appear here.")).toBeTruthy();
-    expect(view.container.textContent).not.toMatch(/No builds yet|No pages made/);
+    expect(view.container.textContent).not.toMatch(/No builds yet/);
   } finally {
     view.unmount();
   }

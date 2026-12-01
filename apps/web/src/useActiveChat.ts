@@ -13,7 +13,7 @@ import { MAYBE_SENT, SendRefused } from "./composer/composer-machine";
 import { createChatCreationOwner, StaleCreation, type ChatCreationInput, type ChatCreationOwner, type PendingChat } from "./chatCreation";
 import { applyApprovalMode, ChatBusyError, CONTROLLED_RETRIES, creationApprovalMode, loadSession, openHomeSession, pageBinding, ParkedLimitError, runningSession, SessionControlledError, SessionNotFoundError, TOO_MANY_CHATS } from "./zeta/session";
 import { holdAttached, parkedRows, reclaimHeld, refreshParked, stopParked, watchClosed } from "./zeta/parked";
-import { patchChat, writeShownState, type RowState } from "./zeta/rowState";
+import { noteStoredState, patchChat, writeShownState, type RowState } from "./zeta/rowState";
 import { createTurnEndOwner, whenTurnEnds } from "./zeta/turnEnd";
 import type { ComposerImage } from "./composer/images";
 
@@ -145,12 +145,32 @@ type AttachmentOwner = ReturnType<typeof createAttachmentOwner>;
 async function chatBinding(sessionId: string) {
   const chat = await findChat(sessionId);
   if (!chat) return null;
-  const loaded = await fetch(`/api/pages/${chat.page_id}`, { cache: "no-store" });
+  const read = await readPage(chat.page_id);
+  return read && pageBinding(read.credential, read.page.workspace);
+}
+// a page and its credential from achilles alone (no zeta); null when achilles has no such page
+async function readPage(key: string) {
+  const loaded = await fetch(`/api/pages/${key}`, { cache: "no-store" });
   if (!loaded.ok) return null;
   const page = await loaded.json() as Page;
   const credential = await fetch(`/api/pages/${page.id}/credential`, { headers: shellHeaders(), cache: "no-store" });
   if (!credential.ok) throw new Error(`could not load page credential (${credential.status})`);
-  return pageBinding(((await credential.json()) as { credential: string }).credential, page.workspace);
+  return { page, credential: ((await credential.json()) as { credential: string }).credential };
+}
+/**
+ * The page at this address while no chat shows it (zeta down, or its chat cannot open): the page runs without zeta, so it
+ * still shows; only the chat beside it waits. null while not `wanted`, loading, or when the read fails.
+ */
+export function useAddressPage(wanted: boolean, homeAlias?: string) {
+  const key = keyFromPath(homeAlias);
+  const [read, setRead] = useState<{ key: string; page: Page; credential: string } | null>(null);
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    readPage(key).then((found) => { if (live) setRead(found && { key, ...found }); }, () => {});
+    return () => { live = false; };
+  }, [wanted, key]);
+  return wanted && read?.key === key ? read : null;
 }
 class StaleAttachment extends Error {}
 const requireCurrent = (owner: AttachmentOwner, token: number) => { if (!owner.current(token)) throw new StaleAttachment(); };
@@ -224,6 +244,8 @@ export async function attachPage(
       }
       page.approval_mode = session.approvalMode;
       const storedChat = selectedChat ?? (await findChat(session.id)); requireCurrent(owner, token);
+      // the state achilles already stores is not written again: each write reloads every chat list (an aborted list read per load)
+      if (!reader) noteStoredState(session.id, storedChat?.last_state);
       const userTitled = Boolean(storedChat?.titled_by_user);
       // a chat whose first-message record was lost (a failed PATCH, a closed tab) is repaired from its history
       const historyTitle = storedChat && !userTitled && !(storedChat.message_sent && (storedChat.title || storedChat.first_title)) ? cutTitle(firstUserText(lease.store)) : "";
