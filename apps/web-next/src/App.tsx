@@ -6,7 +6,7 @@ import { Palette } from "./layout/Palette";
 import { RouteLink } from "./layout/RouteLink";
 import { Sidebar, Status, Tabs } from "./layout/WorkspaceChrome";
 import { Chat, ChatMenu, EmptyState, ViewHeader } from "./layout/Placeholders";
-import { Settings, useTheme } from "./layout/Settings";
+import { Settings } from "./settings/Settings";
 import { home, newChat, newPage, settings, type Destination } from "./layout/destinations";
 import { useWorkspace } from "./layout/useWorkspace";
 import { focusFirstVisible } from "./layout/focus";
@@ -28,7 +28,6 @@ export function App({ catalog, pages, page }: { catalog: ChatCatalogOwner; pages
   const { lists: pageLists, rows: liveRows, titles: pageTitles } = usePages(pages, page, active, list.chats);
   // open tabs follow renames: chat rows by path, and page rows and the open page's detail
   useEffect(() => retitle(new Map([...rows.map((row) => [rowDestination(row).path, row.title] as const), ...pageTitles])), [rows, pageTitles]);
-  const [theme, setTheme] = useTheme();
   const [sidebar, setSidebar] = useState(true);
   const [menu, setMenu] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -86,7 +85,7 @@ export function App({ catalog, pages, page }: { catalog: ChatCatalogOwner; pages
       pages={{ list: pageLists.active, rows: liveRows, archived: pageLists.archived, more: () => pages.more("active"), reload: pages.reload }} />
     <Tabs active={active} tabs={workspace.tabs} open={navigate} close={workspace.close} add={() => navigate(home)} />
     <main className="main" aria-label="achilles">
-      {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} /></> : active === settings ? <Settings theme={theme} setTheme={setTheme} /> : isChat ? <Chat item={active} close={workspace.close} />
+      {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} /></> : active === settings ? <Settings open={navigate} /> : isChat ? <Chat item={active} close={workspace.close} />
         : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} />}
     </main>
     <Status isChat={isChat} />
