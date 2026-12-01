@@ -164,6 +164,17 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
     deliveryFaults.push({ step: step.id, page_id: tab.pageId, chat: step.chat, fault: fault.kind, text: fault.text, fired: fault.fired, sent: fault.sent, shown });
     if (shown) await row.getByRole("button", { name: /^Cancel message: / }).click();
   }
+  // the faulted send settles, the quiet wait shows any resend, then its row is recorded. a call such as count() has no
+  // timeout, so a page whose script stops answering would hold the run: fail with whether it still runs a script instead
+  async function settleFault(step: TaskStep, tab: Tab) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(async () => {
+      const alive = await Promise.race([tab.page.evaluate(() => true).catch(() => false), Bun.sleep(2_000).then(() => false)]);
+      reject(new Error(`${step.id}: the page did not settle after the ${tab.fault?.kind ?? "delivery"} fault in ${(2 * READY_MS + QUIET_MS) / 1000} s; it ${alive ? "still runs" : "no longer runs"} a script`));
+    }, 2 * READY_MS + QUIET_MS); });
+    try { await Promise.race([(async () => { await ready(tab); await tab.page.waitForTimeout(QUIET_MS); await recordFault(step, tab); })(), late]); }
+    finally { clearTimeout(timer); }
+  }
   // a frame the page already has, or the first matching one it receives before the ready deadline
   function waitFrame(tab: Tab, find: () => Frame | undefined) {
     return new Promise<Frame | undefined>(resolve => {
@@ -212,7 +223,7 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
       // zeta never got the text, so no turn starts: the page settles on a failed row; the quiet wait shows any resend
       if (fault === "evicted_unknown" || fault === "closed_before_send") {
         await queued(tab).and(tab.page.locator("[data-failed]")).filter({ hasText: step.prompt! }).first().waitFor({ timeout: READY_MS });
-        await ready(tab); await tab.page.waitForTimeout(QUIET_MS); await recordFault(step, tab); log(`${step.id}: settled with no turn`);
+        await settleFault(step, tab); log(`${step.id}: settled with no turn`);
         return { sessionId: tab.sessionId, prior, history: await observer.sessionHistory(tab.sessionId), check: async () => {} };
       }
       const aborted = new Promise<never>((_, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true })); aborted.catch(() => undefined);
@@ -240,7 +251,7 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
         await Promise.race([woken, aborted, Bun.sleep(1_000)]);
       }
       armed = undefined; await chain; if (chainError) throw chainError; log(`${step.id}: turn ended`);
-      if (fault) { await ready(tab); await tab.page.waitForTimeout(QUIET_MS); await recordFault(step, tab); log(`${step.id}: fault recorded`); }
+      if (fault) { await settleFault(step, tab); log(`${step.id}: fault recorded`); }
       const row = reloads.find(item => item.step === step.id);
       return { sessionId: tab.sessionId, prior, history, check: async (answer: string | undefined) => {
         if (!row?.fired) return;
