@@ -23,6 +23,19 @@ const sectionOf = (hash: string) => sections.find(([id]) => `#${id}` === hash)?.
 let login: ReturnType<typeof createAccountLogin> | null = null;
 const accountLogin = () => login ??= createAccountLogin(liveConnection());
 
+/** The address follows the open section. On a narrow screen opening one adds a history entry, so Back (and the
+ * in-app way up) returns to the list; elsewhere the entry is replaced. `pushed`: this tab added the current entry. */
+function sectionHistory(pushed: { current: boolean }, next: Section | null, narrow: boolean) {
+  if (next && narrow && !pushed.current) {
+    pushed.current = true;
+    history.pushState(null, "", `#${next}`);
+  } else if (next) history.replaceState(null, "", `#${next}`);
+  else if (pushed.current) {
+    pushed.current = false;
+    history.back();
+  } else history.replaceState(null, "", location.pathname + location.search);
+}
+
 /** Settings as a tab: a section list beside the open section; on a narrow screen the list, then one section at a time. */
 export function Settings({ open }: { open: OpenDestination }) {
   const [back] = useState(() => returnTarget(location.search));
@@ -50,14 +63,7 @@ export function Settings({ open }: { open: OpenDestination }) {
   const show = (next: Section | null, from: HTMLElement) => {
     flushSync(() => { if (next) setSection(next); setDrilled(next !== null); });
     const narrow = from.offsetParent === null;
-    if (next) {
-      if (narrow && !pushed.current) history.pushState(null, "", `#${next}`);
-      else history.replaceState(null, "", `#${next}`);
-      pushed.current ||= narrow;
-    } else if (pushed.current) {
-      pushed.current = false;
-      history.back();
-    } else history.replaceState(null, "", location.pathname + location.search);
+    sectionHistory(pushed, next, narrow);
     if (narrow) (next ? body.current?.querySelector("h1") : nav.current?.querySelector<HTMLElement>("[aria-current]"))?.focus();
   };
   return <div className="set" data-drilled={drilled}>

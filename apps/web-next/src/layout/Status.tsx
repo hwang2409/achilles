@@ -70,7 +70,7 @@ export function Status({ view, readOnly, approvals, mode }: { view: ConnectionVi
   const server = useSyncExternalStore(serverReach.subscribe, serverReach.getSnapshot);
   const word = server ? view.word : "achilles server is not reachable";
   return <footer className="status" aria-label="Workspace status">
-    {server && !view.problem && readOnly && <span>read-only</span>}
+    {server && !view.problem && view.word === "connected" && readOnly && <span>read-only</span>}
     <span className="grow" />
     {/* the shown page's create mode, a visible on/off toggle on every tab; only a change is announced */}
     {mode.on !== null && <Button className="mode" aria-label="Create mode" aria-pressed={mode.on} aria-disabled={mode.pending || undefined}

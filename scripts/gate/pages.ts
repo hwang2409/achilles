@@ -146,7 +146,7 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
   await journey("page history restore creates a new revision", async () => {
     const { page, tab } = await open("/pages/home");
     await tab.frame.getByRole("heading", { name: "gate home", exact: true }).waitFor();
-    await page.getByText("revision 2", { exact: true }).filter({ visible: true }).first().waitFor();
+    await page.getByText("Revision 2", { exact: true }).filter({ visible: true }).first().waitFor();
     // restoring code needs create mode on this page: the status bar's switch follows the active page
     const mode = page.getByRole("contentinfo", { name: "Workspace status" }).getByRole("button", { name: "Create mode", exact: true });
     await mode.click();
@@ -158,7 +158,7 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     await history.getByText("Restored revision 1 as revision 3.", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await history.waitFor({ state: "detached" });
-    await page.getByText("revision 3", { exact: true }).filter({ visible: true }).first().waitFor();
+    await page.getByText("Revision 3", { exact: true }).filter({ visible: true }).first().waitFor();
     // revision 3 runs revision 1's code
     await tab.frame.getByRole("heading", { name: "gate home v1", exact: true }).waitFor();
     await mode.click();

@@ -383,7 +383,8 @@ def create_app(bind_host: str | None = None) -> Starlette:
             status_code=404,
             headers={
                 "content-security-policy": (
-                    "default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts"
+                    "default-src 'none'; script-src 'unsafe-inline'; "
+                    "frame-ancestors 'self'; sandbox allow-scripts"
                 ),
                 "cache-control": "no-store",
             },
