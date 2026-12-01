@@ -6,5 +6,5 @@ afterEach(cleanup);
 
 test("renders the achilles main landmark", () => {
   render(<App />);
-  expect(screen.getByRole("main").textContent).toBe("achilles");
+  expect(screen.getByRole("main", { name: "achilles" }).textContent).toContain("No chat open");
 });
