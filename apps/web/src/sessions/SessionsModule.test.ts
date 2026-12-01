@@ -81,6 +81,15 @@ test("a session held by another process keeps the owned notice", async () => {
   expect([button.hasAttribute("disabled"), !!(await screen.findByText(sessionOwned))]).toEqual([true, true]);
 });
 
+test("an unknown scope does not make a chat unavailable", async () => {
+  const continued: string[] = [];
+  mount({ unknown: 0 }, "/sessions/unknown", { unknown: { in_scope: null } }, async (id) => { continued.push(id); return null; });
+  const button = await screen.findByRole("button", { name: "Continue in chat" });
+  expect(screen.queryByText("Other project · open it in Zeta")).toBeNull();
+  button.click();
+  expect(continued).toEqual(["unknown"]);
+});
+
 test("a session another zeta process holds reads open elsewhere, never running", async () => {
   // zeta f5efa62d reports "unknown" for an idle tui or serve holder; achilles must not guess "running"
   mount({ held: 0, free: 0 }, "/", { held: { in_use: true, resident: false } }, undefined, { held: "unknown", free: "unknown" });

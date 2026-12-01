@@ -92,7 +92,7 @@ function StateTag({ state, held }: { state: SessionRow["status"]; held: boolean 
 const heldElsewhere = (row: SessionRow) => row.inUse && !row.resident;
 
 /** zeta lists this chat, but its current serve scope cannot read or continue it. */
-const otherProjectChat = (row: SessionRow) => !(row.inScope || row.resident);
+const otherProjectChat = (row: SessionRow) => row.inScope === false && !row.resident;
 
 type ProjectNames = ReadonlyMap<string, string>;
 // shortcut: reads at most 20 pages of projects; a later project shows as "Unknown project" until zeta pages faster
