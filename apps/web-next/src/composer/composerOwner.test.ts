@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { createRunStore } from "@fulcrum/core";
 import type { ZetaClient } from "@fulcrum/zeta";
 import type { ActiveChatSnapshot } from "../chat/activeChatOwner";
@@ -7,6 +7,8 @@ import { createChatCreationOwner } from "./chatCreation";
 import { MAYBE_SENT } from "./composer-machine";
 import * as owner from "./composerOwner";
 import { mountComposer } from "./composerOwner";
+
+afterEach(() => sessionStorage.clear());
 
 function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false, existingMapping = false } = {}) {
   const id = `session-${pageId}`;
@@ -67,7 +69,7 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
   const creation = createChatCreationOwner(localStorage, request);
-  return { rpc, writes, registered, id, store, selections, sockets, activeChat, creation, get mappingWrites() { return mappingWrites; },
+  return { rpc, writes, registered, request, get createMode() { return createMode; }, id, store, selections, sockets, activeChat, creation, get mappingWrites() { return mappingWrites; },
     mount: (sessionId = existing ? id : null, purpose?: "page_build") => mountComposer(activeChat, { pageId, sessionId, purpose }, { connection, request, creation }),
     network(mode: "offline" | "observer" | "controller") {
       online = mode === "offline" ? null : client;
@@ -76,6 +78,11 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
       for (const listener of [...sockets]) listener();
     },
     loseReply() { failSend = true; },
+    /** a page load: a new creation owner over the same storage, and the new page's empty selection */
+    reload(purpose?: "page_build") {
+      activeChat.select({ pageKey: pageId });
+      return mountComposer(activeChat, { pageId, sessionId: null, purpose }, { connection, request, creation: createChatCreationOwner(localStorage, request) });
+    },
     /** the active chat changes to `next` (built from the ready chat this fixture opens) */
     chat(next: (ready: Extract<ActiveChatSnapshot, { phase: "ready" }>) => ActiveChatSnapshot) {
       chat = next(ready() as Extract<ActiveChatSnapshot, { phase: "ready" }>);
@@ -183,6 +190,8 @@ test("a build whose chat was made but not saved keeps the prompt; only an explic
     await slot.delivery.submit();
     expect(slot.delivery.getModel().queue).toMatchObject([{ text: "a synthetic reading list", failed: "could not save chat (503)" }]);
     expect(f.creation.status("build-partial", "page_build").pending).toMatchObject({ sessionId: f.id, purpose: "page_build", stage: "created" });
+    await Promise.resolve();
+    expect(f.createMode).toBe(false); // nothing can call create_page, so the build gives create mode back
     // no automatic retry: nothing more goes out until the user asks
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(f.rpc.map(([method]) => method)).toEqual(["new_session"]);
@@ -191,8 +200,48 @@ test("a build whose chat was made but not saved keeps the prompt; only an explic
     expect(f.rpc[2][1]).toMatchObject({ session_id: f.id, text: "a synthetic reading list" });
     expect(f.registered).toEqual([{ session_id: f.id, purpose: "page_build" }, { session_id: f.id, purpose: "page_build" }]);
     expect(f.creation.status("build-partial", "page_build").pending).toBeNull();
+    expect(f.createMode).toBe(true);
     expect(slot.delivery.getModel().queue).toEqual([]);
   } finally { slot.dispose(); }
+});
+
+test("a reload before the New page tab took its build chat resumes that chat: no second chat or page", async () => {
+  const f = fixture("build-reload");
+  const slot = f.mount(null, "page_build");
+  let again: ReturnType<typeof f.mount> | undefined;
+  try {
+    slot.delivery.edit("a synthetic reading list");
+    await slot.delivery.submit();
+    // the page unloads before the tab became the build chat's tab; the reloaded New page is sent again
+    slot.dispose();
+    again = f.reload("page_build");
+    again.delivery.edit("make it dark");
+    await again.delivery.submit();
+    expect(f.rpc.filter(([method]) => method === "new_session")).toHaveLength(1);
+    expect(f.rpc.filter(([method]) => method === "send").map(([, params]) => params.session_id)).toEqual([f.id, f.id]);
+    expect(f.registered).toHaveLength(1);
+  } finally { slot.dispose(); again?.dispose(); }
+});
+
+test("a build's create mode ends with the build: a later ordinary home chat has no create authority", async () => {
+  const f = fixture("build-lease");
+  const build = f.mount(null, "page_build");
+  let ordinary: ReturnType<typeof f.mount> | undefined;
+  try {
+    build.delivery.edit("a synthetic reading list");
+    await build.delivery.submit();
+    expect(f.createMode).toBe(true);
+    // the receipt saw the build's turn end
+    const { end } = await import("../pages/buildOwner");
+    await end("build-lease", f.id, f.request);
+    expect(f.createMode).toBe(false);
+    build.dispose();
+    ordinary = f.reload();
+    ordinary.delivery.edit("an ordinary question");
+    await ordinary.delivery.submit();
+    expect(f.writes.filter((write) => write.endsWith("/create-mode"))).toHaveLength(2);
+    expect(f.createMode).toBe(false);
+  } finally { build.dispose(); ordinary?.dispose(); }
 });
 
 test("composer access: one rule for the draft and for delivery, across control and connection changes", async () => {

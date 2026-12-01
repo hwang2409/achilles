@@ -22,7 +22,7 @@ import type { PageCatalogOwner } from "./pages/pageCatalogOwner";
 import type { PageDetailOwner } from "./pages/pageDetailOwner";
 import { PageTab, usePages } from "./pages/PageTab";
 import type { BuiltPage } from "./pages/buildActivity";
-import { isWatched } from "./pages/BuildReceipt";
+import { followParked, isBuild } from "./pages/buildOwner";
 import "./layout/tokens.css";
 import "./layout/chrome.css";
 import "./layout/workspace.css";
@@ -34,6 +34,7 @@ export function App({ catalog, pages, page, chat, connection }: {
   const { list, scopes } = useChatCatalog(catalog);
   const rows = useMemo(() => catalogRows(list.chats, scopes), [list.chats, scopes]);
   useEffect(() => catalog.start(), [catalog]);
+  useEffect(() => followParked(connection, NEW_CHAT_PAGE), [connection]);
   const { active, retitle } = workspace;
   const { lists: pageLists, rows: liveRows, titles: pageTitles, page: openPage } = usePages(pages, page, active, list.chats);
   // open tabs follow renames: chat rows by path, and page rows and the open page's detail
@@ -61,7 +62,7 @@ export function App({ catalog, pages, page, chat, connection }: {
   const readOnly = chatState.phase === "ready" && (chatState.sessionId === chatId || chatState.pageId === livePage) && chatState.access !== "controller";
   const mainRef = useRef<HTMLElement>(null);
   // a page build chat shows its build receipt; this tab's own New page build is one before the catalog lists it
-  const build = chatId !== null && (list.chats.some((row) => row.session_id === chatId && row.purpose === "page_build") || isWatched(chatId));
+  const build = chatId !== null && (list.chats.some((row) => row.session_id === chatId && row.purpose === "page_build") || isBuild(chatId));
   const openBuilt = (built: BuiltPage) => { pages.reload(); navigate(pageDestination(built.id, built.title)); };
   // a new chat or new page tab becomes the chat its first send created
   const replaceTab = (from: Destination, to: Destination) => { workspace.replace(from, to); catalog.reload(); };

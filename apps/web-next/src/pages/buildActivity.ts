@@ -66,7 +66,10 @@ export function readBuild(store: Pick<RunStore, "getState" | "getItem">): Build 
     answered = item?.type !== "user";
     if (item?.type === "user") {
       if (request === undefined && item.event.type === "user_message") request = item.event.text.trim();
-      errored = false; // an error before the newest message belongs to an earlier turn
+      // an error or a failed create_page before the newest message belongs to an earlier turn
+      errored = false;
+      lastCreateFailed = false;
+      failure = undefined;
     }
     if (item?.type === "error") errored = true;
     if (item?.type === "approval" && !item.ended) approval = true;

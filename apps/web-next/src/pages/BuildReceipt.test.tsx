@@ -3,7 +3,8 @@ import { afterEach, expect, test } from "bun:test";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { createRunStore, type RunEvent } from "@fulcrum/core";
 import { fromZetaHistory } from "@fulcrum/zeta";
-import { BuildReceipt, isWatched, watchBuild } from "./BuildReceipt";
+import { BuildReceipt } from "./BuildReceipt";
+import { bind, openOnce } from "./buildOwner";
 import type { BuiltPage } from "./buildActivity";
 
 afterEach(() => { cleanup(); sessionStorage.clear(); });
@@ -23,7 +24,7 @@ function storeOf(rows: unknown[], running = false) {
 
 test("N6: a failed build says why, and Try again sends the same request once, even on a double click", () => {
   const sent: string[] = [];
-  const view = render(<BuildReceipt sessionId="s-build" store={storeOf([user, call, failed])} retry={(text) => sent.push(text)} open={() => {}} />);
+  const view = render(<BuildReceipt pageId="home" sessionId="s-build" store={storeOf([user, call, failed])} retry={(text) => sent.push(text)} open={() => {}} />);
   expect(view.getByRole("status").textContent).toContain("Page build isolation is unavailable.");
   const again = view.getByRole("button", { name: "Try again" });
   fireEvent.click(again);
@@ -34,17 +35,17 @@ test("N6: a failed build says why, and Try again sends the same request once, ev
 test("a build this tab started opens its page once when it is done; a build it did not start only offers it", async () => {
   const opened: BuiltPage[] = [];
   const store = storeOf([user, call], true);
-  watchBuild("s-mine");
-  const mine = render(<BuildReceipt sessionId="s-mine" store={store} retry={null} open={(page) => opened.push(page)} />);
+  bind("s-mine");
+  const mine = render(<BuildReceipt pageId="home" sessionId="s-mine" store={store} retry={null} open={(page) => opened.push(page)} />);
   expect(mine.getByRole("status").textContent).toBe("Building the page…");
   expect(opened).toEqual([]);
   await act(async () => { for (const event of [...fromZetaHistory([built]), { type: "run_end" } as RunEvent]) store.dispatch(event); });
   expect(opened).toEqual([{ id: "p-reading", route: "/reading-list", title: "reading list" }]);
-  expect(isWatched("s-mine")).toBe(false);
-  mine.rerender(<BuildReceipt sessionId="s-mine" store={store} retry={null} open={(page) => opened.push(page)} />);
+  expect(openOnce("s-mine")).toBe(false);
+  mine.rerender(<BuildReceipt pageId="home" sessionId="s-mine" store={store} retry={null} open={(page) => opened.push(page)} />);
   expect(opened).toHaveLength(1);
   cleanup();
-  const other = render(<BuildReceipt sessionId="s-other" store={storeOf([user, call, built])} retry={null} open={(page) => opened.push(page)} />);
+  const other = render(<BuildReceipt pageId="home" sessionId="s-other" store={storeOf([user, call, built])} retry={null} open={(page) => opened.push(page)} />);
   expect(opened).toHaveLength(1);
   fireEvent.click(other.getByRole("button", { name: "Open page" }));
   expect(opened).toHaveLength(2);

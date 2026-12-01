@@ -11,6 +11,7 @@ import type { DeliveryOptions } from "./composerDelivery";
 import { draftStore } from "./draftStore";
 import { IMAGE_FEATURE, IMAGE_REQUEST } from "./images";
 import { completionSource } from "./completionSource";
+import { bind, end, isBuild, lease, unadopted } from "../pages/buildOwner";
 
 /** `purpose: "page_build"`: the first send creates a page build chat (create mode on, never the page's mapped chat). */
 export type ComposerTarget = { pageId: string; sessionId: string | null; purpose?: "page_build" };
@@ -73,7 +74,35 @@ export function mountComposer(
     return current() && access().deliveryWritable && client && chat ? { client, chat } : undefined;
   };
 
+  /** Selects `id` on this page and resolves once the active chat shows it. */
+  const attachTo = (client: ZetaClient, id: string) => new Promise<Ready>((resolve, reject) => {
+    const signal = lifetime.signal;
+    const done = (failure?: string, chat?: Ready) => {
+      unsubChat(); unsubConnection(); signal.removeEventListener("abort", check);
+      if (chat) resolve(chat); else reject(new Error(failure));
+    };
+    const check = () => {
+      if (signal.aborted || controller() !== client) return done("the chat changed while attaching");
+      const chat = activeChat.getSnapshot();
+      if (chat.phase === "loading") return;
+      if (chat.phase === "ready" && chat.sessionId === id && chat.pageId === pageId) return done(undefined, chat);
+      done(chat.phase === "error" ? chat.error : "could not attach the new chat");
+    };
+    const unsubChat = activeChat.subscribe(check);
+    const unsubConnection = connection.subscribe(check);
+    signal.addEventListener("abort", check, { once: true });
+    activeChat.select({ pageKey: pageId, sessionId: id });
+    check();
+  });
+
   async function createFirst(client: ZetaClient): Promise<Ready> {
+    // a reload before this tab took the build's chat: the build resumes there, it never makes a second chat (and page)
+    const resumed = purpose && unadopted();
+    if (resumed) {
+      createdId = resumed;
+      await lease(pageId, resumed, undefined, request);
+      return await attachTo(client, resumed);
+    }
     const signal = lifetime.signal;
     const url = `/api/pages/${encodeURIComponent(pageId)}`;
     const read = async <T,>(path: string): Promise<T> => {
@@ -85,9 +114,8 @@ export function mountComposer(
     const { credential } = await read<{ credential: string }>(`${url}/credential`);
     if (!empty() || !current() || controller() !== client) throw new Error("the chat changed before it could be created");
     // a build needs create_page: create mode goes on before zeta makes the session, so its first tool list has it
-    if (purpose && !page.create_mode) {
-      const response = await request(`${url}/create-mode`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: true }), signal });
-      if (!response.ok) throw new Error(`could not turn on create mode (${response.status})`);
+    if (purpose) {
+      await lease(pageId, null, page.create_mode === true, request);
       if (!empty() || !current() || controller() !== client) throw new Error("the chat changed before it could be created");
     }
     const attached = await creation.ensure({
@@ -96,26 +124,15 @@ export function mountComposer(
         ...(page.zeta_session_id === null && !purpose ? { mapExpectedSessionId: null } : {}), },
       current,
       connected: () => controller() === client,
-      attach: (id) => new Promise<Ready>((resolve, reject) => {
+      attach: (id) => {
         const pending = creation.status(pageId, purpose).pending;
-        if (pending?.sessionId === id) createdId = id;
-        const done = (failure?: string, chat?: Ready) => {
-          unsubChat(); unsubConnection(); signal.removeEventListener("abort", check);
-          if (chat) resolve(chat); else reject(new Error(failure));
-        };
-        const check = () => {
-          if (signal.aborted || controller() !== client) return done("the chat changed while attaching");
-          const chat = activeChat.getSnapshot();
-          if (chat.phase === "loading") return;
-          if (chat.phase === "ready" && chat.sessionId === id && chat.pageId === pageId) return done(undefined, chat);
-          done(chat.phase === "error" ? chat.error : "could not attach the new chat");
-        };
-        const unsubChat = activeChat.subscribe(check);
-        const unsubConnection = connection.subscribe(check);
-        signal.addEventListener("abort", check, { once: true });
-        activeChat.select({ pageKey: pageId, sessionId: id });
-        check();
-      }),
+        if (pending?.sessionId === id) {
+          createdId = id;
+          // before the creation owner forgets its pending record, so a reload always finds this build's chat
+          if (purpose) bind(id);
+        }
+        return attachTo(client, id);
+      },
     })!;
     if (attached.sessionId !== createdId) throw new Error("another tab opened this page before the message was sent");
     return attached;
@@ -131,13 +148,23 @@ export function mountComposer(
       if (intent.images && !(supportsFeature(client, IMAGE_FEATURE) && supportsRequest(client, IMAGE_REQUEST))) throw new Error("this zeta does not accept images");
       const existing = ready();
       if (!existing && !empty()) throw new Error("this chat is not attached");
-      const target = existing ?? await createFirst(client);
-      if (!current() || controller() !== client || !access().deliveryWritable) throw new Error("this chat is not writable");
+      // a build's sends need create mode; it ends with the build's turn (the receipt), or here when nothing runs
+      const build = purpose !== undefined || (existing !== undefined && isBuild(existing.sessionId));
+      let target: Ready;
       const id = intent.deliveryId ?? crypto.randomUUID();
+      try {
+        if (existing && build) await lease(pageId, existing.sessionId, undefined, request);
+        target = existing ?? await createFirst(client);
+        if (!current() || controller() !== client || !access().deliveryWritable) throw new Error("this chat is not writable");
+      } catch (error) {
+        if (build) void end(pageId, existing?.sessionId ?? createdId ?? null, request).catch(() => {});
+        throw error;
+      }
       try {
         await deliverChatMessage(client, target.sessionId, text, id, Boolean(existing && intent.steer), track, (deliveryId) => steerDropReason(target.store, deliveryId), undefined, intent.images);
       } catch (error) {
         if (error instanceof TurnEndedUnreadError) target.store.dispatch({ type: "delivery_status", delivery_id: id, method: "steer", status: "dropped", content: "", reason: "turn_end" });
+        if (build && !running()) void end(pageId, target.sessionId, request).catch(() => {});
         throw error;
       }
       const first = cutTitle(text.trim() ? text : intent.images?.map((image) => image.name).join(", ") ?? "");

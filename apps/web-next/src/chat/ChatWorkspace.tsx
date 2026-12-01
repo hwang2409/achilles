@@ -10,6 +10,7 @@ import type { ComposerAccess } from "../composer/composerOwner";
 import { newChatKey } from "../composer/chatCreation";
 import { BuildReceipt } from "../pages/BuildReceipt";
 import type { BuiltPage } from "../pages/buildActivity";
+import { claim } from "../pages/buildOwner";
 import { createApprovalDecider } from "../zeta/approvals";
 import type { Connection } from "../zeta/connection";
 import type { ActiveChatOwner, ActiveChatSnapshot } from "./activeChatOwner";
@@ -123,7 +124,7 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
 
   // a build's Try again sends its request as a new message, only while the box is empty and nothing else waits to send
   const idle = slot && access?.deliveryWritable && !slot.model.sending && !slot.model.queue.length && !slot.model.draft.trim() ? slot : null;
-  const retry = idle && ((request: string) => { idle.delivery.edit(request); void idle.delivery.submit(); });
+  const retry = idle && ready && ((request: string) => { claim(ready.sessionId); idle.delivery.edit(request); void idle.delivery.submit(); });
 
   return <>
     <ApprovalContext.Provider value={approvals}>
@@ -131,7 +132,7 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
         <ChatTranscript owner={owner} connection={connection} sessionId={sessionId} />
       </AuthRecoveryContext.Provider>
     </ApprovalContext.Provider>
-    {build && ready && <BuildReceipt sessionId={ready.sessionId} store={ready.store} retry={retry} open={build} />}
+    {build && ready && <BuildReceipt pageId={ready.pageId} sessionId={ready.sessionId} store={ready.store} retry={retry} open={build} />}
     <Composer slot={slot} draft={draftStore.get(sessionId ?? newChatKey(pageId ?? "", purpose))} reason={reason} locked={!access?.draftWritable} meta={ready?.model ?? null} note={note} keys={keys} label={label} />
   </>;
 }

@@ -1,17 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Button } from "../layout/Button";
 import { readBuild, type Build, type BuiltPage, type RunStore } from "./buildActivity";
-
-const WATCH_KEY = "achilles:build-watch";
-const watched = (): string[] => {
-  try { const ids: unknown = JSON.parse(sessionStorage.getItem(WATCH_KEY) ?? "[]"); return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : []; }
-  catch { return []; }
-};
-const writeWatched = (ids: string[]) => { try { sessionStorage.setItem(WATCH_KEY, JSON.stringify(ids)); } catch { /* storage is optional */ } };
-/** This tab started the build `sessionId` (New page): its finished page opens here, also after a reload of this tab. */
-export const watchBuild = (sessionId: string) => writeWatched([...watched().filter((id) => id !== sessionId), sessionId]);
-/** Whether this tab started the build `sessionId` and still waits for its page. */
-export const isWatched = (sessionId: string) => watched().includes(sessionId);
+import { end, openOnce } from "./buildOwner";
 
 const LINE: Record<Build["state"], string> = {
   building: "Building the page…",
@@ -24,19 +14,21 @@ const LINE: Record<Build["state"], string> = {
 /**
  * The receipt of a page build chat: its progress, the pages it built, or why it failed with an explicit Try again.
  * `retry` sends the build's first message again in this chat, or is null while the composer cannot send it now.
- * A build this tab started (`watchBuild`) opens its page once the build is done.
+ * A build this tab started opens its page once when the build is done; a build's end gives back its create mode lease.
  */
-export function BuildReceipt({ sessionId, store, retry, open }: {
-  sessionId: string; store: Pick<RunStore, "getState" | "getItem" | "subscribe">;
+export function BuildReceipt({ pageId, sessionId, store, retry, open }: {
+  pageId: string; sessionId: string; store: Pick<RunStore, "getState" | "getItem" | "subscribe">;
   retry: ((request: string) => void) | null; open: (page: BuiltPage) => void;
 }) {
   useSyncExternalStore(store.subscribe, store.getState); // a new store state renders the build again
   const build = readBuild(store);
   const page = build?.pages.at(-1);
+  const ended = build?.state === "done" || build?.state === "failed" || build?.state === "unfinished";
   useEffect(() => {
-    if (build?.state !== "done" || !page || !isWatched(sessionId)) return;
-    writeWatched(watched().filter((id) => id !== sessionId));
-    open(page);
+    if (ended) void end(pageId, sessionId).catch((error: unknown) => console.error(error));
+  }, [ended, pageId, sessionId]);
+  useEffect(() => {
+    if (build?.state === "done" && page && openOnce(sessionId)) open(page);
   }, [build?.state, page?.id, sessionId]);
   // one Try again per failure: a double click sends the request once
   const tried = useRef(false);
