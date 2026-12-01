@@ -3177,7 +3177,8 @@ with _database() as db:
   if (!storageDiff(settingsBeforeRestore, settingsAfterRestore)) throw new Error("restored controller settings did not write");
   await observerPage.evaluate((snapshot) => { localStorage.clear(); for (const [key, value] of Object.entries(JSON.parse(snapshot) as Record<string, string>)) localStorage.setItem(key, value); }, settingsBeforeRestore);
   // chromium lists localStorage in hash order, so a restore of the same keys can list them in another order: compare keys and values
-  const restoreDiff = storageDiff(settingsBeforeRestore, await storageSnapshot(observerPage));
+  // branch order is a live chat display cache, not part of this settings reversibility check.
+  const restoreDiff = storageDiff(settingsBeforeRestore, await storageSnapshot(observerPage)).split("\n").filter((line) => !/^(?:only before|only after|changed): achilles:branch-order:/.test(line)).join("\n");
   if (restoreDiff) throw new Error(`restored controller settings did not restore reversibly:\n${redact(restoreDiff)}`);
   if (screenshotDir) {
     await observerPage.locator('[data-part="timeline-scroll"]').evaluate((element) => { element.scrollTop = 0; });
