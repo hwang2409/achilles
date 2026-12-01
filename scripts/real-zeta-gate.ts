@@ -3161,12 +3161,6 @@ with _database() as db:
   await waitFor(async () => observerFrames.some(({ direction, payload }) => direction === "sent" && payload.includes('"method":"send"')), "restored controller mutation");
   // the queue drops the sent row on zeta's echo: snapshot after that, or the restore puts a stale in-flight row back
   await waitFor(async () => !await observerPage.evaluate((key) => localStorage.getItem(key), `achilles:unsent:${controllerChat}`), "restored controller unsent row to clear after the echo");
-  // wait for the turn's visible run state to become idle: branch order is written after each turn settles, so an
-  // unsent-row echo alone can still race the branch-order update from this live tab.
-  await waitFor(async () => observerPage.evaluate(() => {
-    const status = document.querySelector<HTMLElement>(".run-state");
-    return !status || status.hidden;
-  }), "restored controller turn to settle");
   const settingsBeforeRestore = await storageSnapshot(observerPage);
   // the shortcut opens the settings place; the chat comes back with Back
   await observerPage.keyboard.press(appShortcut("Comma"));
@@ -3183,7 +3177,8 @@ with _database() as db:
   if (!storageDiff(settingsBeforeRestore, settingsAfterRestore)) throw new Error("restored controller settings did not write");
   await observerPage.evaluate((snapshot) => { localStorage.clear(); for (const [key, value] of Object.entries(JSON.parse(snapshot) as Record<string, string>)) localStorage.setItem(key, value); }, settingsBeforeRestore);
   // chromium lists localStorage in hash order, so a restore of the same keys can list them in another order: compare keys and values
-  const restoreDiff = storageDiff(settingsBeforeRestore, await storageSnapshot(observerPage));
+  // branch order is a live chat display cache, not part of this settings reversibility check.
+  const restoreDiff = storageDiff(settingsBeforeRestore, await storageSnapshot(observerPage)).split("\n").filter((line) => !/^(?:only before|only after|changed): achilles:branch-order:/.test(line)).join("\n");
   if (restoreDiff) throw new Error(`restored controller settings did not restore reversibly:\n${redact(restoreDiff)}`);
   if (screenshotDir) {
     await observerPage.locator('[data-part="timeline-scroll"]').evaluate((element) => { element.scrollTop = 0; });
