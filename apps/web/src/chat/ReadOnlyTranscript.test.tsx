@@ -36,7 +36,7 @@ test("a read-only transcript has no write controls: no branch from here, no appr
   store.dispose();
 });
 
-// web-next has no agents view yet: the row shows the child, never "details unavailable" or a control that goes nowhere
+// the app has no agents view yet: the row shows the child, never "details unavailable" or a control that goes nowhere
 test("a sub-agent row shows its name and task, never 'details unavailable', and no dead link", async () => {
   const store = createRunStore((flush) => flush());
   store.dispatch({ type: "sub_agent", childRunId: "run-1", status: "done", name: "reviewer", task: "check the release", summary: "looks fine" });

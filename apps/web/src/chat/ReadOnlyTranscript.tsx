@@ -30,7 +30,7 @@ function ReadApproval({ id }: { id: string }) {
   </section>;
 }
 
-// web-next has no child-run view yet, so the row only reads; fulcrum's own row would say "details unavailable".
+// the app has no child-run view yet, so the row only reads; fulcrum's own row would say "details unavailable".
 // shortcut: the elapsed time is taken at render and does not tick, until the agents view lands
 function SubAgentRow({ id }: { id: string }) {
   const item = useItem(id);

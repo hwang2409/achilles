@@ -3,8 +3,7 @@ import { createRunStore, type RunEvent } from "@fulcrum/core";
 import { fromZetaHistory } from "@fulcrum/zeta";
 import { readBuild, type Build } from "./buildActivity";
 
-// Carried from apps/web create/buildActivity.test.ts: the same zeta history rows, now replayed into the chat's store
-// (what a reload or a return to the build tab does) instead of read by the old multi-session poller.
+// zeta history rows replayed into the chat's store (what a reload or a return to the build tab does).
 const request = { id: "u", role: "user", content: [{ type: "text", text: "a synthetic reading list" }], tool_result: null };
 // Observed from a scripted create_page call on the pinned real Zeta server.
 const resultContent = '{"detail_filter_matches": [], "digest": "feada5cd77e082c59d63adb88e51218f0c87d61ea66f1b5b28fc3d31d5e01982", "existing": false, "page_id": "06b6531f0662009cf9c8e086", "route": "/reading-list"}';

@@ -79,7 +79,7 @@ async function openMenu(page: PageDetail, server: ReturnType<typeof fakeServer>)
 const textbox = (view: ReturnType<typeof render>, name: string) => view.getByRole("textbox", { name }) as HTMLTextAreaElement;
 const cancel = (view: ReturnType<typeof render>) => fireEvent(view.container.ownerDocument.querySelector("dialog")!, new Event("cancel", { cancelable: true }));
 
-// instructions, carried from the old InstructionsDialog tests
+// instructions
 
 test("instructions open with the text on disk, read fresh each open, and say when they apply", async () => {
   const files = { reading: "answer in french\n" };
