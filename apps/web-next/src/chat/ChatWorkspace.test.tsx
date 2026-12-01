@@ -61,7 +61,7 @@ test("control moves away between render and click: approve, deny, and the accoun
   store.dispose();
 });
 
-test("text typed into a new chat while it opens stays in the box when it opens; nothing sends before then", async () => {
+test("Enter while a new chat opens queues the text and says it waits; nothing sends before then", async () => {
   let chat: ActiveChatSnapshot = { phase: "loading", slow: false, previous: null };
   const listeners = new Set<() => void>();
   const owner = { getSnapshot: () => chat, subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
@@ -79,10 +79,11 @@ test("text typed into a new chat while it opens stays in the box when it opens; 
   const box = ui.getByRole("textbox", { name: "Message zeta" }) as HTMLTextAreaElement;
   await act(async () => { fireEvent.change(box, { target: { value: "typed while opening" } }); });
   await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
-  expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toBe("opening the chat");
+  expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toBe("sends when the chat opens");
+  expect(ui.getByRole("list", { name: "Submitted messages" }).textContent).toContain("typed while opening");
+  expect(box.value).toBe("");
   expect(rpc).toEqual([]);
-
-  chat = { phase: "empty", pageId: "home" };
-  await act(async () => { for (const listener of listeners) listener(); });
-  expect((ui.getByRole("textbox", { name: "Message zeta" }) as HTMLTextAreaElement).value).toBe("typed while opening");
+  // the new chat's queue is the app's one owner: the row must not reach other test files
+  await act(async () => { fireEvent.click(ui.getByRole("button", { name: /^Cancel message/ })); });
+  expect(ui.queryByRole("list", { name: "Submitted messages" })).toBeNull();
 });

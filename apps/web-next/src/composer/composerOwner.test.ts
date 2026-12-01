@@ -11,12 +11,13 @@ import { createCreateModeOwner } from "../pages/createMode";
 
 afterEach(() => sessionStorage.clear());
 
-function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false, existingMapping = false } = {}) {
+/** `replies`: zeta's scripted answers per method, in order (an Error is thrown; a dropped status with `reason` also reaches the store) */
+function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false, existingMapping = false, opening = false, replies = {} as Record<string, unknown[]> } = {}) {
   const id = `session-${pageId}`;
   const store = createRunStore((flush) => flush());
   const ready = (sessionId = id): ActiveChatSnapshot => ({ phase: "ready", pageId, sessionId, store, access: "controller", canWrite: true,
     rebind: false, pendingApprovalMode: null, settingsUnknown: false, model: null, cwd: null, title: "new chat", autoTitle: "new chat", sent: false });
-  let chat = existing ? ready() : { phase: "empty", pageId } as ActiveChatSnapshot;
+  let chat = existing ? ready() : opening ? { phase: "loading", slow: false, previous: null } as ActiveChatSnapshot : { phase: "empty", pageId } as ActiveChatSnapshot;
   const selections = new Set<() => void>(), sockets = new Set<() => void>();
   const subscribe = (listeners: Set<() => void>) => (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
   const activeChat = {
@@ -34,6 +35,13 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
   const client = { features: [], async request(method: string, params: Record<string, unknown>) {
     rpc.push([method, params]);
     writes.push(method);
+    const scripted = replies[method]?.shift();
+    if (scripted instanceof Error) throw scripted;
+    if (scripted) {
+      const { reason } = scripted as { reason?: string };
+      if (reason) store.dispatch({ type: "delivery_status", delivery_id: String(params.delivery_id), method: "steer", status: "dropped", content: "", reason });
+      return scripted;
+    }
     if (method === "new_session") return { session: { session_id: id } };
     if (method === "session_settings") return { approval_mode: "allow" };
     if (method === "send") { if (failSend) throw new Error("socket closed"); return { accepted: true }; }
@@ -158,6 +166,49 @@ test("an empty selection cannot replace an existing home mapping", async () => {
     expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "session_settings", "send"]);
     expect(f.rpc[2][1]).toMatchObject({ session_id: f.id, text: "first prompt" });
   } finally { slot.dispose(); }
+});
+
+const zetaRefuses = (code: number) => Object.assign(new Error(`refused ${code}`), { code });
+const accepted = { accepted: true };
+const delivered = { status: "delivered" };
+type Step = "enter" | "open" | "fail" | "cancel" | "offline" | "controller";
+// fail-first on d0f590ba: send -> -32004 -> steer -> -32005 stopped with "no turn is running" (the gate's queued note),
+// and Enter while a new chat opened did nothing: the text stayed in the box and was never sent
+test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; replies?: Record<string, unknown[]>; steps?: Step[]; methods: string[]; queue?: unknown[] }]>([
+  ["success", { existing: true, methods: ["send"] }],
+  ["a turn runs: steer", { existing: true, running: true, replies: { steer: [accepted], delivery_status: [delivered] }, methods: ["steer", "delivery_status"] }],
+  ["steer, no turn runs: send", { existing: true, running: true, replies: { steer: [zetaRefuses(-32005)] }, methods: ["steer", "send"] }],
+  ["send, a turn runs: steer", { existing: true, replies: { send: [zetaRefuses(-32004)], steer: [accepted], delivery_status: [delivered] }, methods: ["send", "steer", "delivery_status"] }],
+  ["send, a turn runs: steer; it ended: send", { existing: true, replies: { send: [zetaRefuses(-32004)], steer: [zetaRefuses(-32005)] }, methods: ["send", "steer", "send"] }],
+  ["a steer its turn ended unread (disconnect): one send", { existing: true, running: true, replies: { steer: [accepted], delivery_status: [{ status: "dropped", reason: "disconnect" }] }, methods: ["steer", "delivery_status", "send"] }],
+  ["disconnect at send: maybe sent, never resent", { existing: true, replies: { send: [new Error("socket closed")] }, methods: ["send"], queue: [{ text: "hello", failed: MAYBE_SENT }] }],
+  ["disconnect at the steer retry: maybe sent", { existing: true, replies: { send: [zetaRefuses(-32004)], steer: [new Error("socket closed")] }, methods: ["send", "steer"], queue: [{ text: "hello", failed: MAYBE_SENT }] }],
+  ["disconnect at the steer's status: maybe sent", { existing: true, running: true, replies: { steer: [accepted], delivery_status: [new Error("socket closed")] }, methods: ["steer", "delivery_status"], queue: [{ text: "hello", failed: MAYBE_SENT }] }],
+  ["Enter while the new chat opens: it waits, then sends once", { opening: true, steps: ["enter", "open"], methods: ["new_session", "session_settings", "send"] }],
+  ["Enter while the new chat opens, then a disconnect: it waits for the reconnect", { opening: true, steps: ["enter", "offline", "controller", "open"], methods: ["new_session", "session_settings", "send"] }],
+  ["Enter while the new chat opens, then the open fails: nothing sends, and the row can be cancelled", { opening: true, steps: ["enter", "fail", "cancel"], methods: [] }],
+  ["duplicate Enter: one send", { existing: true, steps: ["enter", "enter"], methods: ["send"] }],
+])("delivery: %s", async (_, { existing = false, opening = false, running = false, replies, steps = ["enter"], methods, queue = [] }) => {
+  const f = fixture(`delivery-${existing}-${opening}`, { existing, opening, replies });
+  if (running) f.store.dispatch({ type: "turn_start" });
+  const slot = f.mount();
+  try {
+    slot.delivery.edit("hello");
+    const sends: Promise<void>[] = [];
+    for (const step of steps) {
+      if (step === "enter") sends.push(slot.delivery.submit());
+      else if (step === "open") f.activeChat.select({ pageKey: `delivery-${existing}-${opening}` });
+      else if (step === "fail") f.chat(() => ({ phase: "error", error: "page not found" }));
+      else if (step === "cancel") slot.delivery.cancel(1);
+      else f.network(step);
+    }
+    await Promise.all(sends);
+    for (let tick = 0; tick < 20 && slot.delivery.getModel().sending; tick++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(f.rpc.map(([method]) => method)).toEqual(methods);
+    // every request of one message carries its text, and the chat's model gets it exactly once
+    expect(f.rpc.filter(([method]) => method === "send" || method === "steer").every(([, params]) => params.text === "hello")).toBe(true);
+    expect(slot.delivery.getModel()).toMatchObject({ draft: "", queue });
+  } finally { slot.dispose(); localStorage.clear(); }
 });
 
 type Snapshot = ActiveChatSnapshot;
