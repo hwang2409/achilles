@@ -1,11 +1,14 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { App } from "./App";
+import { createChatCatalogOwner } from "./chat/chatCatalogOwner";
+
+const catalog = () => createChatCatalogOwner({ fetcher: async () => Response.json({ chats: [], next: null }) });
 
 afterEach(cleanup);
 
 test("renders the achilles main landmark", () => {
-  render(<App />);
+  render(<App catalog={catalog()} />);
   expect(screen.getByRole("main", { name: "achilles" }).textContent).toContain("No chat open");
 });
 
@@ -15,7 +18,7 @@ function escapePalette() {
 }
 
 test("closing the palette returns focus to its opener at once", () => {
-  render(<App />);
+  render(<App catalog={catalog()} />);
   const triggers = screen.getAllByRole("button", { name: "Open command palette" });
   fireEvent.click(triggers[1]);
   escapePalette();

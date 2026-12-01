@@ -35,5 +35,5 @@
   font: inherit;
   cursor: pointer;
 }
-.page-frame-notice button:hover { background: var(--hover); }
+@media (hover: hover) and (pointer: fine) { .page-frame-notice button:hover { background: var(--hover); } }
 .page-frame-notice button:focus-visible { outline: var(--rule) solid var(--focus); outline-offset: var(--s-2); }

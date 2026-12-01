@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "./layout/Button";
 import { Icon } from "./layout/Icon";
@@ -10,12 +10,19 @@ import { Settings, useTheme } from "./layout/Settings";
 import { home, newChat, newPage, settings, type Destination } from "./layout/destinations";
 import { useWorkspace } from "./layout/useWorkspace";
 import { focusFirstVisible } from "./layout/focus";
+import { catalogRows, type ChatCatalogOwner } from "./chat/chatCatalogOwner";
+import { rowDestination, useChatCatalog } from "./chat/ChatTree";
 import "./layout/tokens.css";
 import "./layout/chrome.css";
 import "./layout/workspace.css";
 
-export function App() {
+export function App({ catalog }: { catalog: ChatCatalogOwner }) {
   const workspace = useWorkspace();
+  const { list, scopes } = useChatCatalog(catalog);
+  const rows = useMemo(() => catalogRows(list.chats, scopes), [list.chats, scopes]);
+  useEffect(() => catalog.start(), [catalog]);
+  const { retitle } = workspace;
+  useEffect(() => retitle(new Map(rows.map((row) => [rowDestination(row).path, row.title]))), [rows]);
   const { active } = workspace;
   const [theme, setTheme] = useTheme();
   const [sidebar, setSidebar] = useState(true);
@@ -71,13 +78,13 @@ export function App() {
       <span className="grow" />
       <RouteLink className="rb" item={settings} open={navigate} title="Settings" aria-label="Settings" aria-current={active === settings ? "page" : undefined}><Icon name="sliders" /></RouteLink>
     </nav>
-    <Sidebar active={active} open={navigate} showPalette={clickPalette} />
+    <Sidebar active={active} open={navigate} showPalette={clickPalette} chats={{ list, rows, more: catalog.more, reload: catalog.reload }} />
     <Tabs active={active} tabs={workspace.tabs} open={navigate} close={workspace.close} add={() => navigate(home)} />
     <main className="main" aria-label="achilles">
       {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} /></> : active === settings ? <Settings theme={theme} setTheme={setTheme} /> : isChat ? <Chat item={active} close={workspace.close} /> : <Page item={active} />}
     </main>
     <Status isChat={isChat} />
-    {palette && <Palette close={hidePalette} open={(item) => {
+    {palette && <Palette catalog={catalog} close={hidePalette} open={(item) => {
       hidePalette();
       navigate(item);
     }} />}
