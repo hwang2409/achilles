@@ -20,6 +20,7 @@ export type PageLink = {
   chat_count: number;
   created_by_route: string | null;
   archived_at?: string | null;
+  failing_jobs?: number;
 };
 
 export type Chat = {
