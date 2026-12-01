@@ -194,7 +194,7 @@ test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; r
   ["send, a turn runs: steer", { existing: true, replies: { send: [zetaRefuses(-32004)], steer: [accepted], delivery_status: [delivered] }, methods: ["send", "steer", "delivery_status"] }],
   ["send, a turn runs: steer; it ended: send", { existing: true, replies: { send: [zetaRefuses(-32004)], steer: [zetaRefuses(-32005)] }, methods: ["send", "steer", "send"] }],
   ["a steer its turn ended unread (disconnect): one send", { existing: true, running: true, replies: { steer: [accepted], delivery_status: [{ status: "dropped", reason: "disconnect" }] }, methods: ["steer", "delivery_status", "send"], shown: 1 }],
-  // fail-first on 5fbd3e35: zeta read the steer at the next model step and sent no live event, so the transcript hid it until a reload
+  // fail-first on 2e2d0189: zeta read the steer at the next model step and sent no live event, so the transcript hid it until a reload
   ["a steer zeta reads mid-turn (no live event): the composer holds it, then the transcript shows it once", { existing: true, running: true,
     replies: { steer: [accepted], delivery_status: [queued, delivered] }, steps: ["enter", "queued"], methods: ["steer", "delivery_status", "delivery_status"], shown: 1 }],
   ["disconnect at send: maybe sent, never resent", { existing: true, replies: { send: [new Error("socket closed")] }, methods: ["send"], queue: [{ text: "hello", failed: MAYBE_SENT }] }],
