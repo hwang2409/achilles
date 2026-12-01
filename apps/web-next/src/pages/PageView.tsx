@@ -45,6 +45,13 @@ export function PageView({ item, detail, catalog, open, close, chat }: {
   const title = useRef<HTMLElement>(null);
   const current = snapshot.id === pageIdOf(item) ? snapshot : { phase: "loading" as const, page: null };
   const page = current.page;
+  // archived from its menu, the workspace and its panel leave: focus moves to the archived notice, not the body
+  const archivedTitle = useRef<HTMLHeadingElement>(null);
+  const wasLive = useRef<string | null>(null);
+  useEffect(() => {
+    if (page?.archived_at && wasLive.current === page.id && document.activeElement === document.body) archivedTitle.current?.focus();
+    wasLive.current = page && !page.archived_at ? page.id : null;
+  }, [page?.id, page?.archived_at]);
   useEffect(() => {
     if (!restored || !title.current) return;
     title.current.focus();
@@ -65,11 +72,11 @@ export function PageView({ item, detail, catalog, open, close, chat }: {
   const pending = restore.pending(page.id);
   const failed = restore.error(page.id);
 
-  if (!page.archived_at) return <PageWorkspace ref={title} item={item} page={page} phase={current.phase} detail={detail} chat={chat} close={close} />;
+  if (!page.archived_at) return <PageWorkspace ref={title} item={item} page={page} phase={current.phase} detail={detail} catalog={catalog} chat={chat} close={close} />;
   return <>
     <ViewHeader title={page.title} detail={page.code ? `revision ${page.code.version}` : undefined} />
     <section className="empty page-state"><div className="box">
-      <h1>This page is archived</h1>
+      <h1 ref={archivedTitle} tabIndex={-1}>This page is archived</h1>
       <p>{archivedOn(page.archived_at)}. Its records and versions are kept.</p>
       <Button className="empty-action" aria-disabled={pending} onClick={() => void restore.run(page.id).then((done) => {
         if (!done) return;

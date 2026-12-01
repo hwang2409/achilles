@@ -81,7 +81,7 @@ async function readPages(fetcher: Fetcher, archived: boolean, before: string | n
   };
 }
 
-/** Owns the live and archived page lists, their paging, and restore. No DOM. */
+/** Owns the live and archived page lists, their paging, and the writes that move pages between them. No DOM. */
 export function createPageCatalogOwner({ fetcher = fetch }: Options = {}) {
   let snapshot: PageCatalogSnapshot = { active: loading, archived: loading };
   const listeners = new Set<() => void>();
@@ -106,6 +106,10 @@ export function createPageCatalogOwner({ fetcher = fetch }: Options = {}) {
     }
   }
 
+  // PATCH /api/pages/{id}: the one write for rename, archive, and restore; null when achilles is not reachable
+  const patch = (id: string, change: object) => fetcher(`/api/pages/${encodeURIComponent(id)}`, {
+    method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(change),
+  }).catch(() => null);
   const reload = () => {
     void load("active", false);
     void load("archived", false);
@@ -124,10 +128,15 @@ export function createPageCatalogOwner({ fetcher = fetch }: Options = {}) {
     },
     /** Un-archives one page, then reloads both lists; rejects with a readable message. */
     async restore(id: string) {
-      const response = await fetcher(`/api/pages/${encodeURIComponent(id)}`, {
-        method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ archived: false }),
-      }).catch(() => null);
+      const response = await patch(id, { archived: false });
       if (!response?.ok) throw new Error(response?.status === 404 ? "This page no longer exists." : "Could not restore this page. Try again.");
+      reload();
+    },
+    /** Renames or archives one page, then reloads both lists; rejects with the server's reason. */
+    async update(id: string, change: { title: string } | { archived: true }) {
+      const response = await patch(id, change);
+      if (!response) throw new Error("Could not reach achilles. Try again.");
+      if (!response.ok) throw new Error((await response.text().catch(() => "")) || `The page did not change (${response.status}).`);
       reload();
     },
     /** Loads both lists and returns the stop. */
