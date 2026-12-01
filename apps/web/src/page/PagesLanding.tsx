@@ -56,7 +56,7 @@ function PageRow({ page, onChanged }: { page: PageLink; onChanged: () => void })
     <span className="pages-route" id={`page-route-${page.id}`}>{page.route}</span>
     <div className="pages-facts">
       {!Number.isNaN(Date.parse(page.updated_at)) && <span>changed <time dateTime={page.updated_at} title={new Date(page.updated_at).toLocaleString()}>{timeLabel(page.updated_at)}</time></span>}
-      {page.create_mode && <span>Create on</span>}
+      {page.create_mode && <span title="its chats can make new pages">makes pages</span>}
     </div>
   </>;
   // while renaming, the row is not a link: a click in the title field must not open the page

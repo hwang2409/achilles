@@ -843,7 +843,7 @@ with _database() as db:
         await observerTelemetry.evaluate(() => document.fonts.ready.then(() => undefined));
         const notice = observerTelemetry.locator(".telemetry-placeholder");
         if (await notice.evaluate(element => element.scrollTop) !== 0) throw new Error("telemetry recovery must be tested without scrolling");
-        for (const action of [notice.getByRole("button", { name: "Check again", exact: true }), notice.getByRole("link", { name: "Back to chats", exact: true })]) {
+        for (const action of [notice.getByRole("button", { name: "Check again", exact: true }), notice.getByRole("link", { name: "Back to home", exact: true })]) {
           const geometry = await action.evaluate(element => {
             const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
             const hit = element.contains(document.elementFromPoint(left + width / 2, top + height / 2));

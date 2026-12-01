@@ -26,7 +26,7 @@ type Authority = "observer" | "controller";
 // `slot`: like zeta, one controller at a time across every socket (a second controller hello gets -32001); `roles`
 // records each hello role.
 // `freed`: set it to let later controller hellos of an "observer" app through (a slot frees up after load).
-type Options = { vim?: boolean; freed?: { current: boolean }; path?: string; sockets?: EventTarget[]; slot?: boolean; roles?: string[]; browserPreference?: keyof ReturnType<typeof getSettings>; unsent?: boolean; unsentNew?: boolean; pending?: boolean; attached?: boolean; extraChat?: typeof chat; page?: Record<string, unknown>; tool?: object; chat?: object; joined?: object; rpc?: Record<string, (params: Record<string, unknown>, requests: readonly string[]) => object | Promise<object>>; http?: (path: string, method: string) => Response | undefined };
+type Options = { offline?: boolean; vim?: boolean; freed?: { current: boolean }; path?: string; sockets?: EventTarget[]; slot?: boolean; roles?: string[]; browserPreference?: keyof ReturnType<typeof getSettings>; unsent?: boolean; unsentNew?: boolean; pending?: boolean; attached?: boolean; extraChat?: typeof chat; page?: Record<string, unknown>; tool?: object; chat?: object; joined?: object; rpc?: Record<string, (params: Record<string, unknown>, requests: readonly string[]) => object | Promise<object>>; http?: (path: string, method: string) => Response | undefined };
 
 // `reload`: what a browser reload does to this tab: the app and everything it holds in memory start again
 async function withApp(authority: Authority, options: Options, check: (app: RenderResult, writes: string[], requests: string[], emit: (event: object) => void, reload: () => Promise<RenderResult>) => Promise<void>) {
@@ -90,6 +90,7 @@ async function withApp(authority: Authority, options: Options, check: (app: Rend
       const method = init?.method ?? "GET";
       requests.push(`${method} ${path}`);
       if (method !== "GET") writes.push(`${method} ${path}${init?.body ? ` ${String(init.body)}` : ""}`);
+      if (options.offline && path === "/api/zeta/discovery") return new Response("zeta is not running", { status: 503 });
       return options.http?.(path, method) ?? Response.json(path === "/api/zeta/discovery"
         ? { url: "ws://fixture.invalid", controller_token: "fixture-c", observer_token: "fixture-o", origins: [location.origin] }
         : path.startsWith("/api/chats?") ? { chats, next: null, approval_count: options.chat ? 1 : 0 }
@@ -113,7 +114,7 @@ async function withApp(authority: Authority, options: Options, check: (app: Rend
       expect(banner?.getAttribute("hidden")).toBeNull();
     } else {
       expect(banner === null, "a controller tab showed the observer banner").toBe(true);
-      expect(requests).toContain("hello");
+      if (!options.offline) expect(requests).toContain("hello");
     }
     await check(app, writes, requests, emit, async () => {
       app!.unmount();
@@ -1232,7 +1233,8 @@ const rows: Record<WriteSurfaceId, Row> = {
       expect(writes).toEqual(['POST /api/pages/home/chats {"session_id":"session"}']);
     }
   } },
-  "passive.last-state": { kind: "passive", options: { attached: true }, check: async (_app, authority, writes) => {
+  // a stored state that differs from the attached chat's is written; the same state is not (each write reloads every list)
+  "passive.last-state": { kind: "passive", options: { attached: true, chat: { ...chat, last_state: "running" } }, check: async (_app, authority, writes) => {
     if (authority === "controller") didWrite(writes, 'PATCH /api/chats/session {"last_state":');
   } },
   "passive.first-message": { kind: "passive", options: { attached: true, chat: { ...chat, title: null, message_sent: false, titled_by_user: false } }, check: async (app, authority, writes, requests) => {
@@ -2183,8 +2185,24 @@ test("switching chats clears the shown chat at once to the loading frame, with t
     expect(app.container.querySelector(".transcript .module-skeleton"), "transcript skeleton").not.toBeNull();
     expect(app.container.querySelector('.page-chat-surface > [data-part="composer"][aria-hidden="true"]'), "composer frame").not.toBeNull();
     // the header the loaded chat will show, without its actions yet
-    expect([...header().querySelectorAll(".chat-heading > *")].map((part) => part.textContent)).toEqual(["Home", "/", "Other fixture chat"]);
+    expect([...header().querySelectorAll(".chat-heading > *")].map((part) => part.textContent)).toEqual(["Fixture page", "/", "Other fixture chat"]);
     expect(header().querySelector(".chat-actions")).toBeNull();
+  });
+});
+
+// M9: the page runs without zeta, so a zeta that is down hides only the chat, never the page
+test("with zeta down, a page view still shows its page; only the chat panel says zeta is not running", async () => {
+  await withApp("controller", { offline: true, page: { code: { version: 1, digest: "fixture" } } }, async (app) => {
+    for (let turn = 0; turn < 50 && !app.container.querySelector(".page-view.docked .page-frame"); turn++) await act(async () => {});
+    expect(app.container.querySelector(".page-view.docked .page-frame"), "the page frame").not.toBeNull();
+    expect(app.container.querySelector(".page-view.docked .page-chat .connection-state")?.textContent).toContain("zeta serve is not running.");
+  });
+});
+
+// a chat whose stored state already matches is not written again: each write reloads every chat list (an aborted read per load)
+test("opening a chat whose stored state is already idle writes no state", async () => {
+  await withApp("controller", { attached: true }, async (_app, writes) => {
+    expect(writes.filter((write) => write.startsWith('PATCH /api/chats/session {"last_state":'))).toEqual([]);
   });
 });
 
@@ -2192,7 +2210,7 @@ test("a cold open shows the crumb the address already names in the loading heade
   await withApp("controller", { attached: true, rpc: { resume: () => new Promise(() => {}) } }, async (app) => {
     expect(app.getByText("loading chat…")).toBeTruthy();
     const heading = select(app, ".shell-header > .chat-header .chat-heading");
-    expect([...heading.children].map((part) => part.textContent)).toEqual(["Home", "/", "Fixture chat"]);
+    expect([...heading.children].map((part) => part.textContent)).toEqual(["home", "/", "Fixture chat"]);
   });
 });
 
@@ -2235,10 +2253,10 @@ test("at 390 the rename field takes the whole header: the crumb and actions step
   try {
     await withApp("controller", { attached: true }, async (app) => {
       const header = select(app, ".shell-header > .chat-header");
-      expect(display(header), "the crumb and actions show at rest").toEqual(["idleAgentsHealthVersions: flex", "Home: block", "/: block"]);
+      expect(display(header), "the crumb and actions show at rest").toEqual(["idleAgentsHealthVersions: flex", "Fixture page: block", "/: block"]);
       await click(app.getByRole("button", { name: "Rename chat: Fixture chat" }));
       expect(getComputedStyle(select(app, ".chat-title-edit")).flexGrow).toBe("1");
-      expect(display(header), "the crumb and actions keep their room").toEqual(["idleAgentsHealthVersions: none", "Home: none", "/: none"]);
+      expect(display(header), "the crumb and actions keep their room").toEqual(["idleAgentsHealthVersions: none", "Fixture page: none", "/: none"]);
     });
   } finally {
     styles.forEach((style) => style.remove());
@@ -2315,7 +2333,7 @@ test("a chat that fails to open keeps the chat frame, says so plainly, hides the
     await click(await waitFor(() => select(app, 'a[data-chat-id="other"]')));
     const alert = await app.findByRole("alert", {}, { timeout: 3000 });
     const header = select(app, ".shell-header > .chat-header");
-    expect([...header.querySelectorAll(".chat-heading > *")].map((part) => part.textContent), "the header keeps its crumb and title").toEqual(["Home", "/", "Other fixture chat"]);
+    expect([...header.querySelectorAll(".chat-heading > *")].map((part) => part.textContent), "the header keeps its crumb and title").toEqual(["home", "/", "Other fixture chat"]);
     expect(app.container.querySelector(".page-chat-surface > section.transcript"), "the transcript area stands").not.toBeNull();
     expect(alert.textContent, "the plain sentence").toBe("This chat could not be opened");
     const details = alert.closest(".module-state")?.querySelector("details");
@@ -2504,40 +2522,40 @@ describe("one failure frame for every chat that cannot open", () => {
   // every phase of the active chat that is not a working chat (openFailure's exhaustive switch) has a row here
   const rows: Row[] = [
     { name: "missing: a listed chat whose session was deleted, opened from the sidebar", options: { attached: true, extraChat: other, rpc: { resume: (params) => params.session_id === "other" ? notFound : undefined } }, switchTo: "other",
-      header: ["Home", "/", "Other fixture chat"], line: "This chat no longer exists.", details: "none", actions: ["New chat", "Back to chats"], focus: "heading", current: ["other"] },
+      header: ["home", "/", "Other fixture chat"], line: "This chat no longer exists.", details: "none", actions: ["New chat", "Back to home"], focus: "heading", current: ["other"] },
     { name: "missing: a random chat id in the address", options: { path: "/?chat=deadbeef", extraChat: chat, rpc: { resume: (params) => params.session_id === "deadbeef" ? notFound : undefined } },
-      header: ["Home", "/", "Chat not found"], line: "This chat no longer exists.", details: "none", actions: ["New chat", "Back to chats"], focus: "heading", current: [] },
+      header: ["home", "/", "Chat not found"], line: "This chat no longer exists.", details: "none", actions: ["New chat", "Back to home"], focus: "heading", current: [] },
     { name: "page-missing: the address names a page that is gone", options: { path: "/gone-page", http: (path) => path.startsWith("/api/pages/") && path.includes("gone-page") ? new Response("page not found", { status: 404 }) : undefined },
       header: ["Page not found"], line: "This page no longer exists.", details: "none", actions: ["Go home", "New chat"], focus: "heading", current: [] },
     { name: "error: a generic failure, opened from the sidebar", options: { attached: true, extraChat: other, rpc: { resume: (params) => params.session_id === "other" ? broken : undefined } }, switchTo: "other",
-      header: ["Home", "/", "Other fixture chat"], line: "This chat could not be opened", details: "closed", actions: ["Try again", "New chat"], focus: "heading", current: ["other"] },
+      header: ["home", "/", "Other fixture chat"], line: "This chat could not be opened", details: "closed", actions: ["Try again", "New chat"], focus: "heading", current: ["other"] },
     { name: "error: home's default chat (no chat in the address) names the chat it tried", options: { extraChat: chat, rpc: { resume: () => broken } },
-      header: ["Home", "/", "Fixture chat"], line: "This chat could not be opened", details: "closed", actions: ["Try again", "New chat"], focus: "heading", current: ["session"] },
+      header: ["home", "/", "Fixture chat"], line: "This chat could not be opened", details: "closed", actions: ["Try again", "New chat"], focus: "heading", current: ["session"] },
     { name: "refused: zeta has no room for another open chat", options: { path: "/?chat=other", extraChat: other, rpc: { resume: () => full } },
-      header: ["Home", "/", "Other fixture chat"], line: "Too many chats are open: try again in a minute, or stay.", details: "closed", actions: ["Try again", "Stay"], focus: "notice", current: ["other"] },
+      header: ["home", "/", "Other fixture chat"], line: "Too many chats are open: try again in a minute, or stay.", details: "closed", actions: ["Try again", "Stay"], focus: "notice", current: ["other"] },
     { name: "refused: this tab keeps too many chats running, with no chat on screen", options: { path: "/?chat=other", http: listed(other, parkedChat), rpc: {
       resume: (params) => params.session_id === "other" ? parkedFull : undefined,
       status: () => ({ result: { session: null, state: "idle", parked_sessions: [{ session_id: "parked", state: "running", pending_approvals: 0 }] } }),
     } },
-      header: ["Home", "/", "Other fixture chat"], line: 'Too many chats are running in this tab: stop one to open "Other fixture chat", or stay.', details: "closed", actions: ['Stop "Parked chat" and switch', "Stay"], focus: "notice", current: ["other"] },
+      header: ["home", "/", "Other fixture chat"], line: 'Too many chats are running in this tab: stop one to open "Other fixture chat", or stay.', details: "closed", actions: ['Stop "Parked chat" and switch', "Stay"], focus: "notice", current: ["other"] },
     { name: "busy: another chat's turn runs, with no chat on screen", options: { path: "/?chat=other", http: listed(chat, other), rpc: {
       resume: (params) => params.session_id === "other" ? turnRuns : undefined,
       status: () => ({ result: { session: { session_id: "session" }, state: "running" } }),
     } },
-      header: ["Home", "/", "Other fixture chat"], line: '"Fixture chat" is still running. Open it to approve or stop it, then try again.', details: "none", actions: ["Open it", "Try again"], focus: "notice", current: ["other"] },
+      header: ["home", "/", "Other fixture chat"], line: '"Fixture chat" is still running. Open it to approve or stop it, then try again.', details: "none", actions: ["Open it", "Try again"], focus: "notice", current: ["other"] },
     { name: "busy: a chat this list does not show runs, with no chat on screen", options: { path: "/?chat=other", http: listed(other), rpc: {
       resume: (params) => params.session_id === "other" ? turnRuns : undefined,
       status: () => ({ result: { session: { session_id: "unlisted" }, state: "running" } }),
     } },
-      header: ["Home", "/", "Other fixture chat"], line: "Another chat is still running. Approve or stop it, then try again.", details: "none", actions: ["Try again"], focus: "notice", current: ["other"] },
+      header: ["home", "/", "Other fixture chat"], line: "Another chat is still running. Approve or stop it, then try again.", details: "none", actions: ["Try again"], focus: "notice", current: ["other"] },
     { name: "create: a new chat that could not be made keeps the message typed for it", options: { pending: true, unsentNew: true, http: blockedCreation },
-      header: ["Home", "/", "New chat"], line: "This chat could not be created", details: "closed", actions: ["Try again", "Start over"], focus: "Try again", current: [], kept: ["fixture kept message"] },
+      header: ["home", "/", "New chat"], line: "This chat could not be created", details: "closed", actions: ["Try again", "Start over"], focus: "Try again", current: [], kept: ["fixture kept message"] },
     { name: "create: a new chat started from an open chat could not be made", options: { attached: true, http: blockedCreation },
       start: async (app) => { await click(await waitFor(() => select(app, tag("shell.new-chat")))); },
-      header: ["Home", "/", "New chat"], line: "This chat could not be created", details: "closed", actions: ["Try again", "Start over"], focus: "Try again", current: ["session"] },
+      header: ["home", "/", "New chat"], line: "This chat could not be created", details: "closed", actions: ["Try again", "Start over"], focus: "Try again", current: ["session"] },
     // a reload resumes the pending create while the address still names the chat shown before it: the header names the new chat
     { name: "create: the pending create resumed by a reload, with another chat in the address", options: { attached: true, pending: true, http: blockedCreation },
-      header: ["Home", "/", "New chat"], line: "This chat could not be created", details: "closed", actions: ["Try again", "Start over"], focus: "Try again", current: ["session"] },
+      header: ["home", "/", "New chat"], line: "This chat could not be created", details: "closed", actions: ["Try again", "Start over"], focus: "Try again", current: ["session"] },
   ];
   test.each(rows)("$name", async (row) => {
     await withApp("controller", row.options, async (app) => {
@@ -2621,7 +2639,7 @@ describe("one failure frame for every chat that cannot open", () => {
     await withApp("controller", { page: { zeta_session_id: "session" }, http: listed(newer, chat), rpc: { resume: (params) => params.session_id === "newer" ? notFound : broken } }, async (app) => {
       await waitFor(() => select(app, ".page-chat-surface > section.chat-open-failed"), { timeout: 4000 });
       const header = select(app, ".shell-header > .chat-header");
-      expect([...header.querySelectorAll(".chat-heading > *")].map((part) => part.textContent), "header crumb and title").toEqual(["Home", "/", "Fixture chat"]);
+      expect([...header.querySelectorAll(".chat-heading > *")].map((part) => part.textContent), "header crumb and title").toEqual(["home", "/", "Fixture chat"]);
       expect([...app.container.querySelectorAll('a[data-chat-id][aria-current="page"]')].map((link) => link.getAttribute("data-chat-id")), "the current sidebar row").toEqual(["session"]);
     });
   });
