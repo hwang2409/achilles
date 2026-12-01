@@ -171,9 +171,7 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     await page.getByRole("navigation", { name: "Workspace shortcuts" }).getByRole("link", { name: "New page", exact: true }).click();
     await page.waitForURL(`${gate.origin}/pages/new`);
     const prompt = page.getByRole("textbox", { name: "Describe the page", exact: true });
-    // pending (fix slice): text typed and sent the moment New page opens was lost once in four local runs (nothing
-    // sent, the box empty); until that is fixed, the journey types once the composer is ready
-    await gate.waitFor(async () => await page.getByRole("form", { name: "Message composer" }).getAttribute("data-state") === "idle", "New page composer ready");
+    // typed and sent the moment New page opens, as a user would: Enter while it opens waits and sends once
     await prompt.fill("build /reading reading list");
     await prompt.press("Enter");
     // the New page tab becomes the build chat's tab; the build asks before it writes a page
