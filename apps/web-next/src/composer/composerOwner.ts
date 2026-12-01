@@ -1,0 +1,164 @@
+import type { ZetaClient } from "@fulcrum/zeta";
+import { cutTitle, type ActiveChatOwner, type ActiveChatSnapshot } from "../chat/activeChatOwner";
+import { shellHeaders } from "../shell";
+import { supportsFeature, supportsRequest } from "../zeta/connection";
+import { liveConnection } from "../zeta/live";
+import { deliverChatMessage, steerDropReason, TurnEndedUnreadError } from "../zeta/message";
+import { patchChat } from "../zeta/rowState";
+import { creationApprovalMode } from "../zeta/session";
+import { createChatCreationOwner } from "./chatCreation";
+import { chatQueues } from "./chatQueues";
+import type { DeliveryOptions } from "./composerDelivery";
+import { draftStore } from "./draftStore";
+import { IMAGE_FEATURE, IMAGE_REQUEST } from "./images";
+import { completionSource } from "./completionSource";
+
+export type ComposerTarget = { pageId: string; sessionId: string | null };
+type Ready = Extract<ActiveChatSnapshot, { phase: "ready" }>;
+let liveCreation: ReturnType<typeof createChatCreationOwner> | undefined;
+
+/** Mounts one slot for the selected chat. The empty slot owns its first send through settlement,
+ * even while activeChat attaches the newly created chat. Dispose the slot on user navigation. */
+export function mountComposer(
+  activeChat: Pick<ActiveChatOwner, "getSnapshot" | "subscribe" | "select">,
+  { pageId, sessionId }: ComposerTarget,
+  { connection = liveConnection(), request = fetch, creation = liveCreation ??= createChatCreationOwner(), onCommand = () => false }: {
+    connection?: ReturnType<typeof liveConnection>; request?: typeof fetch; creation?: ReturnType<typeof createChatCreationOwner>; onCommand?: DeliveryOptions["onCommand"];
+  } = {},
+) {
+  const newKey = `new:${pageId}`;
+  const key = sessionId ?? newKey;
+  const lifetime = new AbortController();
+  let createdId: string | undefined;
+  const current = () => !lifetime.signal.aborted;
+  const controller = () => connection.state.phase === "connected" && connection.state.authority === "controller" ? connection.client : null;
+  const ready = () => {
+    const chat = activeChat.getSnapshot();
+    return chat.phase === "ready" && chat.pageId === pageId && chat.sessionId === (sessionId ?? createdId) ? chat : undefined;
+  };
+  const empty = () => {
+    const chat = activeChat.getSnapshot();
+    return !sessionId && chat.phase === "empty" && chat.pageId === pageId;
+  };
+  const running = () => ready()?.store.getState().turn === "running";
+  const state = (): DeliveryOptions["state"] => !current() || !controller() || !(ready()?.canWrite || empty()) ? "read-only" : running() ? "steerable" : "idle";
+
+  async function createFirst(client: ZetaClient): Promise<Ready> {
+    const signal = lifetime.signal;
+    const url = `/api/pages/${encodeURIComponent(pageId)}`;
+    const read = async <T,>(path: string): Promise<T> => {
+      const response = await request(path, { headers: shellHeaders(), cache: "no-store", signal });
+      if (!response.ok) throw new Error(`could not open the page (${response.status})`);
+      return await response.json() as T;
+    };
+    const page = await read<{ workspace: string; approval_mode?: string; zeta_session_id: string | null }>(url);
+    const { credential } = await read<{ credential: string }>(`${url}/credential`);
+    if (!empty() || !current() || controller() !== client) throw new Error("the chat changed before it could be created");
+    const attached = await creation.ensure({
+      input: { client, pageId, credential, cwd: page.workspace, mode: creationApprovalMode(page.approval_mode), mapExpectedSessionId: page.zeta_session_id },
+      current,
+      connected: () => controller() === client,
+      attach: (id) => new Promise<Ready>((resolve, reject) => {
+        const pending = creation.status(pageId).pending;
+        if (pending?.sessionId === id) createdId = id;
+        const done = (failure?: string, chat?: Ready) => {
+          unsubChat(); unsubConnection(); signal.removeEventListener("abort", check);
+          if (chat) resolve(chat); else reject(new Error(failure));
+        };
+        const check = () => {
+          if (signal.aborted || controller() !== client) return done("the chat changed while attaching");
+          const chat = activeChat.getSnapshot();
+          if (chat.phase === "loading") return;
+          if (chat.phase === "ready" && chat.sessionId === id && chat.pageId === pageId) return done(undefined, chat);
+          done(chat.phase === "error" ? chat.error : "could not attach the new chat");
+        };
+        const unsubChat = activeChat.subscribe(check);
+        const unsubConnection = connection.subscribe(check);
+        signal.addEventListener("abort", check, { once: true });
+        activeChat.select({ pageKey: pageId, sessionId: id });
+        check();
+      }),
+    })!;
+    if (attached.sessionId !== createdId) throw new Error("another tab opened this page before the message was sent");
+    return attached;
+  }
+
+  const options = (): DeliveryOptions => ({
+    state: state(), onCommand, defaultValue: draftStore.get(key), isTurnRunning: running,
+    onDraftChange: (text) => draftStore.set(key, text),
+    onDraftSubmit: (text) => draftStore.confirm(key, text),
+    async onSubmit(text, intent, track) {
+      const client = controller();
+      if (!client || !current()) throw new Error("zeta is not writable");
+      if (intent.images && !(supportsFeature(client, IMAGE_FEATURE) && supportsRequest(client, IMAGE_REQUEST))) throw new Error("this zeta does not accept images");
+      const existing = ready();
+      if (!existing && !empty()) throw new Error("this chat is not attached");
+      const target = existing ?? await createFirst(client);
+      if (!current() || controller() !== client || !ready()?.canWrite) throw new Error("this chat is not writable");
+      const id = intent.deliveryId ?? crypto.randomUUID();
+      try {
+        await deliverChatMessage(client, target.sessionId, text, id, Boolean(existing && intent.steer), track, (deliveryId) => steerDropReason(target.store, deliveryId), undefined, intent.images);
+      } catch (error) {
+        if (error instanceof TurnEndedUnreadError) target.store.dispatch({ type: "delivery_status", delivery_id: id, method: "steer", status: "dropped", content: "", reason: "turn_end" });
+        throw error;
+      }
+      const first = cutTitle(text.trim() ? text : intent.images?.map((image) => image.name).join(", ") ?? "");
+      void patchChat(target.sessionId, { message: true, ...(!target.sent ? { first_message: first } : {}) }, request).catch(() => {});
+    },
+    async onStop() {
+      const chat = ready();
+      const client = controller();
+      if (!chat?.canWrite || !client || !current()) throw new Error("this chat is not writable");
+      await client.request("abort", { session_id: chat.sessionId });
+    },
+  });
+  const delivery = chatQueues.open(key, options(), sessionId ? newKey : undefined);
+  let store: Ready["store"] | undefined;
+  let unsubscribeStore: (() => void) | undefined;
+  const reconcile = () => {
+    if (!store) return;
+    const model = delivery.getModel();
+    const held = new Set(model.queue.filter((row) => row.id !== model.send?.id).flatMap((row) => row.held ? [row.held] : []));
+    const sending = model.send && !model.send.steer && model.send.echoed === false ? model.send.deliveryId : undefined;
+    if (!held.size && !sending) return;
+    let newest = true;
+    for (const { id } of [...store.getState().outline].reverse()) {
+      const item = store.getItem(id);
+      if (item?.type !== "user") continue;
+      if (item.event.type === "user_message" && item.event.delivery_id) {
+        const id = item.event.delivery_id;
+        if (held.has(id) || (newest && id === sending && item.event.mode === "send")) delivery.echo(id);
+      }
+      newest = false;
+    }
+  };
+  const refresh = () => {
+    if (!current()) return;
+    const nextStore = ready()?.store;
+    if (nextStore !== store) {
+      unsubscribeStore?.(); store = nextStore;
+      unsubscribeStore = store?.subscribe(refresh);
+    }
+    reconcile();
+    const next = options();
+    delivery.update(next);
+    if (next.state !== delivery.getModel().state || next.defaultValue !== delivery.getModel().draft) delivery.sync(next.state, next.defaultValue);
+  };
+  // Reconcile at track time too: history may already contain a held delivery when a queue is reopened.
+  const subscriptions = [activeChat.subscribe(refresh), connection.subscribe(refresh), delivery.subscribe(reconcile), draftStore.subscribeRemote(key, refresh)];
+  refresh();
+  const detach = delivery.attach();
+  return {
+    delivery,
+    completions: completionSource(() => {
+      const chat = ready(); const client = controller();
+      return current() && client && chat?.canWrite ? { client, sessionId: chat.sessionId } : undefined;
+    }),
+    dispose() {
+      if (!current()) return;
+      lifetime.abort(); detach(); unsubscribeStore?.();
+      for (const unsubscribe of subscriptions) unsubscribe();
+      chatQueues.settle();
+    },
+  };
+}
