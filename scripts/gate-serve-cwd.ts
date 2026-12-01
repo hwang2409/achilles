@@ -125,7 +125,7 @@ export async function gateServeCwd(zetaCheckout: string, start: (args: string[],
     await using("serve cwd: reader", fresh.discovery, async (client) => {
       await readById(client, oldChat);
       const refused = await readById(client, otherChat).then(() => null, (error) => error);
-      if (reason(refused) !== "session_not_found") throw new Error(`serve cwd: the other project's chat was not refused with session_not_found: ${JSON.stringify(reason(refused))}`);
+      if (reason(refused) !== "session_out_of_scope") throw new Error(`serve cwd: the other project's chat was not refused with session_out_of_scope: ${JSON.stringify(reason(refused))}`);
     });
     // resume after the reconnect grace, then send, on the moved chat and the new chat
     await Bun.sleep((GRACE_SECONDS + 1) * 1000);
@@ -136,7 +136,7 @@ export async function gateServeCwd(zetaCheckout: string, start: (args: string[],
         await untilRead(fresh.discovery, id, `you said: ${text}`);
       });
     }
-    console.log(`serve cwd: serve started in the pages root reads its chats by id (moved ${oldChat}, new ${newChat}); other project's ${otherChat} stays session_not_found; resume after grace and send work${ZETA_RESCOPES_ON_PROJECT_INIT ? " (no pre-registration, zeta #1671)" : ""}`);
+    console.log(`serve cwd: serve started in the pages root reads its chats by id (moved ${oldChat}, new ${newChat}); other project's ${otherChat} stays session_out_of_scope; resume after grace and send work${ZETA_RESCOPES_ON_PROJECT_INIT ? " (no pre-registration, zeta #1671)" : ""}`);
   } finally { await stop(fresh.child); }
 }
 
