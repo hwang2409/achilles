@@ -52,6 +52,7 @@ export function createPageDetailOwner({ fetcher = fetch }: { fetcher?: Fetcher }
     publish({ id, phase: "loading", page: snapshot.id === id ? snapshot.page : null });
     try {
       const response = await fetcher(`/api/pages/${encodeURIComponent(id)}`, { cache: "no-store", signal });
+      signal.throwIfAborted();
       if (response.status === 404) return publish({ id, phase: "missing", page: null });
       if (!response.ok) throw new Error(`could not load page (${response.status})`);
       const page = parseDetail(await response.json());

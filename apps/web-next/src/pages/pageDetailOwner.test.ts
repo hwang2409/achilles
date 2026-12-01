@@ -27,7 +27,15 @@ test("a late answer for an earlier tab does not replace the selected tab", async
   owner.select("second");
   pending.get("second")!(Response.json(detail("second", "Second")));
   await settled();
+  const selected = { id: "second", phase: "ready", page: { id: "second", title: "Second", code: { version: 2 } } };
   pending.get("first")!(Response.json(detail("first", "First")));
   await settled();
-  expect(owner.getSnapshot()).toMatchObject({ id: "second", phase: "ready", page: { id: "second", title: "Second", code: { version: 2 } } });
+  expect(owner.getSnapshot()).toMatchObject(selected);
+  owner.select("third");
+  owner.select("second");
+  pending.get("second")!(Response.json(detail("second", "Second")));
+  await settled();
+  pending.get("third")!(Response.json({}, { status: 404 }));
+  await settled();
+  expect(owner.getSnapshot()).toMatchObject(selected);
 });
