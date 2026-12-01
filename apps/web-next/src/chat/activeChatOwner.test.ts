@@ -503,7 +503,7 @@ test("a tab that names only its session opens it on that session's page; an unkn
 test("a lost connection keeps the open chat readable until it reopens", async () => {
   const f = fixture();
   try {
-    f.owner.select({ sessionId: "chat" });
+    f.owner.select(explicit);
     const ready = await phase(f.owner, "ready");
     f.set(null);
     expect(f.owner.getSnapshot()).toMatchObject({ phase: "offline", previous: { sessionId: "chat", canWrite: false } });
