@@ -8,7 +8,7 @@ export type Discovery = { url: string; controller_token: string; observer_token:
 type Frame = { dir: "sent" | "received"; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown> };
 
 // every json frame a page's sockets send and receive, in order
-function recordFrames(page: Page) {
+export function recordFrames(page: Page) {
   const frames: Frame[] = [];
   page.on("websocket", (socket) => {
     const record = (dir: Frame["dir"]) => ({ payload }: { payload: string | Buffer }) => {

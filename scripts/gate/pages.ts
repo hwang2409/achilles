@@ -2,17 +2,18 @@ import type { ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import type { Page, Route } from "../../apps/web-next/node_modules/playwright";
 import type { Gate } from "./chat";
+import { recordFrames } from "./sessions";
 
 type Journey = (name: string, run: () => Promise<void>) => Promise<void>;
 
-// the compiled home page the gate seeds: plain ESM stands in for a build without docker. it lists a collection through
-// the frame bridge every 500 ms and inserts, edits, and deletes one record from buttons.
-const homePage = `const root = document.getElementById("root");
+// the compiled home page the gate seeds, by its heading: plain ESM stands in for a build without docker. it lists a
+// collection through the frame bridge every 500 ms and inserts, edits, and deletes one record from buttons.
+const homePage = (title: string) => `const root = document.getElementById("root");
 const list = async () => (await window.achilles.records.list("frame_notes")).map((row) => row.text).join(" | ") || "none";
 const first = async () => (await window.achilles.records.list("frame_notes"))[0];
 const button = (text, run) => { const b = document.createElement("button"); b.textContent = text; b.onclick = run; return b; };
 const heading = document.createElement("h1");
-heading.textContent = "gate home";
+heading.textContent = "${title}";
 const notes = document.createElement("p");
 root.append(heading, notes,
   button("add frame note", () => window.achilles.records.insert("frame_notes", { text: "from the frame" })),
@@ -27,8 +28,8 @@ setInterval(poll, 500);
 const SEEDED = 105;
 
 /**
- * Seeds the achilles database before achilles starts: two code revisions of the home page (the second current) and
- * SEEDED empty pages.
+ * Seeds the achilles database before achilles starts: two code revisions of the home page with different headings
+ * (the second current) and SEEDED empty pages.
  */
 export async function seedPages(
   start: (command: string, args: string[], env: NodeJS.ProcessEnv) => ChildProcess,
@@ -39,14 +40,14 @@ export async function seedPages(
 import hashlib, sys
 from achilles.web import _database, _home
 with _database() as db:
-    artifact = sys.argv[1].encode()
-    digest = hashlib.sha256(artifact).hexdigest()
-    (_home() / "bundles" / f"{digest}.js").write_bytes(artifact)
-    for version in (1, 2):
-        db.execute("INSERT INTO code_revision(page_id,version,source,dependencies,digest,artifact_size,created_at) VALUES('home',?,?,'{}',?,?,datetime('now'))", (version, sys.argv[1], digest, len(artifact)))
+    for version, source in ((1, sys.argv[1]), (2, sys.argv[2])):
+        artifact = source.encode()
+        digest = hashlib.sha256(artifact).hexdigest()
+        (_home() / "bundles" / f"{digest}.js").write_bytes(artifact)
+        db.execute("INSERT INTO code_revision(page_id,version,source,dependencies,digest,artifact_size,created_at) VALUES('home',?,?,'{}',?,?,datetime('now'))", (version, source, digest, len(artifact)))
     db.execute("UPDATE page SET active_code_revision=2 WHERE id='home'")
     db.executemany("INSERT INTO page(id,route,title,created_at,updated_at) VALUES(?,?,?,?,?)", [(f'gate-page-{i}', f'/gate-page-{i}', f'gate page {i}', f'2025-01-01T00:{i // 60:02d}:{i % 60:02d}', '2025-01-01') for i in range(1, ${SEEDED + 1})])
-`, homePage], env);
+`, homePage("gate home v1"), homePage("gate home")], env);
   if (!await waitForExit(seed, 15_000) || seed.exitCode !== 0) throw new Error("could not seed the page fixtures");
 }
 
@@ -91,7 +92,6 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     return chats.filter((chat) => chat.page_id === pageId).map((chat) => chat.session_id);
   };
   const marker = (name: string) => Bun.file(join(releaseDir, name)).exists();
-  const suspends = async () => Number(await Bun.file(join(releaseDir, "suspends")).text().catch(() => "0"));
 
   /** Renames the shown page from its menu; its tab and header follow. */
   const rename = async (page: Page, tab: ReturnType<typeof pageTab>, title: string) => {
@@ -145,7 +145,7 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
 
   await journey("page history restore creates a new revision", async () => {
     const { page, tab } = await open("/pages/home");
-    await tab.frame.getByText("gate home", { exact: true }).waitFor();
+    await tab.frame.getByRole("heading", { name: "gate home", exact: true }).waitFor();
     await page.getByText("revision 2", { exact: true }).filter({ visible: true }).first().waitFor();
     // restoring code needs create mode on this page: the status bar's switch follows the active page
     const mode = page.getByRole("contentinfo", { name: "Workspace status" }).getByRole("button", { name: "Create mode", exact: true });
@@ -159,7 +159,8 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     await page.keyboard.press("Escape");
     await history.waitFor({ state: "detached" });
     await page.getByText("revision 3", { exact: true }).filter({ visible: true }).first().waitFor();
-    await tab.frame.getByText("gate home", { exact: true }).waitFor();
+    // revision 3 runs revision 1's code
+    await tab.frame.getByRole("heading", { name: "gate home v1", exact: true }).waitFor();
     await mode.click();
     await gate.waitFor(async () => await mode.getAttribute("aria-pressed") === "false", "home create mode off");
   });
@@ -209,23 +210,38 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     // the call is announced and held before it reaches the page tools: reload now, with the reloaded page kept away from
     // zeta until the call was made with no page binding
     await gate.waitFor(() => marker("reload1.held"), "add_book held before the page tools");
+    const frames = recordFrames(page);
     const held: Route[] = [];
     await page.route("**/api/zeta/discovery", (route) => { held.push(route); });
-    const before = await suspends();
     await page.reload({ waitUntil: "commit" });
-    await gate.waitFor(async () => await suspends() > before, "the old page binding left with the reload");
+    // only the held call's own binding counts, not a late one from an earlier journey's tab
+    await gate.waitFor(() => marker("reload1.left"), "the held call's page binding left with the reload");
+    // after the release, the server holds this chat's first history read and the reply's history row
+    await Bun.write(join(releaseDir, "reload1.session"), readingChat);
     await gate.release("reload1");
     await gate.waitFor(() => marker("reload1.detached"), "add_book called with no page binding");
     await page.unroute("**/api/zeta/discovery");
     await Promise.all(held.map((route) => route.fallback()));
-    // it runs once on the binding the reloaded page sends, and the turn ends in the same chat
+    // the reply commits while the reloaded page loads its history: zeta publishes it before its row is written
+    await gate.waitFor(async () => await marker("reload1.history.held") && await marker("reload1.row.held")
+      && frames.some((frame) => frame.dir === "received" && frame.method === "event" && frame.params?.event === "assistant_message"),
+    "reply published to the reloaded page while its history read and the reply's row are held");
+    await gate.release("reload1.history");
+    await tab.chat.getByRole("button", { name: "Stop the running turn", exact: true }).waitFor();
+    await gate.release("reload1.row");
+    // it ran once on the binding the reloaded page re-sent, and the turn ends in the same chat
     await tab.chatText("tool result ok").waitFor();
+    await gate.waitFor(() => tab.composer.isEditable(), "page chat writable after the turn");
+    if (await tab.chatText("tool result ok").count() !== 1) throw new Error("the tool's reply showed more than once");
+    const detached = await Bun.file(join(releaseDir, "reload1.detached")).text();
+    if (detached !== "1") throw new Error(`add_book reached the page tools ${detached} times with no binding, not once`);
+    const resume = frames.find((frame) => frame.dir === "sent" && frame.method === "resume" && frame.params?.session_id === readingChat);
+    if (!(resume?.params?.mcp_bindings as unknown[] | undefined)?.length) throw new Error("the reloaded page did not re-send its page binding with resume");
+    if (frames.some((frame) => JSON.stringify(frame).includes('"reason":"disconnect"'))) throw new Error("zeta cancelled the turn on the reload (reason disconnect)");
     const after = await pageChats(page, readingId);
     if (after.join() !== readingChat) throw new Error(`the reload changed the page's chats: ${readingChat} -> ${after}`);
-    if (await tab.chatText("tool result ok").count() !== 1) throw new Error("the tool's reply showed more than once");
     const books = await records(readingId, "books");
     if (books.length !== 1 || books[0]!.title !== "hold-reload1") throw new Error(`add_book across the reload wrote ${JSON.stringify(books)}`);
-    await gate.waitFor(() => tab.composer.isEditable(), "page chat writable after the turn");
   });
 
   await journey("390 px page chat switch (Page/Chat)", async () => {

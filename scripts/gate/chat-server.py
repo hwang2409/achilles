@@ -11,8 +11,11 @@
   it reaches the page tools: the server writes <release dir>/<name>.held and waits for
   <release dir>/<name>.
 - anything else: "reply: <prompt>".
-The server also counts page bindings that leave (<release dir>/suspends) and marks a held
-add_book call that ran with no binding (<release dir>/<name>.detached).
+For a held add_book call <name>, the server also writes <name>.left when that call's page binding
+leaves, and counts the calls made with no binding in <name>.detached. After the release, it holds
+the first history read of the chat named in <name>.session (writes <name>.history.held, waits for
+<name>.history) and the history row of the call's reply (writes <name>.row.held, waits for
+<name>.row).
 """
 
 import asyncio
@@ -27,6 +30,9 @@ from tests.support.fake_backend import FakeBackend, ScriptedTurn  # noqa: E402
 from zeta.mcp.server_actor import MCPServerActor  # noqa: E402
 from zeta.protocol.types import MessageRole, TextContent, ToolCall  # noqa: E402
 from zeta.providers.completion import owned_completion  # noqa: E402
+from zeta.runtime.loop.agent import AgentLoop  # noqa: E402
+from zeta.server.handlers.registry import HANDLERS  # noqa: E402
+from zeta.server.protocol import MethodDescriptor  # noqa: E402
 from zeta.server.server import ZetaServer  # noqa: E402
 from zeta.storage_format import advance  # noqa: E402
 
@@ -136,6 +142,15 @@ def held_name(tool_name: str, arguments) -> str | None:
     return title.removeprefix("hold-") if held else None
 
 
+async def hold(name: str) -> None:
+    """Writes <name>.held, then waits (30 s at most) for the release file <name>."""
+    (RELEASE / f"{name}.held").touch()
+    for _ in range(300):
+        if (RELEASE / name).exists():
+            return
+        await asyncio.sleep(0.1)
+
+
 def watch_page_tools() -> None:
     """The release-file holds and marks for page tool calls (see the module doc)."""
     call_tool, handle_call, suspend = (
@@ -143,31 +158,60 @@ def watch_page_tools() -> None:
         MCPServerActor._handle_call,
         MCPServerActor.suspend,
     )
+    append_reply = AgentLoop._append_turn_message_with_approvals
+    held_actors: dict[str, MCPServerActor] = {}
+    # the held call's name once released: its chat's next history read and its reply row hold once
+    armed: dict[str, str] = {}
 
     async def held_call_tool(actor, tool_name, arguments, *args, **kwargs):
         # announced to the page (tool_start), not yet at the page tools: the gate reloads here
         if name := held_name(tool_name, arguments):
-            (RELEASE / f"{name}.held").touch()
-            for _ in range(300):
-                if (RELEASE / name).exists():
-                    break
-                await asyncio.sleep(0.1)
+            held_actors[name] = actor
+            await hold(name)
+            session = RELEASE / f"{name}.session"
+            if session.exists():
+                armed["history"] = armed["row"] = name
+                armed["session"] = session.read_text().strip()
         return await call_tool(actor, tool_name, arguments, *args, **kwargs)
 
     def marked_handle_call(actor, request):
         name = held_name(request.tool_name, request.arguments)
         if name and actor._binding_detached:
-            (RELEASE / f"{name}.detached").touch()
+            count = RELEASE / f"{name}.detached"
+            count.write_text(str(int(count.read_text()) + 1 if count.exists() else 1))
         handle_call(actor, request)
 
-    async def counted_suspend(actor, *args, **kwargs):
+    async def marked_suspend(actor, *args, **kwargs):
         await suspend(actor, *args, **kwargs)
-        count = RELEASE / "suspends"
-        count.write_text(str(int(count.read_text() or 0) + 1 if count.exists() else 1))
+        for name, held in held_actors.items():
+            if held is actor:
+                (RELEASE / f"{name}.left").touch()
+
+    def held_history(original):
+        async def handler(client, request_id, params, controller):
+            # the reloaded page's first history read waits while the reply is published, rowless
+            if "history" in armed and params.get("session_id") == armed.get("session"):
+                await hold(f"{armed.pop('history')}.history")
+            return await original(client, request_id, params, controller)
+
+        return handler
+
+    async def held_append_reply(loop, message, *args, **kwargs):
+        # zeta publishes assistant_message before it writes the reply's row: hold that row write
+        texts = [block.text for block in message.content if isinstance(block, TextContent)]
+        if "row" in armed and "tool result ok" in texts:
+            await hold(f"{armed.pop('row')}.row")
+        return await append_reply(loop, message, *args, **kwargs)
 
     MCPServerActor.call_tool = held_call_tool
     MCPServerActor._handle_call = marked_handle_call
-    MCPServerActor.suspend = counted_suspend
+    MCPServerActor.suspend = marked_suspend
+    AgentLoop._append_turn_message_with_approvals = held_append_reply
+    for method in (
+        MethodDescriptor.SESSION_HISTORY,
+        MethodDescriptor.SESSION_HISTORY_AND_SUBSCRIBE,
+    ):
+        HANDLERS[method] = held_history(HANDLERS[method])
 
 
 def make_server() -> ZetaServer:
