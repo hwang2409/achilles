@@ -25,8 +25,9 @@ export function ErrorRow({ id }: { id: string }) {
     <div>{plain}</div>
     <details><summary>Details</summary><div style={rawText}>{error!.message}</div></details>
   </div>;
-  // the newest auth error of a chat tab gets its recovery; an older one (or a read-only transcript) only the link
-  return <><Fallback id={id} />{code === "auth_error" && (recovery?.id === id ? <AuthRecovery id={id} /> : <a href={accountsHref(location.pathname)}>Open accounts</a>)}</>;
+  // the newest auth error of a chat tab is one recovery card with the error in it; an older one (or a read-only transcript) only the link
+  if (code === "auth_error" && recovery?.id === id) return <AuthRecovery id={id} error={error!.message} />;
+  return <><Fallback id={id} />{code === "auth_error" && <a href={accountsHref(location.pathname)}>Open accounts</a>}</>;
 }
 // as fulcrum's own error row draws its text: wrapped, never one wide line
 const rawText = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;

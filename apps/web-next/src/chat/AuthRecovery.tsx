@@ -38,9 +38,10 @@ function switchError(error: unknown) {
 /**
  * Recovery for the chat's newest auth error: which account failed, sign in again in Settings (and come back here), or
  * switch this chat to another signed-in account of the same provider after a review. The chat stays on its account
- * until the person switches it; the failed request is never retried by itself.
+ * until the person switches it; the failed request is never retried by itself. `error`: zeta's error text (the card
+ * replaces the error row).
  */
-export function AuthRecovery({ id }: { id: string }) {
+export function AuthRecovery({ id, error }: { id: string; error?: string }) {
   const target = useContext(AuthRecoveryContext);
   const reasonId = useId();
   // undefined: reading; null: the failed account is not known (or the read failed)
@@ -60,7 +61,7 @@ export function AuthRecovery({ id }: { id: string }) {
   const failed = recovery?.failed.account;
   const to = recovery?.target?.account;
   const canSwitch = Boolean(client && to);
-  const why = !client ? target.reason : recovery === null ? "could not tell which account failed. Open accounts to check." : recovery && !to ? "no other signed-in account for this provider" : null;
+  const why = !client ? target.reason : recovery === null ? "Could not tell which account failed. Open accounts to check." : recovery && !to ? "Sign in to another account of this provider to switch." : null;
   async function commit() {
     if (!client || !to || !sessionId || switching.current) return;
     // control can move between the review and the click: the switch goes out only from the controlling tab
@@ -78,6 +79,7 @@ export function AuthRecovery({ id }: { id: string }) {
 
   return <section className="auth-recovery" aria-labelledby={`${reasonId}-title`}>
     <h2 id={`${reasonId}-title`}>This chat can't reach its account</h2>
+    {error && <p className="m">{error}</p>}
     <p>{failed ? <><code>{failed}</code> failed to sign in.</> : "Its account failed to sign in."} The chat stays on its account until you switch it.</p>
     {phase.kind === "review" ? <div className="auth-review" role="group" aria-label="Review the account switch">
       <p>Switch this chat from <code>{failed}</code> to <code>{to}</code>? Later turns use <code>{to}</code>. The failed request is not retried.</p>
