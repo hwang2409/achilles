@@ -57,6 +57,8 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
     <ViewHeader title={item.title}>
       <TabMenu id="chat-menu" item={item} close={close} />
     </ViewHeader>
+    {/* the session this tab shows, for the gate and the eval driver */}
+    {ready && <span hidden data-session-id={ready.sessionId} />}
     <ConnectionNotice connection={connection} view={view} />
     <ChatPane owner={owner} connection={connection} view={view} keys={keys} pageId={pageId} sessionId={sessionId} build={build}
       adopt={(chat) => replace(item, chatDestination(chat.sessionId, chat.title))} />

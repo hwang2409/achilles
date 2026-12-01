@@ -83,6 +83,36 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # temporary: the real-zeta gate on the new UI before the cutover. PR7 moves apps/web-next to apps/web, makes
+  # scripts/gate/main.ts the gate, and deletes this job and the dist copy below.
+  gate-next:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-browser-checks
+      - run: bun install --frozen-lockfile
+        working-directory: apps/web-next
+      - run: bun run build
+        working-directory: apps/web-next
+      # achilles serves apps/web/dist: serve the new build in its place, in this runner only
+      - run: rm -rf apps/web/dist && cp -R apps/web-next/dist apps/web/dist
+      - run: bun node_modules/playwright/cli.js install chromium-headless-shell
+        working-directory: apps/web-next
+      - run: bun scripts/gate/main.ts
+        env:
+          ZETA_CHECKOUT: ${{ github.workspace }}/.cache/zeta
+      - name: upload new-ui gate logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gate-next-logs
+          path: .cache/gate-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
+
   evals:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
