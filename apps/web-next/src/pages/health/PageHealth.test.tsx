@@ -63,7 +63,8 @@ test("retry posts once with the same input, shows the queued job, and reads heal
   let retried = false;
   const calls = serve((call) => {
     if (call.url.endsWith("/retry")) { retried = true; return Response.json({ id: "j2", status: "queued", trace_id: "t", name: "job-j1" }); }
-    return route(call, () => Response.json(timeline()));
+    // after the retry the server names it on the failed job
+    return route(call, () => Response.json(retried ? timeline({ jobs: [job("j1", "failed", { retried_by: { id: "j2", status: "running" } })] }) : timeline()));
   });
   const view = render(createElement(PageHealth, { pageId: "p 1" }));
   fireEvent.click(await view.findByRole("button", { name: "Retry with same input" }));
@@ -73,7 +74,9 @@ test("retry posts once with the same input, shows the queued job, and reads heal
   const writes = calls.filter((call) => call.method !== "GET");
   expect(writes).toEqual([{ url: "/api/pages/p%201/jobs/j1/retry", method: "POST", body: null }]);
   expect(retried).toBe(true);
-  await waitFor(() => expect(calls.filter((call) => call.url.endsWith("/events")).length).toBeGreaterThan(1));
+  await waitFor(() => expect(view.getByText(/· running$/)).toBeTruthy());
+  // the reread does not close the failure the reader has open
+  expect(view.getByText(/Retried with the same input as job/).closest("details")!.open).toBe(true);
 });
 
 test("a failed retry keeps the button and says so", async () => {

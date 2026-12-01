@@ -90,7 +90,9 @@ function JobRetry({ pageId, job, done }: { pageId: string; job: Job; done: () =>
 
 function JobItem({ pageId, job, open, done }: { pageId: string; job: Job; open?: boolean; done: () => void }) {
   const failed = job.status === "failed";
-  return <li><details open={open}>
+  // open only on mount: a reread must not close what the reader opened
+  const [initial] = useState(open);
+  return <li><details open={initial}>
     <summary>
       <span className="health-name">{job.name}</span>
       <span className="health-state" data-failed={failed || undefined}>{failed && <span aria-hidden="true">× </span>}{job.status}</span>
@@ -114,7 +116,8 @@ function JobItem({ pageId, job, open, done }: { pageId: string; job: Job; open?:
 
 function EventItem({ event, open }: { event: PageEvent; open?: boolean }) {
   const failed = event.state === "error";
-  return <li><details open={open}>
+  const [initial] = useState(open);
+  return <li><details open={initial}>
     <summary>
       <span className="health-name">{event.summary}</span>
       <span className="health-state" data-failed={failed || undefined}>{failed && <span aria-hidden="true">× </span>}{failed ? "error" : event.kind}</span>
