@@ -187,7 +187,7 @@ function activeLastState(waiting: number, outcome: string, turn: "idle" | "runni
 }
 
 // the row id of the last turn's auth failure, when the chat is idle and its last turn failed to authenticate; else
-// null. newer zeta sends the failed account in auth_account while older zeta only sends code "auth_error".
+// null. the error reaches the client with code "auth_error" (the account that failed is not in the event).
 function authErrorRow(store: ReturnType<typeof createRunStore> | null): string | null {
   if (!store) return null;
   const state = store.getState();
@@ -197,9 +197,7 @@ function authErrorRow(store: ReturnType<typeof createRunStore> | null): string |
     // the first reply/error/tool/prompt row from the end: a later success ends in a message, so the notice clears
     if (!item || !["error", "message", "tool", "user"].includes(item.type)) continue;
     if (item.type !== "error" || item.event.type !== "error") return null;
-    const error = item.event.error;
-    const account = (item.event as typeof item.event & { data?: { auth_account?: unknown } }).data?.auth_account;
-    return error.code === "auth_error" || (account && typeof account === "object") ? item.id : null;
+    return item.event.error.code === "auth_error" ? item.id : null;
   }
   return null;
 }
