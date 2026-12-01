@@ -43,9 +43,10 @@ export function answerProbe(answer: string) {
 // the page is not ready while a status says it loads, opens, or connects, or while a notice or the status bar names a
 // connection problem (`.notice` and `.attention` statuses, Status.tsx); a status hidden from view does not count
 const NOT_READY_STATUS = /loading|opening|connecting|waiting for zeta/i;
+// polled on an interval, not on animation frames, which a busy or hidden headless page may not run
 export function pageSettled(page: any, timeout: number) {
   return page.waitForFunction((pattern: string) => ![...document.querySelectorAll('[role="status"]')].some(status => status.checkVisibility()
-    && (new RegExp(pattern, "i").test(status.textContent ?? "") || status.matches(".notice, .attention"))), NOT_READY_STATUS.source, { timeout });
+    && (new RegExp(pattern, "i").test(status.textContent ?? "") || status.matches(".notice, .attention"))), NOT_READY_STATUS.source, { timeout, polling: 250 });
 }
 
 // a page's old route opens it (the app redirects), except "/": that is the Home view now, so the home page opens by id
@@ -239,7 +240,7 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
         await Promise.race([woken, aborted, Bun.sleep(1_000)]);
       }
       armed = undefined; await chain; if (chainError) throw chainError; log(`${step.id}: turn ended`);
-      if (fault) { await ready(tab); await tab.page.waitForTimeout(QUIET_MS); await recordFault(step, tab); }
+      if (fault) { await ready(tab); await tab.page.waitForTimeout(QUIET_MS); await recordFault(step, tab); log(`${step.id}: fault recorded`); }
       const row = reloads.find(item => item.step === step.id);
       return { sessionId: tab.sessionId, prior, history, check: async (answer: string | undefined) => {
         if (!row?.fired) return;
