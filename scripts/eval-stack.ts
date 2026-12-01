@@ -25,7 +25,17 @@ const LOCK_TIMEOUT_MS = 900_000;
 // shortcut: a background sleep provides the deadline without accumulating loop or wall-clock delay; the loop only
 // notices normal command exit (bun 1.3.13 closes a later child's extra stdio pipe); upgrade with bun
 const WATCHDOG = 'eval_pid=$1; limit=$2; shift 2; (trap "" TERM; if [ -n "$limit" ]; then (trap "" TERM; /bin/sleep "$limit"; kill -TERM 0; /bin/sleep 5; kill -KILL 0) & fi; while kill -0 "$eval_pid" && kill -0 $$; do /bin/sleep 1; done; kill -0 $$ && kill -KILL 0) >/dev/null 2>&1 & exec "$@"';
-const isWatchdog = (args: string) => args.startsWith("/bin/sh -c eval_pid=") || /^\/bin\/sleep (?:[15]|\d+(?:\.\d+)?)$/.test(args);
+const isWatchdog = (pid: number, processes: Map<number, { ppid: number; args: string }>) => {
+  const seen = new Set<number>();
+  for (let current = pid; !seen.has(current);) {
+    seen.add(current);
+    const process = processes.get(current);
+    if (!process) return false;
+    if (process.args.startsWith("/bin/sh -c eval_pid=")) return true;
+    current = process.ppid;
+  }
+  return false;
+};
 // a child writes into an unlinked file only it and this process hold: no pipe or socket for bun to drain, and no file
 // left behind (with a token in it) if the eval is SIGKILLed
 function scratchFile() {
@@ -112,7 +122,14 @@ export class ProcessOwner {
       const pgid = process.pid;
       try {
         if (pgid) {
-          const rows = Bun.spawnSync(["ps", "-axo", "pid=,pgid=,args="], { stdout: "pipe", stderr: "ignore" }).stdout.toString().split("\n").flatMap(line => { const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/); return match && Number(match[2]) === pgid && Number(match[1]) !== pgid && !isWatchdog(match[3]) ? [`${match[1]} ${match[3]}`] : []; });
+          const processes = new Map<number, { ppid: number; args: string }>();
+          const groupProcesses: Array<{ pid: number; args: string }> = [];
+          for (const line of Bun.spawnSync(["ps", "-axo", "pid=,ppid=,pgid=,args="], { stdout: "pipe", stderr: "ignore" }).stdout.toString().split("\n")) {
+            const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/); if (!match) continue;
+            const [pid, ppid, processGroup] = match.slice(1, 4).map(Number); const args = match[4]; processes.set(pid, { ppid, args });
+            if (processGroup === pgid && pid !== pgid) groupProcesses.push({ pid, args });
+          }
+          const rows = groupProcesses.filter(process => !isWatchdog(process.pid, processes)).map(process => `${process.pid} ${process.args}`);
           if (rows.length) this.leftovers.push({ command: label, processes: rows });
         }
       } finally { if (pgid) reap(pgid); }
