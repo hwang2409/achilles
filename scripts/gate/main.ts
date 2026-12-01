@@ -1,0 +1,141 @@
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { Browser, Page } from "../../apps/web-next/node_modules/playwright";
+import { createHarness, root, zeta, zetaRef } from "./harness";
+import { chatJourneys, type Gate } from "./chat";
+import { gateAccountSwitch } from "./auth";
+import { gateCapacity, gateNoEmptyChat, gatePark } from "./sessions";
+
+// the real-zeta gate on the new UI (apps/web-next), served as apps/web/dist: CI stages the new build there (the
+// temporary gate-next job; PR7 moves the new app into apps/web and deletes the old gate).
+const served = join(root, "apps/web/dist/index.html");
+if (await readFile(served, "utf8").catch(() => "") !== await readFile(join(root, "apps/web-next/dist/index.html"), "utf8").catch(() => null))
+  throw new Error("apps/web/dist is not the apps/web-next build: build apps/web-next, then copy its dist to apps/web/dist");
+const { chromium } = await import(pathToFileURL(join(root, "apps/web-next/node_modules/playwright/index.mjs")).href);
+
+const harness = await createHarness();
+const { temp, zetaHome, achillesHome, ownDiscovery, cwd, secrets, readDiscovery, start, waitFor, waitForExit, startAchilles, logs, frameLog } = harness;
+const journeys: { name: string; ms: number }[] = [];
+let passed = false;
+let browser: Browser | undefined;
+const open = new Set<Page>();
+let sockets = 0;
+const openTab = async () => {
+  const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(20_000);
+  // every zeta frame goes to frames.log, written (with tokens redacted) only when the gate fails
+  page.on("websocket", (socket) => {
+    const id = ++sockets;
+    socket.on("framesent", ({ payload }) => frameLog.push([new Date().toISOString(), id, "sent", String(payload)]));
+    socket.on("framereceived", ({ payload }) => frameLog.push([new Date().toISOString(), id, "received", String(payload)]));
+  });
+  open.add(page);
+  return page;
+};
+
+/** Runs one journey and names it in the log with its time. */
+async function journey(name: string, run: () => Promise<void>) {
+  const started = performance.now();
+  console.log(`journey ${name}: start`);
+  try { await run(); }
+  catch (error) {
+    // what each open tab showed when the journey failed: synthetic text only
+    const shown = [];
+    for (const page of open)
+      shown.push(`${page.url()}\n${(await page.locator("body").innerText({ timeout: 2_000 }).catch(() => "<unreadable>")).slice(0, 3_000)}`);
+    throw new Error(`journey ${name} failed\n--- open tabs ---\n${shown.join("\n---\n")}`, { cause: error });
+  } finally {
+    for (const page of open) await page.close().catch(() => {});
+    open.clear();
+  }
+  const ms = Math.round(performance.now() - started);
+  journeys.push({ name, ms });
+  console.log(`journey ${name}: passed in ${ms} ms`);
+}
+
+try {
+  await Bun.spawn(["git", "init", "-q", cwd]).exited;
+  await mkdir(join(achillesHome, "run"), { recursive: true, mode: 0o700 });
+  await Bun.write(join(cwd, "fixture.txt"), "synthetic fixture\n");
+  const pagesRoot = join(achillesHome, "pages");
+  await mkdir(pagesRoot, { recursive: true, mode: 0o700 });
+  await Bun.write(join(pagesRoot, "fixture.txt"), "synthetic fixture\n");
+  const release = join(temp, "release");
+  await mkdir(release);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ZETA_TOOL_SUBPROCESS: undefined,
+    PYTHONPATH: zeta,
+    ZETA_HOME: zetaHome,
+    ZETA_ACCOUNT_HOME: zetaHome,
+    ACHILLES_HOME: achillesHome,
+    ZETA_PROOF_WORKTREE: root,
+    ZETA_PROOF_CWD: cwd,
+    ZETA_PROOF_SERVE_CWD: pagesRoot,
+    ZETA_PROOF_DISCOVERY: ownDiscovery,
+    ZETA_PROOF_RELEASE_DIR: release,
+    ACHILLES_ZETA_DISCOVERY: ownDiscovery,
+    ACHILLES_ZETA_HOME: zetaHome,
+    ACHILLES_APPROVAL: "ask",
+  };
+  browser = await chromium.launch({ headless: true });
+
+  // the account journey runs first, on its own achilles and zeta homes: its achilles picks the port every later one reuses
+  await journey("auth error -> account switch -> reply", () => gateAccountSwitch(openTab, harness, env));
+
+  env.ZETA_PROOF_ORIGIN = harness.origin;
+  // each zeta trusts this achilles as its global MCP server: the chats' page tools bind to it
+  const trustAchilles = (home: string) => Bun.write(join(home, "mcp.json"), JSON.stringify({ servers: { achilles: { transport: "streamable-http", url: `${harness.origin}/mcp/` } } }));
+  await trustAchilles(zetaHome);
+  start("uv", ["run", "--project", zeta, "python", join(root, "scripts/gate/chat-server.py")], env);
+  await waitFor(async () => await Bun.file(ownDiscovery).exists(), "chat zeta discovery");
+  const own = await readDiscovery(ownDiscovery);
+  for (const key of ["controller_token", "observer_token"]) if (typeof own[key] === "string") secrets.push(own[key]);
+  let app = await startAchilles(env, "achilles");
+  const gate: Gate = {
+    tab: openTab, origin: harness.origin, waitFor, release: (name) => writeFile(join(release, name), "release"),
+    restartAchilles: async () => {
+      app.kill("SIGTERM");
+      if (!await waitForExit(app, 15_000)) throw new Error("achilles did not exit on SIGTERM");
+      app = await startAchilles(env, "restarted achilles");
+    },
+  };
+  await chatJourneys(gate, journey);
+
+  // the scripted zetas below answer only their own journey: the browser reaches them through a routed discovery
+  const scripted = async (name: string, script: string, extra: NodeJS.ProcessEnv = {}) => {
+    const home = join(temp, name);
+    const discovery = join(home, "ws.json");
+    await mkdir(home, { mode: 0o700 });
+    await trustAchilles(home);
+    const child = start("uv", ["run", "--project", zeta, "python", join(root, "scripts", script)], {
+      ...env, ZETA_HOME: home, ZETA_ACCOUNT_HOME: home, ZETA_PROOF_DISCOVERY: discovery, ...extra,
+    });
+    await waitFor(async () => await Bun.file(discovery).exists(), `${name} zeta discovery`);
+    const found = await readDiscovery(discovery);
+    return { home, child, discovery: { ...found, url: `ws://127.0.0.1:${found.port}` } };
+  };
+  const stop = async (child: ReturnType<typeof start>) => {
+    child.kill("SIGTERM");
+    if (!await waitForExit(child, 15_000)) throw new Error("scripted zeta did not exit");
+  };
+  // a fresh zeta: the chats of the journeys above stay loaded in zeta's grace, and its resident cap counts them
+  const cap = await scripted("cap", "gate/chat-server.py");
+  await journey("controller capacity and Take control", () => gateCapacity(gate, cap.discovery));
+  await stop(cap.child);
+  const park = await scripted("park", "park-server.py", { ZETA_PARK_RELEASE: join(temp, "park", "release") });
+  await journey("session park and reclaim", () => gatePark(gate, park.discovery, join(park.home, "release")));
+  await stop(park.child);
+  const empty = await scripted("empty", "no-empty-chat-server.py");
+  await journey("no empty chat on load", () => gateNoEmptyChat(gate, empty.discovery, empty.home));
+  await stop(empty.child);
+
+  const captured = [...logs.values()].join("\n");
+  if (secrets.some((secret) => captured.includes(secret))) throw new Error("captured output contains a zeta token");
+  passed = true;
+  console.log(`new-ui real-zeta gate passed on zeta ${zetaRef}: ${journeys.map(({ name, ms }) => `${name} (${ms} ms)`).join("; ")}`);
+} finally {
+  await harness.cleanup(passed, browser);
+}
+if (!passed) process.exitCode = 1;
