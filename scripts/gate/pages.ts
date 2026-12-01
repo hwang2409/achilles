@@ -62,8 +62,6 @@ function pageTab(page: Page) {
     chat,
     composer: page.getByRole("textbox", { name: "Change this page", exact: true }),
     chatText: (text: string) => chat.getByText(text, { exact: true }),
-    /** The session the page chat shows, once it shows one. */
-    session: () => chat.locator("[data-session-id]").getAttribute("data-session-id", { timeout: 20_000 }),
     /** Opens one action of the page's menu. */
     async action(name: string) {
       await this.menu.click();
@@ -86,6 +84,11 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     const response = await fetch(`${gate.origin}/api/pages/${pageId}/records/${collection}`, { headers: { Authorization: `Bearer ${credential}` } });
     if (!response.ok) throw new Error(`records of ${pageId}/${collection}: HTTP ${response.status}`);
     return await response.json() as { text?: string; title?: string }[];
+  };
+  // the chats achilles lists for a page, read from an app tab (the page chat pane names no session in the DOM)
+  const pageChats = async (from: Page, pageId: string) => {
+    const { chats } = await from.evaluate(async () => (await fetch("/api/chats?limit=200")).json()) as { chats: { session_id: string; page_id: string }[] };
+    return chats.filter((chat) => chat.page_id === pageId).map((chat) => chat.session_id);
   };
   const marker = (name: string) => Bun.file(join(releaseDir, name)).exists();
   const suspends = async () => Number(await Bun.file(join(releaseDir, "suspends")).text().catch(() => "0"));
@@ -161,6 +164,7 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
   });
 
   let readingId = "";
+  let readingChat = "";
   await journey("New page -> build -> frame visible", async () => {
     const { page } = await open("/");
     await page.getByRole("navigation", { name: "Workspace shortcuts" }).getByRole("link", { name: "New page", exact: true }).click();
@@ -197,7 +201,9 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     await tab.composer.fill("hello page");
     await tab.composer.press("Enter");
     await tab.chatText("reply: hello page").waitFor();
-    const session = await tab.session();
+    const chats = await pageChats(page, readingId);
+    if (chats.length !== 1) throw new Error(`the page has ${chats.length} chats after its first send, not 1`);
+    readingChat = chats[0]!;
     await tab.composer.fill("book hold-reload1");
     await tab.composer.press("Enter");
     await tab.chat.getByRole("status", { name: /^Waiting for approval to run/ }).getByRole("button", { name: "Allow once", exact: true }).click();
@@ -215,7 +221,8 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     await Promise.all(held.map((route) => route.fallback()));
     // it runs once on the binding the reloaded page sends, and the turn ends in the same chat
     await tab.chatText("tool result ok").waitFor();
-    if (await tab.session() !== session) throw new Error(`the reload changed the page chat: ${session} -> ${await tab.session()}`);
+    const after = await pageChats(page, readingId);
+    if (after.join() !== readingChat) throw new Error(`the reload changed the page's chats: ${readingChat} -> ${after}`);
     if (await tab.chatText("tool result ok").count() !== 1) throw new Error("the tool's reply showed more than once");
     const books = await records(readingId, "books");
     if (books.length !== 1 || books[0]!.title !== "hold-reload1") throw new Error(`add_book across the reload wrote ${JSON.stringify(books)}`);
@@ -239,5 +246,24 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     await tab.composer.fill("narrow note");
     await tab.composer.press("Enter");
     await tab.chatText("reply: narrow note").waitFor();
+  });
+
+  await journey("legacy addresses open the same chat or page", async () => {
+    const page = await gate.tab();
+    // each old address lands on its current address before the first render (replaceState: no history entry)
+    const lands = async (old: string, now: string) => {
+      await page.goto(`${gate.origin}${old}`);
+      await page.waitForURL(`${gate.origin}${now}`);
+    };
+    await lands("/reading", `/pages/${readingId}`);
+    await pageTab(page).frame.getByRole("heading", { name: "reading list" }).waitFor();
+    await lands(`/reading?chat=${readingChat}`, `/chats/${readingChat}`);
+    await page.getByRole("main").getByText("reply: hello page", { exact: true }).waitFor();
+    await lands(`/?chat=${readingChat}`, `/chats/${readingChat}`);
+    await lands(`/pages/health/${readingId}`, `/pages/${readingId}`);
+    await lands("/create", "/pages/new");
+    await page.getByRole("textbox", { name: "Describe the page", exact: true }).waitFor();
+    await lands("/settings/accounts", "/settings#accounts");
+    await lands("/no-such-page", "/");
   });
 }

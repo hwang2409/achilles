@@ -37,9 +37,12 @@ const notes = (page: Page) => page.evaluate(() => window.__notes.map((note) => n
 export async function gateNotifications(browser: Browser, origin: string, waitFor: (check: () => Promise<boolean>, label: string) => Promise<void>) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addInitScript(fakeBrowser);
+  // these tabs reach no zeta: a tab with zeta checks "running" and "approval" rows it does not hold with zeta on each
+  // list load and stores zeta's answer, and these fixture chats have no zeta session. the chat list still loads
+  await context.route("**/api/zeta/discovery", (route) => route.fulfill({ status: 503, body: "no zeta in this journey" }));
   const ids = [`gate-notify-${crypto.randomUUID()}`, `gate-notify-${crypto.randomUUID()}`];
+  const [a, b, writer] = [await context.newPage(), await context.newPage(), await context.newPage()];
   try {
-    const [a, b, writer] = [await context.newPage(), await context.newPage(), await context.newPage()];
     for (const page of [a, b, writer]) page.setDefaultTimeout(20_000);
     // the writer is a same-origin document that is not the app, so it never notifies
     await writer.goto(`${origin}/api/chats?limit=1`);
@@ -57,7 +60,7 @@ export async function gateNotifications(browser: Browser, origin: string, waitFo
     }
     // the sidebar row of a fixture chat, with its state word when `state` is given
     const listed = (page: Page, index: number, state: string | null) => async () => {
-      const row = page.getByRole("list", { name: "Chats" }).getByRole("link", { name: `notify fixture ${index + 1}`, exact: true });
+      const row = page.getByRole("list", { name: "Chats" }).getByRole("link", { name: new RegExp(`^notify fixture ${index + 1}\\b`) });
       if (await row.count() !== 1) return false;
       return state === null || (await row.textContent({ timeout: 500 }).catch(() => ""))!.includes(state);
     };
@@ -131,6 +134,10 @@ export async function gateNotifications(browser: Browser, origin: string, waitFo
     await waitFor(async () => (await notes(a)).length === 2, "a second approval shows a second notification");
     await a.evaluate(() => window.__clickNote(1));
     await a.waitForURL(`${origin}/chats/${ids[0]}`);
+  } catch (error) {
+    // what the app tabs showed: synthetic text only
+    const shown = await Promise.all([a, b].map((page) => page.locator("body").innerText({ timeout: 2_000 }).catch(() => "<closed>")));
+    throw new Error(`notifications failed\n--- tab a ---\n${shown[0]!.slice(0, 2_000)}\n--- tab b ---\n${shown[1]!.slice(0, 2_000)}`, { cause: error });
   } finally {
     await context.close();
   }
