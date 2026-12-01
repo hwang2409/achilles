@@ -45,7 +45,7 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
 }) {
   const sessionId = chatIdOf(item);
   const chat = useActiveChat(owner);
-  const state = useConnection(connection);
+  useConnection(connection); // a control change rerenders the access below
   const ready = shownChat(chat, sessionId);
   // a named chat's page comes from its first open, and stays through reconnects so the slot (and its draft) stays mounted
   const pages = useRef(new Map<string, string>());
@@ -55,7 +55,7 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
   const commandRun = useRef(0);
   useEffect(() => { commandRun.current++; setNote(null); }, [sessionId]);
 
-  const slot = useComposerDelivery(owner, pageId === null ? null : { pageId, sessionId }, ({ name, arg }, draft) => {
+  const slot = useComposerDelivery(owner, connection, pageId === null ? null : { pageId, sessionId }, ({ name, arg }, draft) => {
     const run = ++commandRun.current;
     const text = `/${name}${arg ? ` ${arg}` : ""}`;
     const show = (next: typeof note) => { if (run === commandRun.current) setNote(next); };
@@ -77,25 +77,26 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
     replace(item, chatDestination(chat.sessionId, chat.title));
   }, [sessionId, slot?.model.sending, chat]);
 
-  const client = state.phase === "connected" && state.authority === "controller" ? connection.client : null;
-  const store = chat.phase === "ready" && chat.canWrite ? chat.store : null;
+  // composerAccess decides every write: approvals and the account switch act through the slot's writer, read again at click time
   const access = slot?.access() ?? null;
+  const writer = slot?.writer ?? null;
+  const target = writer?.() ?? null;
   const reason = writeReason(view, chat, ready, access);
   const approvals = useMemo<Approvals>(() => ({
-    decide: client && store ? createApprovalDecider(client, store) : null,
-    reason: view.action === "take" ? `${reason}. take control above to answer.` : ready?.access === "controlled_elsewhere" ? "answer it in the tab or app that has this chat." : reason,
-  }), [client, store, reason, view.action, ready?.access]);
+    decide: writer && target ? async (method, requestId, always) => {
+      const now = writer();
+      if (!now) throw new Error("this chat is not writable");
+      return await createApprovalDecider(now.client, now.chat.store)(method, requestId, always);
+    } : null,
+    reason: view.action === "take" ? `${reason}. take control above to answer.` : access?.reason === "controlled_elsewhere" ? "answer it in the tab or app that has this chat." : reason,
+  }), [writer, target?.client, target?.chat.store, reason, view.action, access?.reason]);
 
   const shownStore = chat.phase === "ready" ? chat.store : null;
   const authId = useSyncExternalStore(shownStore?.subscribe ?? noSubscribe, () => authErrorRow(shownStore));
   const authRecovery = useMemo<AuthRecoveryTarget | null>(() => authId && ready ? {
-    id: authId, sessionId: ready.sessionId, client: client && store ? client : null, reason,
-    live: (asked) => {
-      const now = owner.getSnapshot();
-      return connection.client === asked && connection.state.phase === "connected" && connection.state.authority === "controller"
-        && now.phase === "ready" && now.sessionId === ready.sessionId && now.canWrite;
-    },
-  } : null, [authId, ready?.sessionId, client, store, reason, owner, connection]);
+    id: authId, sessionId: ready.sessionId, client: target?.client ?? null, reason,
+    live: (asked) => { const now = writer?.(); return now?.client === asked && now.chat.sessionId === ready.sessionId; },
+  } : null, [authId, ready?.sessionId, writer, target?.client, reason]);
 
   return <>
     <ViewHeader title={item.title} context="fulcrum">

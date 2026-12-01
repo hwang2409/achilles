@@ -1,8 +1,7 @@
 import type { ZetaClient } from "@fulcrum/zeta";
 import { cutTitle, type ActiveChatOwner, type ActiveChatSnapshot } from "../chat/activeChatOwner";
 import { shellHeaders } from "../shell";
-import { supportsFeature, supportsRequest, type ConnectionState } from "../zeta/connection";
-import { liveConnection } from "../zeta/live";
+import { supportsFeature, supportsRequest, type Connection, type ConnectionState } from "../zeta/connection";
 import { deliverChatMessage, steerDropReason, TurnEndedUnreadError } from "../zeta/message";
 import { patchChat } from "../zeta/rowState";
 import { creationApprovalMode } from "../zeta/session";
@@ -27,16 +26,17 @@ export type ComposerAccess = {
  * the connection is down (the draft goes out after the reconnect); another tab's or app's draft, or an unknown one, is read-only.
  * Delivery needs a live controller connection and a chat that takes writes now. */
 export function composerAccess(state: ConnectionState, chat: ActiveChatSnapshot, { pageId, sessionId }: ComposerTarget): ComposerAccess {
-  const kept = chat.phase === "ready" ? chat : chat.phase === "loading" || chat.phase === "busy" || chat.phase === "offline" ? chat.previous : null;
-  const shown = kept && kept.pageId === pageId && kept.sessionId === sessionId ? kept : null;
-  const fresh = sessionId === null && chat.phase === "empty" && chat.pageId === pageId;
   const connected = state.phase === "connected";
+  const kept = chat.phase === "ready" ? chat : "previous" in chat ? chat.previous : null;
+  const shown = kept?.pageId === pageId && kept.sessionId === sessionId ? kept : null;
+  const fresh = sessionId === null && chat.phase === "empty" && chat.pageId === pageId;
   // a live observer connection or a refused takeover means another tab or app controls zeta, whatever the chat last said
-  const access = (connected && state.authority !== "controller") || state.phase === "controller_taken" ? "observer"
-    : shown?.access ?? (fresh && connected ? "controller" : undefined);
-  const deliveryWritable = access === "controller" && connected && (fresh || (shown === chat && chat.canWrite));
-  const reason = deliveryWritable ? null : access === undefined ? "unknown" : access !== "controller" ? access : connected ? "chat" : "connection";
-  return { draftWritable: access === "controller", deliveryWritable, reason };
+  const observing = (connected && state.authority !== "controller") || state.phase === "controller_taken";
+  const access = observing ? "observer" : shown?.access ?? (fresh && connected ? "controller" : undefined);
+  if (access !== "controller") return { draftWritable: false, deliveryWritable: false, reason: access ?? "unknown" };
+  if (!connected) return { draftWritable: true, deliveryWritable: false, reason: "connection" };
+  const takesWrites = fresh || (shown === chat && chat.canWrite);
+  return { draftWritable: true, deliveryWritable: takesWrites, reason: takesWrites ? null : "chat" };
 }
 let liveCreation: ReturnType<typeof createChatCreationOwner> | undefined;
 
@@ -45,9 +45,9 @@ let liveCreation: ReturnType<typeof createChatCreationOwner> | undefined;
 export function mountComposer(
   activeChat: Pick<ActiveChatOwner, "getSnapshot" | "subscribe" | "select">,
   { pageId, sessionId }: ComposerTarget,
-  { connection = liveConnection(), request = fetch, creation = liveCreation ??= createChatCreationOwner(), onCommand = () => false }: {
-    connection?: ReturnType<typeof liveConnection>; request?: typeof fetch; creation?: ReturnType<typeof createChatCreationOwner>; onCommand?: DeliveryOptions["onCommand"];
-  } = {},
+  { connection, request = fetch, creation = liveCreation ??= createChatCreationOwner(), onCommand = () => false }: {
+    connection: Connection; request?: typeof fetch; creation?: ReturnType<typeof createChatCreationOwner>; onCommand?: DeliveryOptions["onCommand"];
+  },
 ) {
   const newKey = `new:${pageId}`;
   const key = sessionId ?? newKey;
@@ -66,6 +66,11 @@ export function mountComposer(
   const running = () => ready()?.store.getState().turn === "running";
   const access = () => composerAccess(connection.state, activeChat.getSnapshot(), { pageId, sessionId: sessionId ?? createdId ?? null });
   const state = (): DeliveryOptions["state"] => !current() || !access().deliveryWritable ? "read-only" : running() ? "steerable" : "idle";
+  /** This tab's write target, read when an action runs: the controlling client and the attached chat, only while `access` allows delivery. */
+  const writer = () => {
+    const chat = ready(); const client = controller();
+    return current() && access().deliveryWritable && client && chat ? { client, chat } : undefined;
+  };
 
   async function createFirst(client: ZetaClient): Promise<Ready> {
     const signal = lifetime.signal;
@@ -132,10 +137,9 @@ export function mountComposer(
       void patchChat(target.sessionId, { message: true, ...(!target.sent ? { first_message: first } : {}) }, request).catch(() => {});
     },
     async onStop() {
-      const chat = ready();
-      const client = controller();
-      if (!current() || !access().deliveryWritable || !chat || !client) throw new Error("this chat is not writable");
-      await client.request("abort", { session_id: chat.sessionId });
+      const target = writer();
+      if (!target) throw new Error("this chat is not writable");
+      await target.client.request("abort", { session_id: target.chat.sessionId });
     },
   });
   const delivery = chatQueues.open(key, options(), sessionId ? newKey : undefined);
@@ -177,9 +181,10 @@ export function mountComposer(
   return {
     delivery,
     access,
+    writer,
     completions: completionSource(() => {
-      const chat = ready(); const client = controller();
-      return current() && access().deliveryWritable && client && chat ? { client, sessionId: chat.sessionId } : undefined;
+      const target = writer();
+      return target && { client: target.client, sessionId: target.chat.sessionId };
     }),
     dispose() {
       if (!current()) return;
