@@ -86,6 +86,8 @@ export function createPageCatalogOwner({ fetcher = fetch }: Options = {}) {
   let snapshot: PageCatalogSnapshot = { active: loading, archived: loading };
   const listeners = new Set<() => void>();
   const work: Record<keyof PageCatalogSnapshot, AbortController | null> = { active: null, archived: null };
+  // a list being read again from the top; "Show more" waits for it, so it never appends to rows about to be replaced
+  const reloading = new Set<keyof PageCatalogSnapshot>();
   const publish = (next: Partial<PageCatalogSnapshot>) => {
     snapshot = { ...snapshot, ...next };
     for (const listener of [...listeners]) listener();
@@ -96,13 +98,22 @@ export function createPageCatalogOwner({ fetcher = fetch }: Options = {}) {
     const signal = (work[key] = new AbortController()).signal;
     const before = more ? snapshot[key].next : null;
     const set = (next: Partial<PageList>) => publish({ [key]: { ...snapshot[key], ...next } });
+    if (!more) reloading.add(key);
     // a reload keeps the rows on screen until the new page arrives, so focus and scroll do not jump
     set(more ? { more: "loading" } : { phase: snapshot[key].phase === "ready" ? "ready" : "loading", more: "idle" });
     try {
-      const { pages, next } = await readPages(fetcher, key === "archived", before, signal);
+      let { pages, next } = await readPages(fetcher, key === "archived", before, signal);
+      // a reload walks on until it covers every row the user had loaded, so "Show more" survives a rename or archive
+      while (!more && next && pages.length < snapshot[key].pages.length) {
+        const page = await readPages(fetcher, key === "archived", next, signal);
+        pages = [...pages, ...page.pages];
+        next = page.next;
+      }
       set({ phase: "ready", more: "idle", next, pages: more ? [...snapshot[key].pages, ...pages] : pages });
     } catch {
       if (!signal.aborted) set(more ? { more: "error" } : { phase: "error" });
+    } finally {
+      if (!more && work[key]?.signal === signal) reloading.delete(key);
     }
   }
 
@@ -121,10 +132,10 @@ export function createPageCatalogOwner({ fetcher = fetch }: Options = {}) {
       return () => { listeners.delete(listener); };
     },
     getSnapshot: () => snapshot,
-    /** Reads the first page of both lists again. */
+    /** Reads both lists again, as many rows as each had loaded. */
     reload,
     more(key: keyof PageCatalogSnapshot) {
-      if (snapshot[key].next && snapshot[key].more !== "loading") void load(key, true);
+      if (snapshot[key].next && snapshot[key].more !== "loading" && !reloading.has(key)) void load(key, true);
     },
     /** Un-archives one page, then reloads both lists; rejects with a readable message. */
     async restore(id: string) {
