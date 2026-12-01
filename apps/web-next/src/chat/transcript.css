@@ -46,6 +46,7 @@
 .transcript [data-part="tool-header"]::marker { display: none; content: none; }
 .transcript [data-part="tool-phrase"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .transcript [data-part="tool-object"] { color: var(--fg-1); }
+.transcript :is([data-part="tool-status"], [data-part="text-viewer-status"])::before { display: none; }
 .transcript [data-part="tool-status"] { flex: none; color: var(--fg-3); font-size: var(--text-small); }
 .transcript [data-part="tool-status"][data-status="running"]::before { content: "running"; }
 .transcript [data-part="tool-status"][data-status="failed"] { display: inline-flex; color: var(--fg-0); }
@@ -61,9 +62,10 @@
 .transcript [data-part="tool-summary-preview"] > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .transcript [data-part="tool-raw"] { display: block; margin: 0 var(--s-12) var(--s-8); color: var(--fg-2); }
 .transcript [data-part="tool-raw"] summary { min-height: var(--control); cursor: pointer; }
-/* consecutive tool steps read as one list: no gap between them; an empty row (a closed group's member) takes none */
-.transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id]:has(> [data-part="tool"]):has(+ [data-virtual-id] > :is([data-part="tool"], [data-part="row-empty"])) { margin-bottom: calc(-1 * var(--s-12)); }
-.transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id]:has(> [data-part="row-empty"]) { margin-bottom: calc(-1 * var(--s-12)); }
+/* consecutive tool steps read as one list: no gap between them; an empty row (a closed group's member) takes none.
+   fulcrum puts the row gap in an inline padding, so only !important reaches it */
+.transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id]:has(> [data-part="tool"]):has(+ [data-virtual-id] > :is([data-part="tool"], [data-part="row-empty"])),
+.transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id]:has(> [data-part="row-empty"]):has(+ [data-virtual-id] > :is([data-part="tool"], [data-part="row-empty"])) { padding-block-end: 0 !important; }
 
 /* a diff is gray: removed lines dimmed, added lines brighter on a raised gray */
 .transcript [data-part="diff-line"][data-kind="remove"] { color: var(--fg-3); }
@@ -73,8 +75,10 @@
 .transcript [data-part="sub-agent"] { display: flex; align-items: center; min-height: var(--palette-row); padding: 0; border: 0; border-block: var(--rule) solid var(--line); background: none; color: var(--fg-2); font: var(--text-tab) / var(--leading-ui) var(--font-ui); }
 .transcript [data-part="sub-agent-head"] { flex: 1; gap: var(--s-8); align-items: center; min-width: 0; }
 .transcript [data-part="sub-agent-status"]::before { display: none; }
-.transcript [data-part="sub-agent-name"] { color: var(--fg-0); font-weight: 600; }
-.transcript [data-part="sub-agent-meta"] { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.transcript [data-part="sub-agent"] { gap: var(--s-12); }
+.transcript [data-part="sub-agent-name"] { flex: none; color: var(--fg-0); font-weight: 600; }
+.transcript [data-part="sub-agent-task"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transcript [data-part="sub-agent-meta"] { flex: none; margin-inline-start: auto; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 
 /* errors read by weight, not hue */
 .transcript [data-part="item"][data-kind="error"] { padding: var(--s-8) var(--s-12); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); color: var(--fg-0); font: var(--text-label) / var(--leading-ui) var(--font-ui); }
