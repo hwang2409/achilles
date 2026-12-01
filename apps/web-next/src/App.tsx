@@ -63,6 +63,8 @@ export function App({ catalog, pages, page, chat, connection }: {
   // a page build chat shows its build receipt; this tab's own New page build is one before the catalog lists it
   const build = chatId !== null && (list.chats.some((row) => row.session_id === chatId && row.purpose === "page_build") || isWatched(chatId));
   const openBuilt = (built: BuiltPage) => { pages.reload(); navigate(pageDestination(built.id, built.title)); };
+  // a new chat or new page tab becomes the chat its first send created
+  const replaceTab = (from: Destination, to: Destination) => { workspace.replace(from, to); catalog.reload(); };
 
   // click passes its trigger (WebKit does not focus buttons on click); Ctrl+K passes the focused element.
   function showPalette(from: Element | null) {
@@ -118,8 +120,8 @@ export function App({ catalog, pages, page, chat, connection }: {
       {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} approvals={approvals} failing={failing}
         notice={<ConnectionNotice connection={connection} view={view} />} /></>
         : active === settings ? <Settings open={navigate} />
-        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={(from, to) => { workspace.replace(from, to); catalog.reload(); }} owner={chat} connection={connection} view={view} keys={keys} build={build ? openBuilt : undefined} />
-        : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} replace={(from, to) => { workspace.replace(from, to); catalog.reload(); }}
+        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={replaceTab} owner={chat} connection={connection} view={view} keys={keys} build={build ? openBuilt : undefined} />
+        : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} replace={replaceTab}
           openBuilt={openBuilt} chat={{ owner: chat, connection, view, keys }} />}
     </main>
     <Status view={view} readOnly={readOnly} approvals={approvals.length} />
