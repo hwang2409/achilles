@@ -55,7 +55,9 @@ export function mountComposer(
     const { credential } = await read<{ credential: string }>(`${url}/credential`);
     if (!empty() || !current() || controller() !== client) throw new Error("the chat changed before it could be created");
     const attached = await creation.ensure({
-      input: { client, pageId, credential, cwd: page.workspace, mode: creationApprovalMode(page.approval_mode), mapExpectedSessionId: page.zeta_session_id },
+      input: { client, pageId, credential, cwd: page.workspace, mode: creationApprovalMode(page.approval_mode),
+        // An empty selection can mean the mapped session is controlled elsewhere. Never replace that mapping.
+        ...(page.zeta_session_id === null ? { mapExpectedSessionId: null } : {}), },
       current,
       connected: () => controller() === client,
       attach: (id) => new Promise<Ready>((resolve, reject) => {

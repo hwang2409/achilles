@@ -7,7 +7,7 @@ import { createChatCreationOwner } from "./chatCreation";
 import { MAYBE_SENT } from "./composer-machine";
 import { mountComposer } from "./composerOwner";
 
-function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false } = {}) {
+function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false, existingMapping = false } = {}) {
   const id = `session-${pageId}`;
   const store = createRunStore((flush) => flush());
   const ready = (sessionId = id): ActiveChatSnapshot => ({ phase: "ready", pageId, sessionId, store, access: "controller", canWrite: true,
@@ -40,6 +40,7 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
     get state(): ConnectionState { return online ? { phase: "connected", authority } : { phase: "connecting", attempt: 1, lost: true }; },
     subscribe: subscribe(sockets),
   } as Connection;
+  let mappingWrites = 0;
   const request = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/credential")) return Response.json({ credential: "synthetic" });
@@ -47,13 +48,17 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
       if (failRegister) { failRegister = false; return new Response(null, { status: 503 }); }
       return new Response(null, { status: 201 });
     }
-    if (url.endsWith("/session")) return mappedElsewhere ? Response.json({ session_id: "other-chat" }, { status: 409 }) : new Response(null, { status: 204 });
-    if (url === `/api/pages/${pageId}`) return Response.json({ workspace: "/synthetic", zeta_session_id: null });
+    if (url.endsWith("/session")) {
+      mappingWrites++;
+      expect(JSON.parse(String(init?.body)).expected_session_id).toBeNull();
+      return mappedElsewhere ? Response.json({ session_id: "other-chat" }, { status: 409 }) : new Response(null, { status: 204 });
+    }
+    if (url === `/api/pages/${pageId}`) return Response.json({ workspace: "/synthetic", zeta_session_id: existingMapping ? "other-chat" : null });
     if (url.startsWith("/api/chats/") && init?.method === "PATCH") return new Response(null, { status: 204 });
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
   const creation = createChatCreationOwner(localStorage, request);
-  return { rpc, id, store, selections, sockets, activeChat, creation,
+  return { rpc, id, store, selections, sockets, activeChat, creation, get mappingWrites() { return mappingWrites; },
     mount: (sessionId = existing ? id : null) => mountComposer(activeChat, { pageId, sessionId }, { connection, request, creation }),
     network(mode: "offline" | "observer" | "controller") {
       online = mode === "offline" ? null : client;
@@ -118,5 +123,17 @@ test("socket loss and observer reconnect do not resend; explicit retry keeps the
     await slot.delivery.retry(1);
     expect(f.rpc).toEqual([["send", f.rpc[0][1]], ["send", f.rpc[0][1]]]);
     expect(slot.delivery.getModel().queue).toEqual([]);
+  } finally { slot.dispose(); }
+});
+
+test("an empty selection cannot replace an existing home mapping", async () => {
+  const f = fixture("composer-occupied-mapping", { existingMapping: true });
+  const slot = f.mount();
+  try {
+    slot.delivery.edit("first prompt");
+    await slot.delivery.submit();
+    expect(f.mappingWrites).toBe(0);
+    expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "session_settings", "send"]);
+    expect(f.rpc[2][1]).toMatchObject({ session_id: f.id, text: "first prompt" });
   } finally { slot.dispose(); }
 });
