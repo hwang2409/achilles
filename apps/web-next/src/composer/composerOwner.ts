@@ -162,12 +162,14 @@ export function mountComposer(
       const target = existing ?? await createFirst(client);
       if (!current() || controller() !== client || !access().deliveryWritable) throw new Error("this chat is not writable");
       const id = intent.deliveryId ?? crypto.randomUUID();
+      let used;
       try {
-        await deliverChatMessage(client, target.sessionId, text, id, Boolean(existing && intent.steer), track, (deliveryId) => steerDropReason(target.store, deliveryId), undefined, intent.images);
+        used = await deliverChatMessage(client, target.sessionId, text, id, Boolean(existing && intent.steer), track, (deliveryId) => steerDropReason(target.store, deliveryId), undefined, intent.images);
       } catch (error) {
         if (error instanceof TurnEndedUnreadError) target.store.dispatch({ type: "delivery_status", delivery_id: id, method: "steer", status: "dropped", content: "", reason: "turn_end" });
         throw error;
       }
+      if (used === "stopped") return;
       const first = cutTitle(text.trim() ? text : intent.images?.map((image) => image.name).join(", ") ?? "");
       void patchChat(target.sessionId, { message: true, ...(!target.sent ? { first_message: first } : {}) }, request).catch(() => {});
     },
