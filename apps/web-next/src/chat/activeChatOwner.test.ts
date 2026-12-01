@@ -490,7 +490,8 @@ test("a tab that names only its session opens it on that session's page; an unkn
   const f = fixture({ server: server({ rows: [row("other", "home"), row("chat", "p1")] }) });
   try {
     f.owner.select({ sessionId: "chat" });
-    expect(await phase(f.owner, "ready")).toMatchObject({ pageId: "p1", sessionId: "chat", canWrite: true });
+    const settled = await until(() => { const state = f.owner.getSnapshot(); return state.phase !== "loading" && state; });
+    expect(settled).toMatchObject({ phase: "ready", pageId: "p1", sessionId: "chat", canWrite: true });
     expect(f.requests.filter(([method]) => method === "resume").map(([, p]) => p.session_id)).toEqual(["chat"]);
     const pageReads = f.urls.filter((url) => url.startsWith("/api/pages/")).length;
     f.owner.select({ sessionId: "gone" });

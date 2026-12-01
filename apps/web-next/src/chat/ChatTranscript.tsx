@@ -29,6 +29,19 @@ function statusLine(chat: Chat, sessionId: string | null) {
   }
 }
 
+// the owner keeps the last chat while it switches; another tab's transcript never shows under this one
+function presentation(chat: Chat, sessionId: string | null, observer: boolean) {
+  const kept = chat.phase === "ready" ? chat : chat.phase === "loading" || chat.phase === "busy" || chat.phase === "offline" ? chat.previous : null;
+  const shown = kept?.sessionId === sessionId ? kept : null;
+  if (shown && chat.phase === "ready" && chat.access === "controlled_elsewhere") {
+    return { shown, notice: { className: "notice", text: "Read-only · this chat is open in another tab or app. Close it there, then try again.", retry: true } };
+  }
+  const text = shown ? (chat.phase === "busy" ? BUSY[chat.reason] : "") : statusLine(chat, sessionId);
+  // an observer tab's own action is take control, in the connection notice above
+  const retry = (chat.phase === "error" || chat.phase === "busy") && !observer;
+  return { shown, notice: text ? { className: shown ? "notice" : "transcript-state", text, retry } : null };
+}
+
 /** The chat a tab names, read-only: its transcript (kept while it reopens or zeta is away), or one plain line for why there is none. */
 export function ChatTranscript({ owner, connection, sessionId }: { owner: ActiveChatOwner; connection: Connection; sessionId: string | null }) {
   const chat = useActiveChat(owner);
@@ -37,20 +50,11 @@ export function ChatTranscript({ owner, connection, sessionId }: { owner: Active
     const read = historyImageLoader(client);
     return read && ((block, signal) => read(block.source.key, signal));
   }, [client]);
-  const kept = chat.phase === "ready" ? chat : chat.phase === "loading" || chat.phase === "busy" || chat.phase === "offline" ? chat.previous : null;
-  // the owner keeps the last chat while it switches; another tab's transcript never shows under this one
-  const shown = kept?.sessionId === sessionId ? kept : null;
-  const held = chat.phase === "ready" && shown && chat.access === "controlled_elsewhere";
-  const line = shown ? (chat.phase === "busy" ? BUSY[chat.reason] : null) : statusLine(chat, sessionId);
+  const { shown, notice } = presentation(chat, sessionId, connection.state.phase === "connected" && connection.state.authority === "observer");
   return <>
-    {held && <div className="notice" role="status">
-      <p>Read-only · this chat is open in another tab or app. Close it there, then try again.</p>
-      <Button className="btn" onClick={owner.retry}>Try again</Button>
-    </div>}
-    {line && <div className={shown ? "notice" : "transcript-state"} role="status">
-      <p>{line}</p>
-      {/* an observer tab's own action is take control, in the connection notice above */}
-      {(chat.phase === "error" || chat.phase === "busy") && !(connection.state.phase === "connected" && connection.state.authority === "observer") && <Button className="btn" onClick={owner.retry}>Try again</Button>}
+    {notice && <div className={notice.className} role="status">
+      <p>{notice.text}</p>
+      {notice.retry && <Button className="btn" onClick={owner.retry}>Try again</Button>}
     </div>}
     {shown && <ReadOnlyTranscript key={shown.sessionId} store={shown.store} loadMedia={loadMedia} sessionId={shown.sessionId} cwd={shown.cwd} />}
   </>;
