@@ -371,15 +371,32 @@ def create_app(bind_host: str | None = None) -> Starlette:
         code = await anyio.to_thread.run_sync(store.page_code, row["id"])
         if not code:
             raise HTTPException(404, "page has no compiled revision")
+        # the frame tells its host, which shows its own notice; the text is for a frame opened alone
+        notice = {
+            "pageId": row["id"],
+            "revision": code["version"],
+            "frameError": "missing_artifact",
+        }
+        missing = HTMLResponse(
+            "<!doctype html><meta charset='utf-8'>"
+            f"<script>parent.postMessage({json.dumps(notice)},'*')</script>page artifact not found",
+            status_code=404,
+            headers={
+                "content-security-policy": (
+                    "default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts"
+                ),
+                "cache-control": "no-store",
+            },
+        )
         # the sandboxed frame's own reloads and form posts are cross-site; only achilles rebuilds
         if request.headers.get("sec-fetch-site") not in (None, "same-origin"):
             if not (store.root / "bundles" / f"{code['digest']}.js").is_file():
-                raise HTTPException(404, "page artifact not found")
+                return missing
         else:
             try:
                 await anyio.to_thread.run_sync(store.rebuild_artifact, row["id"])
-            except PageBuildError as exc:
-                raise HTTPException(404, "page artifact not found") from exc
+            except PageBuildError:
+                return missing
         html = (
             "<!doctype html><meta charset='utf-8'>"
             # no body margin, so the page fills its frame; the canvas stays the light default

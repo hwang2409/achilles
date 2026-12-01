@@ -74,7 +74,7 @@ export function PageView({ item, detail, catalog, open, close, chat }: {
 
   if (!page.archived_at) return <PageWorkspace ref={title} item={item} page={page} phase={current.phase} detail={detail} catalog={catalog} chat={chat} close={close} />;
   return <>
-    <ViewHeader title={page.title} detail={page.code ? `revision ${page.code.version}` : undefined} />
+    <ViewHeader title={page.title} detail={page.code ? `Revision ${page.code.version}` : undefined} />
     <section className="empty page-state"><div className="box">
       <h1 ref={archivedTitle} tabIndex={-1}>This page is archived</h1>
       <p>{archivedOn(page.archived_at)}. Its records and versions are kept.</p>
