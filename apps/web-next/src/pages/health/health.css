@@ -1,0 +1,34 @@
+/* page health: flat rows on hairlines; failures show by weight and a × mark, never by hue */
+.health { display: flex; flex-direction: column; gap: var(--s-24); max-width: var(--settings-width); font-size: var(--text-label); }
+.health-head { display: flex; align-items: baseline; gap: var(--s-12); }
+.health-head h2 { font-size: var(--text-heading); font-weight: 600; letter-spacing: -.01em; color: var(--fg-0); }
+.health-summary { color: var(--fg-2); }
+.health h3 { font-size: var(--text-ui); font-weight: 600; color: var(--fg-0); padding-bottom: var(--s-8); border-bottom: var(--rule) solid var(--line); margin: 0; }
+.health h4 { font-size: var(--text-small); font-weight: 500; color: var(--fg-2); margin: var(--s-12) 0 var(--s-4); }
+.health-list > li { border-bottom: var(--rule) solid var(--line); }
+.health-row { padding-block: var(--s-10); }
+.health summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-12); min-height: var(--control); padding: var(--s-6) var(--s-8); margin-inline: calc(var(--s-8) * -1); border-radius: var(--radius-control); list-style: none; }
+.health summary::-webkit-details-marker { display: none; }
+.health-line { display: flex; align-items: baseline; gap: var(--s-12); }
+.health-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-0); }
+.health-state { color: var(--fg-2); font-size: var(--text-tab); }
+.health-state[data-failed], .health-summary[data-failed] { color: var(--fg-0); font-weight: 600; }
+.health-meta, .health-quiet { color: var(--fg-3); font-size: var(--text-meta); }
+.health summary .health-meta { flex-basis: 100%; }
+.health-row .health-meta { margin-top: var(--s-2); overflow-wrap: anywhere; }
+.health-detail { padding: var(--s-4) 0 var(--s-14); }
+.health-detail dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--s-2) var(--s-14); font-size: var(--text-tab); }
+.health-detail dt { color: var(--fg-3); }
+.health-detail dd { min-width: 0; overflow-wrap: anywhere; color: var(--fg-1); }
+.health pre { margin-top: var(--s-8); padding: var(--s-8) var(--s-10); max-height: calc(var(--s-48) * 4); overflow: auto; background: var(--g-3); border: var(--rule) solid var(--line); border-radius: var(--radius-control); font: var(--text-tab) / var(--leading-ui) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-1); }
+.health-error { margin-top: var(--s-8); color: var(--fg-0); font-weight: 600; overflow-wrap: anywhere; }
+.health-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-8); margin-top: var(--s-10); }
+.health-stale { padding: var(--s-8) var(--s-12); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); color: var(--fg-1); }
+.health-confirm, .health-reveal { margin-top: var(--s-10); padding: var(--s-10) var(--s-12); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); }
+.health-confirm > p { color: var(--fg-1); }
+.health-secret { display: block; margin-top: var(--s-8); padding: var(--s-8) var(--s-10); background: var(--g-3); border-radius: var(--radius-control); color: var(--fg-0); overflow-wrap: anywhere; user-select: all; }
+.health-field { display: flex; flex-direction: column; gap: var(--s-4); margin-top: var(--s-10); color: var(--fg-2); font-size: var(--text-tab); }
+.health-field input { min-height: var(--control); padding-inline: var(--s-10); background: var(--g-2); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); font-size: var(--text-input); color: var(--fg-0); }
+@media (max-width: 53rem) {
+  .health .btn, .health summary, .health .tree-action, .health-field input { min-height: var(--touch); }
+}
