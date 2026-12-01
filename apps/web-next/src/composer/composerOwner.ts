@@ -27,15 +27,17 @@ export type ComposerAccess = {
 
 /** The one writability rule for a composer. The draft is this tab's while it is the chat's last known controller, also while
  * the connection is down (the draft goes out after the reconnect); another tab's or app's draft, or an unknown one, is read-only.
+ * A new chat's draft is this tab's on a controller connection, also while the chat opens (its first send waits for the open).
  * Delivery needs a live controller connection and a chat that takes writes now. */
 export function composerAccess(state: ConnectionState, chat: ActiveChatSnapshot, { pageId, sessionId }: ComposerTarget): ComposerAccess {
   const connected = state.phase === "connected";
   const kept = chat.phase === "ready" ? chat : "previous" in chat ? chat.previous : null;
   const shown = kept?.pageId === pageId && kept.sessionId === sessionId ? kept : null;
   const fresh = sessionId === null && chat.phase === "empty" && chat.pageId === pageId;
+  const opening = sessionId === null && chat.phase === "loading";
   // a live observer connection or a refused takeover means another tab or app controls zeta, whatever the chat last said
   const observing = (connected && state.authority !== "controller") || state.phase === "controller_taken";
-  const access = observing ? "observer" : shown?.access ?? (fresh && connected ? "controller" : undefined);
+  const access = observing ? "observer" : shown?.access ?? ((fresh || opening) && connected ? "controller" : undefined);
   if (access !== "controller") return { draftWritable: false, deliveryWritable: false, reason: access ?? "unknown" };
   if (!connected) return { draftWritable: true, deliveryWritable: false, reason: "connection" };
   const takesWrites = fresh || (shown === chat && chat.canWrite);
