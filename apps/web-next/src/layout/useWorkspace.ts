@@ -41,7 +41,10 @@ export function useWorkspace() {
       else history.pushState(null, "", next.path);
     }
     setActive(next);
-    setTabs((current) => include(current, next));
+    // leaving the home tab turns it into the destination, so it does not stay open beside it.
+    if (active === home && next !== home) {
+      setTabs((current) => include(current.includes(next) ? current.filter((tab) => tab !== home) : current.map((tab) => tab === home ? next : tab), next));
+    } else setTabs((current) => include(current, next));
   }
 
   function close(tab: Destination) {

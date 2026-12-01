@@ -2,9 +2,9 @@ import { useState } from "react";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { RouteLink, type OpenDestination } from "./RouteLink";
-import { chats, pages, settings, type Destination } from "./destinations";
+import { chats, newChat, newPage, pages, settings, type Destination } from "./destinations";
 
-export function Sidebar({ active, open, showPalette }: { active: Destination; open: OpenDestination; showPalette: () => void }) {
+export function Sidebar({ active, open, showPalette }: { active: Destination; open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void }) {
   const [closed, setClosed] = useState({ chat: active.kind === "page", page: false });
   function toggle(kind: "chat" | "page") {
     setClosed((value) => ({ ...value, [kind]: !value[kind] }));
@@ -12,8 +12,8 @@ export function Sidebar({ active, open, showPalette }: { active: Destination; op
 
   return <aside className="side" id="workspace-sidebar" aria-label="Workspace sidebar">
     <div className="side-tools">
-      <RouteLink className="ib" item={chats[0]} open={open} aria-label="Open chats" title="Open chats"><Icon small name="chatPlus" /></RouteLink>
-      <RouteLink className="ib" item={pages[0]} open={open} aria-label="Open pages" title="Open pages"><Icon small name="filePlus" /></RouteLink>
+      <RouteLink className="ib" item={newChat} open={open} aria-label="New chat" title="New chat"><Icon small name="chatPlus" /></RouteLink>
+      <RouteLink className="ib" item={newPage} open={open} aria-label="New page" title="New page"><Icon small name="filePlus" /></RouteLink>
       <span className="grow" />
       <Button className="ib" onClick={showPalette} aria-label="Search workspace" title="Search workspace"><Icon small name="search" /></Button>
       <Button className="ib" onClick={() => {
@@ -47,6 +47,7 @@ export function Tabs({ active, tabs, open, close, add }: {
   active: Destination; tabs: Destination[]; open: OpenDestination; close: OpenDestination; add: () => void;
 }) {
   return <nav className="tabs" aria-label="Open tabs">
+    <h2 className="grp tabs-label">Open tabs<span className="n">{tabs.length}</span></h2>
     <ul>{tabs.map((item) => <li className="tab" data-active={item === active} key={item.path}>
       <RouteLink item={item} open={open} title={item.title} aria-current={item === active ? "page" : undefined}>
         <span className="t">{item.title}</span>

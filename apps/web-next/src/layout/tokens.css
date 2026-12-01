@@ -77,6 +77,7 @@
   --empty-width: 27.5rem;
   --palette-width: 40rem;
   --select-width: 8.25rem;
+  --menu-width: 11rem;
   --hint-column: 4rem;
   --compose-padding: var(--s-16);
   --duration-instant: 0s;

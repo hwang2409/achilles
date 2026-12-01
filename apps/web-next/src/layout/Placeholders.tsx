@@ -1,13 +1,14 @@
+import type { ReactNode } from "react";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
-import { chats, pages, type Destination } from "./destinations";
+import { chats, newChat, newPage, pages, type Destination } from "./destinations";
 import { RouteLink, type OpenDestination } from "./RouteLink";
 
-export function EmptyState({ open, showPalette }: { open: OpenDestination; showPalette: () => void }) {
+export function EmptyState({ open, showPalette }: { open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void }) {
   return <section className="empty"><div className="box">
     <h1>No chat open</h1>
-    <RouteLink className="empty-action" item={chats[0]} open={open}>Open chats</RouteLink>
-    <RouteLink className="empty-action" item={pages[0]} open={open}>Open pages</RouteLink>
+    <RouteLink className="empty-action" item={newChat} open={open}>New chat</RouteLink>
+    <RouteLink className="empty-action" item={newPage} open={open}>New page</RouteLink>
     <Button className="empty-action" onClick={showPalette}>Go to chat, page, or command<kbd>⌘K</kbd></Button>
     <h2>Waiting on you <span>2</span></h2>
     <RouteLink className="empty-item" item={chats[0]} open={open}><span className="attention">approval</span><span><code>git push origin fix/eval-wait</code><small>{chats[0].title}</small></span></RouteLink>
@@ -15,14 +16,14 @@ export function EmptyState({ open, showPalette }: { open: OpenDestination; showP
   </div></section>;
 }
 
-export function ViewHeader({ title, context, detail }: { title?: string; context?: string; detail?: string }) {
+export function ViewHeader({ title, context, detail, children }: { title?: string; context?: string; detail?: string; children?: ReactNode }) {
   return <header className="vh">
     <div className="history">
       <Button className="ib" aria-label="Go back" onClick={() => history.back()}><Icon small name="left" /></Button>
       <Button className="ib" aria-label="Go forward" onClick={() => history.forward()}><Icon small name="right" /></Button>
     </div>
     {title && <h1>{context && <span>{context} / </span>}{title}</h1>}
-    {detail && <span className="view-detail">{detail}</span>}
+    {(detail || children) && <div className="view-detail">{detail && <span>{detail}</span>}{children}</div>}
   </header>;
 }
 
@@ -42,10 +43,22 @@ const steps = [
   ["bash", "uv run pytest tests/test_eval_stack.py -x", "exit 1"],
 ];
 
-export function Chat({ item }: { item: Destination }) {
+export function Chat({ item, close }: { item: Destination; close: OpenDestination }) {
   const example = item === chats[0];
   return <>
-    <ViewHeader title={item.title} context="fulcrum" />
+    <ViewHeader title={item.title} context="fulcrum" detail={example ? "1 agent" : undefined}>
+      <Button className="ib" popoverTarget="chat-menu" aria-label="More chat actions" title="More chat actions"><Icon small name="more" /></Button>
+      <div className="menu" id="chat-menu" popover="auto" aria-label="Chat actions">
+        <Button className="row" onClick={() => {
+          void navigator.clipboard?.writeText(location.href);
+          document.getElementById("chat-menu")?.hidePopover();
+        }}>Copy link</Button>
+        <Button className="row" onClick={() => {
+          close(item);
+          requestAnimationFrame(() => document.querySelector<HTMLElement>('.tabs [aria-current="page"], .tabs .add')?.focus());
+        }}>Close tab</Button>
+      </div>
+    </ViewHeader>
     <div className="scroll transcript"><article className="doc" aria-label={item.title}>
       {example ? <>
         <p className="you">the eval-stack test failed twice on main this morning, passes locally. find out why and fix it.</p>
@@ -72,10 +85,10 @@ export function Chat({ item }: { item: Destination }) {
 }
 
 const books = [
-  ["The Design of Everyday Things", "Don Norman", 72, "Nov 12"],
-  ["A Philosophy of Software Design", "John Ousterhout", 40, "Nov 20"],
-  ["Thinking in Systems", "Donella Meadows", 15, "Nov 26"],
-  ["The Elements of Typographic Style", "Robert Bringhurst", 5, "Nov 30"],
+  ["Notes on Quiet Interfaces", "A. Sample", 72, "Nov 12"],
+  ["Small Modules, Deep Seams", "B. Sample", 40, "Nov 20"],
+  ["Feedback Loops in Practice", "C. Sample", 15, "Nov 26"],
+  ["A Field Guide to Margins", "D. Sample", 5, "Nov 30"],
 ] as const;
 
 export function Page({ item }: { item: Destination }) {

@@ -26,7 +26,10 @@ export const chats = entries("chat", chatTitles);
 export const pages = entries("page", pageTitles);
 export const settings: Destination = { path: "/settings", title: "Settings", kind: "command" };
 export const home: Destination = { path: "/", title: "New tab", kind: "command" };
-export const destinations = [...pages, ...chats, settings, home];
+// shortcut: one shared draft per kind until the chat and page slices create real ones.
+export const newChat: Destination = { path: "/chats/new", title: "New chat", kind: "chat" };
+export const newPage: Destination = { path: "/pages/new", title: "New page", kind: "page" };
+export const destinations = [...pages, ...chats, newChat, newPage, settings, home];
 export function destination(path: string) {
   return destinations.find((item) => item.path === path.replace(/\/$/, "") || item.path === path) ?? home;
 }
