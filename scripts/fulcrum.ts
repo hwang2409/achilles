@@ -26,7 +26,10 @@ async function buildVendor() {
   await rm(vendor, { recursive: true, force: true });
   await mkdir(vendor, { recursive: true });
   for (const name of packages) {
-    run(["bun", "pm", "pack", "--filename", resolve(vendor, `fulcrum-${name}.tgz`)], resolve(fulcrum, "packages", name));
+    const dir = resolve(fulcrum, "packages", name);
+    // Bun fixes archive timestamps but copies file modes into tar headers.
+    run(["find", ".", "-name", "node_modules", "-prune", "-o", "(", "-type", "f", "-o", "-type", "d", ")", "-exec", "chmod", "u=rwX,go=rX", "{}", "+"], dir);
+    run(["bun", "pm", "pack", "--filename", resolve(vendor, `fulcrum-${name}.tgz`)], dir);
   }
 }
 

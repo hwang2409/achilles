@@ -33,7 +33,7 @@ clone fulcrum once into the ignored cache; never use a fulcrum worktree or the u
 
 worktrees live only under `.worktrees/<name>` under the checkout. integrate with `git merge`, not rebase, and never force-push.
 do not edit zeta, homelab, fulcrum, or gamma from achilles. report any needed change instead.
-fulcrum upgrades are explicit pull requests that change `fulcrum.rev`.
+fulcrum upgrades are explicit pull requests that change `fulcrum.rev`. rebuild the normalized tarballs with `scripts/fulcrum.ts` and refresh the local tarball integrity hashes in `apps/web-next/bun.lock` if the bytes change.
 
 this repository is public. never commit real traces, transcripts, tokens, `.env` files, hostnames, private network addresses, or real message recipients. fixtures are synthetic only; raw traces stay on the home server.
 do not add a framework, orm, queue, or migration framework before a slice needs it.
