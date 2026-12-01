@@ -21,7 +21,22 @@ BUILTIN_TOOL_NAMES = (
     "restore_version",
 )
 # the page-code tools are built in too; a page tool with their name would be unreachable
-_RESERVED_NAMES = (*BUILTIN_TOOL_NAMES, "write_page", "read_page_file", "edit_page", "render_page")
+_RESERVED_NAMES = (
+    *BUILTIN_TOOL_NAMES,
+    "write_page",
+    "read_page_file",
+    "edit_page",
+    "render_page",
+    "call_page_route",
+    "query_page_db",
+    "run_page_job",
+    "inspect_page_job",
+    "list_page_jobs",
+    "cancel_page_job",
+    "retry_page_job",
+    "list_page_schedules",
+    "configure_page_webhook",
+)
 
 _JSON_SCHEMA = {
     "type": "object",
@@ -77,6 +92,48 @@ CREATE_TOOL_SCHEMA = {
     "required": ["bundle"],
     "additionalProperties": False,
 }
+
+
+_TOP_LEVEL_COMBINATORS = {"oneOf", "anyOf", "allOf"}
+
+
+def published_input_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """The input schema achilles shows the model for any tool.
+
+    Anthropic rejects the whole turn when one tool's schema has a top-level combinator,
+    so flatten it: one object with every branch property, required only where every
+    branch agrees, and the alternatives in the description. Calls are still checked
+    against the stored schema, so this only loosens the hint, never what is accepted.
+    """
+    found = [key for key in ("oneOf", "anyOf", "allOf") if key in schema]
+    if not found and schema.get("type") == "object":
+        return schema
+    flat = {key: value for key, value in schema.items() if key not in _TOP_LEVEL_COMBINATORS}
+    branches = [branch for key in found for branch in schema[key]]
+    properties: dict[str, Any] = {}
+    for branch in branches:
+        if isinstance(branch, dict):
+            for name, child in branch.get("properties", {}).items():
+                properties.setdefault(name, child)
+    required = list(schema.get("required", []))
+    if branches:
+        shared = set.intersection(
+            *(
+                set(branch.get("required", [])) if isinstance(branch, dict) else set()
+                for branch in branches
+            )
+        )
+        required += sorted(shared - set(required))
+    flat["type"] = "object"
+    flat["properties"] = {**properties, **schema.get("properties", {})}
+    if required:
+        flat["required"] = required
+    if found:
+        alternatives = "; ".join(f"{key}: {json.dumps(schema[key])}" for key in found)
+        flat["description"] = " ".join(
+            part for part in (schema.get("description"), f"Input must match {alternatives}") if part
+        )
+    return flat
 
 
 def _validate_json_schema(value: dict[str, Any], path: str) -> None:
@@ -143,8 +200,16 @@ def _normalize_schema(schema: Any) -> Any:
 def validate_bundle(
     bundle: Any, prefix: str = "", *, reject_conflicting_output: bool = False
 ) -> dict[str, Any]:
+    """reject_conflicting_output adds the rules for new versions; stored ones stay readable."""
     validate_schema(bundle, TOOL_BUNDLE_SCHEMA, prefix)
     _validate_json_schema(bundle["input_schema"], f"{prefix}/input_schema")
+    if reject_conflicting_output and _TOP_LEVEL_COMBINATORS & bundle["input_schema"].keys():
+        # Anthropic rejects the whole request when any tool's input schema has one.
+        raise ValidationError(
+            f"{prefix}/input_schema",
+            "no top-level oneOf, anyOf, or allOf",
+            hint="Declare all properties at the top level and check combinations in the tool.",
+        )
     if "output_schema" in bundle:
         _validate_json_schema(bundle["output_schema"], f"{prefix}/output_schema")
     _validate_json_schema(

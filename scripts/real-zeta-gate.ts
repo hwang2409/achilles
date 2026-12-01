@@ -843,7 +843,7 @@ with _database() as db:
         await observerTelemetry.evaluate(() => document.fonts.ready.then(() => undefined));
         const notice = observerTelemetry.locator(".telemetry-placeholder");
         if (await notice.evaluate(element => element.scrollTop) !== 0) throw new Error("telemetry recovery must be tested without scrolling");
-        for (const action of [notice.getByRole("button", { name: "Check again", exact: true }), notice.getByRole("link", { name: "Back to chats", exact: true })]) {
+        for (const action of [notice.getByRole("button", { name: "Check again", exact: true }), notice.getByRole("link", { name: "Back to home", exact: true })]) {
           const geometry = await action.evaluate(element => {
             const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
             const hit = element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
@@ -1277,7 +1277,7 @@ with _database() as db:
       name: "page show-more non-final",
       run: async () => {
         await page.goto(`${origin}/pages`);
-        const links = page.locator(".page-list a");
+        const links = page.locator(".page-list a[data-page-id]");
         const showMore = page.getByRole("button", { name: "show more pages" });
         await gateWait.playwright(showMore, "waitFor");
         const before = await links.count();
@@ -1293,7 +1293,7 @@ with _database() as db:
       name: "page show-more final",
       run: async () => {
         await page.goto(`${origin}/pages`);
-        const links = page.locator(".page-list a");
+        const links = page.locator(".page-list a[data-page-id]");
         const showMore = page.getByRole("button", { name: "show more pages" });
         await gateWait.playwright(showMore, "waitFor");
         const beforeFirst = await links.count();
@@ -1313,7 +1313,7 @@ with _database() as db:
       name: "page continuation retry",
       run: async () => {
         await page.goto(`${origin}/pages`);
-        const links = page.locator(".page-list a");
+        const links = page.locator(".page-list a[data-page-id]");
         const showMore = page.getByRole("button", { name: "show more pages" });
         await gateWait.playwright(showMore, "waitFor");
         const before = await links.count();
@@ -1353,7 +1353,7 @@ with _database() as db:
           await route.continue();
         };
         await page.route("**/api/pages?**", holdContinuation);
-        const links = page.locator(".page-list a");
+        const links = page.locator(".page-list a[data-page-id]");
         const before = await links.count();
         const search = page.locator(".chat-search input");
         try {
@@ -2139,7 +2139,7 @@ with _database() as db:
   const secondCatalog = await mcp(secondCredential, 10, "tools/list", {});
   const secondNames =
     secondCatalog.result?.tools?.map((tool: { name: string }) => tool.name) ?? [];
-  if (JSON.stringify(secondNames) !== JSON.stringify(["write_page", "read_page_file", "edit_page", "render_page", "inspect_page", "restore_version", "add_book", "list_books", "update_book"]))
+  if (JSON.stringify(secondNames) !== JSON.stringify(["write_page", "read_page_file", "edit_page", "render_page", "run_page_job", "inspect_page_job", "list_page_jobs", "cancel_page_job", "retry_page_job", "list_page_schedules", "configure_page_webhook", "call_page_route", "query_page_db", "inspect_page", "restore_version", "add_book", "list_books", "update_book"]))
     throw new Error(`reading page tools were not created atomically: ${JSON.stringify(secondNames)}`);
   const secondRecords = await (
     await fetch(`${origin}/api/pages/${createdPageId}/records/books`, {
@@ -2270,15 +2270,13 @@ with _database() as db:
   await gateWait.playwright(page.locator(".page-frame"), "waitFor", { state: "visible", timeout: 20_000 });
   const homeOpened = await newestChatId("home");
   if (!homeOpened) throw new Error("no listed home chat before achilles restart");
-  const homeIdleWrite = gateWait.playwright(page, "waitForResponse", (response) => {
-    if (response.request().method() !== "PATCH" || requestPath(response.url()) !== `/api/chats/${encodeURIComponent(homeOpened)}`) return false;
-    try { return JSON.parse(response.request().postData() ?? "null")?.last_state === "idle"; } catch { return false; }
-  }).catch(() => { throw new Error("missing home idle state write before achilles restart"); });
   await page.goto(origin);
   await gateWait.playwright(page.getByRole("textbox", { name: "message" }), "waitFor", { timeout: 20000 });
   await page.locator('[data-part="timeline-scroll"]').evaluate((element) => { element.scrollTop = 0; });
   await gateWait.playwright(page.locator('[data-part="message"]').first(), "waitFor", { timeout: 20_000 }).catch(() => { throw new Error("reconnected home did not render prior transcript content"); });
-  if (!(await homeIdleWrite).ok()) throw new Error("home idle state write failed before achilles restart");
+  // the open home chat is stored idle before the restart (the tab writes it only when the stored state differs)
+  const storedState = async () => ((await (await fetch(`${origin}/api/chats?limit=200`, { signal: AbortSignal.timeout(10_000) })).json()) as { chats: { session_id: string; last_state: string | null }[] }).chats.find((chat) => chat.session_id === homeOpened)?.last_state;
+  await waitFor(async () => await storedState() === "idle", "home chat stored idle before achilles restart");
   const zetaPidBeforeRestart = JSON.parse(await Bun.file(control).text()).pid;
   let failedToggleFinished = false;
   const failToggle = async (route: Route) => {

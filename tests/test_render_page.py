@@ -79,19 +79,55 @@ const confirmed = confirm("delete stretch?");
 document.getElementById("root").textContent = "confirmed " + confirmed;
 if (confirmed) await window.achilles.records.delete("items", "r1").catch(() => {});
 """
+ROUTED = """
+const root = document.getElementById("root");
+root.innerHTML = "<h1>loading</h1>";
+window.achilles.events.subscribe(() => {});
+const stats = await window.achilles.server.request("/stats");
+const bumped = await window.achilles.server.request("/bump", { method: "POST", body: { by: 2 } });
+const job = await window.achilles.server.enqueueJob("sync").then(() => "queued", () => "refused");
+root.innerHTML = "<h1>visits " + stats.body.visits + " then " + bumped.body.visits + "</h1>" + job;
+"""
+ROUTED_FILES = {
+    "page.json": json.dumps(
+        {
+            "format_version": 1,
+            "client": "src/Page.tsx",
+            "server": "server/handlers.ts",
+            "routes": [
+                {"name": "stats", "method": "GET", "path": "/stats", "export": "stats"},
+                {"name": "bump", "method": "POST", "path": "/bump", "export": "bump"},
+            ],
+        }
+    ),
+    "package.json": '{"dependencies":{}}',
+    "src/Page.tsx": "/* client source */",
+    "server/handlers.ts": "export async function stats() {}",
+}
 HUNG = "document.getElementById('root').textContent = 'spin'; for (;;) {}"
 
 
-def _home_with_code(root: Path, source: str) -> PageStore:
+def _home_with_code(root: Path, source: str, files: dict | None = None) -> PageStore:
     store = PageStore(root)
     store.set_create_mode("home", True)
     digest = hashlib.sha256(source.encode()).hexdigest()
     (root / "bundles" / f"{digest}.js").write_text(source)
     with store.transaction() as db:
         db.execute(
-            "INSERT INTO code_revision(page_id,version,source,dependencies,digest,"
-            "artifact_size,diagnostics,runtime_error,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-            ("home", 1, "source", "{}", digest, len(source), None, None, "2025-01-01"),
+            "INSERT INTO code_revision(page_id,version,source,dependencies,files,digest,"
+            "artifact_size,diagnostics,runtime_error,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                "home",
+                1,
+                "source",
+                "{}",
+                json.dumps(files) if files else None,
+                digest,
+                len(source),
+                None,
+                None,
+                "2025-01-01",
+            ),
         )
         db.execute("UPDATE page SET active_code_revision=1 WHERE id='home'")
     return store
@@ -180,9 +216,34 @@ def test_render_reports_errors_with_context_and_blocks_writes(served, tmp_path) 
     assert any("boom-rejection" in line for line in report["page_errors"]), report
     assert any("/missing" in line for line in report["failed_requests"]), report
     assert report["bridge_rejections"] == [
-        "insert items: writes are blocked during render_page; nothing was saved"
+        "insert items: record writes are blocked during render_page; nothing was saved"
     ]
     assert _record_count(store) == 0
+
+
+def test_route_calls_run_the_real_handlers_during_render(served, tmp_path) -> None:
+    store = _home_with_code(tmp_path / "achilles", ROUTED, ROUTED_FILES)
+    token = store.ensure_credential("home")
+    app = homes.app(bind_host="127.0.0.1")
+    visits = [5]
+    calls = []
+
+    async def invoke(page, export, request, *, trace_id, logs):
+        calls.append((page, export, request["method"], request["body"]))
+        visits[0] += request["body"]["by"] if export == "bump" else 0
+        return {"status": 200, "headers": {}, "body": {"visits": visits[0]}}
+
+    app.app.state.page_runtime.invoke_admitted = invoke
+    with served(app) as port:
+        result = render_page(f"http://127.0.0.1:{port}", "home", token)
+    assert result["ready"] is True and "visits 5 then 7" in result["text"], result
+    assert "refused" in result["text"]
+    assert calls == [("home", "stats", "GET", None), ("home", "bump", "POST", {"by": 2})]
+    assert result["bridge_calls"] == ["events.subscribe", "GET /stats", "POST /bump", "job sync"]
+    assert result["bridge_rejections"] == [
+        "events.subscribe: live events are not available in render_page",
+        "job sync: jobs are not started during render_page",
+    ]
 
 
 def test_inline_styles_and_data_images_render(served, tmp_path) -> None:
