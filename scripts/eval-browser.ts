@@ -82,6 +82,11 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
     browser ??= await options.chromium.launch({ headless: true });
     const context = await browser.newContext(); context.setDefaultTimeout(READY_MS);
     const page = await context.newPage(); const tab: Tab = { page, frames: [], sockets: 0, sessionId: "", chat: step.chat, pageId, ends: 0, onFrame: new Set(), ring: createFrameRing(60) };
+    // DIAG (do not merge): a CDP session that can pause a busy page and read its stack
+    { const cdp = await context.newCDPSession(page); (tab as any).cdp = cdp; await cdp.send("Debugger.enable"); await cdp.send("Runtime.enable");
+      page.on("crash", () => log(`DIAG ${step.chat}: page crashed`)); page.on("close", () => log(`DIAG ${step.chat}: page closed`));
+      page.on("framenavigated", (frame: any) => { if (frame === page.mainFrame()) log(`DIAG ${step.chat}: navigated to ${frame.url()}`); });
+      page.on("pageerror", (error: any) => log(`DIAG ${step.chat}: pageerror ${String(error?.stack ?? error).slice(0, 600)}`)); }
     page.on("websocket", (socket: any) => {
       const id = ++tab.sockets;
       const record = (direction: Frame["direction"]) => (event: { payload: unknown }) => { tab.ring.record(id, direction, String(event.payload)); try { tab.frames.push({ socket: id, direction, value: JSON.parse(String(event.payload)) }); } catch { return; } for (const listener of tab.onFrame) listener(); };
@@ -169,11 +174,36 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
   async function settleFault(step: TaskStep, tab: Tab) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, reject) => { timer = setTimeout(async () => {
+      await diagnose(tab);
       const alive = await Promise.race([tab.page.evaluate(() => true).catch(() => false), Bun.sleep(2_000).then(() => false)]);
       reject(new Error(`${step.id}: the page did not settle after the ${tab.fault?.kind ?? "delivery"} fault in ${(2 * READY_MS + QUIET_MS) / 1000} s; it ${alive ? "still runs" : "no longer runs"} a script`));
     }, 2 * READY_MS + QUIET_MS); });
     try { await Promise.race([(async () => { await ready(tab); await tab.page.waitForTimeout(QUIET_MS); await recordFault(step, tab); })(), late]); }
     finally { clearTimeout(timer); }
+  }
+  // DIAG (do not merge): the hung page's stack, the locals of its top frames, and its last socket frames
+  async function diagnose(tab: Tab) {
+    const cdp = (tab as any).cdp;
+    const short = (value: any) => value?.type === "object" ? `${value.className ?? value.subtype ?? "object"}:${String(value.description ?? "").slice(0, 160)}` : JSON.stringify(value?.value ?? value?.description ?? value?.type)?.slice(0, 200);
+    try {
+      const paused = new Promise<any>((resolve) => cdp.once("Debugger.paused", resolve));
+      await Promise.race([cdp.send("Debugger.pause"), Bun.sleep(5_000)]);
+      const event = await Promise.race([paused, Bun.sleep(5_000).then(() => null)]);
+      if (!event) log("DIAG: Debugger.paused did not come in 5 s");
+      else {
+        log(`DIAG stack: ${JSON.stringify(event.callFrames.slice(0, 40).map((frame: any) => `${frame.functionName || "(anon)"} ${frame.url.split("/").pop()}:${frame.location.lineNumber + 1}:${frame.location.columnNumber + 1}`))}`);
+        for (const frame of event.callFrames.slice(0, 3)) {
+          for (const scope of frame.scopeChain.filter((scope: any) => scope.type === "local" || scope.type === "closure" || scope.type === "block").slice(0, 3)) {
+            const { result } = await Promise.race([cdp.send("Runtime.getProperties", { objectId: scope.object.objectId, ownProperties: true }), Bun.sleep(3_000).then(() => ({ result: [] }))]) as any;
+            log(`DIAG locals ${frame.functionName || "(anon)"} ${scope.type}: ${JSON.stringify(Object.fromEntries(result.slice(0, 40).map((property: any) => [property.name, short(property.value)])))}`);
+          }
+        }
+        await cdp.send("Debugger.resume").catch(() => undefined);
+      }
+    } catch (error) { log(`DIAG pause failed: ${error}`); }
+    const evaluated = await Promise.race([tab.page.evaluate(() => true).then(() => "answered", (error: any) => `rejected: ${String(error?.message ?? error).split("\n")[0]}`), Bun.sleep(2_000).then(() => "no answer in 2 s")]);
+    log(`DIAG evaluate: ${evaluated}; closed ${tab.page.isClosed()}`);
+    log(`DIAG last frames: ${JSON.stringify(tab.frames.slice(-50).map(({ socket, direction, value }) => [socket, direction, value.method ?? (value.id !== undefined ? "reply" : undefined), value.id, value.event ?? value.params?.event ?? value.params?.type, value.error?.code, value.error?.data?.outcome, value.params?.delivery_id ?? value.result?.delivery_id]))}`);
   }
   // a frame the page already has, or the first matching one it receives before the ready deadline
   function waitFrame(tab: Tab, find: () => Frame | undefined) {
