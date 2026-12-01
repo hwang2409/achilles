@@ -6,6 +6,10 @@
       "name": "@achilles/web-next",
       "dependencies": {
         "@fulcrum/core": "file:../../vendor/fulcrum/fulcrum-core.tgz",
+        "@fulcrum/highlight": "file:../../vendor/fulcrum/fulcrum-highlight.tgz",
+        "@fulcrum/markdown": "file:../../vendor/fulcrum/fulcrum-markdown.tgz",
+        "@fulcrum/react": "file:../../vendor/fulcrum/fulcrum-react.tgz",
+        "@fulcrum/virtual": "file:../../vendor/fulcrum/fulcrum-virtual.tgz",
         "@fulcrum/zeta": "file:../../vendor/fulcrum/fulcrum-zeta.tgz",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
@@ -25,6 +29,9 @@
   },
   "overrides": {
     "@fulcrum/core": "file:../../vendor/fulcrum/fulcrum-core.tgz",
+    "@fulcrum/highlight": "file:../../vendor/fulcrum/fulcrum-highlight.tgz",
+    "@fulcrum/react": "file:../../vendor/fulcrum/fulcrum-react.tgz",
+    "@fulcrum/virtual": "file:../../vendor/fulcrum/fulcrum-virtual.tgz",
   },
   "packages": {
     "@babel/code-frame": ["@babel/code-frame@7.29.7", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.7", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw=="],
@@ -120,6 +127,14 @@
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.25.12", "", { "os": "win32", "cpu": "x64" }, "sha512-alJC0uCZpTFrSL0CCDjcgleBXPnCrEAhTBILpeAp7M/OFgoqtAetfBzX0xM00MUsVVPpVjlPuMbREqnZCXaTnA=="],
 
     "@fulcrum/core": ["@fulcrum/core@../../vendor/fulcrum/fulcrum-core.tgz", {}, "sha512-mqISgJt2hzZp6Mjxmt8oz69rnc6cOPcCiOOPVsvkcSU2lFWBpq45QNoSDZGgE9RKLZVr74YmmzeHep/O67UzPg=="],
+
+    "@fulcrum/highlight": ["@fulcrum/highlight@../../vendor/fulcrum/fulcrum-highlight.tgz", {}, "sha512-Gw9Ook6I9cwVWZYumY/MddPC/cYh1GrgyrbhdeK9YwjGb/Dug/5n+MDNIJD3EbrfGlCXfb5KcOSfzTmq0VFX9Q=="],
+
+    "@fulcrum/markdown": ["@fulcrum/markdown@../../vendor/fulcrum/fulcrum-markdown.tgz", { "peerDependencies": { "@fulcrum/core": "*", "@fulcrum/highlight": "*", "@fulcrum/react": "*", "react": ">=19" }, "optionalPeers": ["@fulcrum/highlight"] }, "sha512-K+P4toWoCtYN4zGrevx2zeNzxmSgntbARVb0dsIOeIC4U1Bnffmy0F2qi487VgdLapgtuT/qF0EJU2sVw4zGqA=="],
+
+    "@fulcrum/react": ["@fulcrum/react@../../vendor/fulcrum/fulcrum-react.tgz", { "peerDependencies": { "@fulcrum/core": "*", "@fulcrum/highlight": "*", "@fulcrum/virtual": "*", "react": ">=19" } }, "sha512-i6thNe82QHfY1vVfN+lTBU/N0Hpz/mUYYZovJ61kvrHLHCEG4yTOErgHBEPOWWLtgKNt/r8JvPmsJTHk6v7yMQ=="],
+
+    "@fulcrum/virtual": ["@fulcrum/virtual@../../vendor/fulcrum/fulcrum-virtual.tgz", {}, "sha512-5gagIHlclHRj3R7fHAXzd/msTsHjTmRKzYmJEy7ePpGUCCss91S9gV00K+InvnVBE3zdN2QjCk+2fuY85Cr/Yw=="],
 
     "@fulcrum/zeta": ["@fulcrum/zeta@../../vendor/fulcrum/fulcrum-zeta.tgz", { "dependencies": { "@fulcrum/core": "0.0.0" } }, "sha512-xaDnzMPJvS7buEyyCCPzqg7YjkKm9zQnDXMZhFyoaMxPGmIF/W+YI+01NSQSMcsynIxXfmjZW9gyO6cospZNYg=="],
 

@@ -1,10 +1,14 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { focusFirstVisible } from "./focus";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { chats, newChat, newPage, pages, type Destination } from "./destinations";
 import { RouteLink, type OpenDestination } from "./RouteLink";
+import { createActiveChatOwner, type ActiveChatOwner } from "../chat/activeChatOwner";
+import { ChatTranscript } from "../chat/ChatTranscript";
+import { shellHeaders } from "../shell";
+import { liveConnection } from "../zeta/live";
 
 export function EmptyState({ open, showPalette }: { open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void }) {
   return <section className="empty"><div className="box">
@@ -39,12 +43,6 @@ function Composer({ page = false }: { page?: boolean }) {
   </div></div>;
 }
 
-const steps = [
-  ["read", "tests/test_eval_stack.py", "0.1s"],
-  ["bash", "gh run view 1849 --log-failed | tail -40", "2.3s"],
-  ["bash", "uv run pytest tests/test_eval_stack.py -x", "exit 1"],
-];
-
 // rendered twice (chat header on desktop, mobile bar on narrow); CSS shows exactly one, so ids differ.
 export function ChatMenu({ id, item, close }: { id: string; item: Destination; close: OpenDestination }) {
   return <>
@@ -63,33 +61,25 @@ export function ChatMenu({ id, item, close }: { id: string; item: Destination; c
   </>;
 }
 
+// shortcut: every chat tab shows the newest home chat until PR3d binds real chat rows to tabs
+function LiveChat() {
+  const [owner, setOwner] = useState<ActiveChatOwner | null>(null);
+  useEffect(() => {
+    const next = createActiveChatOwner(liveConnection(), { shellHeaders });
+    next.select({ pageKey: "home" });
+    setOwner(next);
+    return () => next.dispose();
+  }, []);
+  return owner && <ChatTranscript owner={owner} connection={liveConnection()} />;
+}
+
 export function Chat({ item, close }: { item: Destination; close: OpenDestination }) {
   const example = item === chats[0];
   return <>
     <ViewHeader title={item.title} context="fulcrum" detail={example ? "1 agent" : undefined}>
       <ChatMenu id="chat-menu" item={item} close={close} />
     </ViewHeader>
-    <div className="scroll transcript"><article className="doc" aria-label={item.title}>
-      {example ? <>
-        <p className="you">the eval-stack test failed twice on main this morning, passes locally. find out why and fix it.</p>
-        <p className="chat-intro">Reading the test and the failed CI logs, then running it the way CI does.</p>
-        <ul className="steps mono" aria-label="Tool steps">
-          {steps.map(([tool, command, result]) => <li className="step" key={command}><span>{tool}</span><span title={command}>{command}</span><span>{result}</span></li>)}
-          <li>4 more steps</li>
-        </ul>
-        <p>The test sleeps a fixed <code>2s</code> for the stack to answer. On CI a cold start builds the web assets first and takes 3–5s. I replaced the sleep with a health poll.</p>
-        <figure className="diff"><figcaption><span>tests/test_eval_stack.py</span><span>+4 −1</span></figcaption>
-          <pre><code><span className="del">-   time.sleep(2)</span>{"\n"}<span className="added">+   deadline = time.monotonic() + 30{"\n"}+   while not stack.healthy():{"\n"}+       assert time.monotonic() &lt; deadline{"\n"}+       time.sleep(0.2)</span></code></pre>
-        </figure>
-        <p className="agent"><strong>reviewer</strong> checking a cold cache <span>1m 12s</span></p>
-        <section className="appr" aria-label="Example approval">
-          <header><span className="attention">approval needed</span><span>worker · bash</span></header>
-          <div className="approval-command"><code>git push origin fix/eval-wait</code></div>
-          <p>Passes from a cold cache in 4.1s. Pushes one commit to a new branch so CI can run it.</p>
-          <div className="approval-actions"><Button className="btn primary" disabled>allow once</Button><Button className="btn" disabled>allow for this chat</Button><Button className="btn" disabled>deny</Button></div>
-        </section>
-      </> : <p className="placeholder">No messages in this preview.</p>}
-    </article></div>
+    <LiveChat />
     <Composer />
   </>;
 }

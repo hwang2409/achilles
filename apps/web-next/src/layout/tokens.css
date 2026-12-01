@@ -81,6 +81,58 @@
   --hint-column: 4rem;
   --compose-padding: var(--s-16);
   --duration-instant: 0s;
+  /* fulcrum's transcript parts in the same grays; failures show by weight, never by hue */
+  --fulcrum-bg: var(--g-2);
+  --fulcrum-fg: var(--fg-1);
+  --fulcrum-muted: var(--fg-2);
+  --fulcrum-surface: var(--g-3);
+  --fulcrum-border: var(--line);
+  --fulcrum-accent: var(--fg-0);
+  --fulcrum-danger: var(--fg-0);
+  --fulcrum-ok: var(--fg-2);
+  --fulcrum-warn: var(--fg-0);
+  --fulcrum-live: var(--fg-2);
+  --fulcrum-cursor: var(--fg-0);
+  --fulcrum-font: var(--font-mono);
+  --fulcrum-measure: var(--reading);
+  --fulcrum-gap: var(--s-12);
+  --fulcrum-ui-added: var(--fg-0);
+  --fulcrum-ui-removed: var(--fg-3);
+  --fulcrum-ui-number: var(--fg-2);
+  --fulcrum-ui-path: var(--fg-1);
+  --fulcrum-ui-pattern: var(--fg-0);
+  --fulcrum-ui-type: var(--fg-2);
+  --fulcrum-tok-keyword: var(--fg-0);
+  --fulcrum-tok-function: var(--fg-0);
+  --fulcrum-tok-type: var(--fg-0);
+  --fulcrum-tok-tag: var(--fg-0);
+  --fulcrum-tok-string: var(--fg-2);
+  --fulcrum-tok-number: var(--fg-1);
+  --fulcrum-tok-constant: var(--fg-1);
+  --fulcrum-tok-attribute: var(--fg-1);
+  --fulcrum-tok-variable: var(--fg-1);
+  --fulcrum-tok-regexp: var(--fg-2);
+  --fulcrum-tok-operator: var(--fg-2);
+  --fulcrum-tok-punctuation: var(--fg-2);
+  --fulcrum-tok-comment: var(--fg-3);
+  --fulcrum-tok-inserted: var(--fg-0);
+  --fulcrum-tok-deleted: var(--fg-3);
+  --fulcrum-ansi-black: var(--fg-3);
+  --fulcrum-ansi-red: var(--fg-0);
+  --fulcrum-ansi-green: var(--fg-1);
+  --fulcrum-ansi-yellow: var(--fg-1);
+  --fulcrum-ansi-blue: var(--fg-1);
+  --fulcrum-ansi-magenta: var(--fg-1);
+  --fulcrum-ansi-cyan: var(--fg-1);
+  --fulcrum-ansi-white: var(--fg-1);
+  --fulcrum-ansi-bright-black: var(--fg-2);
+  --fulcrum-ansi-bright-red: var(--fg-0);
+  --fulcrum-ansi-bright-green: var(--fg-0);
+  --fulcrum-ansi-bright-yellow: var(--fg-0);
+  --fulcrum-ansi-bright-blue: var(--fg-0);
+  --fulcrum-ansi-bright-magenta: var(--fg-0);
+  --fulcrum-ansi-bright-cyan: var(--fg-0);
+  --fulcrum-ansi-bright-white: var(--fg-0);
 }
 :root[data-theme="light"] { color-scheme: light; }
 @media (prefers-color-scheme: light) {
