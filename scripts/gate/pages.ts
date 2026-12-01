@@ -113,9 +113,10 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     await oldest.click();
     await page.waitForURL(`${gate.origin}/pages/gate-page-1`);
     await tab.tabs.getByRole("link", { name: "gate page 1", exact: true }).waitFor();
-    // pending (fix slice): a rename reloads only the first catalog read, so a renamed page from "Show more" leaves the
-    // tree. here the tab and header follow; the tree is checked on a first-read page below.
+    // a page the tree loaded through Show more keeps its row, renamed
     await rename(page, tab, "renamed oldest page");
+    await tab.tree.getByRole("link", { name: "renamed oldest page", exact: true }).waitFor();
+    if (await oldest.count()) throw new Error("the tree kept the old title of the page from Show more");
     await tab.tree.getByRole("link", { name: `gate page ${SEEDED}`, exact: true }).click();
     await page.waitForURL(`${gate.origin}/pages/gate-page-${SEEDED}`);
     await rename(page, tab, "renamed gate page");
