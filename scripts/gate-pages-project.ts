@@ -17,6 +17,8 @@ export async function seedOldChat(discovery: { port: number; controller_token: s
     if (typeof session?.session_id !== "string" || session.project_id != null) throw new Error(`old chat was not created project-less: ${JSON.stringify(session?.project_id)}`);
     // switch away, so zeta closes the old chat now instead of holding it for this socket's reconnect grace
     await client.request("new_session", {});
+    // zeta's controller close is asynchronous; let the old session leave its grace window before the migration socket resumes it.
+    await Bun.sleep(500);
     return session.session_id;
   }, () => client.close());
 }
