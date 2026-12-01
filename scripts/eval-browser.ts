@@ -79,7 +79,7 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
   const shownSession = (tab: Tab) => tab.page.locator("[data-session-id]").getAttribute("data-session-id", { timeout: READY_MS }) as Promise<string | null>;
   async function open(step: TaskStep, pageId: string, route: string) {
     const existing = tabs.get(step.chat); if (existing) return existing;
-    browser ??= await options.chromium.launch({ headless: true });
+    browser ??= await options.chromium.launch({ headless: true, args: ["--remote-debugging-port=9333"] });
     const context = await browser.newContext(); context.setDefaultTimeout(READY_MS);
     const page = await context.newPage(); const tab: Tab = { page, frames: [], sockets: 0, sessionId: "", chat: step.chat, pageId, ends: 0, onFrame: new Set(), ring: createFrameRing(60) };
     // DIAG (do not merge): a CDP session that can pause a busy page and read its stack
@@ -202,6 +202,22 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
       }
     } catch (error) { log(`DIAG pause failed: ${error}`); }
     const evaluated = await Promise.race([tab.page.evaluate(() => true).then(() => "answered", (error: any) => `rejected: ${String(error?.message ?? error).split("\n")[0]}`), Bun.sleep(2_000).then(() => "no answer in 2 s")]);
+    // a second CDP channel that bypasses playwright's pipe: if the page answers here, the page is alive and the pipe is stuck
+    try {
+      const targets = await (await fetch("http://127.0.0.1:9333/json", { signal: AbortSignal.timeout(5_000) })).json() as any[];
+      log(`DIAG port targets: ${JSON.stringify(targets.map((t) => [t.type, t.url]))}`);
+      const target = targets.find((t) => t.type === "page" && t.url.includes("127.0.0.1") && !t.url.includes(":9333"));
+      if (target) {
+        const answer = await new Promise<string>((resolve) => {
+          const ws = new WebSocket(target.webSocketDebuggerUrl); const done = (text: string) => { clearTimeout(timer); try { ws.close(); } catch {} resolve(text); };
+          const timer = setTimeout(() => done("no answer in 5 s"), 5_000);
+          ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "JSON.stringify({ href: location.href, ready: document.readyState, status: [...document.querySelectorAll('[role=status]')].map((s) => s.textContent).slice(0, 8), queued: document.querySelectorAll('[data-failed]').length })", returnByValue: true } }));
+          ws.onmessage = (event) => done(String(event.data).slice(0, 2_000)); ws.onerror = () => done("socket error");
+        });
+        log(`DIAG port evaluate: ${answer}`);
+      }
+    } catch (error) { log(`DIAG port failed: ${error}`); }
+    log(`DIAG playwright newPage: ${await Promise.race([(async () => { const other = await browser.newContext(); const page = await other.newPage(); const value = await page.evaluate(() => 1 + 1); await other.close(); return `ok ${value}`; })().catch((error: any) => `failed ${String(error).split("\n")[0]}`), Bun.sleep(8_000).then(() => "no answer in 8 s")])}`);
     // a renderer that ignores Debugger.pause is not in interruptible JS: show each chrome process's CPU and its threads' native stacks
     const sh = (command: string) => { const out = Bun.spawnSync(["bash", "-c", command]); return (out.stdout.toString() + out.stderr.toString()).slice(0, 12_000); };
     log(`DIAG ps: ${sh("ps -eo pid,ppid,pcpu,stat,etime,args --sort=-pcpu | grep -E 'chrom|headless' | grep -v grep | cut -c1-220 | head -12")}`);
