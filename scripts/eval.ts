@@ -8,7 +8,7 @@ import { assertSetupPreconditions, declaredSeedMismatches, gradeReference, grade
 import { createGateWait } from "./gate-diagnostics";
 import { historyDir, lastRun, loadBaseReport, makeReport, reportJson, reportMarkdown, reportSummary, type BaseReport, type FinalAnswers } from "./eval-report";
 import { readTranscriptUsage } from "./eval-usage";
-import { createBrowserDriver, pageSettled, stepFinished, type BrowserDriver } from "./eval-browser";
+import { createBrowserDriver, pageAddress, pageSettled, stepFinished, type BrowserDriver } from "./eval-browser";
 
 export { startEvalStack, TOOL_POLICY } from "./eval-stack";
 export { assertTurnBudget, reserveTurns, REQUIRED_FEATURES, connectEvalProtocol, enforceTurnBudget } from "./eval-protocol";
@@ -356,7 +356,7 @@ export function relatedPages(before: EvalSnapshot, after: EvalSnapshot, calls: R
 async function openReadyPage(browser: any, stack: EvalStack, plan: PagePlan, pageId: string, snapshot: EvalSnapshot, signal: AbortSignal) {
   const route = snapshot.pages?.find(row => row.id === pageId)?.route ?? plan.route; if (typeof route !== "string") throw new Error(`created page ${plan.alias} has no route`);
   const page = await browser.newPage();
-  await page.goto(`${stack.achillesOrigin}${route}`, { waitUntil: "domcontentloaded", timeout: 15_000 });
+  await page.goto(`${stack.achillesOrigin}${pageAddress(route, pageId)}`, { waitUntil: "domcontentloaded", timeout: 15_000 });
   signal.throwIfAborted();
   let abortReady: (() => void) | undefined;
   try {
@@ -379,7 +379,6 @@ async function browserRows(stack: EvalStack, task: EvalTask, pages: Map<string, 
       const pageId = pages.get(plan.alias); if (!pageId) continue;
       const page = await openReadyPage(browser, stack, plan, pageId, snapshot, signal);
       const frame = page.frameLocator("iframe");
-      console.error("DEBUG", page.url(), JSON.stringify(await page.locator("body").innerText()), await page.locator("iframe").count());
       for (const check of task.checks.filter(check => check.type === "browser_text" && check.page === plan.alias))
         // text that never shows is the agent's failure: the grader reads the captured text below; any other error is the harness's
         await frame.getByText(check.text!, { exact: false }).waitFor({ state: "visible", timeout: 10_000 }).catch((error: Error) => { if (error.name !== "TimeoutError") throw error; });

@@ -48,6 +48,9 @@ export function pageSettled(page: any, timeout: number) {
     && (new RegExp(pattern, "i").test(status.textContent ?? "") || status.matches(".notice, .attention"))), NOT_READY_STATUS.source, { timeout });
 }
 
+// a page's old route opens it (the app redirects), except "/": that is the Home view now, so the home page opens by id
+export const pageAddress = (route: string, pageId: string) => route === "/" ? `/pages/${encodeURIComponent(pageId)}` : route;
+
 export function createBrowserDriver(options: { chromium: any; origin: string; signal: AbortSignal; observer: () => EvalProtocol; failure: () => Error | undefined; faults?: boolean }) {
   let browser: any; let chain: Promise<unknown> = Promise.resolve(); let chainError: unknown;
   const tabs = new Map<string, Tab>(); const bySession = new Map<string, Tab>(); const reloads: Record<string, unknown>[] = []; const deliveryFaults: Record<string, unknown>[] = [];
@@ -83,7 +86,7 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
       socket.on("framesent", record("sent")); socket.on("framereceived", record("received"));
     });
     if (options.faults) await page.routeWebSocket(() => true, (socket: any) => routeFaults(tab, socket));
-    await page.goto(`${options.origin}${route}`, { waitUntil: "domcontentloaded", timeout: READY_MS });
+    await page.goto(`${options.origin}${pageAddress(route, pageId)}`, { waitUntil: "domcontentloaded", timeout: READY_MS });
     await ready(tab); tabs.set(step.chat, tab); return tab;
   }
   // the reloaded page's `resume` of this chat and zeta's answer to it, on the page's newest socket
