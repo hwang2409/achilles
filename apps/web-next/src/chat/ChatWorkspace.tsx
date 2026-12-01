@@ -57,8 +57,6 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
     <ViewHeader title={item.title}>
       <TabMenu id="chat-menu" item={item} close={close} />
     </ViewHeader>
-    {/* the session this tab shows, for the gate and the eval driver */}
-    {ready && <span hidden data-session-id={ready.sessionId} />}
     <ConnectionNotice connection={connection} view={view} />
     <ChatPane owner={owner} connection={connection} view={view} keys={keys} pageId={pageId} sessionId={sessionId} build={build}
       adopt={(chat) => replace(item, chatDestination(chat.sessionId, chat.title))} />
@@ -130,6 +128,8 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
   const retry = idle && ready && ((request: string) => { idle.delivery.edit(request); void idle.delivery.submit(); });
 
   return <>
+    {/* the session this chat or page chat shows, for the gate and the eval driver */}
+    {ready && <span hidden data-session-id={ready.sessionId} />}
     <ApprovalContext.Provider value={approvals}>
       <AuthRecoveryContext.Provider value={authRecovery}>
         <ChatTranscript owner={owner} connection={connection} sessionId={sessionId} empty={empty} />
