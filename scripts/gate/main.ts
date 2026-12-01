@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Browser, Page } from "../../apps/web-next/node_modules/playwright";
+import type { Browser, Page } from "../../apps/web/node_modules/playwright";
 import { createHarness, root, zeta, zetaRef } from "./harness";
 import { chatJourneys, type Gate } from "./chat";
 import { gateAccountSwitch } from "./auth";
@@ -9,13 +9,12 @@ import { gateCapacity, gateNoEmptyChat, gatePark } from "./sessions";
 import { pageJourneys, seedPages } from "./pages";
 import { gateNotifications } from "./notify";
 import { dockerEnv, ensureDockerImage } from "../dockerEnv";
+import { awaitOldChatMoved, gatePagesProject, seedOldChat } from "../gate-pages-project";
+import { gateServeCwd } from "../gate-serve-cwd";
 
-// the real-zeta gate on the new UI (apps/web-next), served as apps/web/dist: CI stages the new build there (the
-// temporary gate-next job; PR7 moves the new app into apps/web and deletes the old gate).
-const served = join(root, "apps/web/dist/index.html");
-if (await readFile(served, "utf8").catch(() => "") !== await readFile(join(root, "apps/web-next/dist/index.html"), "utf8").catch(() => null))
-  throw new Error("apps/web/dist is not the apps/web-next build: build apps/web-next, then copy its dist to apps/web/dist");
-const { chromium } = await import(pathToFileURL(join(root, "apps/web-next/node_modules/playwright/index.mjs")).href);
+// the real-zeta gate: the built web app (apps/web/dist) on a real achilles and the pinned zeta, in headless chromium
+if (!await Bun.file(join(root, "apps/web/dist/index.html")).exists()) throw new Error("apps/web/dist has no build: run (cd apps/web && bun run build)");
+const { chromium } = await import(pathToFileURL(join(root, "apps/web/node_modules/playwright/index.mjs")).href);
 
 // pull the page build image up front: the build journey then measures the build, not a cold pull, and missing docker fails here by name
 const buildImage = (await readFile(join(root, "src/achilles/page_build.py"), "utf8")).match(/^_BUILD_IMAGE = "([^"]+)"$/m)?.[1];
@@ -86,6 +85,11 @@ try {
     ACHILLES_ZETA_HOME: zetaHome,
     ACHILLES_APPROVAL: "ask",
   };
+  // the launcher's serve in the pages root reads its chats by id (own temp homes; short: zeta's unix socket path)
+  await journey("serve cwd reads chats by id", () => gateServeCwd(zeta, (args, serveEnv, serveCwd) => start(args[0]!, args.slice(1), serveEnv, serveCwd), async (child) => {
+    child.kill("SIGTERM");
+    if (!await waitForExit(child, 15_000)) throw new Error("serve cwd: zeta serve did not exit");
+  }, join(temp, "sc")));
   browser = await chromium.launch({ headless: true });
 
   // the account journey runs first, on its own achilles and zeta homes: its achilles picks the port every later one reuses
@@ -100,7 +104,10 @@ try {
   const own = await readDiscovery(ownDiscovery);
   for (const key of ["controller_token", "observer_token"]) if (typeof own[key] === "string") secrets.push(own[key]);
   await seedPages(start, waitForExit, env);
+  // a project-less page chat from before the pages project: the first tab moves it in
+  const oldChat = await seedOldChat(own, achillesHome, "gate-page-45");
   let app = await startAchilles(env, "achilles");
+  await awaitOldChatMoved(browser!, harness.origin, achillesHome);
   const gate: Gate = {
     tab: openTab, origin: harness.origin, waitFor, release: (name) => writeFile(join(release, name), "release"),
     restartAchilles: async () => {
@@ -111,6 +118,14 @@ try {
   };
   await chatJourneys(gate, journey);
   await pageJourneys(gate, journey, { achillesHome, releaseDir: release, secrets });
+  await journey("one pages project after restarts", async () => {
+    const tab = await openTab();
+    await tab.goto(harness.origin);
+    const { chats } = await tab.evaluate(async () => (await fetch("/api/chats?limit=200")).json()) as { chats: { session_id: string; page_id: string }[] };
+    const pageChat = chats.find((chat) => chat.page_id !== "home" && chat.session_id !== oldChat);
+    if (!pageChat) throw new Error("no page chat from the journeys above");
+    await gatePagesProject(await readDiscovery(ownDiscovery), achillesHome, pageChat.session_id, oldChat);
+  });
 
   // the scripted zetas below answer only their own journey: the browser reaches them through a routed discovery
   const scripted = async (name: string, script: string, extra: NodeJS.ProcessEnv = {}) => {
@@ -145,7 +160,7 @@ try {
   const captured = [...logs.values()].join("\n");
   if (secrets.some((secret) => captured.includes(secret))) throw new Error("captured output contains a zeta token");
   passed = true;
-  console.log(`new-ui real-zeta gate passed on zeta ${zetaRef}: ${journeys.map(({ name, ms }) => `${name} (${ms} ms)`).join("; ")}`);
+  console.log(`real-zeta gate passed on zeta ${zetaRef}: ${journeys.map(({ name, ms }) => `${name} (${ms} ms)`).join("; ")}`);
 } finally {
   await harness.cleanup(passed, browser);
 }

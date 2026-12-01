@@ -1,4 +1,4 @@
-import type { Browser, Page } from "../../apps/web-next/node_modules/playwright";
+import type { Browser, Page } from "../../apps/web/node_modules/playwright";
 
 type Shown = { title: string; tag?: string };
 declare global { interface Window { __notes: Shown[]; __asks: number; __visibility: DocumentVisibilityState; __clickNote(index: number): void } }

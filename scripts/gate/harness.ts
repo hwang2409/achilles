@@ -14,9 +14,8 @@ if (!/^[0-9a-f]{40}$/.test(zetaRef))
   throw new Error("zeta.rev must contain one sha");
 
 /**
- * The UI-agnostic part of the real-zeta gates: one temp dir with its homes, child processes and their logs, waits,
- * achilles start on a free port, and failure artifacts with every known token redacted. The old gate
- * (scripts/real-zeta-gate.ts) and the new-UI gate (scripts/gate/main.ts) both build on it. `port` and `origin` are set
+ * The UI-agnostic part of the real-zeta gate (scripts/gate/main.ts): one temp dir with its homes, child processes and
+ * their logs, waits, achilles start on a free port, and failure artifacts with every known token redacted. `port` and `origin` are set
  * by the first `startAchilles(..., initial = true)`; a restart keeps them. `cleanup` ends the run: it closes the browser,
  * stops every child, removes the temp dir, and writes the artifacts unless the gate passed.
  */
@@ -86,7 +85,7 @@ export async function createHarness() {
     });
     children.push(child);
     logs.set(child, "");
-    const kinds: [string, (arg: string) => boolean][] = [["achilles", (arg) => arg === "achilles"], ["zeta-serve", (arg) => arg === "serve"], ["real-zeta-server", (arg) => arg.endsWith("real-zeta-server.py")]];
+    const kinds: [string, (arg: string) => boolean][] = [["achilles", (arg) => arg === "achilles"], ["zeta-serve", (arg) => arg === "serve"], ["scripted-zeta", (arg) => arg.endsWith("-server.py")]];
     const kind = kinds.find(([, match]) => args.some(match))?.[0] ?? "helper";
     const log = { name: `${kind}-${artifactLogs.filter((entry) => entry.name.startsWith(`${kind}-`)).length + 1}`, lines: [] as [string, string][], partial: { stdout: "", stderr: "" } };
     artifactLogs.push(log);

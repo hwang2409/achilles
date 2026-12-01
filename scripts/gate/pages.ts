@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { join } from "node:path";
-import type { Page, Route } from "../../apps/web-next/node_modules/playwright";
+import type { Page, Route } from "../../apps/web/node_modules/playwright";
 import type { Gate } from "./chat";
 import { recordFrames } from "./sessions";
 
@@ -196,7 +196,10 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
   });
 
   await journey("reload during a page tool call", async () => {
-    const { page, tab } = await open(`/pages/${readingId}`);
+    const page = await gate.tab();
+    const announced = recordFrames(page);
+    await page.goto(`${gate.origin}/pages/${readingId}`);
+    const tab = pageTab(page);
     await tab.frame.getByRole("heading", { name: "reading list" }).waitFor();
     await tab.composer.fill("hello page");
     await tab.composer.press("Enter");
@@ -210,6 +213,8 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     // the call is announced and held before it reaches the page tools: reload now, with the reloaded page kept away from
     // zeta until the call was made with no page binding
     await gate.waitFor(() => marker("reload1.held"), "add_book held before the page tools");
+    await gate.waitFor(async () => announced.some((frame) => frame.dir === "received" && frame.method === "event" && frame.params?.event === "tool_start"
+      && (frame.params?.tool_call as { name?: string } | undefined)?.name === "achilles__add_book"), "add_book tool_start announced to the page");
     const frames = recordFrames(page);
     const held: Route[] = [];
     await page.route("**/api/zeta/discovery", (route) => { held.push(route); });

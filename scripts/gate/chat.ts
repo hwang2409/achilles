@@ -1,4 +1,4 @@
-import type { Page } from "../../apps/web-next/node_modules/playwright";
+import type { Page } from "../../apps/web/node_modules/playwright";
 
 /** What the journeys need from the gate run: tabs, achilles' origin, a wait, the scripted zeta's release
  * files for "hold <name>" turns, and an achilles restart on the same port. */
@@ -9,7 +9,7 @@ export type Gate = {
 };
 type Journey = (name: string, run: () => Promise<void>) => Promise<void>;
 
-/** A chat tab with the roles and labels the new UI gives it. */
+/** A chat tab with the roles and labels the app gives it. */
 export function chatTab(page: Page) {
   const composer = page.getByRole("textbox", { name: "Message zeta", exact: true });
   const sessionId = () => /\/chats\/([^/?#]+)$/.exec(new URL(page.url()).pathname)?.[1] ?? null;

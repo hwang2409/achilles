@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Page } from "../../apps/web-next/node_modules/playwright";
-import { createClient, webSocketTransport } from "../../apps/web-next/node_modules/@fulcrum/zeta/dist/index.js";
+import type { Page } from "../../apps/web/node_modules/playwright";
+import { createClient, webSocketTransport } from "../../apps/web/node_modules/@fulcrum/zeta/dist/index.js";
 import { chatTab, type Gate } from "./chat";
 
 export type Discovery = { url: string; controller_token: string; observer_token: string; port: number };

@@ -47,7 +47,9 @@ the one-command flow:
 - repeats: `make eval TASK=record-crud N=3` runs each task `N` times
 - override the model: `make eval TASK=record-crud MODEL=provider/model`
   (default resolves from the account home settings)
-- an older achilles revision: `make eval ACHILLES_DIR=/path/to/old/checkout`
+- an older achilles revision: `make eval ACHILLES_DIR=/path/to/old/checkout`.
+  browser tasks drive the current UI, so an older checkout must be at or after
+  the UI cutover merge
 - a zeta revision: `make eval ZETA_REV=<sha>` (cloned into the cache and pinned)
 - keep the full private stack after the run: `make eval KEEP_EVAL=1`
 - compare with an earlier run: every run puts a "changes since" section after

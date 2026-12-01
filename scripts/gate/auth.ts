@@ -1,6 +1,6 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Page } from "../../apps/web-next/node_modules/playwright";
+import type { Page } from "../../apps/web/node_modules/playwright";
 import { zetaEnv } from "../zetaEnv";
 import { chatTab } from "./chat";
 import { zeta, type createHarness } from "./harness";

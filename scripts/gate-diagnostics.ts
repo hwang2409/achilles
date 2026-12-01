@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 
 const SECRET_KEYS = /token|authorization|headers|mcp_bindings|credential|secret|password/i;
+
 type FrameSummary = { direction: "received" | "sent"; method?: string; event?: string; delivery_id?: string; status?: string; error_code?: number | string; count?: number };
 
 type AsyncMethod = (...args: never[]) => Promise<unknown>;

@@ -1,4 +1,4 @@
-"""Real Zeta whose provider answers by the newest prompt's first word (new-UI gate journeys).
+"""Real Zeta whose provider answers by the newest prompt's first word (real-zeta gate journeys).
 
 - "stream ...": 30 numbered lines, then "stream done".
 - "hold <name> ...": "hold <name> started", then waits until the file
@@ -143,12 +143,13 @@ def held_name(tool_name: str, arguments) -> str | None:
 
 
 async def hold(name: str) -> None:
-    """Writes <name>.held, then waits (30 s at most) for the release file <name>."""
+    """Writes <name>.held, then waits (30 s at most) for the release file <name>, else fails."""
     (RELEASE / f"{name}.held").touch()
     for _ in range(300):
         if (RELEASE / name).exists():
             return
         await asyncio.sleep(0.1)
+    raise RuntimeError(f"{name} release timed out after 30 seconds")
 
 
 def watch_page_tools() -> None:
