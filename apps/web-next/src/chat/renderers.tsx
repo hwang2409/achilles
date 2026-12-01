@@ -6,7 +6,7 @@ import { CompactTool, useOneTabStop } from "./CompactTool";
 import { showsNothing } from "./toolRowState";
 import { withChildRecovery } from "./ChildRecoveryNotice";
 import { continuationNotification } from "./continuation";
-import { settings } from "../layout/destinations";
+import { accountsHref } from "../accounts/returnPath";
 
 const highlight = createHighlighter();
 addEventListener("pagehide", () => highlight.dispose(), { once: true });
@@ -22,7 +22,7 @@ export function ErrorRow({ id }: { id: string }) {
     <div>{plain}</div>
     <details><summary>Details</summary><div style={rawText}>{error!.message}</div></details>
   </div>;
-  return <><Fallback id={id} />{code === "auth_error" && <a href={settings.path}>Open settings</a>}</>;
+  return <><Fallback id={id} />{code === "auth_error" && <a href={accountsHref(location.pathname)}>Open accounts</a>}</>;
 }
 // as fulcrum's own error row draws its text: wrapped, never one wide line
 const rawText = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
