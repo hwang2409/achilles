@@ -382,8 +382,7 @@ def create_app(bind_host: str | None = None) -> Starlette:
                 raise HTTPException(404, "page artifact not found") from exc
         html = (
             "<!doctype html><meta charset='utf-8'>"
-            # presentation only: the frame takes the app theme from the iframe element and fills it
-            "<meta name='color-scheme' content='light dark'>"
+            # no body margin, so the page fills its frame; the canvas stays the light default
             "<style>html,body{margin:0}</style><div id='root'></div>"
             f"<script crossorigin='anonymous' src='/api/pages/{row['id']}/"
             f"frame-bootstrap.js?revision={code['version']}'></script>"

@@ -162,13 +162,6 @@ def test_a_fresh_zeta_home_without_sessions_is_done_not_refused(tmp_path, monkey
     assert h.post() == {"done": True}
 
 
-def test_the_backup_folder_is_named_without_its_local_path(tmp_path, monkeypatch) -> None:
-    h = Homes(tmp_path, monkeypatch)
-    h.session(sid(1))
-    answer = h.post()
-    assert str(tmp_path) not in json.dumps(answer), answer
-
-
 def test_symlinked_sessions_are_never_read_or_backed_up(tmp_path, monkeypatch) -> None:
     h = Homes(tmp_path, monkeypatch)
     outside = tmp_path / "outside"

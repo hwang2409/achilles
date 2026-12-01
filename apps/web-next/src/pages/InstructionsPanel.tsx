@@ -70,7 +70,8 @@ export function InstructionsPanel({ pageId, close }: { pageId: string; close: ()
     finally { setSaving(false); }
   };
   const reload = () => {
-    if (dirty) setKept(text);
+    // a second conflict keeps the earlier kept text too, unless the latest text already holds it
+    if (dirty) setKept((earlier) => earlier === null || text.includes(earlier) ? text : `${earlier}\n\n${text}`);
     setChanged(false); setNote(null); setReloading(true); setLoads((count) => count + 1);
   };
   // closing loses unsaved text, so it asks in the panel first; Keep editing is the default

@@ -206,11 +206,18 @@ test("saving over instructions the agent changed meanwhile is refused, and Reloa
     expect(ui.view.queryByRole("button", { name: "Reload" })).toBeNull();
     expect(ui.view.queryByRole("alert")).toBeNull();
     expect(document.activeElement).toBe(textbox(ui.view, "Instructions"));
+    // a second conflict keeps the earlier kept text beside the latest one
+    files.reading = "the agent's rules again";
+    fireEvent.change(textbox(ui.view, "Instructions"), { target: { value: "newer rules" } });
+    await act(async () => { fireEvent.click(ui.view.getByRole("button", { name: "Save" })); });
+    await act(async () => { fireEvent.click(await ui.view.findByRole("button", { name: "Reload" })); });
+    await waitFor(() => expect(textbox(ui.view, "Instructions").value).toBe("the agent's rules again"));
+    expect(textbox(ui.view, "Your unsaved text").value).toBe("my rules\n\nnewer rules");
     // the reloaded version is the new base: the next save goes through
     fireEvent.change(textbox(ui.view, "Instructions"), { target: { value: "merged rules" } });
     await act(async () => { fireEvent.click(ui.view.getByRole("button", { name: "Save" })); });
     await waitFor(() => expect(files.reading).toBe("merged rules"));
-    expect(writes()[3].body).toEqual({ text: "merged rules", base: "sha:the agent's rules" });
+    expect(writes().at(-1)!.body).toEqual({ text: "merged rules", base: "sha:the agent's rules again" });
     expect(ui.view.queryByRole("textbox", { name: "Your unsaved text" })).toBeNull();
   } finally { ui.stop(); }
 });
