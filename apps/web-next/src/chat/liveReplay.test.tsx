@@ -140,7 +140,7 @@ test.each([
   ["bash exit 1 with stdout only", chat([{ calls: [{ call: bash("a", "ls && false"), result: shell("achilles.sqlite3\npages\n", "", 1) }] }]),
     [user, { kind: "tool", state: "failed", text: "Command failed: ls && false", mark: "failed", error: "The command failed and printed no error." }]],
   ["bash exit 1 with a hint", chat([{ calls: [{ call: bash("a", "grep -q x a.txt"), result: shell("", "", 1, "exit 1 from grep means no match") }] }]),
-    [user, { kind: "tool", state: "failed", text: "Command failed: grep -q x a.txt", mark: "failed", error: "Exit 1 from grep means no match" }]],
+    [user, { kind: "tool", state: "failed", text: "Command failed: grep -q x a.txt", mark: "failed", error: "exit 1 from grep means no match" }]],
   ["bash timeout", chat([{ calls: [{ call: bash("a", "sleep 99"), result: { content: "[timed out after 5s; process group killed]\nstdout:\n\nstderr:\n", is_error: true, structured_content: { stdout: "", stderr: "", exit_code: -9 } } }] }]),
     [user, { kind: "tool", state: "failed", text: "Command failed: sleep 99", mark: "failed", error: "Timed out after 5 s" }]],
   // live, zeta ends the turn with no tool_end for the call; its history marks the result canceled
@@ -155,11 +155,14 @@ test.each([
   ["fetch 404", chat([{ calls: [{ call: call("a", "fetch", { url: "https://example.com/x" }), result: { content: "request failed: HTTP 404 Not Found", is_error: true } }] }]),
     [user, { kind: "tool", state: "failed", text: "Couldn't fetch example.com", mark: "failed", error: "Page not found (404)" }]],
   ["websearch with a markup body", chat([{ calls: [{ call: call("a", "websearch", { query: "orca" }), result: { content: "failed: search provider served a no-results/challenge page (HTTP 202, body: '<!-- <!DOCTYPE html>", is_error: true } }] }]),
-    [user, { kind: "tool", state: "failed", text: 'Couldn\'t search the web for "orca"', mark: "failed", error: "Search provider served a no-results/challenge page" }]],
+    [user, { kind: "tool", state: "failed", text: 'Couldn\'t search the web for "orca"', mark: "failed", error: "search provider served a no-results/challenge page" }]],
   ["unknown skill", chat([{ calls: [{ call: call("a", "skill", { name: "ponytail" }), result: { content: "unknown skill 'ponytail'; available skills: none", is_error: true } }] }]),
-    [user, { kind: "tool", state: "failed", text: "Couldn't load skill ponytail", mark: "failed", error: "Unknown skill 'ponytail'" }]],
+    [user, { kind: "tool", state: "failed", text: "Couldn't load skill ponytail", mark: "failed", error: "unknown skill 'ponytail'" }]],
   ["missing file", chat([{ calls: [{ call: call("a", "read", { path: "/w/src/gone.py" }), result: { content: "could not read file: [Errno 2] No such file or directory: '/private/w/src/gone.py'", is_error: true } }] }]),
     [user, { kind: "tool", state: "failed", text: "Couldn't read gone.py", mark: "failed", error: "File not found: src/gone.py" }]],
+  // a compiler line starts with a path: its case is the program's, never sentence case
+  ["page tool error that starts with a path", chat([{ calls: [{ call: call("a", "achilles__write_page", { source: "x" }), result: { content: JSON.stringify({ diagnostics: ["src/Page.tsx:1:1: Unexpected token"] }), is_error: true } }] }]),
+    [user, { kind: "tool", state: "failed", text: "Couldn't update the page", mark: "failed", error: "src/Page.tsx:1:1: Unexpected token" }]],
   ["page tool error document", chat([{ calls: [{ call: call("a", "achilles__write_page", { source: "x" }), result: { content: JSON.stringify({ code: "build_unavailable", hint: "Fix the syntax error, then write again." }), is_error: true } }] }]),
     [user, { kind: "tool", state: "failed", text: "Couldn't update the page", mark: "failed", error: "Couldn't build the page: Fix the syntax error, then write again." }]],
   // tool-only assistant turns between the calls: live keeps a message with nothing to show, a reload drops it

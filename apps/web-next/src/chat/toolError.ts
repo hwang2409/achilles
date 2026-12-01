@@ -31,10 +31,10 @@ const lastLine = (text: string) => text.split("\n").map((line) => line.trim()).f
 const scalar = (value: unknown) => typeof value === "string" && value.trim() ? value : typeof value === "number" ? String(value) : undefined;
 
 // zeta's bash result: [timeout marker\n] "stdout:\n" + stdout + "\nstderr:\n" + stderr [+ "\nhint: " + hint]
-function bashLine(text: string): [line: string, quoted: boolean] {
+function bashLine(text: string): string {
   const split = text.lastIndexOf("\nstderr:\n");
   const timeout = /\[timed out after ([\d.]+)s; process group killed\]/.exec(text);
-  if (timeout) return [`Timed out after ${timeout[1]} s`, false];
+  if (timeout) return `Timed out after ${timeout[1]} s`;
   let stderr = split < 0 ? "" : text.slice(split + 9);
   const hintAt = stderr.lastIndexOf("\nhint: ");
   const hint = hintAt < 0 ? (stderr.startsWith("hint: ") ? stderr.slice(6) : "") : stderr.slice(hintAt + 7);
@@ -42,8 +42,7 @@ function bashLine(text: string): [line: string, quoted: boolean] {
   // a Python traceback ends with its cause
   const line = /^\s*Traceback \(most recent call last\):/.test(stderr) ? lastLine(stderr) : firstLine(stderr);
   // the command's stdout is never the error: an exit 1 with only stdout is a failure that printed no error
-  // the program's own words keep their case ("cat: a.txt: No such file or directory")
-  return line ? [line, true] : [firstLine(hint) || "The command failed and printed no error.", false];
+  return line || firstLine(hint) || "The command failed and printed no error.";
 }
 
 function jsonLine(text: string): string | undefined {
@@ -88,17 +87,17 @@ const relative = (text: string, cwd?: string | null) => {
   return text.split(`/private${base}/`).join("").split(`${base}/`).join("");
 };
 
-const finish = (line: string, cwd: string | null | undefined, quoted: boolean) => {
+// error text keeps its case: it is often a path, code, or a program's own words ("src/Page.tsx:1:1: …")
+const finish = (line: string, cwd: string | null | undefined) => {
   let text = relative(line, cwd).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().replace(/[\s:;,]+$/, "");
   // one sentence: the cause
   const end = /[.!?](\s|$)/.exec(text);
   if (end) text = text.slice(0, end.index + 1);
-  if (!quoted) text = text.charAt(0).toUpperCase() + text.slice(1);
   return text.length > MAX_LINE ? `${text.slice(0, MAX_LINE - 1)}…` : text;
 };
 
 /** One plain line for a failed call's result text; `shell` for a command's result; cwd is the chat folder (paths inside it lose it). */
 export function errorLine(text: string, shell: boolean, cwd?: string | null): string {
-  const [line, quoted] = (shell && /\nstderr:\n|^stdout:\n|\[timed out after/.test(text) ? bashLine(text) : undefined) ?? [jsonLine(text) ?? textLine(text, cwd), false];
-  return finish(line, cwd, quoted) || "The tool failed without an error message.";
+  const line = (shell && /\nstderr:\n|^stdout:\n|\[timed out after/.test(text) ? bashLine(text) : undefined) ?? jsonLine(text) ?? textLine(text, cwd);
+  return finish(line, cwd) || "The tool failed without an error message.";
 }

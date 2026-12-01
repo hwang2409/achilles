@@ -64,7 +64,9 @@
 .transcript [data-part="tool-status"] { flex: none; color: var(--fg-3); font-size: var(--text-small); }
 .transcript [data-part="tool-status"][data-status="running"]::before { content: "running"; }
 .transcript [data-part="tool-status"][data-status="failed"] { display: inline-flex; color: var(--fg-0); }
-.transcript .compact-tool-error { min-width: 0; margin-inline-start: auto; overflow: hidden; color: var(--fg-0); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+/* a failed step's error sits on its own line under the phrase, in the tool's own words */
+.transcript [data-part="tool-header"]:has(> .compact-tool-error) { flex-wrap: wrap; row-gap: 0; padding-block: var(--s-4); }
+.transcript .compact-tool-error { flex-basis: 100%; min-width: 0; overflow: hidden; color: var(--fg-0); text-overflow: ellipsis; white-space: nowrap; }
 .transcript [data-part="tool"][data-state="failed"] [data-part="tool-phrase"] { color: var(--fg-1); }
 .transcript .compact-tool[data-group="member"] { margin-inline-start: var(--s-16); }
 .transcript [data-part="tool-body"] { margin: var(--s-4) 0 var(--s-8); border: var(--rule) solid var(--line); border-radius: var(--radius-panel); background: var(--g-3); color: var(--fg-1); overflow: hidden; user-select: text; }
@@ -147,12 +149,10 @@
   .transcript .auth-actions .btn,
   .transcript :is([data-part="tool-body"], [data-part="md-code-block"]) button { min-height: var(--s-40); }
   .transcript .approval .btn { min-height: var(--touch); }
-  /* a failed step reads in full on a phone: the phrase wraps beside its mark, the error wraps on its own line */
-  .transcript [data-part="tool-header"]:has(> .compact-tool-error) { flex-wrap: wrap; row-gap: 0; padding-block: var(--s-4); }
+  /* a failed step reads in full on a phone: the phrase wraps beside its mark, the error wraps */
   .transcript [data-part="tool-header"]:has(> .compact-tool-error) > [data-part="tool-phrase"] { max-width: calc(100% - var(--s-24)); }
   .transcript [data-part="tool"][data-state="failed"] > summary > [data-part="tool-phrase"],
   .transcript .compact-tool-error { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
-  .transcript .compact-tool-error { flex-basis: 100%; margin-inline-start: 0; }
 }
 /* a touch browser shows no scroll sign before a swipe, and a phone column cuts most lines: code wraps there.
    a wrapped line hangs 2ch, so a diff's +/- column stays clear of the text */

@@ -73,6 +73,7 @@ kbd { font: var(--text-meta)/1 var(--font-ui); letter-spacing: .06em; color: var
 .vh h1 { font-size: var(--text-tab); font-weight: 400; color: var(--fg-1); }
 .vh h1 span { color: var(--fg-2); }
 .view-detail { justify-self: end; display: flex; align-items: center; gap: var(--s-8); font-size: var(--text-small); }
+.view-detail > span { flex: none; white-space: nowrap; }
 .menu { inset: calc(var(--tab-bar) + var(--view-bar)) var(--s-10) auto auto; margin: 0; width: var(--menu-width); padding: var(--s-4); color: var(--fg-1); background: var(--g-2); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); }
 .menu .row { padding: 0 var(--s-8); }
 .pal { inset: var(--palette-offset) 0 auto; padding: 0; margin: 0 auto; width: min(var(--palette-width), calc(100% - var(--s-24))); max-height: 75dvh; color: var(--fg-1); background: var(--g-2); border: var(--rule) solid var(--line-2); border-radius: var(--radius-dialog); }

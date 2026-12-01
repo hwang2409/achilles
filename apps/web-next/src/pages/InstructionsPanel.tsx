@@ -23,10 +23,15 @@ export function InstructionsPanel({ pageId, close }: { pageId: string; close: ()
   const [saving, setSaving] = useState(false);
   const [changed, setChanged] = useState(false);
   const [loads, setLoads] = useState(0);
-  // a confirmed reload replaces the text, so the field is read-only until it lands: nothing typed meanwhile is lost
+  // a reload replaces the text (the old one is kept below), so the field is read-only until it lands: nothing typed meanwhile is lost
   const [reloading, setReloading] = useState(false);
+  // the user's text a conflict Reload replaced, kept read-only below so it can be copied back
+  const [kept, setKept] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
   const hintId = useId();
+  const askId = useId();
   useEffect(() => {
     let current = true;
     void fetch(url(pageId), { cache: "no-store" })
@@ -59,29 +64,40 @@ export function InstructionsPanel({ pageId, close }: { pageId: string; close: ()
       }
       const body = await response.json() as Instructions;
       // text typed while the save was in flight stays, and stays unsaved against the new etag
-      setSaved(body); setText((now) => now === sent ? body.text : now);
+      setSaved(body); setText((now) => now === sent ? body.text : now); setKept(null);
       setNote({ text: body.exists ? "Saved" : "Instructions removed", error: false });
     } catch { setNote({ text: "Could not save: achilles is not reachable.", error: true }); }
     finally { setSaving(false); }
   };
   const reload = () => {
-    if (dirty && !window.confirm(DISCARD)) return;
+    if (dirty) setKept(text);
     setChanged(false); setNote(null); setReloading(true); setLoads((count) => count + 1);
   };
-  const leave = () => { if (!dirty || window.confirm(DISCARD)) close(); };
-  return <PagePanel title="Instructions" close={leave} wide
+  // closing loses unsaved text, so it asks in the panel first; Keep editing is the default
+  const leave = () => { if (dirty || kept !== null) setAsking(true); else close(); };
+  const keepEditing = () => { setAsking(false); textRef.current?.focus(); };
+  useEffect(() => { if (asking) keepRef.current?.focus(); }, [asking]);
+  return <PagePanel title="Instructions" close={leave} onEscape={asking ? keepEditing : leave} wide
     onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(); } }}>
     <p id={hintId} className="panel-hint">Zeta reads these from AGENTS.md in this page's workspace. Applies to new chats and to chats when you open them again.</p>
     {saved
       ? <textarea ref={textRef} data-autofocus className="instructions-text" aria-label="Instructions" aria-describedby={hintId} rows={14} value={text} readOnly={reloading} spellCheck
         onChange={(event) => { setText(event.target.value); if (!changed) setNote(null); }} />
       : !note && <p className="panel-hint" role="status">Loading instructions…</p>}
-    <div className="panel-actions">
+    {kept !== null && <>
+      <p className="panel-hint">Your text before the reload. It is not saved; copy what you need into the instructions.</p>
+      <textarea className="instructions-text" aria-label="Your unsaved text" rows={6} value={kept} readOnly />
+    </>}
+    {asking ? <div className="panel-confirm" role="group" aria-labelledby={askId}>
+      <span id={askId}>{DISCARD}</span>
+      <Button className="btn primary" onClick={close}>Discard</Button>
+      <Button ref={keepRef} className="btn" onClick={keepEditing}>Keep editing</Button>
+    </div> : <div className="panel-actions">
       <PanelNote note={note} />
       {saved && !text.trim() && saved.exists && <p className="panel-hint" role="note">Empty text removes the instructions.</p>}
       {changed && <Button className="btn" onClick={reload}>Reload</Button>}
       {saved && <Button className="btn primary" onClick={() => void save()} aria-disabled={!dirty || saving || undefined} aria-keyshortcuts="Meta+Enter Control+Enter">
         {saving ? "Saving…" : "Save"}</Button>}
-    </div>
+    </div>}
   </PagePanel>;
 }
