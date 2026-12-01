@@ -179,6 +179,24 @@ def _sweep(home: str) -> None:
             _remove_owned(kind, ident, None, home=home)
 
 
+# Waits for EOF on stdin, which the kernel delivers when this process exits by any means, even
+# SIGKILL, then removes this process's containers before their networks.
+_REAPER = (
+    'cat >/dev/null; c=$(docker ps -aq --filter "label=$1"); [ -z "$c" ] || docker rm -f $c; '
+    'n=$(docker network ls -q --filter "label=$1"); [ -z "$n" ] || docker network rm $n'
+)
+
+
+def _start_reaper(owner: str) -> subprocess.Popen:
+    return subprocess.Popen(
+        ["sh", "-c", _REAPER, "achilles-reaper", f"{_OWNER}={owner}"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,  # survives a signal sent to this process group
+    )
+
+
 def _supervisor() -> Path:
     installed = Path(__file__).with_name("page-runner.ts")
     return installed if installed.is_file() else installed.parents[2] / "scripts/page-runner.ts"
@@ -673,6 +691,7 @@ class PageRuntime:
         self.owner = secrets.token_hex(16)
         self.home = hashlib.sha256(os.fsencode(store.root.resolve())).hexdigest()
         self._startup: asyncio.Task[None] | None = None
+        self._reaper: subprocess.Popen | None = None
         self.runners: dict[tuple[str, bool], _Runner] = {}
         self.admitted: set[tuple[str, bool]] = set()
         self.jobs = None
@@ -704,7 +723,7 @@ class PageRuntime:
         if self.closed:
             raise PageRuntimeError("runner_unavailable")
         if self._startup is None:
-            self._startup = asyncio.create_task(asyncio.to_thread(_sweep, self.home))
+            self._startup = asyncio.create_task(asyncio.to_thread(self._begin))
         task = self._startup
         try:
             await asyncio.shield(task)
@@ -714,6 +733,11 @@ class PageRuntime:
             if isinstance(exc, PageRuntimeError):
                 raise
             raise PageRuntimeError("runner_unavailable") from None
+
+    def _begin(self) -> None:
+        _sweep(self.home)
+        if self._reaper is None:
+            self._reaper = _start_reaper(self.owner)
 
     async def _admit(self, key: tuple[str, bool], job: bool) -> _Runner | None:
         deadline = time.monotonic() + _ADMISSION_SECONDS
@@ -877,3 +901,7 @@ class PageRuntime:
         if startup is not None:
             with suppress(OSError, ValueError, subprocess.TimeoutExpired, PageRuntimeError):
                 await asyncio.shield(startup)
+        if self._reaper is not None:
+            self._reaper.stdin.close()
+            with suppress(subprocess.TimeoutExpired):
+                await asyncio.to_thread(self._reaper.wait, 30)

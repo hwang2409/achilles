@@ -93,6 +93,9 @@ CREATE_TOOL_SCHEMA = {
 }
 
 
+_TOP_LEVEL_COMBINATORS = {"oneOf", "anyOf", "allOf"}
+
+
 def _validate_json_schema(value: dict[str, Any], path: str) -> None:
     if len(json.dumps(value, separators=(",", ":"))) > MAX_SCHEMA_BYTES:
         raise ValidationError(path, f"serialized size <= {MAX_SCHEMA_BYTES} bytes")
@@ -157,8 +160,16 @@ def _normalize_schema(schema: Any) -> Any:
 def validate_bundle(
     bundle: Any, prefix: str = "", *, reject_conflicting_output: bool = False
 ) -> dict[str, Any]:
+    """reject_conflicting_output adds the rules for new versions; stored ones stay readable."""
     validate_schema(bundle, TOOL_BUNDLE_SCHEMA, prefix)
     _validate_json_schema(bundle["input_schema"], f"{prefix}/input_schema")
+    if reject_conflicting_output and _TOP_LEVEL_COMBINATORS & bundle["input_schema"].keys():
+        # Anthropic rejects the whole request when any tool's input schema has one.
+        raise ValidationError(
+            f"{prefix}/input_schema",
+            "no top-level oneOf, anyOf, or allOf",
+            hint="Declare all properties at the top level and check combinations in the tool.",
+        )
     if "output_schema" in bundle:
         _validate_json_schema(bundle["output_schema"], f"{prefix}/output_schema")
     _validate_json_schema(

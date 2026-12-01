@@ -100,6 +100,17 @@ def test_update_schema_requires_record_revision(tmp_path):
     assert caught.value.expected == "required integer property: revision"
 
 
+@pytest.mark.parametrize("combinator", ["oneOf", "anyOf", "allOf"])
+def test_tool_input_schema_rejects_top_level_combinators(tmp_path, combinator):
+    schema = {**BUNDLE["input_schema"], combinator: [{"required": ["text"]}]}
+    store = PageStore(tmp_path)
+    store.set_create_mode("home", True)
+    with pytest.raises(ValidationError) as caught:
+        store.create_tool("home", {**BUNDLE, "input_schema": schema})
+    assert caught.value.path == "/input_schema"
+    assert caught.value.expected == "no top-level oneOf, anyOf, or allOf"
+
+
 @pytest.mark.parametrize(
     "bundle",
     [

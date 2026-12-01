@@ -12,6 +12,7 @@ from starlette.testclient import TestClient
 from test_web import _mcp
 
 from achilles.page_package import validate_files
+from achilles.page_secrets import SecretRedactor
 from achilles.pages import PageStore
 from achilles.validation import ValidationError
 
@@ -345,6 +346,17 @@ def test_rotation_revoke_and_revision_are_scoped(hook_app):
         ("other", 2),
         ("work", 1),
     ]
+
+
+def test_short_secret_redacts_page_fields_but_not_the_hook_path(hook_app, monkeypatch):
+    application, store = hook_app
+    with local(application) as client:
+        path = issue(client, application)["path"]
+        short = SecretRedactor([path.rsplit("/", 1)[1][:2], "work"])
+        monkeypatch.setattr(store.secrets, "redactor", lambda *_args: short)
+        shown = issue(client, application)
+    assert shown["path"] == path
+    assert shown["name"] == "incoming" and shown["job"] == "[redacted]"
 
 
 def test_revocation_wins_against_a_request_already_reading_its_body(hook_app, monkeypatch):
