@@ -171,7 +171,8 @@ test("an empty selection cannot replace an existing home mapping", async () => {
 const zetaRefuses = (code: number) => Object.assign(new Error(`refused ${code}`), { code });
 const accepted = { accepted: true };
 const delivered = { status: "delivered" };
-type Step = "enter" | "open" | "fail" | "cancel" | "offline" | "controller";
+/** `stop`: Stop, and zeta ends the turn; `again`: the user types the same text again and presses Enter */
+type Step = "enter" | "open" | "fail" | "cancel" | "offline" | "controller" | "stop" | "again";
 // fail-first on d0f590ba: send -> -32004 -> steer -> -32005 stopped with "no turn is running" (the gate's queued note),
 // and Enter while a new chat opened did nothing: the text stayed in the box and was never sent
 test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; replies?: Record<string, unknown[]>; steps?: Step[]; methods: string[]; queue?: unknown[] }]>([
@@ -188,6 +189,9 @@ test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; r
   ["Enter while the new chat opens, then a disconnect: it waits for the reconnect", { opening: true, steps: ["enter", "offline", "controller", "open"], methods: ["new_session", "session_settings", "send"] }],
   ["Enter while the new chat opens, then the open fails: nothing sends, and the row can be cancelled", { opening: true, steps: ["enter", "fail", "cancel"], methods: [] }],
   ["duplicate Enter: one send", { existing: true, steps: ["enter", "enter"], methods: ["send"] }],
+  // fail-first on 2f1c7bdf: the stopped steer became a "not sent" row and the next message only queued behind it
+  ["Stop while a steer is pending: the steer goes, and the next message sends", { existing: true, running: true,
+    replies: { steer: [accepted], delivery_status: [{ status: "dropped", reason: "abort" }] }, steps: ["enter", "stop", "again"], methods: ["steer", "abort", "delivery_status", "send"] }],
 ])("delivery: %s", async (_, { existing = false, opening = false, running = false, replies, steps = ["enter"], methods, queue = [] }) => {
   const f = fixture(`delivery-${existing}-${opening}`, { existing, opening, replies });
   if (running) f.store.dispatch({ type: "turn_start" });
@@ -200,6 +204,8 @@ test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; r
       else if (step === "open") f.activeChat.select({ pageKey: `delivery-${existing}-${opening}` });
       else if (step === "fail") f.chat(() => ({ phase: "error", error: "page not found" }));
       else if (step === "cancel") slot.delivery.cancel(1);
+      else if (step === "stop") { sends.push(slot.delivery.stop()); f.store.dispatch({ type: "turn_end" }); }
+      else if (step === "again") { slot.delivery.edit("hello"); sends.push(slot.delivery.submit()); }
       else f.network(step);
     }
     await Promise.all(sends);
