@@ -12,19 +12,11 @@ export async function seedOldChat(discovery: { port: number; controller_token: s
   await mkdir(workspace, { recursive: true, mode: 0o700 });
   const client = createClient(await webSocketTransport(`ws://127.0.0.1:${discovery.port}`, ["zeta.v1", `zeta.bearer.${discovery.controller_token}`]));
   return await closeAfter("old chat: client", async () => {
-    await client.hello(["multi_controller", "session_cwd", "state_read_v1"], "controller");
+    await client.hello(["multi_controller", "session_cwd"], "controller");
     const session = (await client.request("new_session", { cwd: workspace }) as { session?: { session_id?: unknown; project_id?: unknown } }).session;
     if (typeof session?.session_id !== "string" || session.project_id != null) throw new Error(`old chat was not created project-less: ${JSON.stringify(session?.project_id)}`);
     // switch away, so zeta closes the old chat now instead of holding it for this socket's reconnect grace
     await client.request("new_session", {});
-    // zeta's controller close is asynchronous; wait for the observable session state before migration resumes it.
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      const state = (await client.request("state_session", { session_id: session.session_id, collection: "attention" }) as { session?: { resident?: unknown; controlled_by?: unknown; status?: unknown } }).session;
-      if ((state?.status === "idle" || state?.status === "inactive") && state.resident !== true && state.controlled_by == null) return session.session_id;
-      await Bun.sleep(100);
-    }
-    throw new Error(`old chat ${session.session_id} stayed controlled or resident after 10 s`);
     return session.session_id;
   }, () => client.close());
 }

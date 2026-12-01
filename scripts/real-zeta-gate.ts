@@ -94,7 +94,7 @@ const buildImage = (await readFile(join(root, "src/achilles/page_build.py"), "ut
 if (!buildImage) throw new Error("src/achilles/page_build.py has no _BUILD_IMAGE");
 await ensureDockerImage(buildImage, process.env);
 const temp = await mkdtemp(join(tmpdir(), "achilles-v3-"));
-const zetaHome = join(temp, "zeta-home");
+const zetaHome = join(temp, "z");
 const achillesHome = join(temp, "achilles-home");
 const ownDiscovery = join(achillesHome, "run/serve.json");
 const sharedDiscovery = join(zetaHome, "run/serve.ws.json");
@@ -233,6 +233,7 @@ try {
     ACHILLES_HOME: achillesHome,
     ZETA_PROOF_WORKTREE: root,
     ZETA_PROOF_CWD: cwd,
+    ZETA_PROOF_SERVE_CWD: join(achillesHome, "pages"),
     ZETA_PROOF_CONTROL: control,
     ZETA_PROOF_DISCOVERY: ownDiscovery,
     ACHILLES_ZETA_DISCOVERY: ownDiscovery,
@@ -247,7 +248,7 @@ try {
   }, join(temp, "sc"));
   browser = await chromium.launch({ headless: true });
   await gateButtonStyles(browser, join(root, "apps/web/dist"));
-  const authHome = join(temp, "auth-zeta");
+  const authHome = join(temp, "auth");
   const authDiscovery = join(authHome, "run/serve.ws.json");
   const authAccounts = join(temp, "auth-accounts");
   const oauthPath = (name: string) => join(authAccounts, "accounts/anthropic", name, "oauth.json");
@@ -550,9 +551,9 @@ with _database() as db:
   await awaitOldChatMoved(browser, origin, achillesHome);
   // every tab is its own zeta controller: the settings tab writes without borrowing a chat tab's control
   await gateHomeSettings(browser, origin, zetaHome, waitFor, screenshotDir);
-  const mcpWriteSurfaceIds = await gateMcpWrites(browser, origin, zetaHome, cwd, screenshotDir);
-  const mcpTestSurfaceId = await gateMcpTest(browser, origin, zetaHome, cwd, screenshotDir);
-  const agentsHome = join(temp, "agents-zeta");
+  const mcpWriteSurfaceIds = await gateMcpWrites(browser, origin, zetaHome, sharedPagesRoot, screenshotDir);
+  const mcpTestSurfaceId = await gateMcpTest(browser, origin, zetaHome, sharedPagesRoot, screenshotDir);
+  const agentsHome = join(temp, "agents");
   const agentsDiscovery = join(agentsHome, "agents-ws.json");
   await mkdir(agentsHome, { mode: 0o700 });
   // the agent gate opens a chat on this zeta, so it must trust achilles' page tools
@@ -571,7 +572,7 @@ with _database() as db:
   const dropAgentChats = start("uv", ["run", "python", "-c", "import sys; from achilles.web import _database; db=_database(); db.executemany('DELETE FROM chat WHERE session_id=?', [(id,) for id in sys.argv[1:]]); db.commit(); db.close()", ...agentChats], env);
   if (!(await waitForExit(dropAgentChats, 10_000)) || dropAgentChats.exitCode !== 0) throw new Error(`agent chat cleanup exited ${dropAgentChats.exitCode}`);
   // child recovery on a zeta whose child provider stays offline until the gate writes the flag file
-  const recoveryHome = join(temp, "recovery-zeta");
+  const recoveryHome = join(temp, "rec");
   const recoveryCwd = join(temp, "recovery-cwd");
   const recoveryDiscovery = join(recoveryHome, "ws.json");
   await mkdir(recoveryHome, { mode: 0o700 });
@@ -590,7 +591,7 @@ with _database() as db:
   const dropRecoveryChats = start("uv", ["run", "python", "-c", "import sys; from achilles.web import _database; db=_database(); db.executemany('DELETE FROM chat WHERE session_id=?', [(id,) for id in sys.argv[1:]]); db.commit(); db.close()", ...recoveryChats], env);
   if (!(await waitForExit(dropRecoveryChats, 10_000)) || dropRecoveryChats.exitCode !== 0) throw new Error(`recovery chat cleanup exited ${dropRecoveryChats.exitCode}`);
   // session_park limits on a zeta whose turns stay busy until the gate releases them
-  const parkHome = join(temp, "park-zeta");
+  const parkHome = join(temp, "park");
   const parkDiscovery = join(parkHome, "park-ws.json");
   await mkdir(parkHome, { mode: 0o700 });
   await Bun.write(join(parkHome, "mcp.json"), JSON.stringify({ servers: { achilles: { transport: "streamable-http", url: `${origin}/mcp/` } } }));
@@ -3222,7 +3223,7 @@ with _database() as db:
   }
   await gateCreatePlace(observerPage, origin, gateWait);
   // last: its first send moves home's chat mapping to a chat of its own zeta
-  const emptyHome = join(temp, "empty-zeta");
+  const emptyHome = join(temp, "empty");
   const emptyCwd = join(temp, "empty-cwd");
   const emptyDiscovery = join(emptyHome, "ws.json");
   await mkdir(emptyHome, { mode: 0o700 });

@@ -127,6 +127,9 @@ def test_proof_servers_refuse_a_missing_or_real_zeta_home(monkeypatch, tmp_path)
     monkeypatch.setenv("ZETA_PROOF_WORKTREE", str(tmp_path / "worktree"))
     monkeypatch.setenv("ZETA_HOME", str(tmp_path / "zeta"))
     assert proof_home.private_proof_home() == (tmp_path / "zeta").resolve()
+    scratch = tmp_path / "home/.zeta/scratch/gate/zeta"
+    monkeypatch.setenv("ZETA_HOME", str(scratch))
+    assert proof_home.private_proof_home() == scratch.resolve()
     assert list(tmp_path.iterdir()) == []
 
 
