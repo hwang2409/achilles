@@ -5,11 +5,11 @@ import { Icon } from "./layout/Icon";
 import { Palette } from "./layout/Palette";
 import { RouteLink } from "./layout/RouteLink";
 import { Sidebar, Tabs } from "./layout/WorkspaceChrome";
-import { ChatMenu, EmptyState, ViewHeader } from "./layout/Placeholders";
+import { EmptyState, TabMenu, ViewHeader } from "./layout/Placeholders";
 import { ConnectionNotice, connectionView, Status, useConnection } from "./layout/Status";
 import { Settings } from "./settings/Settings";
 import { useSettings } from "./settings/settingsStore";
-import { chatIdOf, home, newChat, newPage, settings, type Destination } from "./layout/destinations";
+import { chatIdOf, home, newChat, newPage, pageIdOf, settings, type Destination } from "./layout/destinations";
 import { useWorkspace } from "./layout/useWorkspace";
 import { focusFirstVisible } from "./layout/focus";
 import { catalogRows, type ChatCatalogOwner } from "./chat/chatCatalogOwner";
@@ -33,7 +33,7 @@ export function App({ catalog, pages, page, chat, connection }: {
   const rows = useMemo(() => catalogRows(list.chats, scopes), [list.chats, scopes]);
   useEffect(() => catalog.start(), [catalog]);
   const { active, retitle } = workspace;
-  const { lists: pageLists, rows: liveRows, titles: pageTitles } = usePages(pages, page, active, list.chats);
+  const { lists: pageLists, rows: liveRows, titles: pageTitles, page: openPage } = usePages(pages, page, active, list.chats);
   // open tabs follow renames: chat rows by path, and page rows and the open page's detail
   useEffect(() => retitle(new Map([...rows.map((row) => [rowDestination(row).path, row.title] as const), ...pageTitles])), [rows, pageTitles]);
   const [sidebar, setSidebar] = useState(true);
@@ -48,13 +48,15 @@ export function App({ catalog, pages, page, chat, connection }: {
   const chatState = useActiveChat(chat);
   const chatId = chatIdOf(active);
   // one owner for the app: it follows the active tab, so an inactive chat tab holds no session in zeta. a new chat holds
-  // none either: its first send creates one.
+  // none either: its first send creates one. a page tab holds its page's newest chat once the page reads as live.
   const newChatOpen = active.path === newChat.path;
-  useEffect(() => chat.select(chatId !== null ? { sessionId: chatId } : newChatOpen ? { pageKey: NEW_CHAT_PAGE, fresh: true } : null), [chat, chatId, newChatOpen]);
+  const pageId = pageIdOf(active);
+  const livePage = openPage && openPage.id === pageId && !openPage.archived_at ? pageId : null;
+  useEffect(() => chat.select(chatId !== null ? { sessionId: chatId } : newChatOpen ? { pageKey: NEW_CHAT_PAGE, fresh: true } : livePage ? { pageKey: livePage } : null), [chat, chatId, newChatOpen, livePage]);
   // the status bar and Home count the same approvals: the catalog's chats waiting for approval
   const approvals = rows.filter((row) => row.attention);
   const failing = pageLists.active.pages.filter((item) => item.failing_jobs > 0);
-  const readOnly = chatState.phase === "ready" && chatState.sessionId === chatId && chatState.access !== "controller";
+  const readOnly = chatState.phase === "ready" && (chatState.sessionId === chatId || chatState.pageId === livePage) && chatState.access !== "controller";
   const mainRef = useRef<HTMLElement>(null);
 
   // click passes its trigger (WebKit does not focus buttons on click); Ctrl+K passes the focused element.
@@ -94,7 +96,7 @@ export function App({ catalog, pages, page, chat, connection }: {
       <Button aria-label="Toggle workspace navigation" aria-expanded={menu} aria-controls="workspace-sidebar" onClick={() => setMenu(!menu)}><Icon name="menu" /></Button>
       <div className="mobile-title">{active.title}{isChat && <span>fulcrum</span>}</div>
       <Button ref={paletteTriggers[0]} aria-label="Open command palette" onClick={clickPalette}><Icon name="search" /></Button>
-      {isChat && <ChatMenu id="chat-menu-narrow" item={active} close={workspace.close} />}
+      {(isChat || pageId) && <TabMenu id="tab-menu-narrow" item={active} close={workspace.close} />}
     </header>
     <nav className="ribbon" aria-label="Workspace shortcuts">
       <Button className="rb" aria-label="Toggle sidebar" title="Toggle sidebar" aria-expanded={sidebar} aria-controls="workspace-sidebar" onClick={() => setSidebar(!sidebar)}><Icon name="side" /></Button>
@@ -112,7 +114,7 @@ export function App({ catalog, pages, page, chat, connection }: {
         notice={<ConnectionNotice connection={connection} view={view} />} /></>
         : active === settings ? <Settings open={navigate} />
         : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={(from, to) => { workspace.replace(from, to); catalog.reload(); }} owner={chat} connection={connection} view={view} keys={keys} />
-        : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} />}
+        : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} chat={{ owner: chat, connection, view, keys }} />}
     </main>
     <Status view={view} readOnly={readOnly} approvals={approvals.length} />
     {palette && <Palette catalog={catalog} pages={liveRows} close={hidePalette} open={(item) => {

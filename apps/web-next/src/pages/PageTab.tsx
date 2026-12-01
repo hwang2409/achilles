@@ -8,13 +8,14 @@ import { pageRows, type ApiPage, type PageCatalogOwner, type PageRow } from "./p
 import type { PageDetail, PageDetailOwner } from "./pageDetailOwner";
 import { usePageCatalog } from "./PageTree";
 import { PageView, usePageDetail } from "./PageView";
+import type { PageChat } from "./PageWorkspace";
 
 /** The main area for every tab that is not home, settings, or a chat: archived pages, one page, or the new-page draft. */
-export function PageTab({ item, detail, catalog, open, close }: {
-  item: Destination; detail: PageDetailOwner; catalog: PageCatalogOwner; open: OpenDestination; close: OpenDestination;
+export function PageTab({ item, detail, catalog, open, close, chat }: {
+  item: Destination; detail: PageDetailOwner; catalog: PageCatalogOwner; open: OpenDestination; close: OpenDestination; chat: PageChat;
 }) {
   if (item === archivedPages) return <ArchivedPages catalog={catalog} open={open} />;
-  if (pageIdOf(item)) return <PageView item={item} detail={detail} catalog={catalog} open={open} close={close} />;
+  if (pageIdOf(item)) return <PageView item={item} detail={detail} catalog={catalog} open={open} close={close} chat={chat} />;
   return <Page item={item} />;
 }
 
@@ -31,5 +32,5 @@ export function usePages(catalog: PageCatalogOwner, detail: PageDetailOwner, act
   useEffect(() => detail.select(pageIdOf(active)), [detail, active.path]);
   const rows = useMemo(() => pageRows(lists.active.pages, chats), [lists.active.pages, chats]);
   const titles = useMemo(() => pageTabTitles(rows, lists.archived.pages, page), [rows, lists.archived.pages, page]);
-  return { lists, rows, titles };
+  return { lists, rows, titles, page };
 }
