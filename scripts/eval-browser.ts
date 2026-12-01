@@ -202,6 +202,14 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
       }
     } catch (error) { log(`DIAG pause failed: ${error}`); }
     const evaluated = await Promise.race([tab.page.evaluate(() => true).then(() => "answered", (error: any) => `rejected: ${String(error?.message ?? error).split("\n")[0]}`), Bun.sleep(2_000).then(() => "no answer in 2 s")]);
+    // a renderer that ignores Debugger.pause is not in interruptible JS: show each chrome process's CPU and its threads' native stacks
+    const sh = (command: string) => { const out = Bun.spawnSync(["bash", "-c", command]); return (out.stdout.toString() + out.stderr.toString()).slice(0, 12_000); };
+    log(`DIAG ps: ${sh("ps -eo pid,ppid,pcpu,stat,etime,args --sort=-pcpu | grep -E 'chrom|headless' | grep -v grep | cut -c1-220 | head -12")}`);
+    await Bun.sleep(1_000);
+    log(`DIAG ps again: ${sh("ps -eo pid,pcpu,stat,cputime,args --sort=-pcpu | grep -E 'chrom|headless' | grep -v grep | cut -c1-160 | head -6")}`);
+    const renderer = sh("ps -eo pid,pcpu,args --sort=-pcpu | grep -- '--type=renderer' | grep -v grep | head -1 | awk '{print $1}'").trim();
+    if (renderer) log(`DIAG renderer ${renderer} threads: ${sh(`ps -L -o tid,pcpu,stat,wchan:32,comm -p ${renderer}`)}`);
+    if (renderer) log(`DIAG renderer ${renderer} gdb: ${sh(`timeout 60 sudo gdb -p ${renderer} -batch -ex 'thread apply 1 bt 40' -ex 'info threads' 2>&1 | grep -vE '^\\[New LWP|^warning' | head -120`)}`);
     log(`DIAG evaluate: ${evaluated}; closed ${tab.page.isClosed()}`);
     log(`DIAG last frames: ${JSON.stringify(tab.frames.slice(-50).map(({ socket, direction, value }) => [socket, direction, value.method ?? (value.id !== undefined ? "reply" : undefined), value.id, value.event ?? value.params?.event ?? value.params?.type, value.error?.code, value.error?.data?.outcome, value.params?.delivery_id ?? value.result?.delivery_id]))}`);
   }
