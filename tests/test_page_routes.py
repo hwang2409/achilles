@@ -148,9 +148,9 @@ def test_route_proxy_requires_same_origin_page_bearer_and_active_revision(monkey
                 response.json()["trace_id"],
             )
         ]
-    event = store.page_events("home")["events"][0]
-    assert event["kind"] == "handler" and event["trace_id"] == response.json()["trace_id"]
-    assert event["detail"] == "hello from the handler"
+    # Only failed calls write a timeline row; the successful call wrote none.
+    handler = [e for e in store.page_events("home")["events"] if e["kind"] == "handler"]
+    assert [event["summary"] for event in handler] == ["stale_revision"]
 
 
 def test_activation_closes_admission_and_waits_for_cancelled_child(tmp_path):

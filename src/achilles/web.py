@@ -527,6 +527,17 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             raise HTTPException(status, exc.code) from None
         return JSONResponse(result, headers={"cache-control": "no-store"})
 
+    async def retry_job(request):
+        if not _shell_authorized(request):
+            raise HTTPException(403, "shell request required")
+        try:
+            result = await asyncio.to_thread(
+                jobs.retry, request.path_params["id"], request.path_params["job"]
+            )
+        except PageRuntimeError as exc:
+            raise HTTPException(409 if exc.code == "job_not_failed" else 404, exc.code) from None
+        return JSONResponse(result, headers={"cache-control": "no-store"})
+
     async def page_secrets(request):
         if not _shell_authorized(request):
             raise HTTPException(403, "shell request required")
@@ -980,7 +991,6 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             "runtime_busy": 503,
             "runtime_bind_unsafe": 503,
             "route_unavailable": 503,
-            "secret_unavailable": 503,
             "invalid_request": 400,
             "invalid_path": 400,
             "invalid_request_headers": 400,
@@ -1175,6 +1185,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
                 methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             ),
             Route("/api/pages/{id}/jobs", page_route, methods=["POST"]),
+            Route("/api/pages/{id}/jobs/{job}/retry", retry_job, methods=["POST"]),
             Route("/api/pages/{id}/frame-bootstrap.js", frame_bootstrap),
             Route("/api/pages/{id}/artifact/{digest}", page_artifact),
             Route("/api/pages/{id}/create-mode", create_mode, methods=["POST"]),
