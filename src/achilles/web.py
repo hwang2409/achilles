@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
+import hashlib
 import json
 import os
+import re
 import secrets
 import shlex
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -14,17 +18,24 @@ import anyio
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import ClientDisconnect
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 
 from .mcp_server import build_mcp
 from .page_build import PageBuildError
+from .page_jobs import PageJobs
+from .page_routes import call_page_route, route_error
+from .page_runtime import PageRuntime, PageRuntimeError
+from .page_secrets import InvalidSecret
+from .page_webhooks import TOKEN_PREFIX, PageWebhooks
 from .pages import (
     CHAT_PURPOSES,
     INSTRUCTIONS_MAX_BYTES,
     ChatChanged,
     InstructionsRefused,
     PageStore,
+    PageStoreError,
     RecordExists,
 )
 from .project_migration import RUN_CAP, SESSION_ID, MigrationRefused, prepare
@@ -230,17 +241,27 @@ async def _project_readme(request):
 
 
 class PageAuthMiddleware(BaseHTTPMiddleware):
-    def __init__(self, app, store: PageStore):
+    def __init__(self, app, store: PageStore, webhooks: PageWebhooks):
         super().__init__(app)
         self.store = store
+        self.webhooks = webhooks
 
     async def dispatch(self, request, call_next):
+        path = request.scope["path"]
         # dns rebinding: another site's name resolved to 127.0.0.1 sends its own Host
-        if request.url.path.startswith("/api") and not _loopback(
-            f"http://{request.headers.get('host', '')}"
-        ):
+        if path.startswith("/api") and not _loopback(f"http://{request.headers.get('host', '')}"):
+            if re.fullmatch(r"/api/pages/[^/]+/route", path):
+                return JSONResponse(
+                    route_error("forbidden", secrets.token_hex(16)), status_code=403
+                )
             return JSONResponse({"error": "loopback host required"}, status_code=403)
-        if request.url.path.startswith("/mcp"):
+        authorization = request.headers.get("authorization", "")
+        # Own the entire ingress namespace; no paths or methods fall through to the shell.
+        if path == "/api/hooks" or path.startswith("/api/hooks/"):
+            return await self.webhook_ingress(request, path.removeprefix("/api/hooks/"))
+        if authorization.startswith("Bearer " + TOKEN_PREFIX):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        if path.startswith("/mcp"):
             if not request.client or not _loopback(f"http://{request.client.host}"):
                 return JSONResponse({"error": "loopback required"}, status_code=403)
             value = request.headers.get("authorization", "")
@@ -253,9 +274,50 @@ class PageAuthMiddleware(BaseHTTPMiddleware):
             request.scope["state"]["token"] = value[7:]
         return await call_next(request)
 
+    async def webhook_ingress(self, request, public_id):
+        def fail(code, status, **headers):
+            return JSONResponse(
+                {"error": code},
+                status_code=status,
+                headers={"Cache-Control": "no-store", **headers},
+            )
 
-def create_app() -> Starlette:
+        if not self.webhooks.jobs.runtime.enabled:
+            return fail("webhook_unavailable", 404)
+        if request.method != "POST":
+            return fail("method_not_allowed", 405, Allow="POST")
+        auth = request.headers.getlist("authorization")
+        authorization = auth[0] if len(auth) == 1 else ""
+        try:
+            await asyncio.to_thread(self.webhooks.authenticate, public_id, authorization)
+            raw = bytearray()
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > MAX_JSON_BODY:
+                    return fail("request_too_large", 413)
+                raw.extend(chunk)
+            receipt = await asyncio.to_thread(
+                self.webhooks.deliver, public_id, authorization, request.headers, raw
+            )
+        except PageRuntimeError as exc:
+            if exc.code == "webhook_unauthorized":
+                return fail(exc.code, 401, **{"WWW-Authenticate": "Bearer"})
+            if exc.code in {"invalid_webhook_body", "invalid_delivery_id"}:
+                return fail(exc.code, 400)
+            if exc.code == "request_too_large":
+                return fail(exc.code, 413)
+            return fail("webhook_unavailable", 503)
+        except ClientDisconnect:
+            return fail("invalid_webhook_body", 400)
+        return JSONResponse(
+            {"receipt_id": receipt}, status_code=202, headers={"cache-control": "no-store"}
+        )
+
+
+def create_app(bind_host: str | None = None) -> Starlette:
     store = PageStore(_home())
+    runtime = PageRuntime(store, bind_host)
+    jobs = PageJobs(runtime)
+    webhooks = PageWebhooks(jobs)
     shell_token = secrets.token_urlsafe(32)
 
     async def page(request):
@@ -266,6 +328,7 @@ def create_app() -> Starlette:
         if row is None:
             raise HTTPException(404, "page not found")
         code = await anyio.to_thread.run_sync(store.page_code, row["id"])
+        failing = await anyio.to_thread.run_sync(store.failing_jobs, row["id"])
         # create_page always builds code: only home or a migrated block page lacks it
         unsupported = EMPTY_PAGE if not code and row["id"] != "home" else None
         if unsupported and store.block_model_backup.exists():
@@ -283,6 +346,7 @@ def create_app() -> Starlette:
             }
             | {
                 "approval_mode": approval_mode(),
+                "failing_jobs": failing,
             }
             | {
                 "workspace": str(store.root / "pages" / row["id"] / "workspace"),
@@ -328,6 +392,7 @@ def create_app() -> Starlette:
                     "sandbox allow-scripts allow-forms allow-downloads allow-modals"
                 ),
                 "cache-control": "no-store",
+                "x-achilles-revision": str(code["version"]),
             },
         )
 
@@ -341,17 +406,55 @@ def create_app() -> Starlette:
         identity = json.dumps({"pageId": row["id"], "revision": code["version"]})
         script = f"""const identity={identity};
 const pending=new Map();let request=0;
-function call(method,collection,document,id){{return new Promise((resolve,reject)=>{{
+function bridge(message){{return new Promise((resolve,reject)=>{{
  const requestId=String(++request);pending.set(requestId,{{resolve,reject}});
- parent.postMessage({{...identity,requestId,method,collection,document,id}},'*');
+ parent.postMessage({{...identity,requestId,...message}},'*');
 }})}}
-window.achilles={{records:{{list:(collection)=>call('list',collection),insert:(collection,document)=>call('insert',collection,document),
+const call=(method,collection,document,id)=>bridge({{method,collection,document,id}});
+const listeners=new Set();let cursor=null,polling=false,stopped=false;
+function pull(){{return new Promise((resolve,reject)=>{{
+ const {{port1,port2}}=new MessageChannel();
+ const timeout=setTimeout(()=>{{port1.close();reject("retry");}},12000);
+ port1.onmessage=({{data}})=>{{
+  clearTimeout(timeout);port1.close();
+  data.ok?resolve(data.result):reject(data.result);
+ }};
+ parent.postMessage({{...identity,eventsAfter:cursor}},location.origin,[port2]);
+}});}}
+async function poll(){{
+ if(polling||stopped)return;polling=true;
+ while(listeners.size){{
+  let batch;
+  try{{batch=await pull();}}
+  catch(error){{
+   if(error==="stop"){{stopped=true;break;}}
+   await new Promise(resolve=>setTimeout(resolve,1000));continue;
+  }}
+  if(!listeners.size)break;
+  // The next pull acknowledges this batch. No message queue builds behind a slow listener.
+  for(const item of batch.events){{
+   if(item.page_id!==identity.pageId)continue;
+   for(const listener of [...listeners]){{
+    if(listeners.has(listener))try{{await listener(item);}}catch(error){{console.error(error);}}
+   }}
+  }}
+  cursor=batch.cursor;
+ }}
+ polling=false;
+}}
+window.achilles={{events:{{subscribe(listener){{
+ if(typeof listener!=="function")throw new TypeError("listener must be a function");
+ const callback=item=>listener(item);listeners.add(callback);void poll();
+ return ()=>listeners.delete(callback);
+}}}},server:{{request:(path,{{method="GET",query,headers,body}}={{}})=>
+ bridge({{serverRequest:{{path,method,query,headers,body}}}}),enqueueJob:(name,input=null,{{idempotencyKey}}={{}})=>
+ bridge({{jobRequest:{{name,input,idempotency_key:idempotencyKey}}}})}},records:{{list:(collection)=>call('list',collection),insert:(collection,document)=>call('insert',collection,document),
  update:(collection,id,document)=>call('update',collection,document,String(id)),delete:(collection,id)=>call('delete',collection,undefined,String(id))}}}};
-addEventListener('message',event=>{{if(event.source!==parent||event.origin===\"null\")return;
+addEventListener('message',event=>{{if(event.source!==parent||event.origin!==location.origin)return;
  const item=pending.get(event.data?.requestId);if(!item)return;pending.delete(event.data.requestId);
  event.data.ok?item.resolve(event.data.result):item.reject(event.data.result);
 }});
-addEventListener('error',event=>parent.postMessage({{...identity,runtimeError:String(event.message)}},'*'));
+addEventListener('error',event=>parent.postMessage({{...identity,runtimeError:String(event.message),line:event.lineno,column:event.colno}},'*'));
 addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,runtimeError:String(event.reason?.detail??event.reason)}},'*'));
 """
         return Response(
@@ -388,16 +491,106 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             },
         )
 
+    async def page_events(request):
+        if not _shell_authorized(request):
+            raise HTTPException(403, "shell request required")
+        revision = request.query_params.get("revision")
+        if revision is not None and not re.fullmatch(r"[0-9]{1,18}", revision):
+            raise HTTPException(400, "invalid revision")
+        try:
+            timeline = await anyio.to_thread.run_sync(
+                store.page_events, request.path_params["id"], int(revision) if revision else None
+            )
+        except KeyError as exc:
+            raise HTTPException(404, "page not found") from exc
+        timeline["jobs"] = await asyncio.to_thread(
+            jobs.list, request.path_params["id"], health=True
+        )
+        timeline["schedules"] = await asyncio.to_thread(
+            jobs.list_schedules, request.path_params["id"]
+        )
+        timeline["webhooks"] = await asyncio.to_thread(webhooks.list, request.path_params["id"])
+        return JSONResponse(timeline, headers={"cache-control": "no-store"})
+
+    async def configure_webhook(request):
+        if not _shell_authorized(request):
+            raise HTTPException(403, "shell request required")
+        params = request.path_params
+        if params["action"] not in {"rotate", "revoke"}:
+            raise HTTPException(404, "webhook action not found")
+        try:
+            result = await asyncio.to_thread(
+                webhooks.configure, params["id"], params["name"], params["action"]
+            )
+        except PageRuntimeError as exc:
+            status = 503 if exc.code == "webhook_unavailable" else 404
+            raise HTTPException(status, exc.code) from None
+        return JSONResponse(result, headers={"cache-control": "no-store"})
+
+    async def retry_job(request):
+        if not _shell_authorized(request):
+            raise HTTPException(403, "shell request required")
+        try:
+            result = await asyncio.to_thread(
+                jobs.retry, request.path_params["id"], request.path_params["job"]
+            )
+        except PageRuntimeError as exc:
+            raise HTTPException(409 if exc.code == "job_not_failed" else 404, exc.code) from None
+        return JSONResponse(result, headers={"cache-control": "no-store"})
+
+    async def page_secrets(request):
+        if not _shell_authorized(request):
+            raise HTTPException(403, "shell request required")
+        page_id = request.path_params["id"]
+        try:
+            if request.method in ("GET", "HEAD"):
+                result = await anyio.to_thread.run_sync(store.page_secret_status, page_id)
+            else:
+                name = request.path_params["name"]
+                revoke = request.method == "DELETE"
+                value = None
+                if not revoke:
+                    body = await json_object(request)
+                    if set(body) != {"value"}:
+                        raise InvalidSecret
+                    value = body["value"]
+                result = await anyio.to_thread.run_sync(
+                    lambda: store.change_page_secret(page_id, name, value=value, revoke=revoke)
+                )
+        except KeyError:
+            raise HTTPException(404, "page not found") from None
+        except InvalidSecret:
+            raise HTTPException(
+                400, "use a declared uppercase name and a value up to 4096 UTF-8 bytes"
+            ) from None
+        except (PageStoreError, OSError):
+            raise HTTPException(503, "could not update page secrets") from None
+        return JSONResponse(result, headers={"cache-control": "no-store"})
+
     async def runtime_error(request):
         page_id = await require_page_bearer(request)
         body = await json_object(request)
         revision = body.get("revision")
         if isinstance(revision, bool) or not isinstance(revision, int):
             raise HTTPException(400, "revision must be an integer")
-        await anyio.to_thread.run_sync(
-            store.set_runtime_error, page_id, revision, str(body.get("error", "runtime error"))
+
+        def coordinate(name):
+            value = body.get(name)
+            return value if type(value) is int and 0 < value <= 99_999_999 else None
+
+        # The iframe does not get this credential; also reject an accidental echo in a report.
+        error = str(body.get("error", "runtime error")).replace(
+            request.headers["authorization"][7:], "[redacted]"
         )
-        return JSONResponse({"ok": True})
+        error = await anyio.to_thread.run_sync(
+            store.set_runtime_error,
+            page_id,
+            revision,
+            error,
+            coordinate("line"),
+            coordinate("column"),
+        )
+        return JSONResponse({"ok": True, "error": error})
 
     async def credential(request):
         if not _shell_authorized(request):
@@ -673,7 +866,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         if not token.startswith("Bearer "):
             raise HTTPException(401, "missing bearer")
         principal = await anyio.to_thread.run_sync(store.authenticate, token[7:])
-        if principal is None or principal["id"] != page_id:
+        if principal is None or principal["id"] != page_id or principal["archived_at"] is not None:
             raise HTTPException(403, "forbidden")
         return page_id
 
@@ -683,6 +876,54 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             raise HTTPException(403, "same-origin request required")
         return await page_bearer(request)
 
+    async def page_events_live(request):
+        page_id = await require_page_bearer(request)
+        revision = request.query_params.get("revision", "")
+        if not re.fullmatch(r"[1-9][0-9]{0,17}", revision):
+            raise HTTPException(400, "invalid revision")
+        credential_hash = hashlib.sha256(request.headers["authorization"][7:].encode()).hexdigest()
+        # The batch query is scoped to this page, so a cursor is a plain event id.
+        after = request.headers.get("x-achilles-event-cursor")
+        event_id = None
+        if after is not None:
+            if not re.fullmatch(r"[1-9][0-9]{0,18}", after) or int(after) > 2**63 - 1:
+                raise HTTPException(400, "invalid cursor")
+            event_id = int(after)
+
+        deadline = asyncio.get_running_loop().time() + 4
+        while True:
+            try:
+                reset, rows = await asyncio.to_thread(
+                    store.page_event_batch, page_id, int(revision), credential_hash, event_id
+                )
+            except PermissionError:
+                raise HTTPException(403, "forbidden") from None
+            except ValueError:
+                raise HTTPException(409, "stale revision") from None
+            if reset or rows or asyncio.get_running_loop().time() >= deadline:
+                break
+            if await request.is_disconnected():
+                return Response(status_code=204)
+            await asyncio.sleep(0.25)
+
+        events = [{**row, "type": "event", "id": str(row["id"])} for row in rows]
+        if reset:
+            events.insert(
+                0,
+                {
+                    "type": "reset",
+                    "page_id": page_id,
+                    "oldest_id": events[0]["id"] if events else None,
+                },
+            )
+        return JSONResponse(
+            {
+                "events": events,
+                "cursor": str(rows[-1]["id"]) if rows else None if reset else after,
+            },
+            headers={"cache-control": "no-store"},
+        )
+
     async def capped_json(request):
         raw = b""
         async for chunk in request.stream():  # stop reading at the cap, even for a chunked body
@@ -690,6 +931,71 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             if len(raw) > MAX_JSON_BODY:
                 raise HTTPException(413, f"body must be at most {MAX_JSON_BODY} bytes")
         return json.loads(raw)
+
+    async def page_route(request):
+        trace_id = secrets.token_hex(16)
+
+        def fail(code, status):
+            return JSONResponse(route_error(code, trace_id), status_code=status)
+
+        if request.method != "POST":
+            return fail("method_not_allowed", 405)
+        if not request.headers.get("origin"):
+            return fail("forbidden", 403)
+        try:
+            page_id = await require_page_bearer(request)
+        except HTTPException as exc:
+            return fail("unauthorized" if exc.status_code == 401 else "forbidden", exc.status_code)
+        if request.headers.get("content-type") != "application/json":
+            return fail("invalid_request_headers", 400)
+        try:
+            body = await capped_json(request)
+        except HTTPException:
+            return fail("request_too_large", 413)
+        except (ValueError, RecursionError):
+            return fail("invalid_request", 400)
+        if (
+            not isinstance(body, dict)
+            or set(body) != {"revision", "request"}
+            or type(body["revision"]) is not int
+            or body["revision"] < 1
+        ):
+            return fail("invalid_request", 400)
+        if request.url.path.endswith("/jobs"):
+            try:
+                receipt = await asyncio.to_thread(
+                    jobs.enqueue, page_id, body["request"], revision=body["revision"]
+                )
+            except PageRuntimeError as exc:
+                return fail(
+                    exc.code,
+                    {"job_not_found": 404, "stale_revision": 409, "request_too_large": 413}.get(
+                        exc.code, 400
+                    ),
+                )
+            return JSONResponse(receipt, status_code=202, headers={"cache-control": "no-store"})
+        result = await call_page_route(
+            runtime, page_id, body["request"], revision=body["revision"], trace_id=trace_id
+        )
+        result.pop("logs", None)
+        code = result.get("error")
+        status = {
+            "stale_revision": 409,
+            "activation_in_progress": 409,
+            "activation_cancelled": 409,
+            "route_not_found": 404,
+            "page_not_found": 404,
+            "method_not_allowed": 405,
+            "request_too_large": 413,
+            "handler_timeout": 504,
+            "runtime_busy": 503,
+            "runtime_bind_unsafe": 503,
+            "route_unavailable": 503,
+            "invalid_request": 400,
+            "invalid_path": 400,
+            "invalid_request_headers": 400,
+        }.get(code, 502 if code else 200)
+        return JSONResponse(result, status_code=status, headers={"cache-control": "no-store"})
 
     async def json_object(request) -> dict:
         try:
@@ -837,9 +1143,24 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             }
         )
 
-    mcp, mcp_lifespan, notify_tools_changed = build_mcp(store)
+    mcp, mcp_lifespan, notify_tools_changed = build_mcp(store, runtime, jobs, webhooks)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        with store.serve_lock():
+            await anyio.to_thread.run_sync(store.recover_activations)
+            async with mcp_lifespan(app):
+                jobs.start()
+                try:
+                    yield
+                finally:
+                    try:
+                        await jobs.aclose()
+                    finally:
+                        await runtime.aclose()
+
     app = Starlette(
-        lifespan=mcp_lifespan,
+        lifespan=lifespan,
         routes=[
             Route("/api/zeta/discovery", _discovery),
             Route("/api/zeta/project-migration", _project_migration, methods=["POST"]),
@@ -851,8 +1172,20 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             Route("/api/pages/{id}/chats", register_chat, methods=["POST"]),
             Route("/api/pages/{id}/session", session, methods=["PUT"]),
             Route("/api/pages/{id}/credential", credential),
+            Route("/api/pages/{id}/events", page_events),
+            Route("/api/pages/{id}/webhooks/{name}/{action}", configure_webhook, methods=["POST"]),
+            Route("/api/pages/{id}/events/live", page_events_live),
+            Route("/api/pages/{id}/secrets", page_secrets),
+            Route("/api/pages/{id}/secrets/{name}", page_secrets, methods=["PUT", "DELETE"]),
             Route("/api/pages/{id}/runtime-error", runtime_error, methods=["POST"]),
             Route("/api/pages/{id}/frame", page_frame),
+            Route(
+                "/api/pages/{id}/route",
+                page_route,
+                methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            ),
+            Route("/api/pages/{id}/jobs", page_route, methods=["POST"]),
+            Route("/api/pages/{id}/jobs/{job}/retry", retry_job, methods=["POST"]),
             Route("/api/pages/{id}/frame-bootstrap.js", frame_bootstrap),
             Route("/api/pages/{id}/artifact/{digest}", page_artifact),
             Route("/api/pages/{id}/create-mode", create_mode, methods=["POST"]),
@@ -878,8 +1211,9 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
     )
     app.state.shell_token = shell_token
     app.state.store = store
+    app.state.page_runtime = runtime
     app.state.migration_failed = {}
-    return PageAuthMiddleware(app, store)
+    return PageAuthMiddleware(app, store, webhooks)
 
 
 def _static_root() -> Path:

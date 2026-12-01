@@ -66,7 +66,7 @@ export function TelemetryModule({ client, pathname, control }: { client: ZetaCli
           </details>
           <div className="telemetry-actions">
             <button type="button" onClick={() => location.reload()}>Check again</button>
-            <a href="/">Back to chats</a>
+            <a href="/">Back to home</a>
           </div>
         </section>
       </div></section>

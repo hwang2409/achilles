@@ -3,6 +3,8 @@ import type { ListState } from "../pageList";
 import { timeLabel, type PageLink } from "../surface/AgentNavAdapter";
 import { ModuleFrame, ModuleState } from "../surface/ModuleState";
 import { surfaceHref } from "../surface/routes";
+import { failingText } from "./healthBits";
+import { HealthLink } from "./PageHealth";
 import { usePageEdit } from "./PageArchive";
 import "./pages-landing.css";
 
@@ -55,7 +57,8 @@ function PageRow({ page, onChanged }: { page: PageLink; onChanged: () => void })
     <span className="pages-route" id={`page-route-${page.id}`}>{page.route}</span>
     <div className="pages-facts">
       {!Number.isNaN(Date.parse(page.updated_at)) && <span>changed <time dateTime={page.updated_at} title={new Date(page.updated_at).toLocaleString()}>{timeLabel(page.updated_at)}</time></span>}
-      {page.create_mode && <span>Create on</span>}
+      {page.create_mode && <span title="its chats can make new pages">makes pages</span>}
+      {!!page.failing_jobs && <span className="health-failing">{failingText(page.failing_jobs)}</span>}
     </div>
   </>;
   // while renaming, the row is not a link: a click in the title field must not open the page
@@ -66,6 +69,7 @@ function PageRow({ page, onChanged }: { page: PageLink; onChanged: () => void })
         {facts}
       </a>}
     <div className="pages-row-actions" aria-busy={edit.pending || undefined}>
+      <HealthLink pageId={page.id} label="health" name={`health of ${page.title}`} />
       {!archived && <button type="button" aria-label={`rename ${page.title}`} onClick={edit.startRename}>rename</button>}
       {page.id !== "home" && (archived
         ? <button type="button" aria-label={`restore ${page.title}`} onClick={() => void edit.restore()}>restore</button>

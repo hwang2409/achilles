@@ -446,10 +446,11 @@ function createBuildReader(memory: Memory, publish: (live: Live) => void, reload
 // `why`: a failed build's reason in plain words.
 export type BuildRow = { chat: Chat; state: BuildState | null; reason: BuildReason | null; results: string[]; tools: string[]; checking?: boolean; why?: string; request?: string };
 // A reason marks a remembered state that is not live now; it is never counted. A remembered building or needs-you
-// may have ended elsewhere, so it shows no badge.
-export const buildLabel = ({ state, reason, checking }: Pick<BuildRow, "state" | "reason" | "checking">) => state === null || (reason && active(state)) ? checking ? "checking" : null : reason ? `last known ${state} · ${reason}` : state;
+// may have ended elsewhere, so it shows no badge. A build that ended without an error and without create_page (it changed
+// an existing page, or the user stopped it) is a finished chat: like any idle chat, it shows no badge.
+export const buildLabel = ({ state, reason, checking }: Pick<BuildRow, "state" | "reason" | "checking">) => state === "unfinished" ? null : state === null || (reason && active(state)) ? checking ? "checking" : null : reason ? `last known ${state} · ${reason}` : state;
 // The chat-list state class for a build row: only live states get a live tone.
-export const buildTone = (row?: BuildRow) => !row?.state || row.reason ? null : row.state === "building" ? "running" : row.state === "needs you" ? "approval" : row.state;
+export const buildTone = (row?: BuildRow) => !row?.state || row.reason || row.state === "unfinished" ? null : row.state === "building" ? "running" : row.state === "needs you" ? "approval" : row.state;
 
 function projectBuilds(chats: readonly Chat[], live: Live, memory: Memory, pending: (id: string) => boolean) {
   let latestReceipt: Receipt | null = null;

@@ -40,7 +40,7 @@ def test_old_chat_table_defaults_to_chat_purpose(tmp_path) -> None:
     assert store.chat("old-chat").get("purpose") == "chat"
     assert store.chats(1)[0]["purpose"] == "chat"
     with store.transaction() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 12
 
 
 def test_old_audit_table_gains_actor_and_record_id(tmp_path) -> None:
@@ -204,10 +204,14 @@ def test_old_database_migrates_in_place_with_backup_and_non_page_data(tmp_path, 
     store = PageStore(tmp_path)
 
     backup = Path(str(database) + ".pre-block-model-v3.backup")
-    assert capsys.readouterr().out.strip() == f"Achilles database backup: {backup}"
+    assert capsys.readouterr().out.strip().splitlines() == [
+        f"Achilles database backup: {backup}",
+        f"Achilles database backup: {database}.pre-page-secrets-v10.backup",
+        f"Achilles database backup: {database}.pre-page-webhooks-v11.backup",
+    ]
     assert backup.is_file()
     with sqlite3.connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 12
         assert (
             db.execute("SELECT name FROM sqlite_master WHERE name='layout_version'").fetchone()
             is None
@@ -256,7 +260,7 @@ def test_migration_after_another_process_migrated_is_a_no_op(monkeypatch, tmp_pa
         racing.close()
 
     with sqlite3.connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 12
     with sqlite3.connect(backup) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 3, "v3 backup was overwritten"
     assert [path.name for path in tmp_path.iterdir() if path.name.endswith(".tmp")] == []
@@ -310,7 +314,14 @@ def test_v4_database_migrates_to_v5_with_a_backup_and_keeps_every_row(tmp_path, 
 
     PageStore(tmp_path)
 
-    assert capsys.readouterr().out.strip() == f"Achilles database backup: {backup}"
+    assert capsys.readouterr().out.strip().splitlines() == [
+        f"Achilles database backup: {backup}",
+        f"Achilles database backup: {database}.pre-page-events-v5.backup",
+        f"Achilles database backup: {database}.pre-page-packages-v6.backup",
+        f"Achilles database backup: {database}.pre-page-sql-v7.backup",
+        f"Achilles database backup: {database}.pre-page-secrets-v10.backup",
+        f"Achilles database backup: {database}.pre-page-webhooks-v11.backup",
+    ]
     assert backup.is_file(), "the v4 -> v5 migration wrote no backup"
     with sqlite3.connect(backup) as db:
         # the backup is the database as it was before any v5 write
@@ -318,7 +329,7 @@ def test_v4_database_migrates_to_v5_with_a_backup_and_keeps_every_row(tmp_path, 
         assert "archived_at" not in {row[1] for row in db.execute("PRAGMA table_info(page)")}
     assert _row_counts(backup) == before
     with sqlite3.connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 12
         assert db.execute("SELECT archived_at FROM page WHERE id='reading'").fetchone() == (None,)
     assert _row_counts(database) == before
     assert not Path(str(database) + ".pre-block-model-v3.backup").exists()
@@ -331,11 +342,11 @@ def test_v4_database_migrates_to_v5_with_a_backup_and_keeps_every_row(tmp_path, 
     assert [path.name for path in tmp_path.iterdir() if path.name.endswith(".tmp")] == []
 
 
-def test_fresh_database_starts_at_v5_without_a_backup(tmp_path, capsys):
+def test_fresh_database_starts_at_v12_without_a_backup(tmp_path, capsys):
     PageStore(tmp_path)
     database = tmp_path / "achilles.sqlite3"
     with sqlite3.connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 12
         assert "archived_at" in {row[1] for row in db.execute("PRAGMA table_info(page)")}
     assert capsys.readouterr().out == ""
     assert sorted(path.name for path in tmp_path.glob("*.backup")) == []
@@ -345,9 +356,9 @@ def test_newer_database_is_refused_before_any_write(tmp_path):
     database = tmp_path / "achilles.sqlite3"
     with sqlite3.connect(database) as db:
         db.execute("CREATE TABLE page (id TEXT PRIMARY KEY)")
-        db.execute("PRAGMA user_version = 6")
+        db.execute("PRAGMA user_version = 13")
     content = database.read_bytes()
-    with pytest.raises(RuntimeError, match="unsupported Achilles database version: 6"):
+    with pytest.raises(RuntimeError, match="unsupported Achilles database version: 13"):
         PageStore(tmp_path)
     assert database.read_bytes() == content
     assert sorted(path.name for path in tmp_path.glob("*.backup")) == []
@@ -429,6 +440,37 @@ def test_inspect_bounds_non_ascii_candidate_diagnostics(built, monkeypatch, tmp_
     assert len(encoded.encode()) <= pages.INSPECT_MAX_BYTES
 
 
+def test_write_page_takes_the_revision_the_tools_show_after_a_failed_build(
+    built, monkeypatch, tmp_path
+):
+    store = PageStore(tmp_path)
+    store.set_create_mode("home", True)
+    page, _, _, _ = store.create_page(
+        "/notes", "notes", {"source": "<main>one</main>", "dependencies": {}}
+    )
+    good_build = pages.build_page
+
+    def build(root, page_id, source, dependencies):
+        if source == "broken":
+            raise pages.PageBuildError("src/Page.tsx:1:1: bad")
+        return good_build(root, page_id, source, dependencies)
+
+    monkeypatch.setattr(pages, "build_page", build)
+    with pytest.raises(ValidationError):
+        store.write_page(page["id"], "broken", {}, expected_revision=1)
+    shown = store.inspect_page(page["id"])["candidate"]["revision"]
+    assert shown == store.read_page_file(page["id"], "src/Page.tsx")["revision"] == 2
+
+    written = store.write_page(page["id"], "<main>two</main>", {}, expected_revision=shown)
+    assert written["revision"] == 3
+    assert store.page_code(page["id"])["source"] == "<main>two</main>"
+
+    with pytest.raises(ValidationError) as stale:
+        store.write_page(page["id"], "<main>old</main>", {}, expected_revision=2)
+    assert (stale.value.code, stale.value.current) == ("conflict", {"revision": 3})
+    assert "expected_revision 2" in stale.value.hint and "revision 3" in stale.value.hint
+
+
 def test_edit_page_conflicts_when_a_write_commits_between_its_reads(built, monkeypatch, tmp_path):
     store = PageStore(tmp_path)
     store.set_create_mode("home", True)
@@ -436,12 +478,13 @@ def test_edit_page_conflicts_when_a_write_commits_between_its_reads(built, monke
         "/notes", "notes", {"source": "<main>one</main>", "dependencies": {}}
     )
     newest_code = store._newest_code
-    injected = []
+    pending = [True]
 
     def newest_then_write(db, page_id):
         row = newest_code(db, page_id)
-        if not injected:
-            injected.append(store.write_page(page_id, "<main>newer</main>", {}, 1))
+        if pending:
+            pending.clear()
+            store.write_page(page_id, "<main>newer</main>", {}, 1)
         return row
 
     monkeypatch.setattr(store, "_newest_code", newest_then_write)
@@ -543,6 +586,76 @@ def test_create_page_schema_rejects_reserved_route_through_store(built, tmp_path
             store.create_page(route, "report")
         assert caught.value.path == "/route"
         assert caught.value.expected.startswith("pattern ")
+
+
+def test_existing_database_gains_a_bounded_page_timeline(tmp_path) -> None:
+    store = PageStore(tmp_path)
+    with store.transaction() as db:
+        db.execute("DROP TABLE IF EXISTS page_event")
+        db.execute("ALTER TABLE code_revision DROP COLUMN files")
+        db.execute("ALTER TABLE code_revision DROP COLUMN server_digest")
+        db.execute("PRAGMA user_version = 5")
+        db.execute("UPDATE page SET title='existing page' WHERE id='home'")
+        db.execute(
+            "INSERT INTO code_revision(page_id,version,source,dependencies,created_at) "
+            "VALUES('home',1,'existing source','{}','then')"
+        )
+        db.execute("UPDATE page SET active_code_revision=1 WHERE id='home'")
+
+    store = PageStore(tmp_path)
+    assert store.page("home")["title"] == "existing page"
+    assert store.page_code("home")["source"] == "existing source"
+    assert store.page_events("home")["events"] == []
+
+    backup = tmp_path / "achilles.sqlite3.pre-page-events-v5.backup"
+    assert backup.is_file(), "the page event migration must keep the original v5 database"
+    with sqlite3.connect(backup) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("SELECT source FROM code_revision").fetchone() == ("existing source",)
+        assert (
+            db.execute("SELECT name FROM sqlite_master WHERE name='page_event'").fetchone() is None
+        )
+    saved = backup.read_bytes()
+    PageStore(tmp_path)
+    assert backup.read_bytes() == saved
+
+    from achilles.pages import PAGE_EVENT_DETAIL_CHARS, PAGE_EVENT_LIMIT, append_page_event
+
+    with store.transaction() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 12
+        db.execute(
+            "INSERT INTO page(id,route,title,created_at,updated_at) "
+            "VALUES('other','/other','other','then','then')"
+        )
+        append_page_event(db, "other", None, kind="handler", state="info", summary="Keep me")
+        for i in range(PAGE_EVENT_LIMIT + 1):
+            append_page_event(
+                db,
+                "home",
+                1,
+                kind="job",
+                state="info",
+                summary=str(i),
+                detail="x" * (PAGE_EVENT_DETAIL_CHARS + 1),
+                trace_id="synthetic-trace",
+            )
+    message = "Uncaught TypeError: missing fixture field. "
+    store.set_runtime_error(
+        "home", 1, message + "Authorization: Bearer synthetic-secret\n" + message * 500
+    )
+    store.set_runtime_error("home", 1, "duplicate")
+    events = store.page_events("home", 1)["events"]
+    assert len(events) == PAGE_EVENT_LIMIT
+    runtime, newest = events[:2]
+    assert runtime["kind"] == "runtime" and runtime["detail"].endswith("[truncated]")
+    assert runtime["detail"].startswith(message + "Authorization: Bearer [redacted]\n")
+    assert "synthetic-secret" not in runtime["detail"]
+    assert len(runtime["detail"]) == PAGE_EVENT_DETAIL_CHARS
+    assert newest["summary"] == str(PAGE_EVENT_LIMIT) and events[-1]["summary"] == "2"
+    assert len(newest["detail"]) == PAGE_EVENT_DETAIL_CHARS
+    assert newest["detail"].endswith("[truncated]")
+    assert newest["trace_id"] == "synthetic-trace" and newest["revision"] == 1
+    assert store.page_events("other")["events"][0]["summary"] == "Keep me"
 
 
 def test_page_chat_list_reads_the_page_index(monkeypatch, tmp_path) -> None:
