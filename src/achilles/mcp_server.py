@@ -349,7 +349,11 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs, webhooks):
                             "additionalProperties": {"type": "string"},
                             "description": "npm dependencies for source; pass with source",
                         },
-                        "expected_revision": {"type": ["integer", "null"]},
+                        "expected_revision": {
+                            "type": ["integer", "null"],
+                            "description": "the newest code revision: the candidate revision "
+                            "if the newest build failed, else the active one",
+                        },
                     },
                     "additionalProperties": False,
                 },

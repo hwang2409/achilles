@@ -2096,12 +2096,26 @@ class PageStore:
             source = files[manifest["client"]]
         if dependencies is None:
             dependencies = {}
-        page = self.page(page_id)
-        if page is None:
+        if self.page(page_id) is None:
             raise ValidationError("/page", "an existing page", "not_found")
-        current = page["active_code_revision"] or 0
-        if expected_revision is not None and expected_revision != current:
-            raise ValidationError("/expected_revision", "current code revision", "conflict")
+        with self._connect() as db:
+            # active first: a write committing between the reads then fails as a conflict
+            current = db.execute(
+                "SELECT COALESCE(active_code_revision, 0) FROM page WHERE id=?", (page_id,)
+            ).fetchone()[0]
+            newest = self._newest_code(db, page_id)
+        newest = newest["version"] if newest else 0
+        # the newest code, failed builds included, is what the tools show; every write moves it,
+        # so a write against it cannot silently replace another chat's write.
+        if expected_revision is not None and expected_revision != newest:
+            raise ValidationError(
+                "/expected_revision",
+                "the newest code revision",
+                "conflict",
+                f"expected_revision {expected_revision} is not the newest code revision "
+                f"{newest}; read the page again and redo the change.",
+                {"revision": newest},
+            )
         migrations = self._migrations(files)
         stamp = now()
         error_code = "compile_error"
@@ -2245,10 +2259,6 @@ class PageStore:
         """Replace each old_string exactly once in one page file, then build it like write_page;
         nothing is written unless every edit matches."""
         with self._connect() as db:
-            # active first: a write committing between the reads then fails as a conflict
-            active = db.execute(
-                "SELECT COALESCE(active_code_revision, 0) FROM page WHERE id=?", (page_id,)
-            ).fetchone()
             row = self._newest_code(db, page_id)
         if row is None:
             raise ValidationError("/path", "a page with code", "not_found", _NO_CODE_HINT)
@@ -2281,7 +2291,7 @@ class PageStore:
             text = text.replace(edit["old_string"], edit["new_string"], 1)
         files[path] = text
         if row["files"] is not None:
-            return self.write_page(page_id, expected_revision=active[0], files=files)
+            return self.write_page(page_id, expected_revision=row["version"], files=files)
         try:
             package = json.loads(files["package.json"])
             dependencies = package["dependencies"]
@@ -2290,7 +2300,7 @@ class PageStore:
             raise ValidationError(
                 "/edits", "package.json with a dependencies map of strings", "edit_error"
             ) from exc
-        return self.write_page(page_id, files["src/Page.tsx"], dependencies, active[0])
+        return self.write_page(page_id, files["src/Page.tsx"], dependencies, row["version"])
 
     def restore_code(self, page_id: str, version: Any, expected_version: Any) -> dict[str, Any]:
         """Append a copy of an old code revision; history is never rewritten."""

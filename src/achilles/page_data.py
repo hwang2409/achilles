@@ -43,6 +43,7 @@ _DDL = {
     sql.SQLITE_DROP_TRIGGER,
     sql.SQLITE_DROP_VIEW,
     sql.SQLITE_ALTER_TABLE,
+    sql.SQLITE_REINDEX,  # SQLite sends it while CREATE INDEX builds the index
 }
 _EMPTY = re.compile(r"(?:\s|;|--[^\n]*(?:\n|$)|/\*.*?\*/)*\Z", re.DOTALL)
 

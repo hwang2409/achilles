@@ -440,6 +440,37 @@ def test_inspect_bounds_non_ascii_candidate_diagnostics(built, monkeypatch, tmp_
     assert len(encoded.encode()) <= pages.INSPECT_MAX_BYTES
 
 
+def test_write_page_takes_the_revision_the_tools_show_after_a_failed_build(
+    built, monkeypatch, tmp_path
+):
+    store = PageStore(tmp_path)
+    store.set_create_mode("home", True)
+    page, _, _, _ = store.create_page(
+        "/notes", "notes", {"source": "<main>one</main>", "dependencies": {}}
+    )
+    good_build = pages.build_page
+
+    def build(root, page_id, source, dependencies):
+        if source == "broken":
+            raise pages.PageBuildError("src/Page.tsx:1:1: bad")
+        return good_build(root, page_id, source, dependencies)
+
+    monkeypatch.setattr(pages, "build_page", build)
+    with pytest.raises(ValidationError):
+        store.write_page(page["id"], "broken", {}, expected_revision=1)
+    shown = store.inspect_page(page["id"])["candidate"]["revision"]
+    assert shown == store.read_page_file(page["id"], "src/Page.tsx")["revision"] == 2
+
+    written = store.write_page(page["id"], "<main>two</main>", {}, expected_revision=shown)
+    assert written["revision"] == 3
+    assert store.page_code(page["id"])["source"] == "<main>two</main>"
+
+    with pytest.raises(ValidationError) as stale:
+        store.write_page(page["id"], "<main>old</main>", {}, expected_revision=2)
+    assert (stale.value.code, stale.value.current) == ("conflict", {"revision": 3})
+    assert "expected_revision 2" in stale.value.hint and "revision 3" in stale.value.hint
+
+
 def test_edit_page_conflicts_when_a_write_commits_between_its_reads(built, monkeypatch, tmp_path):
     store = PageStore(tmp_path)
     store.set_create_mode("home", True)
@@ -447,12 +478,13 @@ def test_edit_page_conflicts_when_a_write_commits_between_its_reads(built, monke
         "/notes", "notes", {"source": "<main>one</main>", "dependencies": {}}
     )
     newest_code = store._newest_code
-    injected = []
+    pending = [True]
 
     def newest_then_write(db, page_id):
         row = newest_code(db, page_id)
-        if not injected:
-            injected.append(store.write_page(page_id, "<main>newer</main>", {}, 1))
+        if pending:
+            pending.clear()
+            store.write_page(page_id, "<main>newer</main>", {}, 1)
         return row
 
     monkeypatch.setattr(store, "_newest_code", newest_then_write)
