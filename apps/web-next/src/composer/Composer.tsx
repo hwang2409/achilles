@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { Button } from "../layout/Button";
 import { Icon } from "../layout/Icon";
 import { composerStatus, enterAction, inFlight, MAYBE_SENT_HINT, MAYBE_SENT_LABEL, shownQueue, submitAction, type ComposerModel } from "./composer-machine";
@@ -6,11 +6,13 @@ import type { ComposerDelivery } from "./composerDelivery";
 import type { completionSource } from "./completionSource";
 import { pastedFiles } from "./images";
 import { usePathList, useSlashMenu } from "./menus";
+import { VimField, type VimMode } from "./VimField";
 import "./composer.css";
 
 export type ComposerSlot = { delivery: ComposerDelivery; completions: ReturnType<typeof completionSource>; model: ComposerModel };
-/** `enterSends`: Enter sends and Shift+Enter is a new line; off, Enter is a new line and Ctrl or Command+Enter sends */
-export type ComposerKeys = { enterSends: boolean };
+/** `enterSends`: Enter sends and Shift+Enter is a new line; off, Enter is a new line and Ctrl or Command+Enter sends.
+ * `vim`: vim keys in the box (no slash or path lists there; a /command still runs on Enter). */
+export type ComposerKeys = { enterSends: boolean; vim: boolean };
 
 /**
  * The chat's one message box. `slot` is null while the chat opens; `reason` says why this tab cannot send now (it shows
@@ -25,6 +27,9 @@ export function Composer({ slot, draft, reason, meta, note, keys, label = "Messa
   const field = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const typed = useRef<string | null>(null);
+  const vimBox = useRef<{ focus(): void } | null>(null);
+  const [vimMode, setVimMode] = useState<{ mode: VimMode; note?: string }>({ mode: "insert" });
+  const focusBox = () => vimBox.current ? vimBox.current.focus() : field.current?.focus({ preventScroll: true });
   const caret = useRef<number | null>(null);
   const model = slot?.model;
   const delivery = slot?.delivery;
@@ -51,7 +56,7 @@ export function Composer({ slot, draft, reason, meta, note, keys, label = "Messa
   const why = readOnly ? reason ?? "this chat is opening" : null;
   const sendLabel = queues ? "Queue message" : running ? "Steer the running turn" : "Send message";
   const sendWhy = why ?? (action ? null : "type a message first");
-  const shown = why ?? status.text ?? "";
+  const shown = why ?? (status.text || (keys.vim ? vimMode.note ?? `vim · ${vimMode.mode}` : ""));
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.onKeyDown(event) || paths.onKeyDown(event)) return;
@@ -75,28 +80,30 @@ export function Composer({ slot, draft, reason, meta, note, keys, label = "Messa
   // the stop button goes when the turn ends: focus that was on it goes back to the box, not to the page
   const stopRef = (button: HTMLButtonElement | null) => {
     if (!button) return;
-    return () => { if (document.activeElement === button || document.activeElement === document.body) field.current?.focus({ preventScroll: true }); };
+    return () => { if (document.activeElement === button || document.activeElement === document.body) focusBox(); };
   };
 
   return <div className="comp-wrap">
-    {model && delivery && <Queue model={model} delivery={delivery} focus={() => field.current?.focus({ preventScroll: true })} />}
+    {model && delivery && <Queue model={model} delivery={delivery} focus={focusBox} />}
     <form className="comp" aria-label="Message composer" data-state={model?.state ?? "opening"} aria-busy={model?.sending || model?.stopping || undefined}
-      onSubmit={(event) => { event.preventDefault(); field.current?.focus({ preventScroll: true }); submit(); }}
+      onSubmit={(event) => { event.preventDefault(); focusBox(); submit(); }}
       onPaste={onPaste} onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={onDrop}>
-      {slash.menu || paths.list(() => field.current)}
+      {!keys.vim && (slash.menu || paths.list(() => field.current))}
       {model && model.images.length > 0 && <ul className="comp-images" aria-label="Images to send">
         {model.images.map((image, index) => <li key={`${index}:${image.name}`}>
           <img src={`data:${image.mime_type};base64,${image.data}`} alt={image.name} title={image.name} />
-          <Button className="ib" aria-label={`Remove image ${index + 1}: ${image.name}`} onClick={() => { delivery?.removeImage(index); field.current?.focus(); }}><Icon small name="x" /></Button>
+          <Button className="ib" aria-label={`Remove image ${index + 1}: ${image.name}`} onClick={() => { delivery?.removeImage(index); focusBox(); }}><Icon small name="x" /></Button>
         </li>)}
       </ul>}
-      <textarea ref={field} rows={1} value={value} placeholder={label} aria-label={label} aria-describedby={`${id}-status`} aria-autocomplete="list"
+      {keys.vim ? <VimField value={value} label={label} describedBy={`${id}-status`} readOnly={readOnly} keys={keys} handle={vimBox}
+        onEdit={edit} onSubmit={submit} onMode={(mode, note) => setVimMode({ mode, note })} />
+      : <textarea ref={field} rows={1} value={value} placeholder={label} aria-label={label} aria-describedby={`${id}-status`} aria-autocomplete="list"
         {...paths.field} {...slash.field}
         onChange={onChange} onKeyDown={onKeyDown}
         // a caret move by key or pointer may open a list; a focus from code does not
         onKeyUp={(event) => { slash.caretMoved(event.key); paths.sync(event.currentTarget); }}
         onMouseUp={(event) => { slash.caretMoved(); paths.sync(event.currentTarget); }}
-        onBlur={paths.close} />
+        onBlur={paths.close} />}
       <div className="comp-meta">
         <span id={`${id}-status`} className="comp-status" data-problem={status.problem && !why || undefined} role={status.problem && !why ? "alert" : "status"}>{shown || meta}</span>
         <input ref={files} type="file" accept="image/*" multiple hidden tabIndex={-1} onChange={(event) => { addFiles([...event.target.files ?? []]); event.target.value = ""; }} />

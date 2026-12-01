@@ -109,7 +109,7 @@ export function App({ catalog, pages, page, chat, connection }: {
       {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} approvals={approvals} failing={failing}
         notice={<ConnectionNotice connection={connection} view={view} />} /></>
         : active === settings ? <Settings theme={theme} setTheme={setTheme} />
-        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={(from, to) => { workspace.replace(from, to); catalog.reload(); }} owner={chat} connection={connection} view={view} keys={{ enterSends: true }} />
+        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={(from, to) => { workspace.replace(from, to); catalog.reload(); }} owner={chat} connection={connection} view={view} keys={{ enterSends: true, vim: false }} />
         : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} />}
     </main>
     <Status view={view} readOnly={readOnly} approvals={approvals.length} />

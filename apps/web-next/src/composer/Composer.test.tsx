@@ -15,15 +15,15 @@ const row = (name: string, description: string): SlashCommandInfo => ({ name, de
 const commands = [row("help", "list commands"), row("compact", "compact the context now"), row("status", "show session status")];
 const paths: PathCompletionResult = { kind: "entries", entries: [{ text: "xs/", display: "@xs/", kind: "directory", startPosition: -1 }], truncated: false };
 
-function Harness({ slot, enterSends = true }: { slot: Omit<ComposerSlot, "model">; enterSends?: boolean }) {
+function Harness({ slot, enterSends = true, vim = false }: { slot: Omit<ComposerSlot, "model">; enterSends?: boolean; vim?: boolean }) {
   const model = useSyncExternalStore(slot.delivery.subscribe, slot.delivery.getModel);
-  return <Composer slot={{ ...slot, model }} draft="" reason={null} meta={null} note={null} keys={{ enterSends }} />;
+  return <Composer slot={{ ...slot, model }} draft="" reason={null} meta={null} note={null} keys={{ enterSends, vim }} />;
 }
 
 /** A composer over a real delivery owner; `onSubmit` is zeta's send (it may track a delivery id, then fail). */
-function mount({ slash = commands as SlashCommandInfo[] | null, complete, onSubmit, enterSends }: {
+function mount({ slash = commands as SlashCommandInfo[] | null, complete, onSubmit, enterSends, vim }: {
   slash?: SlashCommandInfo[] | null; complete?: (text: string) => Promise<PathCompletionResult>;
-  onSubmit?: (text: string, intent: SendIntent, track: (id: string) => void) => unknown; enterSends?: boolean;
+  onSubmit?: (text: string, intent: SendIntent, track: (id: string) => void) => unknown; enterSends?: boolean; vim?: boolean;
 } = {}) {
   const ran: { name: string; arg: string }[] = [];
   const sent: [string, SendIntent][] = [];
@@ -38,7 +38,7 @@ function mount({ slash = commands as SlashCommandInfo[] | null, complete, onSubm
     slash: async () => slash, run: async () => null,
     paths: async (text: string) => complete ? complete(text) : { kind: "unavailable" } as PathCompletionResult,
   } as unknown as ComposerSlot["completions"];
-  const ui = render(<Harness slot={{ delivery, completions }} enterSends={enterSends} />);
+  const ui = render(<Harness slot={{ delivery, completions }} enterSends={enterSends} vim={vim} />);
   const field = ui.container.querySelector("textarea")!;
   const type = (value: string) => act(async () => { fireEvent.change(field, { target: { value } }); });
   const key = (k: string, init: KeyboardEventInit = {}) => act(async () => { fireEvent.keyDown(field, { key: k, ...init }); });
@@ -171,4 +171,36 @@ test("a maybe-sent message waits for an explicit retry, which reuses its deliver
   await act(async () => { fireEvent.click(retry); fireEvent.click(retry); });
   expect(c.sent.map(([text, intent]) => [text, intent.deliveryId])).toEqual([["send once", undefined], ["send once", "delivery-1"], ["next message", undefined]]);
   expect(c.ui.container.querySelector(".comp-queue")).toBeNull();
+});
+
+// vim keys: codemirror-vim runs normal-mode keys; achilles takes Enter (send), ":" (no ex line), and Escape in normal mode
+async function vimBox(doc: string) {
+  const c = mount({ vim: true });
+  const content = c.ui.container.querySelector<HTMLElement>(".cm-content")!;
+  const keys = async (...names: string[]) => { await act(async () => { for (const k of names) content.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); }); };
+  await act(async () => { c.delivery.edit(doc); });
+  return { ...c, keys, doc: () => c.delivery.getModel().draft, status: () => c.ui.container.querySelector(".comp-status")?.textContent };
+}
+
+test.each([
+  { name: "r replaces the char under the cursor", doc: "hello", keys: ["Escape", "0", "r", "Z"], expected: "Zello" },
+  { name: "~ toggles case", doc: "hello", keys: ["Escape", "0", "~"], expected: "Hello" },
+  { name: "J joins lines", doc: "foo\nbar", keys: ["Escape", "g", "g", "J"], expected: "foo bar" },
+  { name: ". repeats the last change", doc: "aaaa", keys: ["Escape", "0", "x", "."], expected: "aa" },
+])("vim normal-mode key: $name", async ({ doc, keys, expected }) => {
+  const c = await vimBox(doc);
+  await c.keys(...keys);
+  expect(c.doc()).toBe(expected);
+});
+
+test("vim: the box says its mode, : shows the ex-off note and keeps the draft, and Enter in normal mode sends", async () => {
+  const c = await vimBox("hello");
+  expect(c.status()).toBe("vim · insert");
+  await c.keys("Escape");
+  expect(c.status()).toBe("vim · normal");
+  await c.keys(":");
+  expect(c.status()).toBe("ex commands are off here");
+  expect(c.doc()).toBe("hello");
+  await c.keys("Enter");
+  expect(c.sent.map(([text]) => text)).toEqual(["hello"]);
 });

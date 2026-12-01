@@ -5,6 +5,17 @@
 .comp textarea { resize: none; display: block; width: 100%; min-height: var(--touch); max-height: 40dvh; padding: var(--s-10) var(--s-14) var(--s-4); background: none; border: 0; font-size: var(--text-reading); line-height: var(--leading-reading); }
 .comp textarea:focus-visible { outline: none; }
 .comp textarea::placeholder { color: var(--fg-3); opacity: 1; }
+/* the vim box: CodeMirror in the same reading size and padding as the plain box */
+.comp-vim { position: relative; padding: var(--s-10) var(--s-14) var(--s-4); font-size: var(--text-reading); line-height: var(--leading-reading); }
+.comp-vim .cm-editor { max-height: 40dvh; background: transparent; color: inherit; }
+.comp-vim .cm-editor.cm-focused { outline: none; }
+.comp-vim .cm-scroller { overflow: auto; font: inherit; line-height: inherit; }
+.comp-vim .cm-content { min-height: calc(var(--touch) - var(--s-14)); padding: 0; caret-color: var(--fg-0); white-space: pre-wrap; overflow-wrap: anywhere; }
+.comp-vim .cm-line { padding: 0; }
+.comp-vim .cm-cursor { border-left-color: var(--fg-0); }
+.comp-vim .cm-fat-cursor { background: var(--fg-1) !important; color: var(--g-2) !important; }
+.comp-vim .cm-selectionBackground, .comp-vim .cm-content ::selection { background: var(--g-4) !important; }
+.comp-vim[data-empty]::before { content: attr(data-placeholder); position: absolute; color: var(--fg-3); pointer-events: none; }
 .comp-meta { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-6) var(--s-6) var(--s-14); color: var(--fg-3); font-size: var(--text-meta); }
 .comp-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comp-status[data-problem] { color: var(--fg-0); }
@@ -37,7 +48,7 @@
 }
 @media (max-width: 53rem) {
   .comp, .comp-queue, .comp-note { width: calc(100% - var(--s-16) * 2); }
-  .comp textarea { font-size: var(--text-input); }
+  .comp textarea, .comp-vim { font-size: var(--text-input); }
   .comp-wrap { padding-bottom: var(--s-8); }
   /* narrow screens are touch screens: every composer target is at least 40px */
   .comp .ib, .comp-queue .ib { width: var(--touch); height: var(--touch); }
