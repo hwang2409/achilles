@@ -223,3 +223,22 @@ def test_failed_job_keeps_redacted_bounded_message_and_log_tail_and_retries(tmp_
     # A job mapped from a webhook retries by default; others keep one attempt.
     assert jobs.inspect("home", jobs.enqueue("home", {"name": "ingest"})["id"])["max_attempts"] == 3
     assert again["max_attempts"] == 1
+
+
+def test_failing_jobs_counts_names_whose_newest_finished_run_failed(jobs):
+    def finish(name, status, at):
+        receipt = jobs.enqueue("home", {"name": "count"})
+        with jobs.store.transaction() as db:
+            db.execute(
+                "UPDATE page_job SET name=?,status=?,created_at=? WHERE id=?",
+                (name, status, at, receipt["id"]),
+            )
+
+    assert jobs.store.failing_jobs("home") == 0
+    finish("a", "failed", 1)
+    finish("a", "succeeded", 2)  # recovered
+    finish("b", "succeeded", 1)
+    finish("b", "failed", 2)
+    finish("b", "queued", 3)  # a pending retry does not clear the failure
+    assert jobs.store.failing_jobs("home") == 1
+    assert jobs.store.pages()[0][0]["failing_jobs"] == 1

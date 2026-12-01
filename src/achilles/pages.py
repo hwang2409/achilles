@@ -503,6 +503,12 @@ def _add_page_packages(db: sqlite3.Connection, database: Path) -> None:
 
 
 PAGE_EVENT_LIMIT = 100
+# job names whose newest finished run failed; `p` is the page row
+FAILING_JOBS_SQL = (
+    "(SELECT COUNT(*) FROM (SELECT status, row_number() OVER "
+    "(PARTITION BY name ORDER BY created_at DESC,id DESC) n FROM page_job "
+    "WHERE page_id=p.id AND status IN ('succeeded','failed')) WHERE n=1 AND status='failed')"
+)
 PAGE_EVENT_DETAIL_CHARS = 4000
 TRUNCATED = "… [truncated]"
 
@@ -1096,6 +1102,12 @@ class PageStore:
         with self._connect() as db:
             return db.execute("SELECT * FROM page WHERE id=? OR route=?", (key, key)).fetchone()
 
+    def failing_jobs(self, page_id: str) -> int:
+        with self._connect() as db:
+            return db.execute(
+                f"SELECT {FAILING_JOBS_SQL} FROM page p WHERE id=?", (page_id,)
+            ).fetchone()[0]
+
     @staticmethod
     def _page_tools(db: sqlite3.Connection, page_id: str) -> list[dict[str, Any]]:
         rows = db.execute(
@@ -1582,7 +1594,8 @@ class PageStore:
             where = "WHERE " + " AND ".join(clauses)
             rows = db.execute(
                 "SELECT p.id,p.route,p.title,p.created_at,p.updated_at,p.create_mode,p.archived_at,"
-                "creator.route AS created_by_route,COUNT(c.session_id) AS chat_count "
+                "creator.route AS created_by_route,COUNT(c.session_id) AS chat_count,"
+                f"{FAILING_JOBS_SQL} AS failing_jobs "
                 "FROM page p LEFT JOIN page creator ON creator.id=p.created_by_page_id "
                 "LEFT JOIN chat c ON c.page_id=p.id "
                 f"{where} GROUP BY p.id ORDER BY p.id<>'home',p.created_at DESC,p.id DESC LIMIT ?",
@@ -1603,6 +1616,7 @@ class PageStore:
                 "chat_count": row["chat_count"],
                 "created_by_route": row["created_by_route"],
                 "archived_at": row["archived_at"],
+                "failing_jobs": row["failing_jobs"],
             }
             for row in page_rows
         ], next_cursor
