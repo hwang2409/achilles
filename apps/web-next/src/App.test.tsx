@@ -9,21 +9,28 @@ test("renders the achilles main landmark", () => {
   expect(screen.getByRole("main", { name: "achilles" }).textContent).toContain("No chat open");
 });
 
-async function escapePalette() {
-  fireEvent(screen.getByRole("dialog", { hidden: true }), new Event("cancel", { cancelable: true }));
-  await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+// Escape fires cancel on the dialog; a caller may read focus in the same task, so no frame is awaited.
+function escapePalette() {
+  act(() => { fireEvent(screen.getByRole("dialog", { hidden: true }), new Event("cancel", { cancelable: true })); });
 }
 
-test("closing the palette returns focus to its opener", async () => {
+test("closing the palette returns focus to its opener at once", () => {
   render(<App />);
-  const trigger = screen.getAllByRole("button", { name: "Open command palette" })[1];
-  fireEvent.click(trigger);
-  await escapePalette();
-  expect(document.activeElement).toBe(trigger);
+  const triggers = screen.getAllByRole("button", { name: "Open command palette" });
+  fireEvent.click(triggers[1]);
+  escapePalette();
+  expect(document.activeElement).toBe(triggers[1]);
 
-  const tab = screen.getByRole("link", { name: "New tab" });
+  // fresh load: nothing is focused, so Ctrl+K falls back to a palette trigger
+  (document.activeElement as HTMLElement).blur();
+  expect(document.activeElement).toBe(document.body);
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  escapePalette();
+  expect(triggers).toContain(document.activeElement as HTMLButtonElement);
+
+  const tab = screen.getByRole("button", { name: "New tab" });
   tab.focus();
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-  await escapePalette();
+  escapePalette();
   expect(document.activeElement).toBe(tab);
 });

@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "./layout/Button";
 import { Icon } from "./layout/Icon";
 import { Palette } from "./layout/Palette";
 import { RouteLink } from "./layout/RouteLink";
 import { Sidebar, Status, Tabs } from "./layout/WorkspaceChrome";
-import { Chat, EmptyState, Page, ViewHeader } from "./layout/Placeholders";
+import { Chat, ChatMenu, EmptyState, Page, ViewHeader } from "./layout/Placeholders";
 import { Settings, useTheme } from "./layout/Settings";
 import { home, newChat, newPage, settings, type Destination } from "./layout/destinations";
 import { useWorkspace } from "./layout/useWorkspace";
+import { focusFirstVisible } from "./layout/focus";
 import "./layout/tokens.css";
 import "./layout/chrome.css";
 import "./layout/workspace.css";
@@ -29,12 +31,10 @@ export function App() {
     opener.current = from instanceof HTMLElement && from !== document.body ? from : null;
     setPalette(true);
   }
+  // restore focus synchronously: a frame later leaves BODY focused for anyone reading right after Escape.
   function hidePalette() {
-    setPalette(false);
-    requestAnimationFrame(() => {
-      const visible = (element: HTMLElement | null | undefined) => element?.isConnected && element.getClientRects().length ? element : undefined;
-      (visible(opener.current) ?? paletteTriggers.map((ref) => ref.current).find(visible))?.focus();
-    });
+    flushSync(() => setPalette(false));
+    focusFirstVisible([opener.current, ...paletteTriggers.map((ref) => ref.current)]);
   }
   const clickPalette = (event: { currentTarget: Element }) => showPalette(event.currentTarget);
   function navigate(item: Destination) {
@@ -61,6 +61,7 @@ export function App() {
       <Button ref={menuTrigger} aria-label="Toggle workspace navigation" aria-expanded={menu} aria-controls="workspace-sidebar" onClick={() => setMenu(!menu)}><Icon name="menu" /></Button>
       <div className="mobile-title">{active.title}{isChat && <span>fulcrum</span>}</div>
       <Button ref={paletteTriggers[0]} aria-label="Open command palette" onClick={clickPalette}><Icon name="search" /></Button>
+      {isChat && <ChatMenu id="chat-menu-narrow" item={active} close={workspace.close} />}
     </header>
     <nav className="ribbon" aria-label="Workspace shortcuts">
       <Button className="rb" aria-label="Toggle sidebar" title="Toggle sidebar" aria-expanded={sidebar} aria-controls="workspace-sidebar" onClick={() => setSidebar(!sidebar)}><Icon name="side" /></Button>

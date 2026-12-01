@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { focusFirstVisible } from "./focus";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { chats, newChat, newPage, pages, type Destination } from "./destinations";
@@ -43,21 +45,29 @@ const steps = [
   ["bash", "uv run pytest tests/test_eval_stack.py -x", "exit 1"],
 ];
 
+// rendered twice (chat header on desktop, mobile bar on narrow); CSS shows exactly one, so ids differ.
+export function ChatMenu({ id, item, close }: { id: string; item: Destination; close: OpenDestination }) {
+  return <>
+    <Button className="ib" popoverTarget={id} aria-label="More chat actions" title="More chat actions"><Icon small name="more" /></Button>
+    <div className="menu" id={id} popover="auto" aria-label="Chat actions">
+      <Button className="row" onClick={() => {
+        void navigator.clipboard?.writeText(location.href);
+        document.getElementById(id)?.hidePopover();
+      }}>Copy link</Button>
+      <Button className="row" onClick={() => {
+        document.getElementById(id)?.hidePopover();
+        flushSync(() => close(item));
+        focusFirstVisible([...document.querySelectorAll('.tabs [aria-current="page"], .tabs .add, .mobile-bar [aria-controls="workspace-sidebar"]')]);
+      }}>Close tab</Button>
+    </div>
+  </>;
+}
+
 export function Chat({ item, close }: { item: Destination; close: OpenDestination }) {
   const example = item === chats[0];
   return <>
     <ViewHeader title={item.title} context="fulcrum" detail={example ? "1 agent" : undefined}>
-      <Button className="ib" popoverTarget="chat-menu" aria-label="More chat actions" title="More chat actions"><Icon small name="more" /></Button>
-      <div className="menu" id="chat-menu" popover="auto" aria-label="Chat actions">
-        <Button className="row" onClick={() => {
-          void navigator.clipboard?.writeText(location.href);
-          document.getElementById("chat-menu")?.hidePopover();
-        }}>Copy link</Button>
-        <Button className="row" onClick={() => {
-          close(item);
-          requestAnimationFrame(() => document.querySelector<HTMLElement>('.tabs [aria-current="page"], .tabs .add')?.focus());
-        }}>Close tab</Button>
-      </div>
+      <ChatMenu id="chat-menu" item={item} close={close} />
     </ViewHeader>
     <div className="scroll transcript"><article className="doc" aria-label={item.title}>
       {example ? <>

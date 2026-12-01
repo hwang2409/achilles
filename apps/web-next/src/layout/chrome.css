@@ -86,8 +86,10 @@ kbd { font: var(--text-meta)/1 var(--font-ui); letter-spacing: .06em; color: var
 @media (max-width: 53rem) {
   .app, .app[data-sidebar="false"] { grid-template: "header" var(--touch) "main" minmax(0, 1fr) "status" var(--status-bar) / minmax(0, 1fr); }
   .app .side, .app .tabs, .app .ribbon, .main > .vh { display: none; }
-  .mobile-bar { grid-area: header; display: grid; grid-template-columns: var(--touch) minmax(0, 1fr) var(--touch); align-items: stretch; background: var(--g-1); border-bottom: var(--rule) solid var(--line); }
-  .mobile-bar button { display: grid; place-items: center; }
+  .mobile-bar { grid-area: header; display: grid; grid-template-columns: var(--touch) minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: var(--touch); align-items: stretch; background: var(--g-1); border-bottom: var(--rule) solid var(--line); }
+  .mobile-bar > button { display: grid; place-items: center; width: auto; height: auto; }
+  .menu { inset-block-start: var(--touch); }
+  .menu .row { min-height: var(--touch); }
   .mobile-title { align-self: center; text-align: center; color: var(--fg-0); font-size: var(--text-label); }
   .mobile-title span { display: block; font-size: var(--text-status); color: var(--fg-3); }
   .app[data-menu="true"] { grid-template: "header" var(--touch) "tabs" auto "sidebar" minmax(0, 1fr) "status" var(--status-bar) / minmax(0, 1fr); }

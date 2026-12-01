@@ -58,10 +58,10 @@
   --radius-dialog: 6px;
   --icon: 1rem;
   --icon-small: 0.875rem;
-  --tree-row: 1.625rem;
+  --tree-row: 2rem;
   --palette-row: 2.125rem;
-  --control: 1.75rem;
-  --ribbon-control: 1.875rem;
+  --control: 2rem;
+  --ribbon-control: 2rem;
   --view-bar: 2.25rem;
   --tab-bar: 2.5rem;
   --status-bar: 1.5rem;
@@ -85,4 +85,8 @@
 :root[data-theme="light"] { color-scheme: light; }
 @media (prefers-color-scheme: light) {
   :root[data-theme="system"] { color-scheme: light; }
+}
+/* compact density on fine pointers keeps 32px hit boxes; coarse pointers get full touch targets */
+@media (pointer: coarse) {
+  :root { --tree-row: var(--touch); --control: var(--touch); --ribbon-control: var(--touch); }
 }
