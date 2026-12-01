@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "../layout/Button";
 import { archivedPages, pageIdOf, type Destination } from "../layout/destinations";
-import { ViewHeader } from "../layout/Placeholders";
+import { ViewHeader } from "../layout/ViewHeader";
 import { RouteLink, type OpenDestination } from "../layout/RouteLink";
 import type { PageCatalogOwner } from "./pageCatalogOwner";
 import type { PageDetailOwner } from "./pageDetailOwner";

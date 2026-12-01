@@ -6,9 +6,10 @@ export const themes = ["dark", "light", "system"] as const;
 export type Theme = (typeof themes)[number];
 export const sizes = [13, 14, 15, 16] as const;
 
-/** `enterSends`: Enter sends a message (off: Ctrl or Command+Enter sends). `vim`: vim keys in the message box. */
-export type Settings = { v: 1; theme: Theme; size: (typeof sizes)[number]; enterSends: boolean; vim: boolean };
-export const defaultSettings: Settings = { v: 1, theme: "dark", size: 15, enterSends: true, vim: false };
+/** `enterSends`: Enter sends a message (off: Ctrl or Command+Enter sends). `vim`: vim keys in the message box.
+ * `notify`: a hidden tab notifies when a chat needs you or finishes. */
+export type Settings = { v: 1; theme: Theme; size: (typeof sizes)[number]; enterSends: boolean; vim: boolean; notify: boolean };
+export const defaultSettings: Settings = { v: 1, theme: "dark", size: 15, enterSends: true, vim: false, notify: false };
 
 const includes = <T extends string | number>(values: readonly T[], value: unknown): value is T => values.includes(value as T);
 
@@ -26,6 +27,7 @@ export function parseSettings(value: string | null): Settings {
     size: includes(sizes, input.size) ? input.size : defaultSettings.size,
     enterSends: typeof input.enterSends === "boolean" ? input.enterSends : defaultSettings.enterSends,
     vim: typeof input.vim === "boolean" ? input.vim : defaultSettings.vim,
+    notify: typeof input.notify === "boolean" ? input.notify : defaultSettings.notify,
   };
 }
 

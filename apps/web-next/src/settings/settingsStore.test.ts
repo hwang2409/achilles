@@ -4,7 +4,7 @@ import { applySettings, defaultSettings, parseSettings, SETTINGS_KEY, updateSett
 afterEach(() => { localStorage.removeItem(SETTINGS_KEY); applySettings(defaultSettings); });
 
 test("defaults to the dark theme and 15 px reading text", () => {
-  expect(parseSettings(null)).toEqual({ v: 1, theme: "dark", size: 15, enterSends: true, vim: false });
+  expect(parseSettings(null)).toEqual({ v: 1, theme: "dark", size: 15, enterSends: true, vim: false, notify: false });
 });
 
 test("falls back per field for malformed browser storage", () => {
@@ -13,7 +13,8 @@ test("falls back per field for malformed browser storage", () => {
   expect(parseSettings(JSON.stringify({ theme: "light", size: 99 }))).toEqual({ ...defaultSettings, theme: "light" });
   expect(parseSettings(JSON.stringify({ theme: "constructor", size: "__proto__" }))).toEqual(defaultSettings);
   expect(parseSettings(JSON.stringify(["light"]))).toEqual(defaultSettings);
-  expect(parseSettings(JSON.stringify({ vim: "yes", enterSends: 0 }))).toEqual(defaultSettings);
+  expect(parseSettings(JSON.stringify({ vim: "yes", enterSends: 0, notify: 1 }))).toEqual(defaultSettings);
+  expect(parseSettings(JSON.stringify({ notify: true }))).toEqual({ ...defaultSettings, notify: true });
   expect(parseSettings(JSON.stringify({ vim: true, enterSends: false }))).toEqual({ ...defaultSettings, vim: true, enterSends: false });
 });
 

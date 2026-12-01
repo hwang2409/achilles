@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "../layout/Button";
 import type { Destination } from "../layout/destinations";
 import { focusFirstVisible } from "../layout/focus";
-import { TabMenu } from "../layout/Placeholders";
+import { TabMenu } from "../layout/ViewHeader";
 import type { OpenDestination } from "../layout/RouteLink";
+import { createMode } from "./createMode";
 import { PageHealth } from "./health/PageHealth";
 import { HistoryPanel } from "./HistoryPanel";
 import { InstructionsPanel } from "./InstructionsPanel";
@@ -91,8 +92,13 @@ export function PageMenu({ id, item, close, page, detail, catalog }: {
     focusFirstVisible([document.querySelector(`[popovertarget="${CSS.escape(id)}"]`)]);
   };
   const props = { page, catalog, detail, close: shut };
+  // the app points the one create mode owner at the active page; the item shows once it has read this page's setting
+  const mode = useSyncExternalStore(createMode.subscribe, createMode.getSnapshot);
+  const on = mode.pageId === page.id ? mode.on : null;
   return <>
     <TabMenu id={id} item={item} close={close}>
+      {on !== null && <Button className="row" aria-pressed={on} aria-disabled={mode.pending || undefined} title="Ctrl or Command+."
+        onClick={() => void createMode.toggle()}><span className="t">Create mode</span><span className="m" aria-hidden="true">{mode.pending ? "…" : on ? "on" : "off"}</span></Button>}
       {actions.filter(([kind]) => kind !== "archive" || page.id !== "home").map(([kind, label]) =>
         <Button key={kind} className="row" onClick={() => { document.getElementById(id)?.hidePopover(); setPanel(kind); }}>{label}{kind === "rename" || kind === "archive" ? "…" : ""}</Button>)}
       <hr />

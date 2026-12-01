@@ -5,7 +5,7 @@ import type { ActiveChatOwner } from "../chat/activeChatOwner";
 import type { ComposerKeys } from "../composer/Composer";
 import { Button } from "../layout/Button";
 import type { Destination } from "../layout/destinations";
-import { ViewHeader } from "../layout/Placeholders";
+import { ViewHeader } from "../layout/ViewHeader";
 import type { OpenDestination } from "../layout/RouteLink";
 import { ConnectionNotice, type ConnectionView } from "../layout/Status";
 import type { Connection } from "../zeta/connection";

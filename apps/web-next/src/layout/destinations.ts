@@ -1,7 +1,7 @@
 export type Destination = { path: string; title: string; kind: "chat" | "page" | "command"; meta?: string };
 export const settings: Destination = { path: "/settings", title: "Settings", kind: "command" };
 export const home: Destination = { path: "/", title: "New tab", kind: "command" };
-// shortcut: one shared draft per kind until the chat and page slices create real ones.
+// one draft tab per kind: its first send turns it into the chat or page it created.
 export const newChat: Destination = { path: "/chats/new", title: "New chat", kind: "chat" };
 export const newPage: Destination = { path: "/pages/new", title: "New page", kind: "page" };
 // page ids are hex (or "home"), so this path never names a page.
