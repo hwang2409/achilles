@@ -1,0 +1,75 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { Button } from "../layout/Button";
+import { PagePanel, PanelNote } from "./PagePanel";
+
+type Instructions = { text: string; exists: boolean; updated_at: string | null; etag: string | null };
+
+// the server's 409 when AGENTS.md is no longer the version this panel loaded (the page's agent wrote it)
+const CHANGED_ON_DISK = "AGENTS.md changed on disk";
+const DISCARD = "Discard your changes to the instructions?";
+
+const url = (pageId: string) => `/api/pages/${encodeURIComponent(pageId)}/instructions`;
+const failure = async (response: Response, fallback: string) => (await response.text().catch(() => "")) || `${fallback} (${response.status})`;
+
+/**
+ * The page workspace's AGENTS.md, which zeta reads into a chat's prompt. The page's agent can edit the same file, so
+ * every open reads it from disk again, and a save sends the etag it loaded (`base`): a changed file is refused, not
+ * overwritten. Blank text deletes the file.
+ */
+export function InstructionsPanel({ pageId, close }: { pageId: string; close: () => void }) {
+  const [saved, setSaved] = useState<Instructions | null>(null);
+  const [text, setText] = useState("");
+  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const [loads, setLoads] = useState(0);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const hintId = useId();
+  useEffect(() => {
+    let current = true;
+    void fetch(url(pageId), { cache: "no-store" })
+      .then(async (response) => { if (!response.ok) throw new Error(await failure(response, "Could not load the instructions")); return response.json() as Promise<Instructions>; })
+      .then((body) => { if (current) { setSaved(body); setText(body.text); textRef.current?.focus(); } })
+      .catch((caught) => { if (current) setNote({ text: caught instanceof Error ? caught.message : String(caught), error: true }); });
+    return () => { current = false; };
+  }, [pageId, loads]);
+  const dirty = saved !== null && text !== saved.text;
+  const save = async () => {
+    if (!saved || saving || !dirty) return;
+    setSaving(true);
+    try {
+      const response = await fetch(url(pageId), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, base: saved.etag }) });
+      if (!response.ok) {
+        const message = await failure(response, "Could not save the instructions");
+        const stale = response.status === 409 && message === CHANGED_ON_DISK;
+        setChanged(stale);
+        setNote({ text: stale ? "The instructions changed on disk. Reload to see them." : message, error: true });
+        return;
+      }
+      const body = await response.json() as Instructions;
+      setSaved(body); setText(body.text);
+      setNote({ text: body.exists ? "Saved" : "Instructions removed", error: false });
+    } catch { setNote({ text: "Could not save: achilles is not reachable.", error: true }); }
+    finally { setSaving(false); }
+  };
+  const reload = () => {
+    if (dirty && !window.confirm(DISCARD)) return;
+    setChanged(false); setNote(null); setLoads((count) => count + 1);
+  };
+  const leave = () => { if (!dirty || window.confirm(DISCARD)) close(); };
+  return <PagePanel title="Instructions" close={leave} wide
+    onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(); } }}>
+    <p id={hintId} className="panel-hint">Zeta reads these from AGENTS.md in this page's workspace. Applies to new chats and to chats when you open them again.</p>
+    {saved
+      ? <textarea ref={textRef} data-autofocus className="instructions-text" aria-label="Instructions" aria-describedby={hintId} rows={14} value={text} spellCheck
+        onChange={(event) => { setText(event.target.value); if (!changed) setNote(null); }} />
+      : !note && <p className="panel-hint" role="status">Loading instructions…</p>}
+    <div className="panel-actions">
+      <PanelNote note={note} />
+      {saved && !text.trim() && saved.exists && <p className="panel-hint" role="note">Empty text removes the instructions.</p>}
+      {changed && <Button className="btn" onClick={reload}>Reload</Button>}
+      {saved && <Button className="btn primary" onClick={() => void save()} aria-disabled={!dirty || saving || undefined} aria-keyshortcuts="Meta+Enter Control+Enter">
+        {saving ? "Saving…" : "Save"}</Button>}
+    </div>
+  </PagePanel>;
+}
