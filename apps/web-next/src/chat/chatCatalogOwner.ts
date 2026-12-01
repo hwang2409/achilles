@@ -12,6 +12,8 @@ export type ApiChat = {
   first_title: string | null;
   updated_at: string;
   last_state: RowState | null;
+  /** bumped by each state write: a compare-and-set reads it */
+  state_version: number;
 };
 /** What zeta's `list_sessions` says about one session: `in_scope` null or absent is unknown. */
 export type ChatScope = { inScope: boolean | null; resident: boolean };
@@ -60,7 +62,8 @@ function when(iso: string, now: Date, exact: boolean) {
   return exact || !day ? [day, clock.format(date)].filter(Boolean).join(" ") : day;
 }
 
-const titleOf = (chat: ApiChat) => chat.title?.trim() || chat.first_title?.trim() || "Untitled chat";
+/** A chat's title as every list shows it. */
+export const titleOf = (chat: ApiChat) => chat.title?.trim() || chat.first_title?.trim() || "Untitled chat";
 const states: Partial<Record<RowState, string>> = { approval: "approval", running: "running", failed: "failed" };
 
 /** The row model the sidebar and the palette share: list order and keys are the server's; zeta's scope only greys rows. */

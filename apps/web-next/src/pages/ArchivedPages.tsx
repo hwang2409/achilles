@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { Button } from "../layout/Button";
-import { ViewHeader } from "../layout/Placeholders";
+import { ViewHeader } from "../layout/ViewHeader";
 import { RouteLink, type OpenDestination } from "../layout/RouteLink";
 import { pageRows, type PageCatalogOwner } from "./pageCatalogOwner";
 import { pageRowDestination, usePageCatalog } from "./PageTree";

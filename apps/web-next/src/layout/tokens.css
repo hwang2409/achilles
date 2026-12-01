@@ -20,6 +20,8 @@
   --accent-line: light-dark(#d4c6a6, #5a4f3a);
   --scrim: light-dark(rgba(0,0,0,.18), rgba(0,0,0,.55));
   --hover: var(--g-3);
+  /* a primary (inverted) button under the pointer */
+  --inv-hover: light-dark(#3a3a3a, #c2c2c2);
   --focus: var(--fg-0);
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
@@ -64,7 +66,9 @@
   --ribbon-control: 2rem;
   --view-bar: 2.25rem;
   --tab-bar: 2.5rem;
-  --status-bar: 1.5rem;
+  /* the status bar holds a control (the create mode toggle): a full control height, a touch target on narrow widths */
+  --status-control: var(--control);
+  --status-bar: calc(var(--status-control) + var(--rule));
   --search-bar: 3rem;
   --touch: 2.75rem;
   --wait-label: 4.5rem;
@@ -144,4 +148,8 @@
 /* compact density on fine pointers keeps 32px hit boxes; coarse pointers get full touch targets */
 @media (pointer: coarse) {
   :root { --tree-row: var(--touch); --control: var(--touch); --ribbon-control: var(--touch); }
+}
+/* narrow widths (the shell's one-column layout) give the status bar's control a touch target */
+@media (max-width: 53rem) {
+  :root { --status-control: var(--touch); }
 }

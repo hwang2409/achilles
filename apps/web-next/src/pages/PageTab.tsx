@@ -32,6 +32,11 @@ export function usePages(catalog: PageCatalogOwner, detail: PageDetailOwner, act
   useEffect(() => catalog.start(), [catalog]);
   useEffect(() => detail.stop, [detail]);
   useEffect(() => detail.select(pageIdOf(active)), [detail, active.path]);
+  // the list and the open page's detail are two reads of one page: when their failing jobs differ, both read again
+  const listed = lists.active.pages.find((item) => item.id === page?.id);
+  useEffect(() => {
+    if (page && listed && listed.failing_jobs !== page.failing_jobs) { catalog.reload(); detail.reload(); }
+  }, [page?.failing_jobs, listed?.failing_jobs]);
   const rows = useMemo(() => pageRows(lists.active.pages, chats), [lists.active.pages, chats]);
   const titles = useMemo(() => pageTabTitles(rows, lists.archived.pages, page), [rows, lists.archived.pages, page]);
   return { lists, rows, titles, page };

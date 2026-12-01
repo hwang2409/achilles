@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { Button } from "../layout/Button";
 import { Icon } from "../layout/Icon";
 import { composerStatus, enterAction, inFlight, MAYBE_SENT_HINT, MAYBE_SENT_LABEL, shownQueue, submitAction, type ComposerModel, type QueuedMessage } from "./composer-machine";
@@ -19,9 +19,11 @@ export type ComposerKeys = { enterSends: boolean; vim: boolean };
  * only while the slot is read-only); `locked`: another tab or app controls the chat, so the draft and images are read-only; `meta` is the quiet line under the box (the model); `note` is a command's output.
  * Every action stays focusable: an unavailable one says why instead of disappearing.
  */
-export function Composer({ slot, draft, reason, locked, meta, note, keys, label = "Message zeta" }: {
+export function Composer({ slot, draft, reason, locked, meta, note, keys, label = "Message zeta", autoFocus = false }: {
   slot: ComposerSlot | null; draft: string; reason: string | null; locked: boolean; meta: string | null;
   note: { text: string; problem?: boolean } | null; keys: ComposerKeys; label?: string;
+  /** focus the box once, when it first takes typing (it is read-only while the chat opens) */
+  autoFocus?: boolean;
 }) {
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
@@ -51,6 +53,13 @@ export function Composer({ slot, draft, reason, locked, meta, note, keys, label 
   const readOnly = !model || model.state === "read-only";
   const draftReadOnly = !model || locked;
   const running = model?.state === "steerable";
+  // once per mount: a later reconnect that makes the box writable again does not take focus from where the user went
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!autoFocus || draftReadOnly || focused.current) return;
+    focused.current = true;
+    (keys.vim ? vimBox.current : field.current)?.focus();
+  }, [autoFocus, draftReadOnly, keys.vim]);
   const action = model ? submitAction(model) : null;
   const queues = Boolean(model && (model.sending || model.queue.length > 0 || (running && model.images.length > 0)));
   const status = model ? composerStatus(model) : { text: "" };
