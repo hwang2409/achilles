@@ -8,6 +8,7 @@
 .page-split > .pane { min-height: 0; }
 .page-split > .pane:focus { outline: none; }
 .page-split > .pchat { width: auto; min-height: 0; }
+.pchat .transcript :is([data-part="timeline"], [data-part="jump-to-latest-lane"]) { background: var(--g-1); }
 @container (max-width: 44rem) {
   .page-switch { display: flex; }
   .page-split { grid-template-columns: minmax(0, 1fr); }
