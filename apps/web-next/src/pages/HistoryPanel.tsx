@@ -74,10 +74,17 @@ export function HistoryPanel({ page, close, changed }: { page: PageDetail; close
     } finally {
       setBusy(false);
       setLoads((value) => value + 1);
-      // the confirm row is gone; the note says what happened, at the top of a long list
-      noteRef.current?.focus();
+      focusNote.current = true;
     }
   };
+  // the confirm row is gone; the note says what happened, at the top of a long list. it is hidden while empty, so
+  // focus moves once the note has rendered its text
+  const focusNote = useRef(false);
+  useEffect(() => {
+    if (!focusNote.current) return;
+    focusNote.current = false;
+    noteRef.current?.focus();
+  }, [note, loads]);
 
   const restoreButton = (key: string, label: string, row: { active: boolean; version: number }, locked = false) => row.active
     ? <span className="history-current">current</span>

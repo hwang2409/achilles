@@ -29,10 +29,17 @@ export function InstructionsPanel({ pageId, close }: { pageId: string; close: ()
     let current = true;
     void fetch(url(pageId), { cache: "no-store" })
       .then(async (response) => { if (!response.ok) throw new Error(await failure(response, "Could not load the instructions")); return response.json() as Promise<Instructions>; })
-      .then((body) => { if (current) { setSaved(body); setText(body.text); textRef.current?.focus(); } })
+      .then((body) => { if (current) { focusText.current = true; setSaved(body); setText(body.text); } })
       .catch((caught) => { if (current) setNote({ text: caught instanceof Error ? caught.message : String(caught), error: true }); });
     return () => { current = false; };
   }, [pageId, loads]);
+  // a fresh read puts focus in the text; the field renders only once the read lands
+  const focusText = useRef(false);
+  useEffect(() => {
+    if (!focusText.current) return;
+    focusText.current = false;
+    textRef.current?.focus();
+  }, [saved]);
   const dirty = saved !== null && text !== saved.text;
   const save = async () => {
     if (!saved || saving || !dirty) return;

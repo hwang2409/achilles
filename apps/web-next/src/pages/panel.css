@@ -34,4 +34,8 @@
   .panel { margin-block-start: var(--s-12); }
   .panel .btn, .panel .ib, .panel input, .history-row { min-height: var(--touch); }
   .panel input, .instructions-text { font-size: var(--text-input); }
+  /* narrow: what a revision was restored from moves to its own line under the version */
+  .history-row time { margin-inline-start: auto; }
+  .history-detail { order: 1; flex-basis: 100%; }
+  .history-detail:empty { display: none; }
 }
