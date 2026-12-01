@@ -5,12 +5,14 @@
   <ZETA_PROOF_RELEASE_DIR>/<name> exists, then "hold <name> finished". An abort cancels the wait.
 - "tool ...": one `read` call on the fixture (it needs approval in ask mode); after its result,
   "tool result ok" or "tool result refused".
-- "build <route> <title>": one `achilles__create_page` call that builds a small React page with an `add_book` tool.
-- "book <title>": one `achilles__add_book` call. A title "hold-<name>" holds the call before it reaches the page
-  tools: the server writes <release dir>/<name>.held and waits for <release dir>/<name>.
+- "build <route> <title>": one `achilles__create_page` call that builds a small React page
+  with an `add_book` tool.
+- "book <title>": one `achilles__add_book` call. A title "hold-<name>" holds the call before
+  it reaches the page tools: the server writes <release dir>/<name>.held and waits for
+  <release dir>/<name>.
 - anything else: "reply: <prompt>".
-The server also counts page bindings that leave (<release dir>/suspends) and marks a held add_book call that ran with
-no binding (<release dir>/<name>.detached).
+The server also counts page bindings that leave (<release dir>/suspends) and marks a held
+add_book call that ran with no binding (<release dir>/<name>.detached).
 """
 
 import asyncio
@@ -130,7 +132,8 @@ class PromptBackend(FakeBackend):
 
 def held_name(tool_name: str, arguments) -> str | None:
     title = arguments.get("title") if tool_name == "add_book" else None
-    return title.removeprefix("hold-") if isinstance(title, str) and title.startswith("hold-") else None
+    held = isinstance(title, str) and title.startswith("hold-")
+    return title.removeprefix("hold-") if held else None
 
 
 def watch_page_tools() -> None:
@@ -142,7 +145,7 @@ def watch_page_tools() -> None:
     )
 
     async def held_call_tool(actor, tool_name, arguments, *args, **kwargs):
-        # announced to the page (tool_start) but not yet at the page tools: the gate reloads the page here
+        # announced to the page (tool_start), not yet at the page tools: the gate reloads here
         if name := held_name(tool_name, arguments):
             (RELEASE / f"{name}.held").touch()
             for _ in range(300):
