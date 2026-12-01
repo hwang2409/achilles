@@ -64,12 +64,13 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
     await box(tab).waitFor({ timeout: READY_MS });
     await pageSettled(tab.page, READY_MS);
   }
+  // what the page shows instead, for diagnosis
+  const shownText = async (tab: Tab) => `the page ${new URL(tab.page.url()).pathname} shows: ${JSON.stringify((await tab.page.locator("body").innerText({ timeout: 2_000 }).catch(() => "")).replace(/\s+/g, " ").slice(-600))}`;
   // types into the page's own composer; a missing composer names what the page shows instead, for diagnosis
   async function type(tab: Tab, text: string) {
     const field = box(tab);
     try { await field.fill(text); } catch (error) {
-      const shown = await tab.page.locator("body").innerText({ timeout: 2_000 }).catch(() => "");
-      throw new Error(`${(error as Error).message.split("\n")[0]}; the page shows: ${JSON.stringify(shown.replace(/\s+/g, " ").slice(-600))}`);
+      throw new Error(`${(error as Error).message.split("\n")[0]}; ${await shownText(tab)}`);
     }
     await field.press("Enter");
   }
@@ -189,7 +190,7 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
       queue(async () => {
         const card = tab.page.getByRole("status", { name: /^Waiting for approval to run / }).first();
         try { await card.getByRole("button", { name: decision === "approve" ? "Allow once" : "Deny", exact: true }).click({ timeout: READY_MS }); }
-        catch (error) { throw new Error(`approval card for request ${requestId} did not show on the page: ${(error as Error).message.split("\n")[0]}`); }
+        catch (error) { throw new Error(`approval card for request ${requestId} did not show on the page: ${(error as Error).message.split("\n")[0]}; ${await shownText(tab)}`); }
       });
     },
     wake: () => wake(),
