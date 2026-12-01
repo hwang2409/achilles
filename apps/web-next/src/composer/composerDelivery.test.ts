@@ -26,7 +26,7 @@ const scenarios: Scenario[] = [
   { name: "send rejected after turn_end", state: "idle", race: "send-to-steer", expectedMethods: ["send", "steer"], statuses: [{ status: "queued" }, { status: "queued" }, { status: "delivered" }], statusReads: 3, draftWhileQueued: true },
   { name: "send rejected after turn_end, steer dropped", state: "idle", race: "send-to-steer", expectedMethods: ["send", "steer"], statuses: [{ status: "dropped" }], statusReads: 1, expectedFailure: dropped },
   { name: "steer rejected after turn ends", state: "steerable", race: "steer-to-send", expectedMethods: ["steer", "send"] },
-  { name: "fallback is not retried", state: "idle", race: "double-rejection", expectedMethods: ["send", "steer"], expectedFailure: "no turn is running" },
+  { name: "send rejected, then its steer as the turn ends: sent", state: "idle", race: "double-rejection", expectedMethods: ["send", "steer", "send"] },
   { name: "steer consumed", state: "steerable", statuses: [{ status: "delivered" }], statusReads: 1 },
   {
     name: "steer dropped",
