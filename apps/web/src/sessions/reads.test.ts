@@ -3,7 +3,7 @@ import type { ZetaClient } from "@fulcrum/zeta";
 import { createSessionsReader, readError } from "./reads";
 
 const signal = () => new AbortController().signal;
-const row = (id: string, project_id: string | null = null, in_scope?: boolean) => ({ session_id: id, name: `session ${id}`, project_id, ...(in_scope === undefined ? {} : { in_scope }) });
+const row = (id: string, project_id: string | null = null, in_scope?: boolean | null) => ({ session_id: id, name: `session ${id}`, project_id, ...(in_scope === undefined ? {} : { in_scope }) });
 const state = (id: string, status: string) => ({ session_id: id, status, child_count: 0, background_count: 1, attention_count: 5, attention_open: 2, title: "not authoritative" });
 function serve(fn: (method: string, params: Record<string, unknown>) => unknown, features = ["list_sessions_paging", "state_read_v1", "session_history_read_v1"]) {
   const calls: [string, Record<string, unknown>][] = [];
@@ -13,14 +13,14 @@ function serve(fn: (method: string, params: Record<string, unknown>) => unknown,
 
 test("walks short pages and joins by exact id; bad rows are omitted, not idle", async () => {
   const { reader, calls } = serve((method, p) => method === "list_sessions" ? p.offset === 0 ? {
-    sessions: [row("a", null, false), { ...row("bad"), project_id: {} }], next_offset: 2,
+    sessions: [row("a", null, false), row("unknown", null, null), { ...row("bad"), project_id: {} }], next_offset: 2,
   } : { sessions: [row("ab"), row("b")], next_offset: null } : p.cursor === null ? {
     items: [state("ab", "running"), state("b", "bogus")], next_cursor: "older",
   } : { items: [state("orphan", "idle")], next_cursor: null });
   const reply = await reader.catalog(signal());
   // attention shows open decisions (attention_open), not every stored record (attention_count)
   expect(reply.items.map(({ id, title, status, state, inScope }) => [id, title, status, inScope, state?.tasks, state?.attention])).toEqual([
-    ["a", "session a", "unknown", false, undefined, undefined], ["ab", "session ab", "running", undefined, 1, 2], ["b", "session b", "unknown", undefined, undefined, undefined],
+    ["a", "session a", "unknown", false, undefined, undefined], ["unknown", "session unknown", "unknown", null, undefined, undefined], ["ab", "session ab", "running", undefined, 1, 2], ["b", "session b", "unknown", undefined, undefined, undefined],
   ]);
   expect([reply.omitted, reply.complete]).toEqual([2, false]);
   expect(calls.map(([method, p]) => [method, p.offset ?? p.cursor])).toEqual([
