@@ -5,14 +5,15 @@ import { supportsFeature, supportsRequest, type Connection, type ConnectionState
 import { deliverChatMessage, steerDropReason, TurnEndedUnreadError } from "../zeta/message";
 import { patchChat } from "../zeta/rowState";
 import { creationApprovalMode } from "../zeta/session";
-import { createChatCreationOwner } from "./chatCreation";
+import { createChatCreationOwner, newChatKey } from "./chatCreation";
 import { chatQueues } from "./chatQueues";
 import type { DeliveryOptions } from "./composerDelivery";
 import { draftStore } from "./draftStore";
 import { IMAGE_FEATURE, IMAGE_REQUEST } from "./images";
 import { completionSource } from "./completionSource";
 
-export type ComposerTarget = { pageId: string; sessionId: string | null };
+/** `purpose: "page_build"`: the first send creates a page build chat (create mode on, never the page's mapped chat). */
+export type ComposerTarget = { pageId: string; sessionId: string | null; purpose?: "page_build" };
 type Ready = Extract<ActiveChatSnapshot, { phase: "ready" }>;
 
 /** `draftWritable`: the draft and its images; `deliveryWritable`: send, retry, edit or cancel a queued row, stop.
@@ -44,12 +45,12 @@ let liveCreation: ReturnType<typeof createChatCreationOwner> | undefined;
  * even while activeChat attaches the newly created chat. Dispose the slot on user navigation. */
 export function mountComposer(
   activeChat: Pick<ActiveChatOwner, "getSnapshot" | "subscribe" | "select">,
-  { pageId, sessionId }: ComposerTarget,
+  { pageId, sessionId, purpose }: ComposerTarget,
   { connection, request = fetch, creation = liveCreation ??= createChatCreationOwner(), onCommand = () => false }: {
     connection: Connection; request?: typeof fetch; creation?: ReturnType<typeof createChatCreationOwner>; onCommand?: DeliveryOptions["onCommand"];
   },
 ) {
-  const newKey = `new:${pageId}`;
+  const newKey = newChatKey(pageId, purpose);
   const key = sessionId ?? newKey;
   const lifetime = new AbortController();
   let createdId: string | undefined;
@@ -80,17 +81,23 @@ export function mountComposer(
       if (!response.ok) throw new Error(`could not open the page (${response.status})`);
       return await response.json() as T;
     };
-    const page = await read<{ workspace: string; approval_mode?: string; zeta_session_id: string | null }>(url);
+    const page = await read<{ workspace: string; approval_mode?: string; zeta_session_id: string | null; create_mode?: boolean }>(url);
     const { credential } = await read<{ credential: string }>(`${url}/credential`);
     if (!empty() || !current() || controller() !== client) throw new Error("the chat changed before it could be created");
+    // a build needs create_page: create mode goes on before zeta makes the session, so its first tool list has it
+    if (purpose && !page.create_mode) {
+      const response = await request(`${url}/create-mode`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: true }), signal });
+      if (!response.ok) throw new Error(`could not turn on create mode (${response.status})`);
+      if (!empty() || !current() || controller() !== client) throw new Error("the chat changed before it could be created");
+    }
     const attached = await creation.ensure({
-      input: { client, pageId, credential, cwd: page.workspace, mode: creationApprovalMode(page.approval_mode),
-        // An empty selection can mean the mapped session is controlled elsewhere. Never replace that mapping.
-        ...(page.zeta_session_id === null ? { mapExpectedSessionId: null } : {}), },
+      input: { client, pageId, credential, cwd: page.workspace, mode: creationApprovalMode(page.approval_mode), purpose,
+        // An empty selection can mean the mapped session is controlled elsewhere. Never replace that mapping. A build chat maps nothing.
+        ...(page.zeta_session_id === null && !purpose ? { mapExpectedSessionId: null } : {}), },
       current,
       connected: () => controller() === client,
       attach: (id) => new Promise<Ready>((resolve, reject) => {
-        const pending = creation.status(pageId).pending;
+        const pending = creation.status(pageId, purpose).pending;
         if (pending?.sessionId === id) createdId = id;
         const done = (failure?: string, chat?: Ready) => {
           unsubChat(); unsubConnection(); signal.removeEventListener("abort", check);

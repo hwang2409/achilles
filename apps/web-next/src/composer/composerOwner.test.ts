@@ -25,9 +25,12 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
     },
   };
   const rpc: [string, Record<string, unknown>][] = [];
+  // every write in order: zeta requests by method, achilles writes as "POST <path>"
+  const writes: string[] = [];
   let failSend = false;
   const client = { features: [], async request(method: string, params: Record<string, unknown>) {
     rpc.push([method, params]);
+    writes.push(method);
     if (method === "new_session") return { session: { session_id: id } };
     if (method === "session_settings") return { approval_mode: "allow" };
     if (method === "send") { if (failSend) throw new Error("socket closed"); return { accepted: true }; }
@@ -42,10 +45,15 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
     subscribe: subscribe(sockets),
   } as Connection;
   let mappingWrites = 0;
+  let createMode = false;
+  const registered: unknown[] = [];
   const request = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
+    if (init?.method && init.method !== "GET") writes.push(`${init.method} ${url}`);
+    if (url.endsWith("/create-mode")) { createMode = JSON.parse(String(init?.body)).enabled; return Response.json({ create_mode: createMode }); }
     if (url.endsWith("/credential")) return Response.json({ credential: "synthetic" });
     if (url.endsWith("/chats") && init?.method === "POST") {
+      registered.push(JSON.parse(String(init.body)));
       if (failRegister) { failRegister = false; return new Response(null, { status: 503 }); }
       return new Response(null, { status: 201 });
     }
@@ -54,13 +62,13 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
       expect(JSON.parse(String(init?.body)).expected_session_id).toBeNull();
       return mappedElsewhere ? Response.json({ session_id: "other-chat" }, { status: 409 }) : new Response(null, { status: 204 });
     }
-    if (url === `/api/pages/${pageId}`) return Response.json({ workspace: "/synthetic", zeta_session_id: existingMapping ? "other-chat" : null });
+    if (url === `/api/pages/${pageId}`) return Response.json({ workspace: "/synthetic", zeta_session_id: existingMapping ? "other-chat" : null, create_mode: createMode });
     if (url.startsWith("/api/chats/") && init?.method === "PATCH") return new Response(null, { status: 204 });
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
   const creation = createChatCreationOwner(localStorage, request);
-  return { rpc, id, store, selections, sockets, activeChat, creation, get mappingWrites() { return mappingWrites; },
-    mount: (sessionId = existing ? id : null) => mountComposer(activeChat, { pageId, sessionId }, { connection, request, creation }),
+  return { rpc, writes, registered, id, store, selections, sockets, activeChat, creation, get mappingWrites() { return mappingWrites; },
+    mount: (sessionId = existing ? id : null, purpose?: "page_build") => mountComposer(activeChat, { pageId, sessionId, purpose }, { connection, request, creation }),
     network(mode: "offline" | "observer" | "controller") {
       online = mode === "offline" ? null : client;
       authority = mode === "observer" ? "observer" : "controller";
@@ -148,6 +156,45 @@ type Snapshot = ActiveChatSnapshot;
 type Ready = Extract<Snapshot, { phase: "ready" }>;
 
 // fail-first: on d41ffaad an observer tab whose zeta connection dropped could overwrite the shared draft, its images, and its queue.
+test("a page build turns create mode on before zeta makes its session, and two quick sends make one build chat", async () => {
+  const f = fixture("build-once");
+  const slot = f.mount(null, "page_build");
+  try {
+    slot.delivery.edit("a synthetic reading list");
+    const first = slot.delivery.submit();
+    slot.delivery.edit("make it dark");
+    const second = slot.delivery.submit();
+    await Promise.all([first, second, slot.delivery.submit()]);
+    await Promise.resolve();
+    // create mode first, so the session's first tool list has create_page; a build chat never maps the page's session
+    expect(f.writes).toEqual(["POST /api/pages/build-once/create-mode", "new_session", "POST /api/pages/build-once/chats", "session_settings", "send", "PATCH /api/chats/session-build-once", "send", "PATCH /api/chats/session-build-once"]);
+    expect(f.registered).toEqual([{ session_id: f.id, purpose: "page_build" }]);
+    expect(f.mappingWrites).toBe(0);
+    expect(f.rpc.filter(([method]) => method === "send").map(([, params]) => [params.session_id, params.text])).toEqual([[f.id, "a synthetic reading list"], [f.id, "make it dark"]]);
+    expect(slot.delivery.getModel().queue).toEqual([]);
+  } finally { slot.dispose(); }
+});
+
+test("a build whose chat was made but not saved keeps the prompt; only an explicit retry finishes it, in the same chat", async () => {
+  const f = fixture("build-partial", { failRegister: true });
+  const slot = f.mount(null, "page_build");
+  try {
+    slot.delivery.edit("a synthetic reading list");
+    await slot.delivery.submit();
+    expect(slot.delivery.getModel().queue).toMatchObject([{ text: "a synthetic reading list", failed: "could not save chat (503)" }]);
+    expect(f.creation.status("build-partial", "page_build").pending).toMatchObject({ sessionId: f.id, purpose: "page_build", stage: "created" });
+    // no automatic retry: nothing more goes out until the user asks
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(f.rpc.map(([method]) => method)).toEqual(["new_session"]);
+    await slot.delivery.retry(1);
+    expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "session_settings", "send"]);
+    expect(f.rpc[2][1]).toMatchObject({ session_id: f.id, text: "a synthetic reading list" });
+    expect(f.registered).toEqual([{ session_id: f.id, purpose: "page_build" }, { session_id: f.id, purpose: "page_build" }]);
+    expect(f.creation.status("build-partial", "page_build").pending).toBeNull();
+    expect(slot.delivery.getModel().queue).toEqual([]);
+  } finally { slot.dispose(); }
+});
+
 test("composer access: one rule for the draft and for delivery, across control and connection changes", async () => {
   const f = fixture("composer-access", { existing: true });
   const slot = f.mount();

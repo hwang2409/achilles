@@ -9,7 +9,7 @@ import { EmptyState, TabMenu, ViewHeader } from "./layout/Placeholders";
 import { ConnectionNotice, connectionView, Status, useConnection } from "./layout/Status";
 import { Settings } from "./settings/Settings";
 import { useSettings } from "./settings/settingsStore";
-import { chatIdOf, home, newChat, newPage, pageIdOf, settings, type Destination } from "./layout/destinations";
+import { chatIdOf, home, newChat, newPage, pageDestination, pageIdOf, settings, type Destination } from "./layout/destinations";
 import { useWorkspace } from "./layout/useWorkspace";
 import { focusFirstVisible } from "./layout/focus";
 import { catalogRows, type ChatCatalogOwner } from "./chat/chatCatalogOwner";
@@ -21,6 +21,8 @@ import type { Connection } from "./zeta/connection";
 import type { PageCatalogOwner } from "./pages/pageCatalogOwner";
 import type { PageDetailOwner } from "./pages/pageDetailOwner";
 import { PageTab, usePages } from "./pages/PageTab";
+import type { BuiltPage } from "./pages/buildActivity";
+import { isWatched } from "./pages/BuildReceipt";
 import "./layout/tokens.css";
 import "./layout/chrome.css";
 import "./layout/workspace.css";
@@ -47,9 +49,9 @@ export function App({ catalog, pages, page, chat, connection }: {
   const keys = { enterSends, vim };
   const chatState = useActiveChat(chat);
   const chatId = chatIdOf(active);
-  // one owner for the app: it follows the active tab, so an inactive chat tab holds no session in zeta. a new chat holds
-  // none either: its first send creates one. a page tab holds its page's newest chat once the page reads as live.
-  const newChatOpen = active.path === newChat.path;
+  // one owner for the app: it follows the active tab, so an inactive chat tab holds no session in zeta. a new chat or a
+  // new page holds none either: its first send creates one. a page tab holds its page's newest chat once the page reads as live.
+  const newChatOpen = active.path === newChat.path || active.path === newPage.path;
   const pageId = pageIdOf(active);
   const livePage = openPage && openPage.id === pageId && !openPage.archived_at ? pageId : null;
   useEffect(() => chat.select(chatId !== null ? { sessionId: chatId } : newChatOpen ? { pageKey: NEW_CHAT_PAGE, fresh: true } : livePage ? { pageKey: livePage } : null), [chat, chatId, newChatOpen, livePage]);
@@ -58,6 +60,9 @@ export function App({ catalog, pages, page, chat, connection }: {
   const failing = pageLists.active.pages.filter((item) => item.failing_jobs > 0);
   const readOnly = chatState.phase === "ready" && (chatState.sessionId === chatId || chatState.pageId === livePage) && chatState.access !== "controller";
   const mainRef = useRef<HTMLElement>(null);
+  // a page build chat shows its build receipt; this tab's own New page build is one before the catalog lists it
+  const build = chatId !== null && (list.chats.some((row) => row.session_id === chatId && row.purpose === "page_build") || isWatched(chatId));
+  const openBuilt = (built: BuiltPage) => { pages.reload(); navigate(pageDestination(built.id, built.title)); };
 
   // click passes its trigger (WebKit does not focus buttons on click); Ctrl+K passes the focused element.
   function showPalette(from: Element | null) {
@@ -113,8 +118,9 @@ export function App({ catalog, pages, page, chat, connection }: {
       {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} approvals={approvals} failing={failing}
         notice={<ConnectionNotice connection={connection} view={view} />} /></>
         : active === settings ? <Settings open={navigate} />
-        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={(from, to) => { workspace.replace(from, to); catalog.reload(); }} owner={chat} connection={connection} view={view} keys={keys} />
-        : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} chat={{ owner: chat, connection, view, keys }} />}
+        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={(from, to) => { workspace.replace(from, to); catalog.reload(); }} owner={chat} connection={connection} view={view} keys={keys} build={build ? openBuilt : undefined} />
+        : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} replace={(from, to) => { workspace.replace(from, to); catalog.reload(); }}
+          openBuilt={openBuilt} chat={{ owner: chat, connection, view, keys }} />}
     </main>
     <Status view={view} readOnly={readOnly} approvals={approvals.length} />
     {palette && <Palette catalog={catalog} pages={liveRows} close={hidePalette} open={(item) => {
