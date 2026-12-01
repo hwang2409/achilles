@@ -21,7 +21,7 @@ export async function seedOldChat(discovery: { port: number; controller_token: s
     const deadline = Date.now() + 10_000;
     while (Date.now() < deadline) {
       const state = (await client.request("state_session", { session_id: session.session_id, collection: "attention" }) as { session?: { resident?: unknown; controlled_by?: unknown; status?: unknown } }).session;
-      if (state?.status === "idle" && state.resident !== true && state.controlled_by == null) return session.session_id;
+      if ((state?.status === "idle" || state?.status === "inactive") && state.resident !== true && state.controlled_by == null) return session.session_id;
       await Bun.sleep(100);
     }
     throw new Error(`old chat ${session.session_id} stayed controlled or resident after 10 s`);
