@@ -111,7 +111,7 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
   }
   // the reloaded page took over the running chat; the user opens a new chat and sends text written for that new chat.
   // records every send or steer of that text and whether the page still shows it, then goes back to the running chat
-  // the way a user would (back), so the turn's approvals can still be answered on its card
+  // the way a user would (its row in the sidebar), so the turn's approvals can still be answered on its card
   async function newChat(tab: Tab, text: string, row: Record<string, unknown>) {
     const before = tab.frames.length;
     await tab.page.getByRole("navigation", { name: "Workspace shortcuts" }).getByRole("link", { name: "New chat", exact: true }).click();
@@ -122,7 +122,10 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
     // read when the record is graded, so a send of the text that comes later (at the turn's end) counts too
     Object.defineProperty(row, "new_chat_sent", { enumerable: true, get: () => tab.frames.slice(before).filter(frame => frame.direction === "sent" && ["send", "steer"].includes(frame.value.method) && frame.value.params?.text === text).map(frame => ({ method: frame.value.method, session_id: frame.value.params.session_id })) });
     row.new_chat_visible = await queued(tab).filter({ hasText: text }).count() > 0 || (await box(tab).inputValue()).includes(text);
-    await tab.page.goBack(); await ready(tab);
+    // back would show the home page's newest chat, which may be the new one: open the running chat from the sidebar
+    const group = tab.page.locator('button[aria-controls="sidebar-chat"]');
+    if (await group.getAttribute("aria-expanded") === "false") await group.click();
+    await tab.page.getByRole("list", { name: "Chats" }).locator(`a[href="/chats/${encodeURIComponent(tab.sessionId)}"]`).click(); await ready(tab);
   }
   // the page's socket to zeta, passed through as is, except for the first send or steer of the armed fault's text
   function routeFaults(tab: Tab, socket: any) {

@@ -188,7 +188,8 @@ a task is one json file in `evals/tasks/<id>.json`. fields:
     - `follow_up` (needs `reload`): text typed into the reloaded page while the
       turn may still run.
     - `new_chat` (needs `reload`, no `follow_up`): click "New chat" on the
-      reloaded page, send this text there, then go back.
+      reloaded page, send this text there, then open the running chat again from
+      the sidebar.
     - `delivery_fault` (no `reload`): one fault on the page's socket to zeta for
       this send: `dropped`, `evicted_delivered`, `evicted_queued`,
       `evicted_unknown`, `closed_before_send`, or `closed_after_send`.
