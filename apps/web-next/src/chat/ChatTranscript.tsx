@@ -13,6 +13,20 @@ const BUSY = {
   resident_limit: "Zeta has too many open chats. Close a chat tab, then try again.",
 };
 
+type Chat = ReturnType<typeof useActiveChat>;
+
+function statusLine(chat: Chat) {
+  switch (chat.phase) {
+    case "loading": return chat.slow ? "Still opening the chat." : "Opening the chat.";
+    case "busy": return BUSY[chat.reason];
+    case "empty": return "No messages yet.";
+    case "missing": return "This chat no longer exists.";
+    case "error": return chat.error;
+    case "offline": return "Not connected to zeta.";
+    default: return "";
+  }
+}
+
 /** The active chat's transcript, or one plain line for why there is none. */
 export function ChatTranscript({ owner, connection }: { owner: ActiveChatOwner; connection: Connection }) {
   const chat = useActiveChat(owner);
@@ -23,12 +37,7 @@ export function ChatTranscript({ owner, connection }: { owner: ActiveChatOwner; 
   }, [client]);
   const shown = chat.phase === "ready" ? chat : chat.phase === "loading" || chat.phase === "busy" ? chat.previous : null;
   if (shown) return <ReadOnlyTranscript key={shown.sessionId} store={shown.store} loadMedia={loadMedia} sessionId={shown.sessionId} cwd={shown.cwd} />;
-  const line = chat.phase === "loading" ? (chat.slow ? "Still opening the chat." : "Opening the chat.")
-    : chat.phase === "busy" ? BUSY[chat.reason]
-    : chat.phase === "empty" ? "No messages yet."
-    : chat.phase === "missing" ? "This chat no longer exists."
-    : chat.phase === "error" ? chat.error
-    : chat.phase === "offline" ? "Not connected to zeta." : "";
+  const line = statusLine(chat);
   return <div className="transcript-state" role="status">
     <p>{line}</p>
     {chat.phase === "error" && <Button className="btn" onClick={owner.retry}>Try again</Button>}
