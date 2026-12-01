@@ -39,6 +39,7 @@
 .transcript [data-part="code-fence"] [data-part="md-code-block"]::before { display: none; }
 /* a large fence is fulcrum's viewer, which has its own language and copy head: one head per block */
 .transcript [data-part="code-fence"]:has([data-size="large"]) > [data-part="code-fence-head"] { display: none; }
+.transcript [data-part="code-fence"] [data-part="text-viewer"] { background: transparent; }
 .transcript [data-part="code-fence"] [data-part="text-viewer-head"] { border-bottom: var(--rule) solid var(--line); background: transparent; color: var(--fg-3); font-family: var(--font-mono); }
 /* a scroll box in the reading column takes the wheel only while it can scroll that way; then the transcript moves */
 .transcript [data-part="text-viewer"] { overscroll-behavior-y: auto; }
@@ -146,7 +147,8 @@
   .transcript .approval .btn:not(.primary, [aria-disabled="true"]):hover { background: var(--hover); }
 }
 @media (max-width: 53rem) {
-  .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: calc(100% - var(--s-16) * 2); }
+  .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]),
+  .transcript > .turn-activity { width: calc(100% - var(--s-16) * 2); }
   .transcript-state { width: calc(100% - var(--s-16) * 2); }
   .transcript [data-part="tool-header"],
   .transcript [data-part="code-fence-head"] button,
