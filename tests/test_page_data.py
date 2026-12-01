@@ -187,6 +187,23 @@ def test_bad_migration_and_ledger_rules(store):
     assert len(list(live.parent.glob("snapshots/*.sqlite3"))) == 2
 
 
+def test_migrations_create_and_drop_indexes(store):
+    # SQLite asks the authorizer for SQLITE_REINDEX while it builds an index.
+    indexes = {
+        **INITIAL,
+        NEXT: "CREATE INDEX items_name ON items(name); CREATE UNIQUE INDEX items_rev ON items(name DESC);",  # noqa: E501
+        LAST: "DROP INDEX items_rev",
+    }
+    assert store.write_page("home", files=package(indexes))["revision"] == 2
+    rows = store.data.query("home", {"sql": "PRAGMA index_list(items)"})["results"][0]["rows"]
+    assert {row[1] for row in rows} >= {"items_name"}
+    assert "items_rev" not in {row[1] for row in rows}
+    with pytest.raises(PageDataError, match="sql_denied"):
+        execute(store, "CREATE INDEX runtime_index ON items(name)")
+    with pytest.raises(PageDataError, match="sql_denied"):
+        execute(store, "REINDEX items")
+
+
 # Use real process exit, not an exception that unwinds transactions and cleans up the page DB.
 CRASH = """
 import json, os, sys
