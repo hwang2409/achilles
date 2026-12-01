@@ -282,10 +282,9 @@ jobs:
         working-directory: apps/web-next
       # achilles serves apps/web/dist: serve the new build in its place, in this runner only
       - run: rm -rf apps/web/dist && cp -R apps/web-next/dist apps/web/dist
-      # resend-only-on-dropped is left out until the new app stops hanging after an evicted-queued send in CI
       - name: browser eval tasks on the new UI
         timeout-minutes: 10
-        run: EVAL_BACKEND=scripted BASE=none REPORT_DIR=.cache/eval-next scripts/eval-watchdog.sh 120 bun scripts/eval.ts --suite browser-controller-slot,bridge-update-delete,review-and-annotate,own-page-edit-create-off,render-after-visual-change,new-chat-during-running-turn
+        run: EVAL_BACKEND=scripted BASE=none REPORT_DIR=.cache/eval-next scripts/eval-watchdog.sh 120 bun scripts/eval.ts --suite browser-controller-slot,bridge-update-delete,review-and-annotate,own-page-edit-create-off,render-after-visual-change,new-chat-during-running-turn,resend-only-on-dropped
       - name: readiness refuses a loading page on the new UI
         timeout-minutes: 5
         run: |
