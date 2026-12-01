@@ -22,9 +22,20 @@ const LOCK_TIMEOUT_MS = 900_000;
 // invariant: no eval setup wait depends on bun delivering a child-stdio event or a timer (on slow CI runners bun
 // stopped delivering both, so no in-bun bound fired). the watchdog shell also owns the deadline ($2 seconds, empty for
 // none): TERM to the group, KILL 5 s later, as coreutils `timeout -k 5` does; one path because macOS has no `timeout`
-// shortcut: polls each second instead of a pipe (bun 1.3.13 closes a later child's extra stdio pipe); upgrade with bun
-const WATCHDOG = 'eval_pid=$1; limit=$2; shift 2; (trap "" TERM; i=0; while kill -0 "$eval_pid" && kill -0 $$; do if [ -n "$limit" ] && [ "$i" -ge "$limit" ]; then kill -TERM 0; /bin/sleep 5; kill -KILL 0; fi; /bin/sleep 1; i=$((i+1)); done; kill -0 $$ && kill -KILL 0) >/dev/null 2>&1 & exec "$@"';
-const isWatchdog = (args: string) => args.startsWith("/bin/sh -c eval_pid=") || /^\/bin\/sleep [15]$/.test(args);
+// shortcut: a background sleep provides the deadline without accumulating loop or wall-clock delay; the loop only
+// notices normal command exit (bun 1.3.13 closes a later child's extra stdio pipe); upgrade with bun
+const WATCHDOG = 'eval_pid=$1; limit=$2; shift 2; (trap "" TERM; if [ -n "$limit" ]; then (trap "" TERM; /bin/sleep "$limit"; kill -TERM 0; /bin/sleep 5; kill -KILL 0) & fi; while kill -0 "$eval_pid" && kill -0 $$; do /bin/sleep 1; done; kill -0 $$ && kill -KILL 0) >/dev/null 2>&1 & exec "$@"';
+const isWatchdog = (pid: number, processes: Map<number, { ppid: number; args: string }>) => {
+  const seen = new Set<number>();
+  for (let current = pid; !seen.has(current);) {
+    seen.add(current);
+    const process = processes.get(current);
+    if (!process) return false;
+    if (process.args.startsWith("/bin/sh -c eval_pid=")) return true;
+    current = process.ppid;
+  }
+  return false;
+};
 // a child writes into an unlinked file only it and this process hold: no pipe or socket for bun to drain, and no file
 // left behind (with a token in it) if the eval is SIGKILLed
 function scratchFile() {
@@ -97,7 +108,7 @@ export class ProcessOwner {
   // run() once its leftovers are recorded, so a descendant that outlives its command is reported, not silently killed
   spawn(command: string, args: string[], options: Parameters<typeof spawn>[2], reapOnExit = true, timeoutMs?: number) {
     if (this.closing) throw new Error("eval process owner is closing");
-    const limit = timeoutMs === undefined ? "" : String(Math.ceil(timeoutMs / 1000));
+    const limit = timeoutMs === undefined ? "" : String(timeoutMs / 1000);
     const process = spawn("/bin/sh", ["-c", WATCHDOG, "sh", String(globalThis.process.pid), limit, command, ...args], { ...options, detached: true }); const pgid = process.pid;
     if (pgid) { this.groups.set(pgid, process); process.once("exit", () => { if (this.groups.get(pgid) === process) this.groups.delete(pgid); if (reapOnExit) reap(pgid); }); }
     return process;
@@ -111,7 +122,14 @@ export class ProcessOwner {
       const pgid = process.pid;
       try {
         if (pgid) {
-          const rows = Bun.spawnSync(["ps", "-axo", "pid=,pgid=,args="], { stdout: "pipe", stderr: "ignore" }).stdout.toString().split("\n").flatMap(line => { const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/); return match && Number(match[2]) === pgid && Number(match[1]) !== pgid && !isWatchdog(match[3]) ? [`${match[1]} ${match[3]}`] : []; });
+          const processes = new Map<number, { ppid: number; args: string }>();
+          const groupProcesses: Array<{ pid: number; args: string }> = [];
+          for (const line of Bun.spawnSync(["ps", "-axo", "pid=,ppid=,pgid=,args="], { stdout: "pipe", stderr: "ignore" }).stdout.toString().split("\n")) {
+            const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/); if (!match) continue;
+            const [pid, ppid, processGroup] = match.slice(1, 4).map(Number); const args = match[4]; processes.set(pid, { ppid, args });
+            if (processGroup === pgid && pid !== pgid) groupProcesses.push({ pid, args });
+          }
+          const rows = groupProcesses.filter(process => !isWatchdog(process.pid, processes)).map(process => `${process.pid} ${process.args}`);
           if (rows.length) this.leftovers.push({ command: label, processes: rows });
         }
       } finally { if (pgid) reap(pgid); }

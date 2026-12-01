@@ -196,7 +196,8 @@ function authErrorRow(store: ReturnType<typeof createRunStore> | null): string |
     const item = store.getItem(state.outline[index]!.id);
     // the first reply/error/tool/prompt row from the end: a later success ends in a message, so the notice clears
     if (!item || !["error", "message", "tool", "user"].includes(item.type)) continue;
-    return item.type === "error" && item.event.type === "error" && item.event.error.code === "auth_error" ? item.id : null;
+    if (item.type !== "error" || item.event.type !== "error") return null;
+    return item.event.error.code === "auth_error" ? item.id : null;
   }
   return null;
 }

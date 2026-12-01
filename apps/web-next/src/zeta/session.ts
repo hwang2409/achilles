@@ -69,7 +69,10 @@ export function creationApprovalMode(serverMode: string | null | undefined, auto
   return serverMode === "ask" || !autoApproveDefault ? "ask" : "allow";
 }
 
-export class SessionNotFoundError extends Error {}
+/** zeta cannot open this chat: deleted, or (`otherProject`) outside this serve's project and not held by it. */
+export class SessionNotFoundError extends Error {
+  constructor(readonly otherProject = false) { super(otherProject ? "this chat belongs to another project" : "this chat no longer exists"); }
+}
 export class SessionOwnedError extends Error {
   constructor() { super("session_owned"); }
 }
@@ -102,7 +105,7 @@ export async function openHomeSession(client: ZetaClient, id: string, credential
       break;
     } catch (caught) {
       const { code: reason, session_id: refusedId } = (caught as { data?: { code?: string; session_id?: string } }).data ?? {};
-      if (reason === "session_not_found") throw new SessionNotFoundError("this chat no longer exists");
+      if (reason === "session_not_found" || reason === "session_out_of_scope") throw new SessionNotFoundError(reason === "session_out_of_scope");
       if (reason === "session_owned") throw new SessionOwnedError();
       const refusal = swapRefusal(caught);
       if (refusal !== caught) throw refusal;
