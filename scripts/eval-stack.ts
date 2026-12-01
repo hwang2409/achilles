@@ -23,7 +23,7 @@ const LOCK_TIMEOUT_MS = 900_000;
 // stopped delivering both, so no in-bun bound fired). the watchdog shell also owns the deadline ($2 seconds, empty for
 // none): TERM to the group, KILL 5 s later, as coreutils `timeout -k 5` does; one path because macOS has no `timeout`
 // shortcut: polls each second instead of a pipe (bun 1.3.13 closes a later child's extra stdio pipe); upgrade with bun
-const WATCHDOG = 'eval_pid=$1; limit=$2; shift 2; (trap "" TERM; i=0; while kill -0 "$eval_pid" && kill -0 $$; do if [ -n "$limit" ] && [ "$i" -ge "$limit" ]; then kill -TERM 0; /bin/sleep 5; kill -KILL 0; fi; /bin/sleep 1; i=$((i+1)); done; kill -0 $$ && kill -KILL 0) >/dev/null 2>&1 & exec "$@"';
+const WATCHDOG = 'eval_pid=$1; limit=$2; shift 2; (trap "" TERM; started=$(date +%s); while kill -0 "$eval_pid" && kill -0 $$; do now=$(date +%s); if [ -n "$limit" ] && [ "$((now - started))" -ge "$limit" ]; then kill -TERM 0; /bin/sleep 5; kill -KILL 0; fi; /bin/sleep 1; done; kill -0 $$ && kill -KILL 0) >/dev/null 2>&1 & exec "$@"';
 const isWatchdog = (args: string) => args.startsWith("/bin/sh -c eval_pid=") || /^\/bin\/sleep [15]$/.test(args);
 // a child writes into an unlinked file only it and this process hold: no pipe or socket for bun to drain, and no file
 // left behind (with a token in it) if the eval is SIGKILLed
