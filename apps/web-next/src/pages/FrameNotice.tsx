@@ -1,5 +1,3 @@
-import { Button } from "../layout/Button";
-
 type Props = { kind: "loading" } | { kind: "missing" | "error"; onReload: () => void; detail?: string };
 
 export function FrameNotice(props: Props) {
@@ -9,6 +7,6 @@ export function FrameNotice(props: Props) {
     <p role={error ? "alert" : "status"} title={props.detail}>
       {error ? "this page hit an error" : "no compiled page yet"}{props.detail ? `: ${props.detail}` : ""}
     </p>
-    <Button onClick={props.onReload}>reload page</Button>
+    <button type="button" onClick={props.onReload}>reload page</button>
   </div>;
 }
