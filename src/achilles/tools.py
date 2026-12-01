@@ -96,6 +96,45 @@ CREATE_TOOL_SCHEMA = {
 _TOP_LEVEL_COMBINATORS = {"oneOf", "anyOf", "allOf"}
 
 
+def published_input_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """The input schema achilles shows the model for any tool.
+
+    Anthropic rejects the whole turn when one tool's schema has a top-level combinator,
+    so flatten it: one object with every branch property, required only where every
+    branch agrees, and the alternatives in the description. Calls are still checked
+    against the stored schema, so this only loosens the hint, never what is accepted.
+    """
+    found = [key for key in ("oneOf", "anyOf", "allOf") if key in schema]
+    if not found and schema.get("type") == "object":
+        return schema
+    flat = {key: value for key, value in schema.items() if key not in _TOP_LEVEL_COMBINATORS}
+    branches = [branch for key in found for branch in schema[key]]
+    properties: dict[str, Any] = {}
+    for branch in branches:
+        if isinstance(branch, dict):
+            for name, child in branch.get("properties", {}).items():
+                properties.setdefault(name, child)
+    required = list(schema.get("required", []))
+    if branches:
+        shared = set.intersection(
+            *(
+                set(branch.get("required", [])) if isinstance(branch, dict) else set()
+                for branch in branches
+            )
+        )
+        required += sorted(shared - set(required))
+    flat["type"] = "object"
+    flat["properties"] = {**properties, **schema.get("properties", {})}
+    if required:
+        flat["required"] = required
+    if found:
+        alternatives = "; ".join(f"{key}: {json.dumps(schema[key])}" for key in found)
+        flat["description"] = " ".join(
+            part for part in (schema.get("description"), f"Input must match {alternatives}") if part
+        )
+    return flat
+
+
 def _validate_json_schema(value: dict[str, Any], path: str) -> None:
     if len(json.dumps(value, separators=(",", ":"))) > MAX_SCHEMA_BYTES:
         raise ValidationError(path, f"serialized size <= {MAX_SCHEMA_BYTES} bytes")
