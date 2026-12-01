@@ -187,8 +187,10 @@ function RenderResult({ pageId, event }: { pageId: string; event?: PageEvent }) 
 }
 
 const stateMark = { ok: "✓", error: "×", info: "·" };
-// routine rows: a route that answered, and job state changes (Recent jobs shows each job once); errors always show
-const routine = (item: PageEvent) => item.state !== "error" && (item.kind === "handler" || item.kind === "job");
+// routine rows repeat what Recent jobs shows once per job: route answers, job state changes, schedule and webhook
+// enqueues, runner starts. errors and the rest (builds, renders, credential changes) always show
+const routine = (item: PageEvent) => item.state !== "error" &&
+  (["handler", "job", "schedule", "runner"].includes(item.kind) || (item.kind === "webhook" && item.state === "ok"));
 
 function EventDetail({ detail }: { detail: string }) {
   return <>

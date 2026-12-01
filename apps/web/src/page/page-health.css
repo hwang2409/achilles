@@ -40,3 +40,6 @@
 .health-secret-form { padding-block-start: var(--g1-space-2); }
 .health-secret-form input { margin-inline-start: var(--g1-space-2); width: 20rem; }
 .health-confirm { padding-block-start: var(--g1-space-2); }
+.health-reveal p { margin: 0; }
+.health-secrets .health-secret-form [role="alert"] { color: var(--g1-danger); }
+.health-secret-row .ui-button { white-space: nowrap; }
