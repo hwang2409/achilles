@@ -60,7 +60,6 @@ try {
   await Bun.write(join(cwd, "fixture.txt"), "synthetic fixture\n");
   const pagesRoot = join(achillesHome, "pages");
   await mkdir(pagesRoot, { recursive: true, mode: 0o700 });
-  await Bun.write(join(pagesRoot, "fixture.txt"), "synthetic fixture\n");
   const release = join(temp, "release");
   await mkdir(release);
   const env: NodeJS.ProcessEnv = {
