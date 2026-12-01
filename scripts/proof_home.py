@@ -16,17 +16,12 @@ def private_proof_home() -> Path:
     # casefold: macOS paths ignore case, so ~/.ZETA is ~/.zeta
     default = Path(str((Path.home() / ".zeta").resolve()).casefold())
     folded_home = Path(str(home).casefold())
-    scratch = default / "scratch"
-    in_scratch = folded_home.is_relative_to(scratch)
-    if folded_home.is_relative_to(default) and not in_scratch:
+    if folded_home.is_relative_to(default):
         raise RuntimeError("proof servers never use ~/.zeta. " + _FIX)
     if (
         not home.is_relative_to(Path(tempfile.gettempdir()).resolve())
         and not home.is_relative_to(Path("/tmp").resolve())
         and not home.is_relative_to(Path(worktree).resolve())
-        and not in_scratch
     ):
-        raise RuntimeError(
-            "ZETA_HOME must be under /tmp, ~/.zeta/scratch, or the proof worktree. " + _FIX
-        )
+        raise RuntimeError("ZETA_HOME must be under /tmp or the proof worktree. " + _FIX)
     return home
