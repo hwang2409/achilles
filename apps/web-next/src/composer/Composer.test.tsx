@@ -135,6 +135,27 @@ test("with both lists on, / opens only the slash menu, a later @x opens only the
   expect(c.sent.map(([text]) => text)).toEqual(["look at @xs/"]);
 });
 
+test("an @path with no match says so; escape closes it and enter still sends", async () => {
+  const c = mount({ complete: async () => ({ kind: "entries", entries: [], truncated: false }) });
+  const pathList = () => c.ui.container.querySelector('[role="listbox"][aria-label="path completions"]');
+  await act(async () => { fireEvent.change(c.field, { target: { value: "look at @apps", selectionStart: 13, selectionEnd: 13 } }); });
+  await act(() => new Promise((resolve) => setTimeout(resolve, PATH_DEBOUNCE_MS + 30)));
+  expect(pathList()?.textContent).toBe("no matching paths");
+  // focus stays in the field, so the composer's live status region announces the empty result
+  const status = () => document.getElementById(c.field.getAttribute("aria-describedby")!);
+  expect(status()?.getAttribute("role")).toBe("status");
+  expect(status()?.textContent).toContain("no matching paths");
+  expect(c.field.hasAttribute("aria-activedescendant")).toBe(false);
+  await c.key("Escape");
+  expect(pathList()).toBeNull();
+  expect(status()?.textContent).not.toContain("no matching paths");
+  await act(async () => { fireEvent.change(c.field, { target: { value: "look at @app", selectionStart: 12, selectionEnd: 12 } }); });
+  await act(() => new Promise((resolve) => setTimeout(resolve, PATH_DEBOUNCE_MS + 30)));
+  expect(pathList()).not.toBeNull();
+  await c.key("Enter");
+  expect(c.sent.map(([text]) => text)).toEqual(["look at @app"]);
+});
+
 test("send with Enter off: Enter is a new line, and Ctrl or Command+Enter sends", async () => {
   const c = mount({ enterSends: false });
   await c.type("first line");
