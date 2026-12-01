@@ -26,6 +26,9 @@ export function NewPage({ item, chat, close, replace, open }: {
     <ConnectionNotice connection={chat.connection} view={chat.view} />
     <ChatPane owner={chat.owner} connection={chat.connection} view={chat.view} keys={chat.keys} label="Describe the page"
       pageId={NEW_CHAT_PAGE} sessionId={null} purpose="page_build" build={open}
+      empty="Describe the page you want. Achilles builds it and opens it in a new tab."
+      // the box is the only action here; a phone keeps its keyboard closed until the user taps the box
+      autoFocus={matchMedia("(pointer: fine)").matches}
       adopt={(built) => take(built.sessionId, built.title)} />
   </>;
 }

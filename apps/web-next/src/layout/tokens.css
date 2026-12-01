@@ -20,6 +20,8 @@
   --accent-line: light-dark(#d4c6a6, #5a4f3a);
   --scrim: light-dark(rgba(0,0,0,.18), rgba(0,0,0,.55));
   --hover: var(--g-3);
+  /* a primary (inverted) button under the pointer */
+  --inv-hover: light-dark(#3a3a3a, #c2c2c2);
   --focus: var(--fg-0);
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;

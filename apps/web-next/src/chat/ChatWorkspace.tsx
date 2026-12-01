@@ -66,10 +66,12 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
 /** One chat's transcript, approvals, and composer. `pageId` null: the chat's page is not known yet, so no composer slot.
  * With `sessionId` null the first send creates the page's chat (a page build chat with `purpose`); `adopt` gets that chat
  * once the send settles. `build`: the chat is a page build, so it shows its receipt; the receipt opens built pages with it. */
-export function ChatPane({ owner, connection, view, keys, pageId, sessionId, adopt, label, purpose, build }: {
+export function ChatPane({ owner, connection, view, keys, pageId, sessionId, adopt, label, purpose, build, empty, autoFocus }: {
   owner: ActiveChatOwner; connection: Connection; view: ConnectionView; keys: ComposerKeys;
   pageId: string | null; sessionId: string | null; adopt: (chat: Ready) => void; label?: string;
   purpose?: "page_build"; build?: (page: BuiltPage) => void;
+  /** the line an empty chat shows; `autoFocus`: the box takes focus once it takes typing */
+  empty?: string; autoFocus?: boolean;
 }) {
   const chat = useActiveChat(owner);
   useConnection(connection); // a control change rerenders the access below
@@ -128,10 +130,10 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
   return <>
     <ApprovalContext.Provider value={approvals}>
       <AuthRecoveryContext.Provider value={authRecovery}>
-        <ChatTranscript owner={owner} connection={connection} sessionId={sessionId} />
+        <ChatTranscript owner={owner} connection={connection} sessionId={sessionId} empty={empty} />
       </AuthRecoveryContext.Provider>
     </ApprovalContext.Provider>
     {build && ready && <BuildReceipt pageId={ready.pageId} sessionId={ready.sessionId} store={ready.store} retry={retry} open={build} />}
-    <Composer slot={slot} draft={draftStore.get(sessionId ?? newChatKey(pageId ?? "", purpose))} reason={reason} locked={!access?.draftWritable} meta={ready?.model ?? null} note={note} keys={keys} label={label} />
+    <Composer slot={slot} draft={draftStore.get(sessionId ?? newChatKey(pageId ?? "", purpose))} reason={reason} locked={!access?.draftWritable} meta={ready?.model ?? null} note={note} keys={keys} label={label} autoFocus={autoFocus} />
   </>;
 }

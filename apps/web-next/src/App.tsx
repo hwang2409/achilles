@@ -147,7 +147,7 @@ export function App({ catalog, pages, page, chat, connection }: {
         : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} replace={replaceTab}
           openBuilt={openBuilt} chat={{ owner: chat, connection, view, keys }} />}
     </main>
-    <Status view={view} readOnly={readOnly} approvals={approvals.length} />
+    <Status view={view} readOnly={readOnly} approvals={approvals.length} mode={{ on: mode.on, title: modeTitle, pending: mode.pending, toggle: () => void createMode.toggle() }} />
     {palette && <Palette catalog={catalog} pages={liveRows} close={hidePalette} actions={mode.on === null ? [] : [{
       title: `Create mode: ${mode.on ? "on" : "off"} · ${modeTitle}`, meta: `turn ${mode.on ? "off" : "on"} · Ctrl/⌘ .`,
       run: () => { hidePalette(); void createMode.toggle(); },

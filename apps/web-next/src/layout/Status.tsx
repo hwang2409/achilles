@@ -48,10 +48,19 @@ export function ConnectionNotice({ connection, view }: { connection: Connection;
   </div>;
 }
 
-export function Status({ view, readOnly, approvals }: { view: ConnectionView; readOnly: boolean; approvals: number }) {
+/** The shown page's create mode (home's on any tab that is not a page): `on` null until it is read. */
+export type StatusMode = { on: boolean | null; title: string; pending: boolean; toggle: () => void };
+
+export function Status({ view, readOnly, approvals, mode }: { view: ConnectionView; readOnly: boolean; approvals: number; mode: StatusMode }) {
   return <footer className="status" aria-label="Workspace status">
-    {!view.problem && view.word === "connected" && <span>{readOnly ? "read-only" : "controller"}</span>}
+    {/* narrow widths hide "controller", the usual case; read-only stays */}
+    {!view.problem && view.word === "connected" && <span className={readOnly ? undefined : "context"}>{readOnly ? "read-only" : "controller"}</span>}
     <span className="grow" />
+    {/* while it is on, create mode shows here on every tab and turns off with one click; a change is announced */}
+    <span className="mode-state" role="status">{mode.on
+      ? <Button className="mode" aria-pressed="true" aria-disabled={mode.pending || undefined} title="Turn off create mode (Ctrl or Command+.)"
+        onClick={mode.toggle}>create mode · {mode.title}</Button>
+      : mode.on === false && <span className="sr-only">create mode off · {mode.title}</span>}</span>
     {approvals > 0 && <span className="attention">{approvals} {approvals === 1 ? "approval" : "approvals"}</span>}
     <span className={view.problem ? "attention" : undefined} role="status">{view.word}</span>
   </footer>;

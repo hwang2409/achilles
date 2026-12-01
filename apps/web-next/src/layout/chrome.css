@@ -14,7 +14,9 @@ button { padding: 0; background: transparent; border: 0; text-align: inherit; }
 button:not(:disabled), summary, a { cursor: pointer; touch-action: manipulation; }
 :focus-visible { outline: calc(var(--rule) * 2) solid var(--focus); outline-offset: calc(var(--rule) * -2); }
 @media (hover: hover) and (pointer: fine) {
-  button:not(:disabled):hover, a:hover, .pal [role="option"]:hover { background: var(--hover); }
+  button:not(:disabled, .primary):hover, a:hover, .pal [role="option"]:hover { background: var(--hover); }
+  /* a primary button stays inverted on hover, a step toward its label color */
+  .btn.primary:not(:disabled, [aria-disabled="true"]):hover { background: var(--inv-hover); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto; transition-duration: var(--duration-instant); animation-duration: var(--duration-instant); }
@@ -68,6 +70,9 @@ kbd { font: var(--text-meta)/1 var(--font-ui); letter-spacing: .06em; color: var
 .add { width: var(--view-bar); }
 .main { grid-area: main; display: flex; flex-direction: column; overflow: hidden; background: var(--g-2); }
 .status { grid-area: status; background: var(--g-0); border-top: var(--rule) solid var(--line); display: flex; align-items: center; gap: var(--s-16); padding: 0 var(--s-12); font-size: var(--text-status); color: var(--fg-3); white-space: nowrap; }
+.status > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.status .mode { max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 var(--s-6); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); color: var(--fg-1); font-size: inherit; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .vh { height: var(--view-bar); flex: none; display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: center; gap: var(--s-4); padding: 0 var(--s-10); color: var(--fg-3); }
 .history { display: flex; gap: var(--s-4); }
 .vh h1 { font-size: var(--text-tab); font-weight: 400; color: var(--fg-1); }
