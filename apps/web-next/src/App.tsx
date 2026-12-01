@@ -20,6 +20,7 @@ import { useActiveChat } from "./chat/useActiveChat";
 import type { Connection } from "./zeta/connection";
 import type { PageCatalogOwner } from "./pages/pageCatalogOwner";
 import type { PageDetailOwner } from "./pages/pageDetailOwner";
+import { PageMenu } from "./pages/PageMenu";
 import { PageTab, usePages } from "./pages/PageTab";
 import type { BuiltPage } from "./pages/buildActivity";
 import { isBuild } from "./pages/buildOwner";
@@ -115,7 +116,8 @@ export function App({ catalog, pages, page, chat, connection }: {
       <Button aria-label="Toggle workspace navigation" aria-expanded={menu} aria-controls="workspace-sidebar" onClick={() => setMenu(!menu)}><Icon name="menu" /></Button>
       <div className="mobile-title">{active.title}{isChat && <span>fulcrum</span>}</div>
       <Button ref={paletteTriggers[0]} aria-label="Open command palette" onClick={clickPalette}><Icon name="search" /></Button>
-      {(isChat || pageId) && <TabMenu id="tab-menu-narrow" item={active} close={workspace.close} />}
+      {livePage && openPage ? <PageMenu id="tab-menu-narrow" item={active} close={workspace.close} page={openPage} detail={page} catalog={pages} />
+        : (isChat || pageId) && <TabMenu id="tab-menu-narrow" item={active} close={workspace.close} />}
     </header>
     <nav className="ribbon" aria-label="Workspace shortcuts">
       <Button className="rb" aria-label="Toggle sidebar" title="Toggle sidebar" aria-expanded={sidebar} aria-controls="workspace-sidebar" onClick={() => setSidebar(!sidebar)}><Icon name="side" /></Button>

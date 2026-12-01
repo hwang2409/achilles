@@ -47,10 +47,12 @@ export function ViewHeader({ title, context, detail, children }: { title?: strin
 }
 
 // a chat or page tab's actions. rendered twice (view header on desktop, mobile bar on narrow); CSS shows exactly one, so ids differ.
-export function TabMenu({ id, item, close }: { id: string; item: Destination; close: OpenDestination }) {
+// `children` are the tab's own actions, listed before the actions every tab has.
+export function TabMenu({ id, item, close, children }: { id: string; item: Destination; close: OpenDestination; children?: ReactNode }) {
   return <>
     <Button className="ib" popoverTarget={id} aria-label={`More ${item.kind} actions`} title={`More ${item.kind} actions`}><Icon small name="more" /></Button>
     <div className="menu" id={id} popover="auto" aria-label={`${item.kind === "page" ? "Page" : "Chat"} actions`}>
+      {children}
       <Button className="row" onClick={() => {
         void navigator.clipboard?.writeText(location.href);
         document.getElementById(id)?.hidePopover();
