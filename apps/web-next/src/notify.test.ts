@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type { ApiChat } from "./chat/chatCatalogOwner";
-import { createNotifier, type Note } from "./notify";
+import { createNotifier, focusApproval, type Note } from "./notify";
 
 const row = (state: ApiChat["last_state"], version: number, id = "s1"): ApiChat => ({
   session_id: id, purpose: "chat", page_id: "home", page_title: "home", title: "fixture chat", first_title: null,
@@ -49,5 +49,44 @@ describe("createNotifier", () => {
     show.on = true;
     notifier.update([row("approval", 2)]);
     expect(notes).toEqual([]);
+  });
+});
+
+describe("focusApproval", () => {
+  const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  const frames = async (n: number) => { for (let i = 0; i < n; i++) await frame(); };
+  afterEach(() => { document.body.innerHTML = ""; });
+  // the composer has focus; the approval card (when present) has its answer buttons
+  function chat() {
+    document.body.innerHTML = '<textarea aria-label="composer"></textarea>';
+    document.querySelector<HTMLElement>("textarea")!.focus();
+    return () => document.body.insertAdjacentHTML("beforeend", '<div class="approval-actions"><button>approve</button></div>');
+  }
+  const focused = () => document.activeElement?.textContent || document.activeElement?.getAttribute("aria-label");
+
+  test("the chat shows and waits, its card renders late: approve takes focus when the card comes", async () => {
+    const card = chat();
+    let shown: boolean | null = null;
+    focusApproval(() => shown);
+    await frames(2);
+    shown = true;
+    await frames(2);
+    expect(focused()).toBe("composer");
+    card();
+    await frames(2);
+    expect(focused()).toBe("approve");
+  });
+
+  test("the chat loads and does not wait: the intent ends, and a later approval keeps focus where it is", async () => {
+    const card = chat();
+    let shown: boolean | null = null;
+    focusApproval(() => shown);
+    await frame();
+    shown = false;
+    await frames(2);
+    shown = true;
+    card();
+    await frames(2);
+    expect(focused()).toBe("composer");
   });
 });

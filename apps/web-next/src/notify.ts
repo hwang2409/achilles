@@ -75,19 +75,29 @@ export async function allowNotifications(): Promise<boolean> {
 }
 
 const APPROVAL_WAIT_MS = 2000;
-// the chat opens and its approval card renders a few frames later: its first answer takes focus once it is there
-function focusApproval(start = performance.now()) {
-  const action = document.querySelector<HTMLElement>(".approval-actions button:not([aria-disabled=true])");
+/**
+ * After a "needs you" click: once the chat shows and waits, its approval card's first answer takes focus (the card can
+ * render a few frames after the state). `waiting()` reads the shown chat: null while it is not shown yet, else whether
+ * it waits. The intent ends at the first of: the answer takes focus, the chat shows and does not wait, or APPROVAL_WAIT_MS.
+ */
+export function focusApproval(waiting: () => boolean | null, start = performance.now()) {
+  const shown = waiting();
+  if (shown === false || performance.now() - start > APPROVAL_WAIT_MS) return;
+  const action = shown && document.querySelector<HTMLElement>(".approval-actions button:not([aria-disabled=true])");
   if (action) action.focus();
-  else if (performance.now() - start < APPROVAL_WAIT_MS) requestAnimationFrame(() => focusApproval(start));
+  else requestAnimationFrame(() => focusApproval(waiting, start));
 }
 
-/** Notifies for the chat rows this tab lists, while the setting is on. A note's click shows this tab with that chat. */
-export function useChatNotifications(chats: readonly ApiChat[], open: (item: Destination) => void) {
+type Shown = { sessionId: string; state: ApiChat["last_state"] } | null;
+/** Notifies for the chat rows this tab lists, while the setting is on. A note's click shows this tab with that chat;
+ * `shown` is the shown chat and its live state. */
+export function useChatNotifications(chats: readonly ApiChat[], open: (item: Destination) => void, shown: Shown) {
   const on = useSettings().notify && notificationsSupported();
   const [notifier, setNotifier] = useState<Notifier | null>(null);
   const opener = useRef(open);
   opener.current = open;
+  const current = useRef(shown);
+  current.current = shown;
   useEffect(() => {
     if (!on) return;
     const lead = leadTabs(navigator.locks, document);
@@ -98,7 +108,12 @@ export function useChatNotifications(chats: readonly ApiChat[], open: (item: Des
       show: ({ tag, title, item, approval }) => {
         const note = new Notification(title, { tag });
         shown.set(tag, note);
-        note.onclick = () => { window.focus(); note.close(); opener.current(item); if (approval) focusApproval(); };
+        note.onclick = () => {
+          window.focus();
+          note.close();
+          opener.current(item);
+          if (approval) focusApproval(() => current.current?.sessionId === tag ? current.current.state === "approval" : null);
+        };
       },
     }));
     return () => { lead.stop(); setNotifier(null); };

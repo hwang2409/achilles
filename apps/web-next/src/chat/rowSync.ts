@@ -21,6 +21,7 @@ function liveState(store: Store): RowState {
  * Keeps the chat rows (the sidebar, home, the status bar, and notifications read only these) true to the chats: the
  * shown chat stores its live state, every chat write here or in another tab of this browser loads the list again, a
  * return to this tab loads it again (other browsers), and each list load checks rows no tab holds with zeta.
+ * Returns the shown chat and its live state.
  */
 export function useChatRowSync({ catalog, chat, snapshot, chats, connection, reloadPages }: {
   catalog: ChatCatalogOwner; chat: ActiveChatOwner; snapshot: ActiveChatSnapshot; chats: readonly ApiChat[];
@@ -38,7 +39,8 @@ export function useChatRowSync({ catalog, chat, snapshot, chats, connection, rel
   const remote = useRef(false);
   useEffect(() => subscribeRowWrites((fromOtherTab) => { remote.current = fromOtherTab; catalog.reload(); }), [catalog]);
   useEffect(() => {
-    const back = () => { if (document.visibilityState === "visible") { catalog.reload(); reloadPages(); } };
+    // this load is ours, so its rows are checked even if another tab's reload left the skip flag set (that reload failed)
+    const back = () => { if (document.visibilityState === "visible") { remote.current = false; catalog.reload(); reloadPages(); } };
     addEventListener("focus", back);
     document.addEventListener("visibilitychange", back);
     return () => { removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
@@ -50,4 +52,5 @@ export function useChatRowSync({ catalog, chat, snapshot, chats, connection, rel
     if (!client || !controller || !chats.length) return;
     void verifyChatStates(client, chats, new Set(ready ? [ready.sessionId] : []));
   }, [connection, controller, chats]);
+  return ready && state ? { sessionId: ready.sessionId, state } : null;
 }

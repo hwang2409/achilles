@@ -53,8 +53,8 @@ export function App({ catalog, pages, page, chat, connection }: {
   const { enterSends, vim } = useSettings();
   const keys = { enterSends, vim };
   const chatState = useActiveChat(chat);
-  useChatRowSync({ catalog, chat, snapshot: chatState, chats: list.chats, connection, reloadPages: pages.reload });
-  useChatNotifications(list.chats, (item) => navigateToContent(item));
+  const shownChat = useChatRowSync({ catalog, chat, snapshot: chatState, chats: list.chats, connection, reloadPages: pages.reload });
+  useChatNotifications(list.chats, (item) => navigateToContent(item), shownChat);
   const chatId = chatIdOf(active);
   // one owner for the app: it follows the active tab, so an inactive chat tab holds no session in zeta. a new chat or a
   // new page holds none either: its first send creates one. a page tab holds its page's newest chat once the page reads as live.
@@ -147,7 +147,7 @@ export function App({ catalog, pages, page, chat, connection }: {
         : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} replace={replaceTab}
           openBuilt={openBuilt} chat={{ owner: chat, connection, view, keys }} />}
     </main>
-    <Status view={view} readOnly={readOnly} approvals={approvals.length} mode={{ on: mode.on, title: modeTitle, pending: mode.pending, toggle: () => void createMode.toggle() }} />
+    <Status view={view} readOnly={readOnly} approvals={approvals.length} mode={{ pageId: mode.pageId, on: mode.on, title: modeTitle, pending: mode.pending, toggle: () => void createMode.toggle() }} />
     {palette && <Palette catalog={catalog} pages={liveRows} close={hidePalette} actions={mode.on === null ? [] : [{
       title: `Create mode: ${mode.on ? "on" : "off"} · ${modeTitle}`, meta: `turn ${mode.on ? "off" : "on"} · Ctrl/⌘ .`,
       run: () => { hidePalette(); void createMode.toggle(); },

@@ -71,7 +71,7 @@ kbd { font: var(--text-meta)/1 var(--font-ui); letter-spacing: .06em; color: var
 .main { grid-area: main; display: flex; flex-direction: column; overflow: hidden; background: var(--g-2); }
 .status { grid-area: status; background: var(--g-0); border-top: var(--rule) solid var(--line); display: flex; align-items: center; gap: var(--s-16); padding: 0 var(--s-12); font-size: var(--text-status); color: var(--fg-3); white-space: nowrap; }
 .status > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.status .mode { max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 var(--s-6); border: var(--rule) solid transparent; border-radius: var(--radius-control); color: var(--fg-3); font-size: inherit; }
+.status .mode { min-height: var(--status-control); max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 var(--s-6); border: var(--rule) solid transparent; border-radius: var(--radius-control); color: var(--fg-3); font-size: inherit; }
 .status .mode[aria-pressed="true"] { border-color: var(--line-2); color: var(--fg-1); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .vh { height: var(--view-bar); flex: none; display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: center; gap: var(--s-4); padding: 0 var(--s-10); color: var(--fg-3); }

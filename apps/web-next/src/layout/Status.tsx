@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "./Button";
 import type { Connection, ConnectionState } from "../zeta/connection";
 
@@ -49,17 +49,31 @@ export function ConnectionNotice({ connection, view }: { connection: Connection;
 }
 
 /** The shown page's create mode (home's on any tab that is not a page): `on` null until it is read. */
-export type StatusMode = { on: boolean | null; title: string; pending: boolean; toggle: () => void };
+export type StatusMode = { pageId: string | null; on: boolean | null; title: string; pending: boolean; toggle: () => void };
+
+/** What to announce: a change of one page's create mode, never the first read after a tab switch. */
+function useModeAnnouncement({ pageId, on, title }: StatusMode) {
+  const [said, say] = useState("");
+  const last = useRef({ pageId, on });
+  useEffect(() => {
+    const before = last.current;
+    last.current = { pageId, on };
+    if (before.pageId === pageId && before.on !== null && on !== null && before.on !== on) say(`create mode ${on ? "on" : "off"} · ${title}`);
+  }, [pageId, on]);
+  return said;
+}
 
 export function Status({ view, readOnly, approvals, mode }: { view: ConnectionView; readOnly: boolean; approvals: number; mode: StatusMode }) {
+  const said = useModeAnnouncement(mode);
   return <footer className="status" aria-label="Workspace status">
     {/* narrow widths hide "controller", the usual case; read-only stays */}
     {!view.problem && view.word === "connected" && <span className={readOnly ? undefined : "context"}>{readOnly ? "read-only" : "controller"}</span>}
     <span className="grow" />
-    {/* the shown page's create mode, a visible on/off toggle on every tab; a change is announced */}
-    <span className="mode-state" role="status">{mode.on !== null && <Button className="mode" aria-pressed={mode.on} aria-disabled={mode.pending || undefined}
+    {/* the shown page's create mode, a visible on/off toggle on every tab; only a change is announced */}
+    {mode.on !== null && <Button className="mode" aria-label="Create mode" aria-pressed={mode.on} aria-disabled={mode.pending || undefined}
       title={`Turn ${mode.on ? "off" : "on"} create mode (Ctrl or Command+.)`} onClick={mode.toggle}>
-      {mode.on ? `create mode on · ${mode.title}` : "create mode off"}</Button>}</span>
+      {mode.on ? `create mode on · ${mode.title}` : "create mode off"}</Button>}
+    <span className="sr-only" role="status">{said}</span>
     {approvals > 0 && <span className="attention">{approvals} {approvals === 1 ? "approval" : "approvals"}</span>}
     <span className={view.problem ? "attention" : undefined} role="status">{view.word}</span>
   </footer>;

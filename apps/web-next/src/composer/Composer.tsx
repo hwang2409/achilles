@@ -22,7 +22,7 @@ export type ComposerKeys = { enterSends: boolean; vim: boolean };
 export function Composer({ slot, draft, reason, locked, meta, note, keys, label = "Message zeta", autoFocus = false }: {
   slot: ComposerSlot | null; draft: string; reason: string | null; locked: boolean; meta: string | null;
   note: { text: string; problem?: boolean } | null; keys: ComposerKeys; label?: string;
-  /** focus the box once it takes typing (it is read-only while the chat opens) */
+  /** focus the box once, when it first takes typing (it is read-only while the chat opens) */
   autoFocus?: boolean;
 }) {
   const id = useId();
@@ -53,7 +53,13 @@ export function Composer({ slot, draft, reason, locked, meta, note, keys, label 
   const readOnly = !model || model.state === "read-only";
   const draftReadOnly = !model || locked;
   const running = model?.state === "steerable";
-  useEffect(() => { if (autoFocus && !draftReadOnly) (keys.vim ? vimBox.current : field.current)?.focus(); }, [autoFocus, draftReadOnly, keys.vim]);
+  // once per mount: a later reconnect that makes the box writable again does not take focus from where the user went
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!autoFocus || draftReadOnly || focused.current) return;
+    focused.current = true;
+    (keys.vim ? vimBox.current : field.current)?.focus();
+  }, [autoFocus, draftReadOnly, keys.vim]);
   const action = model ? submitAction(model) : null;
   const queues = Boolean(model && (model.sending || model.queue.length > 0 || (running && model.images.length > 0)));
   const status = model ? composerStatus(model) : { text: "" };
