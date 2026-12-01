@@ -4,14 +4,19 @@ import { Button } from "./layout/Button";
 import { Icon } from "./layout/Icon";
 import { Palette } from "./layout/Palette";
 import { RouteLink } from "./layout/RouteLink";
-import { Sidebar, Status, Tabs } from "./layout/WorkspaceChrome";
-import { Chat, ChatMenu, EmptyState, ViewHeader } from "./layout/Placeholders";
+import { Sidebar, Tabs } from "./layout/WorkspaceChrome";
+import { ChatMenu, EmptyState, ViewHeader } from "./layout/Placeholders";
+import { ConnectionNotice, connectionView, Status, useConnection } from "./layout/Status";
 import { Settings } from "./settings/Settings";
-import { home, newChat, newPage, settings, type Destination } from "./layout/destinations";
+import { chatIdOf, home, newChat, newPage, settings, type Destination } from "./layout/destinations";
 import { useWorkspace } from "./layout/useWorkspace";
 import { focusFirstVisible } from "./layout/focus";
 import { catalogRows, type ChatCatalogOwner } from "./chat/chatCatalogOwner";
 import { rowDestination, useChatCatalog } from "./chat/ChatTree";
+import type { ActiveChatOwner } from "./chat/activeChatOwner";
+import { ChatWorkspace } from "./chat/ChatWorkspace";
+import { useActiveChat } from "./chat/useActiveChat";
+import type { Connection } from "./zeta/connection";
 import type { PageCatalogOwner } from "./pages/pageCatalogOwner";
 import type { PageDetailOwner } from "./pages/pageDetailOwner";
 import { PageTab, usePages } from "./pages/PageTab";
@@ -19,7 +24,9 @@ import "./layout/tokens.css";
 import "./layout/chrome.css";
 import "./layout/workspace.css";
 
-export function App({ catalog, pages, page }: { catalog: ChatCatalogOwner; pages: PageCatalogOwner; page: PageDetailOwner }) {
+export function App({ catalog, pages, page, chat, connection }: {
+  catalog: ChatCatalogOwner; pages: PageCatalogOwner; page: PageDetailOwner; chat: ActiveChatOwner; connection: Connection;
+}) {
   const workspace = useWorkspace();
   const { list, scopes } = useChatCatalog(catalog);
   const rows = useMemo(() => catalogRows(list.chats, scopes), [list.chats, scopes]);
@@ -32,9 +39,18 @@ export function App({ catalog, pages, page }: { catalog: ChatCatalogOwner; pages
   const [menu, setMenu] = useState(false);
   const [palette, setPalette] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
-  const menuTrigger = useRef<HTMLButtonElement>(null);
   const paletteTriggers = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
   const isChat = active.kind === "chat";
+  const view = connectionView(useConnection(connection));
+  const chatState = useActiveChat(chat);
+  const chatId = chatIdOf(active);
+  // one owner for the app: it follows the active tab, so an inactive chat tab holds no session in zeta
+  useEffect(() => chat.select(chatId === null ? null : { sessionId: chatId }), [chat, chatId]);
+  // the status bar and Home count the same approvals: the catalog's chats waiting for approval
+  const approvals = rows.filter((row) => row.attention);
+  const failing = pageLists.active.pages.filter((item) => item.failing_jobs > 0);
+  const readOnly = chatState.phase === "ready" && chatState.sessionId === chatId && chatState.access !== "controller";
+  const mainRef = useRef<HTMLElement>(null);
 
   // click passes its trigger (WebKit does not focus buttons on click); Ctrl+K passes the focused element.
   function showPalette(from: Element | null) {
@@ -49,10 +65,12 @@ export function App({ catalog, pages, page }: { catalog: ChatCatalogOwner; pages
   const clickPalette = (event: { currentTarget: Element }) => showPalette(event.currentTarget);
   function navigate(item: Destination) {
     workspace.open(item);
-    if (menu) {
-      setMenu(false);
-      menuTrigger.current?.focus();
-    }
+    if (menu) setMenu(false);
+  }
+  // after the palette or the narrow menu routes, focus goes to the content it opened, not back to the closed overlay
+  function navigateToContent(item: Destination) {
+    flushSync(() => navigate(item));
+    mainRef.current?.focus();
   }
 
   useEffect(() => {
@@ -68,7 +86,7 @@ export function App({ catalog, pages, page }: { catalog: ChatCatalogOwner; pages
 
   return <div className="app" data-sidebar={sidebar} data-menu={menu}>
     <header className="mobile-bar">
-      <Button ref={menuTrigger} aria-label="Toggle workspace navigation" aria-expanded={menu} aria-controls="workspace-sidebar" onClick={() => setMenu(!menu)}><Icon name="menu" /></Button>
+      <Button aria-label="Toggle workspace navigation" aria-expanded={menu} aria-controls="workspace-sidebar" onClick={() => setMenu(!menu)}><Icon name="menu" /></Button>
       <div className="mobile-title">{active.title}{isChat && <span>fulcrum</span>}</div>
       <Button ref={paletteTriggers[0]} aria-label="Open command palette" onClick={clickPalette}><Icon name="search" /></Button>
       {isChat && <ChatMenu id="chat-menu-narrow" item={active} close={workspace.close} />}
@@ -81,17 +99,20 @@ export function App({ catalog, pages, page }: { catalog: ChatCatalogOwner; pages
       <span className="grow" />
       <RouteLink className="rb" item={settings} open={navigate} title="Settings" aria-label="Settings" aria-current={active === settings ? "page" : undefined}><Icon name="sliders" /></RouteLink>
     </nav>
-    <Sidebar active={active} open={navigate} showPalette={clickPalette} chats={{ list, rows, more: catalog.more, reload: catalog.reload }}
+    <Sidebar active={active} open={menu ? navigateToContent : navigate} showPalette={clickPalette} chats={{ list, rows, more: catalog.more, reload: catalog.reload }}
       pages={{ list: pageLists.active, rows: liveRows, archived: pageLists.archived, more: () => pages.more("active"), reload: pages.reload }} />
-    <Tabs active={active} tabs={workspace.tabs} open={navigate} close={workspace.close} add={() => navigate(home)} />
-    <main className="main" aria-label="achilles">
-      {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} /></> : active === settings ? <Settings open={navigate} /> : isChat ? <Chat item={active} close={workspace.close} />
+    <Tabs active={active} tabs={workspace.tabs} open={menu ? navigateToContent : navigate} close={workspace.close} add={() => navigate(home)} />
+    <main className="main" aria-label="achilles" ref={mainRef} tabIndex={-1}>
+      {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} approvals={approvals} failing={failing}
+        notice={<ConnectionNotice connection={connection} view={view} />} /></>
+        : active === settings ? <Settings open={navigate} />
+        : isChat ? <ChatWorkspace item={active} close={workspace.close} owner={chat} connection={connection} view={view} />
         : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} />}
     </main>
-    <Status isChat={isChat} />
+    <Status view={view} readOnly={readOnly} approvals={approvals.length} />
     {palette && <Palette catalog={catalog} pages={liveRows} close={hidePalette} open={(item) => {
       hidePalette();
-      navigate(item);
+      navigateToContent(item);
     }} />}
   </div>;
 }

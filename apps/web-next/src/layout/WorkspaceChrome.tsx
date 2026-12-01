@@ -64,11 +64,3 @@ export function Tabs({ active, tabs, open, close, add }: {
     <Button className="add" onClick={add} aria-label="New tab" title="New tab"><Icon name="plus" small /></Button>
   </nav>;
 }
-
-export function Status({ isChat }: { isChat: boolean }) {
-  return <footer className="status" aria-label="Example workspace status">
-    <span>Preview</span><span className="grow" />
-    {isChat && <span className="context">Context 38%</span>}
-    <span className="agents">1 agent running</span><span className="attention">1 approval</span>
-  </footer>;
-}

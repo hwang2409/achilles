@@ -1,21 +1,37 @@
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { focusFirstVisible } from "./focus";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
-import { newChat, newPage, type Destination } from "./destinations";
+import { newChat, newPage, pageDestination, type Destination } from "./destinations";
+import type { CatalogRow } from "../chat/chatCatalogOwner";
+import { rowDestination } from "../chat/ChatTree";
+import { pageTitle, type ApiPage } from "../pages/pageCatalogOwner";
 import { RouteLink, type OpenDestination } from "./RouteLink";
-import { createActiveChatOwner, type ActiveChatOwner } from "../chat/activeChatOwner";
-import { ChatTranscript } from "../chat/ChatTranscript";
-import { shellHeaders } from "../shell";
-import { liveConnection } from "../zeta/live";
 
-export function EmptyState({ open, showPalette }: { open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void }) {
+/** Home: the three ways to start, then only what waits on you that achilles knows for sure (no guessed questions). */
+export function EmptyState({ open, showPalette, approvals, failing, notice }: {
+  open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void;
+  approvals: readonly CatalogRow[]; failing: readonly ApiPage[]; notice: ReactNode;
+}) {
+  const count = approvals.length + failing.length;
   return <section className="empty"><div className="box">
     <h1>No chat open</h1>
     <RouteLink className="empty-action" item={newChat} open={open}>New chat</RouteLink>
     <RouteLink className="empty-action" item={newPage} open={open}>New page</RouteLink>
     <Button className="empty-action" onClick={showPalette}>Go to chat, page, or command<kbd>⌘K</kbd></Button>
+    {notice}
+    {count > 0 && <section className="waiting" aria-labelledby="waiting-title">
+      <h2 id="waiting-title">Waiting on you<span className="n">{count}</span></h2>
+      <ul>
+        {approvals.map((row) => <li key={row.sessionId}><RouteLink className="wait" item={rowDestination(row)} open={open}>
+          <span className="attention">approval</span><span className="t">{row.title}</span>{row.twin && <span className="m">{row.twin}</span>}
+        </RouteLink></li>)}
+        {failing.map((page) => <li key={page.id}><RouteLink className="wait" item={pageDestination(page.id, pageTitle(page))} open={open}>
+          <span>failed</span><span className="t">{pageTitle(page)}</span><span className="m">{page.failing_jobs} failing {page.failing_jobs === 1 ? "job" : "jobs"}</span>
+        </RouteLink></li>)}
+      </ul>
+    </section>}
   </div></section>;
 }
 
@@ -55,28 +71,6 @@ export function ChatMenu({ id, item, close }: { id: string; item: Destination; c
         focusFirstVisible([...document.querySelectorAll('.tabs [aria-current="page"], .tabs .add, .mobile-bar [aria-controls="workspace-sidebar"]')]);
       }}>Close tab</Button>
     </div>
-  </>;
-}
-
-// shortcut: every chat tab shows the newest home chat until PR3d binds real chat rows to tabs
-function LiveChat() {
-  const [owner, setOwner] = useState<ActiveChatOwner | null>(null);
-  useEffect(() => {
-    const next = createActiveChatOwner(liveConnection(), { shellHeaders });
-    next.select({ pageKey: "home" });
-    setOwner(next);
-    return () => next.dispose();
-  }, []);
-  return owner && <ChatTranscript owner={owner} connection={liveConnection()} />;
-}
-
-export function Chat({ item, close }: { item: Destination; close: OpenDestination }) {
-  return <>
-    <ViewHeader title={item.title} context="fulcrum">
-      <ChatMenu id="chat-menu" item={item} close={close} />
-    </ViewHeader>
-    <LiveChat />
-    <Composer />
   </>;
 }
 
