@@ -295,6 +295,8 @@ test("composer access: one rule for the draft and for delivery, across control a
     ["controlled elsewhere", controller, chat("controlled_elsewhere"), { draftWritable: false, deliveryWritable: false, reason: "controlled_elsewhere" }],
     ["new chat, connected controller", controller, { phase: "empty", pageId: "p" }, { draftWritable: true, deliveryWritable: true, reason: null }, { pageId: "p", sessionId: null }],
     ["new chat, offline", down[0]!, { phase: "offline", previous: null }, { draftWritable: false, deliveryWritable: false, reason: "unknown" }, { pageId: "p", sessionId: null }],
+    ["new chat, opening: the draft takes typing, the send waits", controller, { phase: "loading", slow: false, previous: retained("controller") }, { draftWritable: true, deliveryWritable: false, reason: "chat" }, { pageId: "p", sessionId: null }],
+    ["new chat, opening, observer", observer, { phase: "loading", slow: false, previous: null }, { draftWritable: false, deliveryWritable: false, reason: "observer" }, { pageId: "p", sessionId: null }],
     ["unknown access: the chat is opening", controller, { phase: "loading", slow: false, previous: null }, { draftWritable: false, deliveryWritable: false, reason: "unknown" }],
     ["unknown access: another chat is shown", controller, { ...chat("controller"), sessionId: "other" }, { draftWritable: false, deliveryWritable: false, reason: "unknown" }],
     ["another tab took control at reconnect", { phase: "controller_taken", attempt: 1, retryAt: 0, lost: true }, { phase: "offline", previous: retained("controller") }, { draftWritable: false, deliveryWritable: false }],
