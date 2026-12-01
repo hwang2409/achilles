@@ -42,7 +42,7 @@ export function answerProbe(answer: string) {
 
 // the page is not ready while a status says it loads, opens, or connects, or while a notice or the status bar names a
 // connection problem (`.notice` and `.attention` statuses, Status.tsx); a status hidden from view does not count
-export const NOT_READY_STATUS = /loading|opening|connecting|waiting for zeta/i;
+const NOT_READY_STATUS = /loading|opening|connecting|waiting for zeta/i;
 export function pageSettled(page: any, timeout: number) {
   return page.waitForFunction((pattern: string) => ![...document.querySelectorAll('[role="status"]')].some(status => status.checkVisibility()
     && (new RegExp(pattern, "i").test(status.textContent ?? "") || status.matches(".notice, .attention"))), NOT_READY_STATUS.source, { timeout });
