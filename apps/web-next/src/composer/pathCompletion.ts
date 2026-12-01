@@ -36,7 +36,8 @@ export function createPathCompletion(complete: CompletePaths, publish: (list: Li
     timer = setTimeout(() => {
       complete(before, controller.signal).then(
         (result) => {
-          if (!controller.signal.aborted) show(result.kind === "entries" && result.entries.length ? { before, entries: result.entries, truncated: result.truncated, active: 0 } : null);
+          // zero entries still opens the list, so "no matching paths" shows that zeta looked
+          if (!controller.signal.aborted) show(result.kind === "entries" ? { before, entries: result.entries, truncated: result.truncated, active: 0 } : null);
         },
         () => { if (!controller.signal.aborted) show(null); },
       );

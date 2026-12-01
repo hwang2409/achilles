@@ -76,6 +76,7 @@ export function usePathList(id: string, complete: CompletePaths | undefined, ins
   };
   const onKeyDown = (event: Key): boolean => {
     if (!paths || !shown || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return false;
+    if (event.key !== "Escape" && !shown.entries.length) return false; // an empty list owns only escape; enter still sends
     if (event.key === "ArrowDown" || event.key === "ArrowUp") paths.move(event.key === "ArrowDown" ? 1 : -1);
     else if (event.key === "Escape") paths.dismiss(caretText(event.currentTarget));
     else if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) choose(event.currentTarget);
@@ -88,12 +89,13 @@ export function usePathList(id: string, complete: CompletePaths | undefined, ins
     onKeyDown,
     sync: (field: HTMLTextAreaElement) => paths?.update(caretText(field)),
     close: () => paths?.close(),
-    field: shown ? { "aria-controls": `${id}-paths`, "aria-expanded": true, "aria-activedescendant": optionId(shown.active) } : {},
+    field: shown ? { "aria-controls": `${id}-paths`, "aria-expanded": true, ...(shown.entries.length ? { "aria-activedescendant": optionId(shown.active) } : {}) } : {},
     list: (field: () => HTMLTextAreaElement | null) => shown && <div className="comp-list" id={`${id}-paths`} role="listbox" aria-label="path completions">
       {shown.entries.map((entry, index) => <div key={entry.text} id={optionId(index)} role="option" aria-selected={index === shown.active}
         onMouseDown={(event) => event.preventDefault()} onClick={() => { const target = field(); if (target) choose(target, index); }}>
         <span className="mono">{entry.display}</span><span className="m">{entry.kind}</span>
       </div>)}
+      {!shown.entries.length && <div className="m" role="presentation">no matching paths</div>}
       {shown.truncated && <div className="m" role="presentation">more matches: keep typing</div>}
     </div>,
   };
