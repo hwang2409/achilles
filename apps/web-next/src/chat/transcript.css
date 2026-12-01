@@ -37,7 +37,7 @@
 .transcript [data-part="code-fence"] [data-part="md-code-block"]::before { display: none; }
 /* a scroll box clips an outer ring (code-fence hides overflow), so its ring sits inside */
 .transcript :is([data-part="md-code-block"], [data-part="md-table"]):focus-visible { outline-offset: calc(-1 * var(--s-2)); }
-/* boxes that scroll sideways show a firm bar: overlay scrollbars hide that long lines go on (narrow screens most) */
+/* boxes that scroll sideways show a firm bar where the browser draws a styled one: overlay bars hide that long lines go on */
 .transcript [data-part="timeline"] *::-webkit-scrollbar { width: var(--s-8); height: var(--s-8); }
 .transcript [data-part="timeline"] *::-webkit-scrollbar-track { background: transparent; }
 .transcript [data-part="timeline"] *::-webkit-scrollbar-thumb { border-radius: 0; background: var(--fg-3); }
@@ -127,10 +127,18 @@
   .transcript [data-part="tool-raw"] summary,
   .transcript [data-part="jump-to-latest"],
   .transcript :is([data-part="tool-body"], [data-part="md-code-block"]) button { min-height: var(--s-40); }
-  /* a failed step's error takes its own line, so a phone shows more of it before the step is opened */
+  /* a failed step reads in full on a phone: the phrase wraps beside its mark, the error wraps on its own line */
   .transcript [data-part="tool-header"]:has(> .compact-tool-error) { flex-wrap: wrap; row-gap: 0; padding-block: var(--s-4); }
   .transcript [data-part="tool-header"]:has(> .compact-tool-error) > [data-part="tool-phrase"] { max-width: calc(100% - var(--s-24)); }
+  .transcript [data-part="tool"][data-state="failed"] > summary > [data-part="tool-phrase"],
+  .transcript .compact-tool-error { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
   .transcript .compact-tool-error { flex-basis: 100%; margin-inline-start: 0; }
+}
+/* a touch browser shows no scroll sign before a swipe, and a phone column cuts most lines: code wraps there.
+   a wrapped line hangs 2ch, so a diff's +/- column stays clear of the text */
+@media (max-width: 53rem), (pointer: coarse) {
+  .transcript [data-part="md-code-block"]:not([data-size="large"]) { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .transcript [data-part="md-code-block"]:not([data-size="large"]) > code { display: block; text-indent: 2ch hanging each-line; }
 }
 @media (pointer: coarse) {
   .transcript [data-part="tool-header"],
