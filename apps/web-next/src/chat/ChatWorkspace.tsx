@@ -36,7 +36,8 @@ function writeReason(view: ConnectionView, chat: ActiveChatSnapshot, ready: Read
   if (ready?.rebind) return "page tools refresh when the turn ends";
   if (ready?.pendingApprovalMode) return "the approval setting changes when the turn ends";
   if (ready && chat.phase === "ready" && !ready.canWrite) return "read-only";
-  if (chat.phase === "missing" || chat.phase === "error") return "this chat is not open";
+  if (chat.phase === "missing") return chat.otherProject ? "read-only · this chat belongs to another project" : "read-only · this chat no longer exists";
+  if (chat.phase === "error") return "this chat is not open";
   if (chat.phase === "busy") return "this chat opens when zeta has room";
   return "opening the chat";
 }
@@ -59,6 +60,7 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
     </ViewHeader>
     <ConnectionNotice connection={connection} view={view} />
     <ChatPane owner={owner} connection={connection} view={view} keys={keys} pageId={pageId} sessionId={sessionId} build={build}
+      autoFocus={sessionId === null && matchMedia("(pointer: fine)").matches}
       adopt={(chat) => replace(item, chatDestination(chat.sessionId, chat.title))} />
   </>;
 }
@@ -136,6 +138,6 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
       </AuthRecoveryContext.Provider>
     </ApprovalContext.Provider>
     {build && ready && <BuildReceipt pageId={ready.pageId} sessionId={ready.sessionId} store={ready.store} retry={retry} open={build} />}
-    <Composer slot={slot} draft={draftStore.get(sessionId ?? newChatKey(pageId ?? "", purpose))} reason={reason} locked={!access?.draftWritable} meta={ready?.model ?? null} note={note} keys={keys} label={label} autoFocus={autoFocus} />
+    <Composer slot={slot} draft={draftStore.get(sessionId ?? newChatKey(pageId ?? "", purpose))} reason={reason} locked={!access?.draftWritable} meta={ready?.model ?? null} note={note} closeNote={() => { commandRun.current++; setNote(null); }} keys={keys} label={label} autoFocus={autoFocus} />
   </>;
 }
