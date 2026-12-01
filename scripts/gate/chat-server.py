@@ -5,7 +5,12 @@
   <ZETA_PROOF_RELEASE_DIR>/<name> exists, then "hold <name> finished". An abort cancels the wait.
 - "tool ...": one `read` call on the fixture (it needs approval in ask mode); after its result,
   "tool result ok" or "tool result refused".
+- "build <route> <title>": one `achilles__create_page` call that builds a small React page with an `add_book` tool.
+- "book <title>": one `achilles__add_book` call. A title "hold-<name>" holds the call before it reaches the page
+  tools: the server writes <release dir>/<name>.held and waits for <release dir>/<name>.
 - anything else: "reply: <prompt>".
+The server also counts page bindings that leave (<release dir>/suspends) and marks a held add_book call that ran with
+no binding (<release dir>/<name>.detached).
 """
 
 import asyncio
@@ -17,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from proof_home import private_proof_home  # noqa: E402
 from tests.support.fake_backend import FakeBackend, ScriptedTurn  # noqa: E402
+from zeta.mcp.server_actor import MCPServerActor  # noqa: E402
 from zeta.protocol.types import MessageRole, TextContent, ToolCall  # noqa: E402
 from zeta.providers.completion import owned_completion  # noqa: E402
 from zeta.server.server import ZetaServer  # noqa: E402
@@ -24,6 +30,35 @@ from zeta.storage_format import advance  # noqa: E402
 
 RELEASE = Path(os.environ["ZETA_PROOF_RELEASE_DIR"])
 FIXTURE = Path(os.environ["ZETA_PROOF_CWD"]) / "fixture.txt"
+
+
+PAGE_SOURCE = (
+    'import { createRoot } from "react-dom/client"; '
+    "function Page(){return <main><h1>reading list</h1><p>built by the gate</p></main>} "
+    'createRoot(document.getElementById("root")!).render(<Page />);'
+)
+ADD_BOOK = {
+    "format_version": 1,
+    "kind": "data_operation",
+    "name": "add_book",
+    "description": "add a book",
+    "input_schema": {
+        "type": "object",
+        "properties": {"title": {"type": "string"}},
+        "required": ["title"],
+        "additionalProperties": False,
+    },
+    "implementation": {
+        "operation": "insert",
+        "collection": "books",
+        "data_schema": {
+            "type": "object",
+            "properties": {"title": {"type": "string"}},
+            "required": ["title"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 
 def latest_prompt(messages) -> str:
@@ -56,6 +91,18 @@ def scripted_turn(messages, call: int) -> tuple[ScriptedTurn, str | None]:
     if word == "tool":
         read = ToolCall(f"gate-read-{call}", "read", {"path": str(FIXTURE)})
         return ScriptedTurn(content=[TextContent("tool asked")], tool_calls=[read]), None
+    if word == "build":
+        route, _, title = rest.partition(" ")
+        package = {"source": PAGE_SOURCE, "dependencies": {}}
+        create = ToolCall(
+            f"gate-build-{call}",
+            "achilles__create_page",
+            {"route": route, "title": title, "package": package, "tools": [ADD_BOOK]},
+        )
+        return ScriptedTurn(tool_calls=[create]), None
+    if word == "book":
+        add = ToolCall(f"gate-book-{call}", "achilles__add_book", {"title": rest})
+        return ScriptedTurn(tool_calls=[add]), None
     return ScriptedTurn(content=[TextContent(f"reply: {prompt}")]), None
 
 
@@ -79,6 +126,45 @@ class PromptBackend(FakeBackend):
                             break
                         await asyncio.sleep(0.2)
             yield event
+
+
+def held_name(tool_name: str, arguments) -> str | None:
+    title = arguments.get("title") if tool_name == "add_book" else None
+    return title.removeprefix("hold-") if isinstance(title, str) and title.startswith("hold-") else None
+
+
+def watch_page_tools() -> None:
+    """The release-file holds and marks for page tool calls (see the module doc)."""
+    call_tool, handle_call, suspend = (
+        MCPServerActor.call_tool,
+        MCPServerActor._handle_call,
+        MCPServerActor.suspend,
+    )
+
+    async def held_call_tool(actor, tool_name, arguments, *args, **kwargs):
+        # announced to the page (tool_start) but not yet at the page tools: the gate reloads the page here
+        if name := held_name(tool_name, arguments):
+            (RELEASE / f"{name}.held").touch()
+            for _ in range(300):
+                if (RELEASE / name).exists():
+                    break
+                await asyncio.sleep(0.1)
+        return await call_tool(actor, tool_name, arguments, *args, **kwargs)
+
+    def marked_handle_call(actor, request):
+        name = held_name(request.tool_name, request.arguments)
+        if name and actor._binding_detached:
+            (RELEASE / f"{name}.detached").touch()
+        handle_call(actor, request)
+
+    async def counted_suspend(actor, *args, **kwargs):
+        await suspend(actor, *args, **kwargs)
+        count = RELEASE / "suspends"
+        count.write_text(str(int(count.read_text() or 0) + 1 if count.exists() else 1))
+
+    MCPServerActor.call_tool = held_call_tool
+    MCPServerActor._handle_call = marked_handle_call
+    MCPServerActor.suspend = counted_suspend
 
 
 def make_server() -> ZetaServer:
@@ -105,4 +191,5 @@ async def main(server: ZetaServer) -> None:
 
 
 if __name__ == "__main__":
+    watch_page_tools()
     asyncio.run(main(make_server()))
