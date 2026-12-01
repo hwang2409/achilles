@@ -45,7 +45,7 @@ function scratchFile() {
 const started = performance.now();
 const progress = (stage: string) => console.error(`eval setup: ${stage} (${((performance.now() - started) / 1000).toFixed(1)}s)`);
 export type CleanupProof = { pids: number[]; pgids: number[]; process_groups: Array<{ pgid: number; pids: number[] }>; leftovers: Leftover[]; ports: number[]; pids_dead: boolean; pgids_dead: boolean; ports_closed: boolean; discovery_pid_dead: boolean; discovery_cleaned: boolean };
-export type EvalStackConfig = { achillesDir?: string; zetaRev?: string; model?: string; accountHome?: string; ollamaBaseUrl?: string; maxTurns?: number; root?: string; signal?: AbortSignal; liveTools?: boolean; beforeDelete?: (root: string) => Promise<void> };
+export type EvalStackConfig = { achillesDir?: string; zetaRev?: string; model?: string; accountHome?: string; ollamaBaseUrl?: string; maxTurns?: number; root?: string; approval?: "allow" | "ask"; signal?: AbortSignal; liveTools?: boolean; beforeDelete?: (root: string) => Promise<void> };
 export type EvalStack = { achillesOrigin: string; zetaOrigin: string; achillesDir: string; achillesSha: string; zetaSha: string; provider: string; model: string; root: string; accountHome: string; toolPolicy: string; cleanup?: CleanupProof; run(command: string, args: string[], cwd?: string, timeoutMs?: number): Promise<{ exitCode: number; stdout: string; stderr: string }>; restartZeta(): Promise<{ killed_pid: number; started_pid: number }>; close(): Promise<CleanupProof> };
 
 // an http request as one curl child (see the invariant at WATCHDOG); curl reads its options from an unlinked config
@@ -175,11 +175,12 @@ async function selectedModel(owner: ProcessOwner, zeta: string, sourceHome: stri
   const provider = result.stdout.trim(); if (namedProvider && namedProvider !== provider) throw new Error(`model ${model} belongs to ${provider}, not ${namedProvider}`);
   return { provider, model };
 }
-function childEnvironment(root: string, accountHome: string, ollamaBaseUrl?: string) {
+// `approval`: the task's approval mode, which achilles serve gives the page, so the browser's chat asks like a user's
+function childEnvironment(root: string, accountHome: string, ollamaBaseUrl?: string, approval?: string) {
   const env: NodeJS.ProcessEnv = {};
   // page builds run in docker: achilles serve must use the daemon the fixture setup used
   for (const key of ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR", "NO_PROXY", "ACHILLES_DOCKER_HOST", "DOCKER_HOST", "DOCKER_CONTEXT"]) if (Bun.env[key]) env[key] = Bun.env[key];
-  return { ...dockerEnv(env), ACHILLES_HOME: join(root, "achilles-home"), ACHILLES_ZETA_DISCOVERY: join(root, "zeta-home/run/serve.ws.json"), ZETA_HOME: join(root, "zeta-home"), ZETA_ACCOUNT_HOME: accountHome, ZETA_ANTHROPIC_OAUTH_COMPAT: "1", ...(ollamaBaseUrl ? { ZETA_OLLAMA_BASE_URL: ollamaBaseUrl } : {}) };
+  return { ...dockerEnv(env), ACHILLES_HOME: join(root, "achilles-home"), ACHILLES_ZETA_DISCOVERY: join(root, "zeta-home/run/serve.ws.json"), ZETA_HOME: join(root, "zeta-home"), ZETA_ACCOUNT_HOME: accountHome, ZETA_ANTHROPIC_OAUTH_COMPAT: "1", ...(ollamaBaseUrl ? { ZETA_OLLAMA_BASE_URL: ollamaBaseUrl } : {}), ...(approval ? { ACHILLES_APPROVAL: approval } : {}) };
 }
 async function prepareTargetWeb(owner: ProcessOwner, achillesDir: string) {
   const cache = join(achillesDir, ".cache", "fulcrum");
@@ -265,7 +266,7 @@ async function startAttempt(config: EvalStackConfig, owner: ProcessOwner, root: 
   await Bun.write(join(root, "zeta-home/settings.toml"), "[memory]\nauto = false\n[inbox]\nenabled = false\n");
   const achillesPort = await freePort(); const zetaPort = await freePort(new Set([achillesPort]));
   await Bun.write(join(root, "zeta-home/mcp.json"), JSON.stringify({ servers: { achilles: { transport: "streamable-http", url: `http://127.0.0.1:${achillesPort}/mcp/` } } }));
-  const env = childEnvironment(root, accountHome, config.ollamaBaseUrl);
+  const env = childEnvironment(root, accountHome, config.ollamaBaseUrl, config.approval);
   const achillesOrigin = `http://127.0.0.1:${achillesPort}`; const zetaOrigin = `ws://127.0.0.1:${zetaPort}`; let closing: Promise<CleanupProof> | undefined; let stack: EvalStack | undefined; let lostPort: number | undefined;
   const close = () => closing ??= (async () => {
     const discoveryPath = join(root, "zeta-home/run/serve.ws.json"); let discoveryPid = 0;

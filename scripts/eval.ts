@@ -8,7 +8,7 @@ import { assertSetupPreconditions, declaredSeedMismatches, gradeReference, grade
 import { createGateWait } from "./gate-diagnostics";
 import { historyDir, lastRun, loadBaseReport, makeReport, reportJson, reportMarkdown, reportSummary, type BaseReport, type FinalAnswers } from "./eval-report";
 import { readTranscriptUsage } from "./eval-usage";
-import { createBrowserDriver, stepFinished, type BrowserDriver } from "./eval-browser";
+import { createBrowserDriver, pageAddress, pageSettled, stepFinished, type BrowserDriver } from "./eval-browser";
 
 export { startEvalStack, TOOL_POLICY } from "./eval-stack";
 export { assertTurnBudget, reserveTurns, REQUIRED_FEATURES, connectEvalProtocol, enforceTurnBudget } from "./eval-protocol";
@@ -356,12 +356,12 @@ export function relatedPages(before: EvalSnapshot, after: EvalSnapshot, calls: R
 async function openReadyPage(browser: any, stack: EvalStack, plan: PagePlan, pageId: string, snapshot: EvalSnapshot, signal: AbortSignal) {
   const route = snapshot.pages?.find(row => row.id === pageId)?.route ?? plan.route; if (typeof route !== "string") throw new Error(`created page ${plan.alias} has no route`);
   const page = await browser.newPage();
-  await page.goto(`${stack.achillesOrigin}${route}`, { waitUntil: "domcontentloaded", timeout: 15_000 });
+  await page.goto(`${stack.achillesOrigin}${pageAddress(route, pageId)}`, { waitUntil: "domcontentloaded", timeout: 15_000 });
   signal.throwIfAborted();
   let abortReady: (() => void) | undefined;
   try {
     await Promise.race([
-      page.locator('.connection-state, .connection-banner, [role="status"]:has-text("loading chat…")').waitFor({ state: "hidden", timeout: 5_000 }),
+      pageSettled(page, 5_000),
       new Promise<never>((_, reject) => { abortReady = () => reject(signal.reason); signal.addEventListener("abort", abortReady, { once: true }); }),
     ]);
   } catch { signal.throwIfAborted(); const text = await page.locator("body").innerText({ timeout: 10_000 }); throw new Error(`browser page did not become ready: ${text}`); }
@@ -449,8 +449,8 @@ async function driveTask(stack: EvalStack, task: EvalTask, hidden: string[], out
   // a browser task: the real page is zeta's controller and the harness watches as an observer
   let browser: BrowserDriver | undefined;
   if (task.steps.some(step => step.kind === "browser_prompt")) {
-    const { chromium } = await import(playwrightModule()); const ask = task.approval_mode === "ask";
-    browser = createBrowserDriver({ chromium, origin: stack.achillesOrigin, ask, signal, observer: () => protocol, failure: () => fatal, faults: task.steps.some(step => step.delivery_fault) });
+    const { chromium } = await import(playwrightModule());
+    browser = createBrowserDriver({ chromium, origin: stack.achillesOrigin, signal, observer: () => protocol, failure: () => fatal, faults: task.steps.some(step => step.delivery_fault) });
   }
   const approvals: Record<string, unknown>[] = []; const enqueueDecision = createDecisionQueue(error => { fatal ??= error instanceof Error ? error : new Error(String(error)); void abortAll(); }); const abortAll = async () => { browser?.wake(); if (browser) return browser.stop(); await Promise.all([...sessions.values()].map(session => protocol.abort(session.id).catch(() => undefined))); };
   // kill and restart the zeta serve while the turn waits on an approval, then resume the chat on the new serve
@@ -653,7 +653,7 @@ async function runRepeat(task: EvalTask, index: number, options: { scripted: boo
   const retainedRoot = options.keep ? resolve(new URL(`../.cache/evals/${options.runId}/repeat-${index + 1}`, import.meta.url).pathname) : undefined;
   try {
     console.error(`eval task ${task.id} repeat ${index + 1}: start`);
-    stack = await startEvalStack({ achillesDir: options.achillesDir, zetaRev: Bun.env.ZETA_REV, model: options.scripted ? "ollama/qwen3:4b" : Bun.env.MODEL, ollamaBaseUrl: provider?.url, maxTurns: task.agent_turns, liveTools: task.live_tools, signal: options.signal, beforeDelete: root => sanitizeAndScanRoot(root, options.hidden) });
+    stack = await startEvalStack({ achillesDir: options.achillesDir, zetaRev: Bun.env.ZETA_REV, model: options.scripted ? "ollama/qwen3:4b" : Bun.env.MODEL, approval: task.approval_mode, ollamaBaseUrl: provider?.url, maxTurns: task.agent_turns, liveTools: task.live_tools, signal: options.signal, beforeDelete: root => sanitizeAndScanRoot(root, options.hidden) });
     options.hidden.push(...hiddenValues(stack.accountHome));
     if (Bun.env.EVAL_SETUP_ONLY === "1") { const started = Date.now(); console.error(`eval task ${task.id}: prepare page`); await preparePage(stack, task, options.signal); snapshot = await databaseSnapshot(stack); result = { task_id: task.id, pass: true, score: 100, checks: [], turns: 0, wall_ms: Date.now() - started, tool_calls: 0, approvals: 0, usage: "unavailable", host_tools_gap: false, diagnostics: { first_call_validity: {}, structured_tool_errors: [], unstructured_tool_errors: 0 }, status: "pass" } as ReturnType<typeof gradeTask>; }
     else {
