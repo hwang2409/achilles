@@ -1,0 +1,92 @@
+/* achilles v2: monochrome, flat, hairline. one muted accent for state only. */
+@font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono-latin-wght-normal.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+  --g-0: light-dark(#ededed, #131313);
+  --g-1: light-dark(#f4f4f4, #171717);
+  --g-2: light-dark(#ffffff, #1c1c1c);
+  --g-3: light-dark(#f3f3f3, #232323);
+  --g-4: light-dark(#e7e7e7, #2b2b2b);
+  --line: light-dark(#e3e3e3, #2a2a2a);
+  --line-2: light-dark(#cfcfcf, #383838);
+  --fg-0: light-dark(#111111, #ececec);
+  --fg-1: light-dark(#262626, #cfcfcf);
+  --fg-2: light-dark(#5e5e5e, #9a9a9a);
+  --fg-3: light-dark(#686868, #878787);
+  --inv-bg: light-dark(#1d1d1d, #dedede);
+  --inv-fg: light-dark(#f5f5f5, #141414);
+  --accent: light-dark(#82652b, #b59d6e);
+  --accent-line: light-dark(#d4c6a6, #5a4f3a);
+  --scrim: light-dark(rgba(0,0,0,.18), rgba(0,0,0,.55));
+  --hover: var(--g-3);
+  --focus: var(--fg-0);
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --text-status: 0.6875rem;
+  --text-meta: 0.71875rem;
+  --text-small: 0.75rem;
+  --text-tab: 0.78125rem;
+  --text-ui: 0.8125rem;
+  --text-label: 0.84375rem;
+  --text-reading: 0.9375rem;
+  --text-input: 1rem;
+  --text-heading: 1.25rem;
+  --text-title: 1.5rem;
+  --leading-ui: 1.45;
+  --leading-reading: 1.62;
+  --s-2: 0.125rem;
+  --s-4: 0.25rem;
+  --s-6: 0.375rem;
+  --s-8: 0.5rem;
+  --s-10: 0.625rem;
+  --s-12: 0.75rem;
+  --s-14: 0.875rem;
+  --s-16: 1rem;
+  --s-18: 1.125rem;
+  --s-20: 1.25rem;
+  --s-24: 1.5rem;
+  --s-28: 1.75rem;
+  --s-40: 2.5rem;
+  --s-48: 3rem;
+  --empty-offset: 19dvh;
+  --palette-offset: min(6rem, 12dvh);
+  --rule: 1px;
+  --radius-inline: 2px;
+  --radius-control: 3px;
+  --radius-panel: 4px;
+  --radius-dialog: 6px;
+  --icon: 1rem;
+  --icon-small: 0.875rem;
+  --tree-row: 2rem;
+  --palette-row: 2.125rem;
+  --control: 2rem;
+  --ribbon-control: 2rem;
+  --view-bar: 2.25rem;
+  --tab-bar: 2.5rem;
+  --status-bar: 1.5rem;
+  --search-bar: 3rem;
+  --touch: 2.75rem;
+  --ribbon: 2.75rem;
+  --sidebar: 16.5rem;
+  --tab-width: 13.125rem;
+  --reading: 45rem;
+  --page-chat: 24.5rem;
+  --settings-nav: 13.75rem;
+  --settings-width: 42.5rem;
+  --empty-width: 27.5rem;
+  --palette-width: 40rem;
+  --select-width: 8.25rem;
+  --menu-width: 11rem;
+  --hint-column: 4rem;
+  --compose-padding: var(--s-16);
+  --duration-instant: 0s;
+}
+:root[data-theme="light"] { color-scheme: light; }
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] { color-scheme: light; }
+}
+/* compact density on fine pointers keeps 32px hit boxes; coarse pointers get full touch targets */
+@media (pointer: coarse) {
+  :root { --tree-row: var(--touch); --control: var(--touch); --ribbon-control: var(--touch); }
+}
