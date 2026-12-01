@@ -240,6 +240,7 @@ def book_tool(name: str, operation: str, description: str) -> dict:
 def make_server() -> tuple[ZetaServer, Path, str]:
     home = private_proof_home()
     cwd = Path(os.environ["ZETA_PROOF_CWD"])
+    serve_cwd = Path(os.environ["ZETA_PROOF_SERVE_CWD"])
     control = Path(os.environ["ZETA_PROOF_CONTROL"])
     restarting_turn = (read_control(control) or {}).get("request_count", 0) > 0
     home.mkdir(parents=True, exist_ok=True)
@@ -502,7 +503,7 @@ def make_server() -> tuple[ZetaServer, Path, str]:
     return (
         ZetaServer(
             home=home,
-            cwd=cwd,
+            cwd=serve_cwd,
             ws_port=0,
             ws_discovery=os.environ["ZETA_PROOF_DISCOVERY"],
             ws_origins=(os.environ["ZETA_PROOF_ORIGIN"],),

@@ -20,7 +20,7 @@ function statusLine(chat: Chat) {
     case "loading": return chat.slow ? "Still opening the chat." : "Opening the chat.";
     case "busy": return BUSY[chat.reason];
     case "empty": return "No messages yet.";
-    case "missing": return "This chat no longer exists.";
+    case "missing": return chat.otherProject ? "This chat belongs to another project. Open it in zeta." : "This chat no longer exists.";
     case "error": return chat.error;
     case "offline": return "Not connected to zeta.";
     default: return "";

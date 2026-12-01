@@ -83,8 +83,8 @@ test("M2: a chat held elsewhere says Open elsewhere on its own line, never in a 
 });
 
 test("M3: a chat of another project is a calm state: its project, the zeta command, the raw error closed; no Try again or Continue", async () => {
-  await mount("/sessions/tui", [{ id: "tui", project_id: OTHER, cwd: "/synthetic/tool", history: notFound }]);
-  expect((await row("synthetic tui")).querySelector(".sessions-row-meta")!.textContent).toContain("synthetic-tool · Open it in Zeta");
+  await mount("/sessions/tui", [{ id: "tui", project_id: OTHER, cwd: "/synthetic/tool", in_scope: false, history: notFound }]);
+  expect((await row("synthetic tui")).querySelector(".sessions-row-meta")!.textContent).toContain("Other project · open it in Zeta");
   const state = (await screen.findByText("This chat belongs to the synthetic-tool project")).closest(".module-state")!;
   expect(state.getAttribute("data-state")).toBe("empty");
   expect(state.querySelector("code")!.textContent).toBe("cd /synthetic/tool && zeta --resume tui");

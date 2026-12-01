@@ -19,7 +19,7 @@ export type ActiveChatSnapshot =
   | { phase: "idle" | "offline" }
   | { phase: "loading"; slow: boolean; previous: Ready | null }
   | { phase: "empty"; pageId: string }
-  | { phase: "missing"; pageId: string; sessionId: string }
+  | { phase: "missing"; pageId: string; sessionId: string; otherProject?: true }
   | { phase: "error"; error: string; sessionId?: string }
   | { phase: "busy"; reason: "turn" | "parked_limit" | "resident_limit"; sessionId: string | null; parked?: string[]; previous: Ready | null }
   | Ready;
@@ -121,7 +121,7 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
           catch (error) {
             if (error instanceof SessionNotFoundError) {
               if (!target.sessionId) continue;
-              finish({ phase: "missing", pageId: page.id, sessionId: id });
+              finish({ phase: "missing", pageId: page.id, sessionId: id, ...(error.otherProject && { otherProject: true }) });
               return;
             }
             if (!(error instanceof SessionControlledError)) throw error;
@@ -136,9 +136,10 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
         try { lease = await loadSession(socket, id, current); }
         catch (error) {
           signal.throwIfAborted();
-          if ((error as { data?: { code?: string } } | null)?.data?.code !== "session_not_found") throw error;
+          const code = (error as { data?: { code?: string } } | null)?.data?.code;
+          if (code !== "session_not_found" && code !== "session_out_of_scope") throw error;
           if (!target.sessionId) continue;
-          finish({ phase: "missing", pageId: page.id, sessionId: id });
+          finish({ phase: "missing", pageId: page.id, sessionId: id, ...(code === "session_out_of_scope" && { otherProject: true }) });
           return;
         }
         pending.lease = lease;

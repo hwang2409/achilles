@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { commands, type Destination } from "./destinations";
 import type { OpenDestination } from "./RouteLink";
-import { catalogRows, type CatalogRow, type ChatCatalogOwner } from "../chat/chatCatalogOwner";
-import { OTHER_PROJECT, rowDestination, useChatCatalog } from "../chat/ChatTree";
+import { catalogRows, OTHER_PROJECT, type CatalogRow, type ChatCatalogOwner } from "../chat/chatCatalogOwner";
+import { rowDestination, useChatCatalog } from "../chat/ChatTree";
 import type { PageRow } from "../pages/pageCatalogOwner";
 import { pageRowDestination } from "../pages/PageTree";
 

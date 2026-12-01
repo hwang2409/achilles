@@ -15,10 +15,11 @@ export type ApiChat = {
 };
 /** What zeta's `list_sessions` says about one session: `in_scope` null or absent is unknown. */
 export type ChatScope = { inScope: boolean | null; resident: boolean };
+export const OTHER_PROJECT = "other project · open it in zeta";
 export type CatalogRow = {
   sessionId: string;
   title: string;
-  /** the row's meta: a state, "other project", what tells a twin apart, or when it last changed */
+  /** the row's meta: a state, OTHER_PROJECT, what tells a twin apart, or when it last changed */
   meta: string;
   attention: boolean;
   /** set only for chats that share a title in one list: what tells them apart */
@@ -41,7 +42,7 @@ export type CatalogSnapshot = {
 export const usable = (scope: ChatScope | undefined) => !(scope?.inScope === false && !scope.resident);
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-/** One `list_sessions` row, read defensively: a malformed flag reads as unknown, never as "other project". */
+/** One `list_sessions` row, read defensively: a malformed flag reads as unknown, never as another project's. */
 export function sessionScope(v: unknown): [string, ChatScope] | null {
   if (!isObject(v) || typeof v.session_id !== "string" || !v.session_id) return null;
   return [v.session_id, { inScope: typeof v.in_scope === "boolean" ? v.in_scope : null, resident: v.resident === true }];
@@ -87,7 +88,7 @@ export function catalogRows(chats: readonly ApiChat[], scopes: ReadonlyMap<strin
     return {
       sessionId: chat.session_id,
       title: titleOf(chat),
-      meta: !ok ? "other project" : state ?? twins.get(chat.session_id) ?? when(chat.updated_at, now, false),
+      meta: !ok ? OTHER_PROJECT : state ?? twins.get(chat.session_id) ?? when(chat.updated_at, now, false),
       attention: ok && chat.last_state === "approval",
       twin: twins.get(chat.session_id) ?? null,
       usable: ok,
