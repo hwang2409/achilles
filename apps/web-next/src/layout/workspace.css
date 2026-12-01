@@ -17,7 +17,7 @@ small { display: block; color: var(--fg-3); margin-top: var(--s-2); }
 .comp textarea::placeholder { color: var(--fg-3); opacity: 1; }
 .comp-meta { display: flex; align-items: center; gap: var(--s-14); padding: var(--s-4) var(--s-8) var(--s-6) var(--s-14); color: var(--fg-3); font-size: var(--text-meta); }
 .main:focus { outline: none; }
-.notice { flex: none; display: flex; align-items: center; gap: var(--s-12); width: min(var(--reading), calc(100% - var(--s-48))); margin: var(--s-12) auto 0; padding: var(--s-8) var(--s-12); border: var(--rule) solid var(--line); border-radius: var(--radius-panel); color: var(--fg-2); font-size: var(--text-label); }
+.notice { flex: none; display: flex; align-items: center; gap: var(--s-12); width: min(var(--reading), calc(100% - var(--s-48))); margin: var(--s-12) auto; padding: var(--s-8) var(--s-12); border: var(--rule) solid var(--line); border-radius: var(--radius-panel); color: var(--fg-2); font-size: var(--text-label); }
 .notice p { flex: 1; min-width: 0; }
 .notice .btn { flex: none; }
 .empty .notice { width: 100%; margin-top: var(--s-24); }

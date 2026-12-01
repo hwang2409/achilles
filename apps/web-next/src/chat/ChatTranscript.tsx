@@ -23,7 +23,7 @@ function statusLine(chat: Chat, sessionId: string | null) {
     case "busy": return BUSY[chat.reason];
     case "empty": return "No messages yet.";
     case "missing": return chat.otherProject ? "This chat belongs to another project. Open it in zeta." : "This chat no longer exists.";
-    case "error": return chat.error;
+    case "error": return `Could not open this chat. ${chat.error}`;
     case "offline": return "Waiting for zeta to open this chat.";
     default: return "";
   }
@@ -49,7 +49,8 @@ export function ChatTranscript({ owner, connection, sessionId }: { owner: Active
     </div>}
     {line && <div className={shown ? "notice" : "transcript-state"} role="status">
       <p>{line}</p>
-      {(chat.phase === "error" || chat.phase === "busy") && <Button className="btn" onClick={owner.retry}>Try again</Button>}
+      {/* an observer tab's own action is take control, in the connection notice above */}
+      {(chat.phase === "error" || chat.phase === "busy") && !(connection.state.phase === "connected" && connection.state.authority === "observer") && <Button className="btn" onClick={owner.retry}>Try again</Button>}
     </div>}
     {shown && <ReadOnlyTranscript key={shown.sessionId} store={shown.store} loadMedia={loadMedia} sessionId={shown.sessionId} cwd={shown.cwd} />}
   </>;
