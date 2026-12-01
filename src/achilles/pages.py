@@ -2382,6 +2382,14 @@ class PageStore:
                     "INSERT INTO audit(page_id,action,version_digest,created_at,actor) VALUES(?,?,?,?,?)",  # noqa: E501
                     (page_id, "restore_code", source["digest"], stamp, "page"),
                 )
+                append_page_event(
+                    db,
+                    page_id,
+                    new_version,
+                    kind="restore",
+                    state="ok",
+                    summary=f"Restored revision {version} as revision {new_version}",
+                )
             if migrations:
                 # A successful historical revision never reapplies or reverses a migration.
                 self._activate_migrations(

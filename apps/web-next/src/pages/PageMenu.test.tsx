@@ -10,7 +10,6 @@ import { PageMenu } from "./PageMenu";
 const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
 const saved = { hidePopover: proto.hidePopover, getClientRects: proto.getClientRects };
 const realFetch = globalThis.fetch;
-const realConfirm = window.confirm;
 beforeEach(() => {
   proto.hidePopover = function hidePopover() {};
   proto.getClientRects = function getClientRects() { return [{}]; };
@@ -20,7 +19,6 @@ afterEach(() => {
   document.body.replaceChildren();
   Object.assign(proto, saved);
   globalThis.fetch = realFetch;
-  window.confirm = realConfirm;
 });
 
 const detailOf = (id: string, title: string): PageDetail => ({ id, route: `/${id}`, title, zeta_session_id: null, archived_at: null, create_mode: false,
@@ -158,14 +156,16 @@ test("Esc closes instructions and focus returns to the menu button; unsaved text
     await ui.choose("Instructions");
     await waitFor(() => expect(textbox(ui.view, "Instructions").value).toBe("rules"));
     fireEvent.change(textbox(ui.view, "Instructions"), { target: { value: "rules, edited" } });
-    const asked: string[] = [];
-    window.confirm = (question?: string) => { asked.push(String(question)); return false; };
+    // the panel asks in place; Keep editing is focused, and it or Esc returns to the text unchanged
     cancel(ui.view);
-    expect(asked).toEqual(["Discard your changes to the instructions?"]);
-    expect(ui.view.queryByRole("dialog")).not.toBeNull();
-    window.confirm = () => true;
-    textbox(ui.view, "Instructions").focus();
+    ui.view.getByRole("group", { name: "Discard your changes to the instructions?" });
+    expect(document.activeElement).toBe(ui.view.getByRole("button", { name: "Keep editing" }));
     cancel(ui.view);
+    expect(document.querySelector(".panel-confirm")).toBeNull();
+    expect(document.activeElement).toBe(textbox(ui.view, "Instructions"));
+    expect(textbox(ui.view, "Instructions").value).toBe("rules, edited");
+    cancel(ui.view);
+    fireEvent.click(ui.view.getByRole("button", { name: "Discard" }));
     expect(ui.view.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(ui.trigger);
   } finally { ui.stop(); }
@@ -197,25 +197,28 @@ test("saving over instructions the agent changed meanwhile is refused, and Reloa
     expect(writes()[1].body).toEqual({ text: "my rules", base: "sha:old rules" });
     expect(files.reading).toBe("the agent's rules");
     expect(textbox(ui.view, "Instructions").value).toBe("my rules");
-    // reload throws away the unsaved text, so it asks first; "no" keeps everything as it is
-    const asked: string[] = [];
-    window.confirm = (message?: string) => { asked.push(String(message)); return false; };
-    fireEvent.click(ui.view.getByRole("button", { name: "Reload" }));
-    expect(asked).toEqual(["Discard your changes to the instructions?"]);
-    expect(writes().length).toBe(2);
-    expect(textbox(ui.view, "Instructions").value).toBe("my rules");
-    window.confirm = () => true;
+    // reload shows the disk's text and keeps the user's own text beside it, read-only, to copy from
     await act(async () => { fireEvent.click(ui.view.getByRole("button", { name: "Reload" })); });
     await waitFor(() => expect(textbox(ui.view, "Instructions").value).toBe("the agent's rules"));
+    expect(textbox(ui.view, "Your unsaved text").value).toBe("my rules");
+    expect(textbox(ui.view, "Your unsaved text").readOnly).toBe(true);
     expect(writes().map((call) => call.method)).toEqual(["GET", "PUT", "GET"]);
     expect(ui.view.queryByRole("button", { name: "Reload" })).toBeNull();
     expect(ui.view.queryByRole("alert")).toBeNull();
     expect(document.activeElement).toBe(textbox(ui.view, "Instructions"));
+    // a second conflict keeps the earlier kept text beside the latest one
+    files.reading = "the agent's rules again";
+    fireEvent.change(textbox(ui.view, "Instructions"), { target: { value: "newer rules" } });
+    await act(async () => { fireEvent.click(ui.view.getByRole("button", { name: "Save" })); });
+    await act(async () => { fireEvent.click(await ui.view.findByRole("button", { name: "Reload" })); });
+    await waitFor(() => expect(textbox(ui.view, "Instructions").value).toBe("the agent's rules again"));
+    expect(textbox(ui.view, "Your unsaved text").value).toBe("my rules\n\nnewer rules");
     // the reloaded version is the new base: the next save goes through
     fireEvent.change(textbox(ui.view, "Instructions"), { target: { value: "merged rules" } });
     await act(async () => { fireEvent.click(ui.view.getByRole("button", { name: "Save" })); });
     await waitFor(() => expect(files.reading).toBe("merged rules"));
-    expect(writes()[3].body).toEqual({ text: "merged rules", base: "sha:the agent's rules" });
+    expect(writes().at(-1)!.body).toEqual({ text: "merged rules", base: "sha:the agent's rules again" });
+    expect(ui.view.queryByRole("textbox", { name: "Your unsaved text" })).toBeNull();
   } finally { ui.stop(); }
 });
 
@@ -233,7 +236,6 @@ const lateRows: { name: string; files: Record<string, string>; held: "PUT" | "GE
       fireEvent.change(textbox(ui.view, "Instructions"), { target: { value: "my rules" } });
       await act(async () => { fireEvent.click(ui.view.getByRole("button", { name: "Save" })); });
       await waitFor(() => expect(ui.view.getByRole("button", { name: "Reload" })).toBeTruthy());
-      window.confirm = () => true;
       await act(async () => { fireEvent.click(ui.view.getByRole("button", { name: "Reload" })); });
     } },
 ];

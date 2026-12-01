@@ -12,6 +12,8 @@
 .panel-note[data-error] { color: var(--fg-0); font-weight: 500; }
 .panel-note:focus { outline: none; }
 .panel-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-8); }
+.panel-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-8); padding-top: var(--s-12); border-top: var(--rule) solid var(--line); }
+.panel-confirm span { flex: 1 1 auto; min-width: 0; color: var(--fg-0); font-size: var(--text-ui); }
 .panel .btn { color: var(--fg-1); }
 .panel .btn.primary { color: var(--inv-fg); border-color: var(--inv-bg); }
 .panel .btn[aria-disabled="true"] { color: var(--fg-3); background: transparent; border-color: var(--line-2); cursor: default; }

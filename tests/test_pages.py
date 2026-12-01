@@ -421,6 +421,13 @@ def test_create_write_inspect_history_and_restore_code(built, tmp_path):
     assert restored == {"revision": 3, "restored_from": 1, "digest": "digest-1"}
     assert store.page_code(page_id)["source"] == source
     assert store.versions(page_id)["code"][0]["restored_from"] == 1
+    # the restore shows in the page's recent activity
+    latest = store.page_events(page_id)["events"][0]
+    assert (latest["kind"], latest["revision"], latest["summary"]) == (
+        "restore",
+        3,
+        "Restored revision 1 as revision 3",
+    )
 
 
 def test_inspect_bounds_non_ascii_candidate_diagnostics(built, monkeypatch, tmp_path):

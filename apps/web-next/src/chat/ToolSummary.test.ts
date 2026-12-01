@@ -202,7 +202,7 @@ describe("a tool call is one quiet line", () => {
   test.each(cases)("a failed %s shows its failure verb, mark, and plain error line while closed", (name, args, _content, _phrase, failed) => {
     const { header } = mount(name, args, "boom: no such file", true);
     expect(header.querySelector('[data-part="tool-status"][data-status="failed"]')?.getAttribute("aria-label")).toBe("Failed");
-    expect(header.querySelector(".compact-tool-error")?.textContent).toBe("Boom: no such file");
+    expect(header.querySelector(".compact-tool-error")?.textContent).toBe("boom: no such file");
     expect(header.querySelector('[data-part="tool-phrase"]')?.textContent).toBe(failed);
     expect(header.textContent).not.toMatch(/\bdone\b|\d\s*ms\b/);
   });

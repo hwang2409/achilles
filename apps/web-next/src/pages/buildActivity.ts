@@ -36,7 +36,9 @@ export function plainReason(content: unknown) {
     if (text.trimStart().startsWith("{")) return codeReasons[/"code":\s*"([a-z_]+)"/.exec(text)?.[1] ?? ""] ?? fallbackReason;
   }
   const line = text.split("\n")[0]!.trim().replace(/\.$/, "");
-  return line ? (line[0]!.toUpperCase() + line.slice(1)).slice(0, 160) : fallbackReason;
+  if (!line) return fallbackReason;
+  // a line that starts with a path or code keeps its case, as in the transcript
+  return (/^\S*[/\\._`\d]/.test(line) ? line : line[0]!.toUpperCase() + line.slice(1)).slice(0, 160);
 }
 
 type Tool = Extract<RunItem, { type: "tool" }>;

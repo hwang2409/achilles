@@ -67,7 +67,7 @@ describe("adjacent tool calls read as one line", () => {
     try {
       expect(shown(container)).toEqual(["Read 3 files", "Couldn't read missing.ts"]);
       const error = [...container.querySelectorAll(".compact-tool-error")].filter((element) => !element.closest("[hidden]"));
-      expect(error.map((element) => element.textContent)).toEqual(["Could not open path: /repo/src/missing.ts"]);
+      expect(error.map((element) => element.textContent)).toEqual(["could not open path: /repo/src/missing.ts"]);
     } finally { restore(); }
   });
 
