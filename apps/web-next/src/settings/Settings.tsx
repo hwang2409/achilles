@@ -1,4 +1,5 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { Button } from "../layout/Button";
 import { Icon } from "../layout/Icon";
@@ -26,17 +27,27 @@ export function Settings({ open }: { open: OpenDestination }) {
   const [section, setSection] = useState<Section>(() => back || location.hash === "#accounts" ? "accounts" : "general");
   // narrow screens show the list or one section; arriving for Accounts goes straight to it
   const [drilled, setDrilled] = useState(section !== "general");
+  const nav = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const backLink = back && <RouteLink className="btn set-back" item={back} open={open}>Back to the {back.kind}</RouteLink>;
+  // on a narrow screen the clicked control hides with its column: focus goes to what the other column shows
+  const show = (next: boolean, from: HTMLElement) => {
+    flushSync(() => setDrilled(next));
+    if (from.offsetParent === null) (next ? body.current?.querySelector("h1") : nav.current?.querySelector<HTMLElement>("[aria-current]"))?.focus();
+  };
   return <div className="set" data-drilled={drilled}>
-    <nav className="set-nav" aria-label="Settings sections">
+    <nav ref={nav} className="set-nav" aria-label="Settings sections">
       <h1 className="set-nav-title">Settings</h1>
       {sections.map(([id, label]) => <Button key={id} className="row" aria-current={id === section ? "page" : undefined}
-        onClick={() => { setSection(id); setDrilled(true); }}>{label}<Icon name="right" small /></Button>)}
+        onClick={(event) => { setSection(id); show(true, event.currentTarget); }}>{label}<Icon name="right" small /></Button>)}
     </nav>
-    <div className="set-body"><div className="set-inner">
-      <Button className="btn set-up" onClick={() => setDrilled(false)}><Icon name="left" small />Settings</Button>
+    <div ref={body} className="set-body"><div className="set-inner">
+      <div className="set-top">
+        <Button className="btn set-up" onClick={(event) => show(false, event.currentTarget)}><Icon name="left" small />Settings</Button>
+        {section === "accounts" && backLink}
+      </div>
       {section === "general" ? <General /> : section === "model" ? <Model connection={liveConnection()} />
-        : <>{backLink}<Accounts connection={liveConnection()} login={accountLogin()} back={backLink} /></>}
+        : <Accounts connection={liveConnection()} login={accountLogin()} returnTo={back?.kind} />}
     </div></div>
   </div>;
 }
@@ -52,7 +63,7 @@ function Select({ children, ...props }: React.ComponentProps<"select">) {
 function General() {
   const settings = useSettings();
   return <section className="set-section" aria-labelledby="general-title">
-    <h1 id="general-title">General</h1>
+    <h1 id="general-title" tabIndex={-1}>General</h1>
     <h2>Appearance</h2>
     <Field label="Theme" description={themeNote[settings.theme]}><Select aria-label="Theme" value={settings.theme} onChange={(event) => {
       const theme = themes.find((value) => value === event.target.value);
@@ -142,7 +153,7 @@ export function Model({ connection }: { connection: Pick<Connection, "client" | 
     : defaults.read.kind === "failed" ? <span className="set-value-dim">Could not read this from zeta.</span> : render(defaults.read.value);
   const ready = !offline && defaults.read.kind === "ready" ? defaults.read.value : null;
   return <section className="set-section" aria-labelledby="model-title">
-    <h1 id="model-title">Model</h1>
+    <h1 id="model-title" tabIndex={-1}>Model</h1>
     <h2>New chats</h2>
     <Field label="Default model" description={ready && !ready.model && !ready.effectiveModel ? "Zeta picks it when a chat starts." : "Zeta's setting. Change it in zeta."}>
       <span className="set-value">{shown(({ model, effectiveModel }) => model ?? (effectiveModel ? `Default (${effectiveModel})` : "Zeta's default"))}</span>

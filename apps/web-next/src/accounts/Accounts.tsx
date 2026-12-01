@@ -9,14 +9,16 @@ type Attempt = NonNullable<ReturnType<Login["snapshot"]>>;
 type Props = {
   connection: Pick<Connection, "client" | "state" | "subscribe" | "withControl" | "retryNow">;
   login: Login;
-  /** The chat whose auth error opened Settings: shown after a sign-in, so the person can go back and send again. */
-  back?: ReactNode;
+  /** What opened Settings from an auth error ("chat" or "page"): a sign-in receipt says to go back and send again. */
+  returnTo?: string;
 };
 
 const resetTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hourCycle: "h23" });
 const signedInAt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+// zeta's reasons are lower-case clauses; a state line shows them as a sentence
+const sentence = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 // a usage window in plain words: "This week", not "7d window"
 const windowLabel = (minutes: number) => minutes === 10_080 ? "This week" : minutes === 1440 ? "Today"
   : minutes % 1440 === 0 ? `Last ${minutes / 1440} days` : minutes % 60 === 0 ? `Last ${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` : `Last ${minutes} minutes`;
@@ -135,7 +137,7 @@ const attemptText: Record<Attempt["state"], string> = {
   blocked: "Could not open the sign-in tab", contention: "A sign-in for this account is already pending", failed: "Sign-in failed",
 };
 
-function LoginStatus({ attempt, login, available, back, retry }: { attempt: Attempt; login: Login; available: boolean; back?: ReactNode; retry?: SignIn }) {
+function LoginStatus({ attempt, login, available, returnTo, retry }: { attempt: Attempt; login: Login; available: boolean; returnTo?: string; retry?: SignIn }) {
   const receipt = "at" in attempt ? attempt : null;
   return <section className="account-login" aria-label="Browser sign-in">
     <div role="status">
@@ -152,14 +154,14 @@ function LoginStatus({ attempt, login, available, back, retry }: { attempt: Atte
       <Button className="btn" aria-disabled={attempt.state === "cancelling" || undefined} onClick={() => void login.cancel()}>Cancel sign-in</Button>
       <span>A save already in progress may still finish.</span>
     </div>}
-    {receipt?.state === "succeeded" && back}
+    {receipt?.state === "succeeded" && returnTo && <p>Go back to the {returnTo} and send your message again. The failed request was not retried.</p>}
     {retry && receipt && ["failed", "blocked", "idle", "contention"].includes(receipt.state)
       && <Button className="btn" onClick={event => retry(receipt.target, event.currentTarget)}>Try again</Button>}
   </section>;
 }
 
 /** Accounts in Settings: zeta's model accounts with their usage, and browser sign-in. Read when shown, and on return to the tab. */
-export function Accounts({ connection, login, back }: Props) {
+export function Accounts({ connection, login, returnTo }: Props) {
   useSyncExternalStore(connection.subscribe, () => connection.state);
   const client = connection.client;
   const attempt = useSyncExternalStore(login.subscribe, login.snapshot);
@@ -251,18 +253,20 @@ export function Accounts({ connection, login, back }: Props) {
     : !client ? (phase === "connecting" ? <State>Connecting to zeta…</State>
       : <State action={<Button className="btn" onClick={() => connection.retryNow()}>Retry now</Button>}>Zeta is not connected. Achilles retries by itself.</State>)
     : !supported ? <State detail="On this version, use /accounts in a chat.">Update zeta to manage accounts here.</State>
-    : observer && !failure ? <State>{OBSERVER_READ_REASON[0]!.toUpperCase() + OBSERVER_READ_REASON.slice(1)}</State>
-    : failure ? <State role="alert" detail={failure} action={<Button className="btn" onClick={() => void show()}>Try again</Button>}>Could not load accounts.</State>
+    // zeta was full when this tab connected: reading takes control first, if zeta has a free slot now
+    : observer && !failure ? <State detail="Close another achilles tab, then try again."
+      action={<Button className="btn" onClick={() => void show()}>Try again</Button>}>{sentence(OBSERVER_READ_REASON)}</State>
+    : failure ? <State role="alert" detail={sentence(failure)} action={<Button className="btn" onClick={() => void show()}>Try again</Button>}>Could not load accounts.</State>
     : !fresh ? <State>Loading accounts…</State>
     : !rows.length ? <State detail="Sign in to a model provider to start.">No model accounts yet.</State> : null;
   return <section className="set-section" aria-labelledby="accounts-title">
     <h1 id="accounts-title" ref={title} tabIndex={-1}>Accounts</h1>
     {state}
     {wakeFailed && fresh && !failure && !loading && !!rows.length && <p className="account-note" role="status">Could not refresh accounts. Showing the last read.</p>}
-    {!!rows.length && (!client || supported || loading) && <AccountRows accounts={rows} now={now} stale={!fresh || active || loading || !!failure} signIn={canSignIn && !review ? signIn : undefined} />}
-    {attempt && <LoginStatus attempt={attempt} login={login} back={back} retry={canSignIn && !review ? signIn : undefined}
+    {!!rows.length && (!client || supported || loading) && <AccountRows accounts={rows} now={now} stale={!fresh || active || loading || !!failure} signIn={canSignIn ? signIn : undefined} />}
+    {attempt && <LoginStatus attempt={attempt} login={login} returnTo={returnTo} retry={canSignIn ? signIn : undefined}
       available={fresh && rows.some(row => row.account === loginIdentity(attempt.target) && row.available)} />}
-    {canSignIn && !review && !rows.length && <div className="review-actions">
+    {canSignIn && !rows.length && <div className="review-actions">
       <Button className="btn" onClick={event => signIn({ provider: "claude" }, event.currentTarget)}>Sign in to Claude</Button>
       <Button className="btn" onClick={event => signIn({ provider: "codex" }, event.currentTarget)}>Sign in to Codex</Button>
     </div>}

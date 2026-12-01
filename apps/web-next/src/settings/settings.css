@@ -6,7 +6,8 @@
 .set-body { flex: 1; min-width: 0; overflow: auto; padding: var(--s-28) var(--s-48); }
 .set-inner { max-width: var(--settings-width); }
 .set h1 { font-size: var(--text-heading); font-weight: 600; color: var(--fg-0); margin-bottom: var(--s-18); }
-.set h1:focus-visible { outline-offset: var(--s-4); }
+/* a section title takes focus only to keep keyboard focus off the page body: it needs no ring */
+.set h1[tabindex]:focus { outline: none; }
 .set h2 { font-size: var(--text-ui); font-weight: 600; color: var(--fg-0); margin-top: var(--tree-row); padding-bottom: var(--s-8); border-bottom: var(--rule) solid var(--line); }
 .set h3 { font-size: var(--text-label); font-weight: 500; color: var(--fg-0); }
 .set code { font: var(--text-small) var(--font-mono); background: var(--g-3); border: var(--rule) solid var(--line); border-radius: var(--radius-inline); padding-inline: var(--s-4); overflow-wrap: anywhere; }
@@ -24,7 +25,9 @@
 .set-trust p { margin-top: var(--s-8); color: var(--fg-1); font-size: var(--text-label); }
 .set-state { display: grid; justify-items: start; gap: var(--s-8); padding-block: var(--s-12); color: var(--fg-2); font-size: var(--text-label); }
 .set-state p:first-child { color: var(--fg-1); }
-.set-back { display: inline-flex; align-items: center; margin-bottom: var(--s-16); }
+.set-top { display: flex; flex-wrap: wrap; gap: var(--s-8); }
+.set-top > * { margin-bottom: var(--s-16); }
+.set-back { display: inline-flex; align-items: center; }
 .account-note { margin-bottom: var(--s-12); color: var(--fg-2); font-size: var(--text-tab); }
 .account-rows { list-style: none; border-top: var(--rule) solid var(--line); }
 .account-rows[data-stale="true"] { color: var(--fg-3); }
@@ -52,6 +55,7 @@
 .review dd { color: var(--fg-1); }
 .review [role="alert"] { margin-bottom: var(--s-10); color: var(--fg-0); font-weight: 500; }
 .review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-8); margin-top: var(--s-12); color: var(--fg-3); font-size: var(--text-tab); }
+.set .btn:not(.primary) { color: var(--fg-1); }
 .set .btn[aria-disabled="true"] { color: var(--fg-3); cursor: default; }
 @media (max-width: 53rem) {
   .set-nav { width: 100%; border-inline-end: 0; padding: var(--s-16); }
@@ -61,7 +65,7 @@
   /* one column: the section list, or the section it opened */
   .set-nav .row[aria-current] { background: none; color: var(--fg-1); }
   .set[data-drilled="false"] .set-body, .set[data-drilled="true"] .set-nav { display: none; }
-  .set-up { display: inline-flex; align-items: center; gap: var(--s-4); margin-bottom: var(--s-16); padding-inline: var(--s-8) var(--s-10); }
+  .set-up { display: inline-flex; align-items: center; gap: var(--s-4); padding-inline: var(--s-8) var(--s-10); }
   .set-body { padding: var(--s-16); }
   .set .btn, .set summary { min-height: var(--touch); }
   .opt { flex-wrap: wrap; }
