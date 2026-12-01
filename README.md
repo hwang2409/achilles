@@ -1,6 +1,6 @@
 # achilles
 
-a web application for one zeta session. the home page provides a durable zeta chat surface; later slices add page and tool generation.
+achilles is a local web app for one zeta serve. it keeps durable zeta chats, and it builds pages: small agent-written apps, each with its own chat.
 
 ## setup
 
@@ -14,7 +14,49 @@ prerequisites: `make`, `uv`, `bun`, `git`, docker (page builds), and playwright 
 
 `make dev` installs dependencies, prepares pinned zeta in `.cache/zeta` with its own virtual environment, builds pinned fulcrum packages and the web app when needed, configures achilles in `$ZETA_HOME/mcp.json`, starts or reuses its own zeta serve under the achilles data directory, starts achilles in yolo mode, and opens the app. to use zeta from `PATH` instead, set `ACHILLES_USE_PATH_ZETA=1`; an older path zeta is rejected without changing it.
 
+without `make dev`: check out fulcrum at `fulcrum.rev` into `.cache/fulcrum`, run `FULCRUM_DIR=$PWD/.cache/fulcrum bun scripts/fulcrum.ts`, build the web app with `(cd apps/web && bun run build)`, then run `uv run achilles serve --host 127.0.0.1 --port 5190`. achilles serves the last build in `apps/web/dist`: after a pull, build the web app again.
+
 set `ACHILLES_APPROVAL=ask` to require approval for tool calls.
+
+## using the app
+
+the window has one sidebar, a row of tabs, and a status bar.
+
+- the sidebar lists chats and pages in two groups. a chat from another zeta project shows greyed out; open it in zeta.
+- each chat or page you open gets a tab. at most eight tabs stay open; the oldest closes first.
+- the status bar shows the zeta connection and create mode.
+- addresses: `/chats/<session>`, `/chats/new`, `/pages/<id>`, `/pages/new`, `/pages/archived`, and `/settings`. an address from the old app (`?chat=<session>`, a page route, `/pages/health/<id>`, `/create`, `/accounts`) opens the same chat or page.
+
+### chats
+
+- start a chat with **New chat**. the message box sends text and images, completes slash commands and file paths, and queues messages while a turn runs. **Stop** ends the turn.
+- a tool call that needs approval shows **Allow once**, **Allow for this chat**, and **Deny** in the transcript. the home tab lists the chats that wait on you.
+- zeta accepts a limited number of controlling tabs and apps. when it is full, the tab goes read-only and the status bar offers **Take control**; close another zeta tab first.
+- when the provider account fails, the chat offers sign-in and account switch; the draft and the unsent messages stay.
+
+### pages
+
+- **New page** opens a draft. describe the page and send: the build record shows the steps, then the page opens.
+- create mode lets ordinary chats create pages and tools. turn it on or off in the status bar or with Ctrl/Cmd+. ; it stays on until you turn it off. a page's own chat can edit that page without create mode.
+- a page opens next to its chat. on a narrow screen the chat shows first, and a switch shows the page.
+- the page menu (**More page actions**) has history, instructions, health, rename, and archive. restoring an older version appends a new revision. archived pages are at `/pages/archived`.
+- page health shows failures first, then recent jobs and events, with retry. it also shows schedules, webhooks, and secrets when the page declares them (see below).
+
+### settings
+
+settings has the theme (dark is the default; light and system), transcript text size, send with Enter, vim keys in the message box, and notifications. it shows the zeta defaults for new chats and the server approval mode (read-only), and it signs in to and switches provider accounts.
+
+### keyboard
+
+- Ctrl/Cmd+K opens the palette: chats, pages, and commands.
+- Ctrl/Cmd+. turns create mode on or off.
+- with vim keys on, Escape goes to normal mode in the message box, and Escape again leaves the box.
+
+### security model
+
+- achilles listens on loopback. the app gets a shell token from the served page and sends it only to the same origin.
+- pages run in sandboxed frames with no credential. a page's bearer goes only in the `Authorization` header and is never echoed.
+- page-bound MCP tools belong only to the page's top-level zeta session; child sessions never receive them.
 
 a page's own chat can edit that page without create mode; create mode is needed only to create pages and tools. create-mode pages can use `inspect_page` for themselves and pages they created with `create_page`; older pages can inspect only themselves.
 
@@ -70,6 +112,10 @@ jobs can call `await ctx.job.progress(percent)` with an integer from 0 through 1
 list names, not values, in `page.json`, for example `"secrets": ["API_KEY"]`. names start with `A`–`Z` and contain only uppercase letters, digits, and underscores (up to 64 characters). a route or job export receives the declared and granted values as strings in its second argument, `ctx.secrets` (for example `ctx.secrets.API_KEY`). ask the user to set values in **Page health → Secrets**; `inspect_page` only shows declared, granted, and missing names. a missing or revoked secret does not stop the page: later route and job calls still run, but that name is absent from `ctx.secrets`, and the timeline shows one `Secret unavailable: NAME` error each time the set of unavailable names changes. an invocation already running keeps its snapshot. jobs receive secrets through `ctx.secrets`, not through durable input: if input contains a granted value, achilles accepts the job but masks the exact value before storing or delivering that input.
 
 a grant lets the page use and transmit the value. achilles redacts exact values from collected server output and logs, not split, encoded, or transformed values. a page can deliberately write a granted value to its own SQL database; `query_page_db` redacts currently stored secret values, not values deleted or replaced after the write.
+
+## development
+
+`AGENTS.md` lists the checks CI runs. the server is `src/achilles`, the web app is `apps/web` (react, vite, bun, and fulcrum packages built from the pin in `fulcrum.rev`), and `scripts` holds the real-zeta gate (`scripts/gate/main.ts`), the eval harness, and the dev launcher. test fixtures are synthetic.
 
 ## eval harness
 
