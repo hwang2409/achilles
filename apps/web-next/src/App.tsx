@@ -7,7 +7,7 @@ import { RouteLink } from "./layout/RouteLink";
 import { Sidebar, Tabs } from "./layout/WorkspaceChrome";
 import { ChatMenu, EmptyState, ViewHeader } from "./layout/Placeholders";
 import { ConnectionNotice, connectionView, Status, useConnection } from "./layout/Status";
-import { Settings, useTheme } from "./layout/Settings";
+import { Settings } from "./settings/Settings";
 import { chatIdOf, home, newChat, newPage, settings, type Destination } from "./layout/destinations";
 import { useWorkspace } from "./layout/useWorkspace";
 import { focusFirstVisible } from "./layout/focus";
@@ -35,7 +35,6 @@ export function App({ catalog, pages, page, chat, connection }: {
   const { lists: pageLists, rows: liveRows, titles: pageTitles } = usePages(pages, page, active, list.chats);
   // open tabs follow renames: chat rows by path, and page rows and the open page's detail
   useEffect(() => retitle(new Map([...rows.map((row) => [rowDestination(row).path, row.title] as const), ...pageTitles])), [rows, pageTitles]);
-  const [theme, setTheme] = useTheme();
   const [sidebar, setSidebar] = useState(true);
   const [menu, setMenu] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -106,7 +105,7 @@ export function App({ catalog, pages, page, chat, connection }: {
     <main className="main" aria-label="achilles" ref={mainRef} tabIndex={-1}>
       {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} approvals={approvals} failing={failing}
         notice={<ConnectionNotice connection={connection} view={view} />} /></>
-        : active === settings ? <Settings theme={theme} setTheme={setTheme} />
+        : active === settings ? <Settings open={navigate} />
         : isChat ? <ChatWorkspace item={active} close={workspace.close} owner={chat} connection={connection} view={view} />
         : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} />}
     </main>
