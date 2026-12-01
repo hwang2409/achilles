@@ -87,6 +87,7 @@ jobs:
   # scripts/gate/main.ts the gate, and deletes this job and the dist copy below.
   gate-next:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:

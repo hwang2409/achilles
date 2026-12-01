@@ -20,6 +20,10 @@ function recordFrames(page: Page) {
   return frames;
 }
 
+// a stuck zeta fails the step by name instead of hanging the job
+const within = <T>(work: Promise<T>, label: string) =>
+  Promise.race([work, Bun.sleep(10_000).then((): never => { throw new Error(`${label} took over 10 s`); })]);
+
 // a page that reaches the journey's own scripted zeta: achilles' discovery answer, with that zeta's address and tokens
 const routeTo = (page: Page, discovery: Discovery) =>
   page.route("**/api/zeta/discovery", async (route) => route.fulfill({ json: { ...await (await route.fetch()).json(), ...discovery } }));
@@ -36,15 +40,15 @@ export async function gateCapacity(gate: Gate, discovery: Discovery) {
     const id = await chatTab(holder).create("capacity chat");
     for (;;) {
       if (fillers.length >= 16) throw new Error("zeta admitted more than sixteen session-holding controllers");
-      const filler = createClient(await webSocketTransport(discovery.url, ["zeta.v1", `zeta.bearer.${discovery.controller_token}`]));
-      try { await filler.hello(["multi_controller"], "controller"); }
+      const filler = createClient(await within(webSocketTransport(discovery.url, ["zeta.v1", `zeta.bearer.${discovery.controller_token}`]), "filler connect"));
+      try { await within(filler.hello(["multi_controller"], "controller"), "filler hello"); }
       catch (error) {
         filler.close();
         if ((error as { code?: unknown }).code === -32001) break;
         throw error;
       }
       fillers.push(filler);
-      await filler.request("new_session", {});
+      await within(filler.request("new_session", {}), "filler new_session");
     }
     if (!fillers.length) throw new Error("no controller slot was left for the fillers");
     console.log(`capacity: ${fillers.length} session-holding controllers filled zeta next to the chat tab`);
