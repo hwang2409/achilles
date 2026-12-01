@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { ChatPane, NEW_CHAT_PAGE } from "../chat/ChatWorkspace";
 import { chatDestination, type Destination } from "../layout/destinations";
-import { TabMenu, ViewHeader } from "../layout/Placeholders";
+import { TabMenu, ViewHeader } from "../layout/ViewHeader";
 import type { OpenDestination } from "../layout/RouteLink";
 import { ConnectionNotice } from "../layout/Status";
 import type { BuiltPage } from "./buildActivity";

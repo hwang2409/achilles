@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { TabMenu, ViewHeader } from "../layout/Placeholders";
+import { TabMenu, ViewHeader } from "../layout/ViewHeader";
 import { chatDestination, chatIdOf, type Destination } from "../layout/destinations";
 import type { OpenDestination } from "../layout/RouteLink";
 import { ConnectionNotice, useConnection, type ConnectionView } from "../layout/Status";
@@ -54,7 +54,7 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
   if (sessionId && ready) pages.current.set(sessionId, ready.pageId);
   const pageId = sessionId === null ? NEW_CHAT_PAGE : pages.current.get(sessionId) ?? null;
   return <>
-    <ViewHeader title={item.title} context="fulcrum">
+    <ViewHeader title={item.title}>
       <TabMenu id="chat-menu" item={item} close={close} />
     </ViewHeader>
     <ConnectionNotice connection={connection} view={view} />

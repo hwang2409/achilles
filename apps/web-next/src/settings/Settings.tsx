@@ -9,6 +9,7 @@ import { createAccountLogin } from "../accounts/accountLogin";
 import { returnTarget } from "../accounts/returnPath";
 import { supportsFeature, type Connection } from "../zeta/connection";
 import { liveConnection } from "../zeta/live";
+import { allowNotifications, notificationsSupported } from "../notify";
 import { sizes, themes, updateSettings, useSettings, type Theme } from "./settingsStore";
 import "./settings.css";
 
@@ -78,7 +79,31 @@ function General() {
       <input type="checkbox" role="switch" className="switch" aria-label="Send with Enter" checked={settings.enterSends} onChange={(event) => updateSettings({ enterSends: event.target.checked })} /></Field>
     <Field label="Vim keys" description="Escape goes to normal mode. Escape again leaves the box.">
       <input type="checkbox" role="switch" className="switch" aria-label="Vim keys" checked={settings.vim} onChange={(event) => updateSettings({ vim: event.target.checked })} /></Field>
+    <h2>Notifications</h2>
+    <Notifications on={settings.notify} />
   </section>;
+}
+
+// turning it on asks the browser once (only while it has not answered); a refusal leaves it off and says where to allow it.
+// the switch stays enabled while the browser asks, so focus stays on it
+function Notifications({ on }: { on: boolean }) {
+  const [asked, setAsked] = useState(false);
+  const supported = notificationsSupported();
+  const blocked = supported && Notification.permission === "denied";
+  // the setting alone is not "on": the site permission can be reset after it was given
+  const showing = on && supported && Notification.permission === "granted";
+  const explanation = !supported ? "This browser cannot show notifications."
+    : blocked ? "The browser blocks notifications for this site. Allow them in its site settings, then turn this on."
+    : showing ? "A hidden tab tells you when a chat needs you or finishes."
+    : on ? "Off: the browser has no permission now. Turn this on to ask again." : "Off. Turning it on asks the browser for permission.";
+  const change = async (next: boolean) => {
+    if (!next) { updateSettings({ notify: false }); return; }
+    if (asked) return;
+    setAsked(true);
+    try { if (await allowNotifications()) updateSettings({ notify: true }); } finally { setAsked(false); }
+  };
+  return <Field label="Notifications" description={explanation}>
+    <input type="checkbox" role="switch" className="switch" aria-label="Notifications" checked={showing} disabled={!supported} onChange={(event) => void change(event.target.checked)} /></Field>;
 }
 
 type Defaults = { model: string | null; provider: string | null; approval: "allow" | "ask" | null; depth: number; effectiveModel: string | null };

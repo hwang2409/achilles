@@ -71,7 +71,6 @@ kbd { font: var(--text-meta)/1 var(--font-ui); letter-spacing: .06em; color: var
 .vh { height: var(--view-bar); flex: none; display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: center; gap: var(--s-4); padding: 0 var(--s-10); color: var(--fg-3); }
 .history { display: flex; gap: var(--s-4); }
 .vh h1 { font-size: var(--text-tab); font-weight: 400; color: var(--fg-1); }
-.vh h1 span { color: var(--fg-2); }
 .view-detail { justify-self: end; display: flex; align-items: center; gap: var(--s-8); font-size: var(--text-small); }
 .menu { inset: calc(var(--tab-bar) + var(--view-bar)) var(--s-10) auto auto; margin: 0; width: var(--menu-width); padding: var(--s-4); color: var(--fg-1); background: var(--g-2); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); }
 .menu .row { padding: 0 var(--s-8); }
@@ -97,7 +96,6 @@ kbd { font: var(--text-meta)/1 var(--font-ui); letter-spacing: .06em; color: var
   .menu { inset-block-start: var(--touch); }
   .menu .row { min-height: var(--touch); }
   .mobile-title { align-self: center; text-align: center; color: var(--fg-0); font-size: var(--text-label); }
-  .mobile-title span { display: block; font-size: var(--text-status); color: var(--fg-3); }
   .app[data-menu="true"] { grid-template: "header" var(--touch) "tabs" auto "sidebar" minmax(0, 1fr) "status" var(--status-bar) / minmax(0, 1fr); }
   .app[data-menu="true"] > :is(.side, .tabs), .row.narrow-settings { display: flex; }
   .app[data-menu="true"] > .tabs { flex-direction: column; max-height: 40dvh; overflow: hidden auto; padding: var(--s-6); }
