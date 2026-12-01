@@ -3,7 +3,7 @@ import { catalogRows, sessionScope, type ApiChat, type ChatScope } from "./chatC
 
 const now = new Date(2026, 11, 1, 16, 0);
 const chat = (session_id: string, title: string | null, updated_at = new Date(2026, 11, 1, 15, 7).toISOString(), page_title = "Home"): ApiChat =>
-  ({ session_id, title, first_title: null, page_title, updated_at, last_state: null });
+  ({ session_id, title, first_title: null, page_id: "home", page_title, purpose: "chat", updated_at, last_state: null });
 // zeta list_sessions rows, as they arrive on the wire (synthetic ids)
 const scopes = (...rows: unknown[]) => new Map(rows.map(sessionScope).filter((row): row is [string, ChatScope] => row !== null));
 
