@@ -60,8 +60,10 @@ export function readBuild(store: Pick<RunStore, "getState" | "getItem">): Build 
   let lastCreateFailed = false;
   let errored = false;
   let approval = false;
+  let answered = false;
   for (const { id } of state.outline) {
     const item = store.getItem(id);
+    answered = item?.type !== "user";
     if (item?.type === "user") {
       if (request === undefined && item.event.type === "user_message") request = item.event.text.trim();
       errored = false; // an error before the newest message belongs to an earlier turn
@@ -82,7 +84,8 @@ export function readBuild(store: Pick<RunStore, "getState" | "getItem">): Build 
   if (request === undefined) return null;
   const built = [...pages.values()];
   if (approval) return { state: "needs you", pages: built, request };
-  if (state.turn === "running" || state.agent === "running") return { state: "building", pages: built, request };
+  // a message nothing has answered yet: its turn has not started (a send that just settled)
+  if (state.turn === "running" || state.agent === "running" || !answered) return { state: "building", pages: built, request };
   if (lastCreateFailed) return { state: "failed", pages: built, why: failure, request };
   if (errored || state.endOutcome === "failed") return { state: "failed", pages: built, why: "The build chat stopped with an error", request };
   // shortcut: a chat whose create_page result sits in an older, unloaded history page reads unfinished; builds are short chats

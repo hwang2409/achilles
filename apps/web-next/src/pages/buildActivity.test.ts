@@ -27,6 +27,7 @@ function replay(rows: unknown[], running = false) {
 type Row = { name: string; rows: unknown[]; running?: boolean; shown: Partial<Build> | null };
 const ROWS: Row[] = [
   { name: "nothing sent is no build", rows: [], shown: null },
+  { name: "a message its turn has not answered yet is building, not unfinished", rows: [request], shown: { state: "building", pages: [] } },
   { name: "active running", rows: [request, call()], running: true, shown: { state: "building", pages: [] } },
   { name: "active needs you", rows: [request, call(), approval], running: true, shown: { state: "needs you" } },
   { name: "idle with a confirmed route", rows: [request, call(), result], shown: { state: "done", pages: [reading], why: undefined } },
