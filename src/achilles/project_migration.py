@@ -107,10 +107,10 @@ def _prove_home(zeta_home: Path, project_id: str, pages_root: Path) -> None:
         finally:
             _close_quietly(directory)
     except (OSError, ValueError) as exc:
-        raise MigrationRefused(f"zeta home {zeta_home} has no project {project_id}") from exc
+        raise MigrationRefused(f"zeta home has no project {project_id}") from exc
     root = document.get("canonical_integration_root") if isinstance(document, dict) else None
     if root != str(pages_root):
-        raise MigrationRefused(f"project {project_id} is not registered on {pages_root}")
+        raise MigrationRefused(f"project {project_id} is not registered on the pages folder")
     for entry in projects.iterdir():
         if entry.name == project_id or not PROJECT_ID.fullmatch(entry.name):
             continue
@@ -119,7 +119,7 @@ def _prove_home(zeta_home: Path, project_id: str, pages_root: Path) -> None:
         except (OSError, ValueError, KeyError, TypeError):
             continue
         if Path(root).is_relative_to(pages_root):
-            raise MigrationRefused(f"project {entry.name} is registered inside {pages_root}")
+            raise MigrationRefused(f"project {entry.name} is registered inside the pages folder")
 
 
 def _fsync_directory(directory: Path) -> None:
@@ -177,7 +177,8 @@ def prepare(
 
     `{"done": true}` when no chat is left (and from then on, without reading anything);
     `{"not_configured": ...}` when the launcher did not name serve's zeta home (reads nothing);
-    `{"sessions": [...], "backup": <folder>}` otherwise. Raises MigrationRefused when the zeta home
+    `{"sessions": [...], "backup": <folder name in backups>}` otherwise; no answer holds a local
+    path. Raises MigrationRefused when the zeta home
     is not serve's, so the browser moves nothing.
     """
     if zeta_home is None:
@@ -191,7 +192,10 @@ def prepare(
     _prove_home(zeta_home, project_id, pages_root)
     ids = chat_session_ids()
     candidates: dict[str, bytes] = {}
-    sessions_fd = _open_directory(zeta_home / "sessions")
+    try:
+        sessions_fd = _open_directory(zeta_home / "sessions")
+    except FileNotFoundError:
+        return {"done": True}  # a fresh zeta home made no session yet; ask again next load
     try:
         for session_id in ids:
             if not isinstance(session_id, str) or not SESSION_ID.fullmatch(session_id):
@@ -226,4 +230,4 @@ def prepare(
     ordered = sorted(
         candidates, key=lambda session_id: session_id in failed
     )  # stable: oldest first
-    return {"sessions": ordered[:RUN_CAP], "backup": str(folder)}
+    return {"sessions": ordered[:RUN_CAP], "backup": folder.name}

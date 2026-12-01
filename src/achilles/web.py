@@ -5,6 +5,7 @@ import base64
 import binascii
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -42,6 +43,8 @@ from .project_migration import RUN_CAP, SESSION_ID, MigrationRefused, prepare
 from .readme import first_paragraph, normal_absolute
 from .records import VersionConflict, call_record
 from .validation import ValidationError, error_document
+
+log = logging.getLogger(__name__)
 
 MAX_JSON_BODY = 1024 * 1024  # page bridge writes and shell requests are small JSON objects
 EMPTY_PAGE = (
@@ -223,8 +226,11 @@ async def _project_migration(request):
         result = await anyio.to_thread.run_sync(
             prepare, store.root, home, project_id, ids, frozenset(failed)
         )
-    except (MigrationRefused, OSError) as exc:  # nothing moves without a full backup
+    except MigrationRefused as exc:  # nothing moves without a full backup
         result = {"refused": str(exc)}
+    except OSError as exc:  # the browser gets the reason, never the local path
+        log.warning("old chats stay outside zeta project %s", project_id, exc_info=True)
+        result = {"refused": exc.strerror or type(exc).__name__}
     return JSONResponse(result, headers={"cache-control": "no-store"})
 
 
