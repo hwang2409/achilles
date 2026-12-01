@@ -13,8 +13,8 @@ from test_page_runtime import _seed, docker, docker_homes  # noqa: F401 -- Docke
 
 from achilles import page_routes
 from achilles.page_package import validate_files
-from achilles.page_runtime import PageRuntime, PageRuntimeError
-from achilles.page_secrets import InvalidSecret, SecretRedactor, SecretUnavailable
+from achilles.page_runtime import PageRuntime
+from achilles.page_secrets import InvalidSecret, SecretRedactor
 from achilles.pages import PageStore
 from achilles.validation import ValidationError
 
@@ -58,8 +58,7 @@ def test_grant_and_revision_intersection(tmp_path):
             "VALUES('peer','/peer','peer','now','now')"
         )
     _declare(store, "peer")
-    with pytest.raises(SecretUnavailable):
-        store.invocation_secrets("home", 1, "hello")
+    assert store.invocation_secrets("home", 1, "hello") == {}
     with pytest.raises(InvalidSecret):
         store.change_page_secret("home", "UNDECLARED", value=value)
     assert store.change_page_secret("home", "API_KEY", value=value) == {
@@ -73,8 +72,7 @@ def test_grant_and_revision_intersection(tmp_path):
     )
     assert store.invocation_secrets("home", 1, "undeclared") == {}
     assert store.page_secret_status("home")[0]["last_used_at"] is None
-    with pytest.raises(SecretUnavailable):
-        store.invocation_secrets("peer", 1, "hello")
+    assert store.invocation_secrets("peer", 1, "hello") == {}
     snapshot = store.invocation_secrets("home", 1, "hello")
     assert snapshot == {"API_KEY": value}
     assert store.page_secret_status("home")[0]["last_used_at"]
@@ -84,8 +82,7 @@ def test_grant_and_revision_intersection(tmp_path):
         "missing": [],
     }
     _declare(store, revision=2, names=("api_key",))
-    with pytest.raises(SecretUnavailable):
-        store.invocation_secrets("home", 2, "hello")
+    assert store.invocation_secrets("home", 2, "hello") == {}
     with pytest.raises(InvalidSecret):
         store.change_page_secret("home", "api_key", value=value)
     _declare(store, revision=2, names=())
@@ -94,8 +91,7 @@ def test_grant_and_revision_intersection(tmp_path):
     assert not path.exists()
     assert snapshot == {"API_KEY": value}
     _declare(store, revision=3)
-    with pytest.raises(SecretUnavailable):
-        store.invocation_secrets("home", 3, "hello")
+    assert store.invocation_secrets("home", 3, "hello") == {}
     assert store.inspect_page("home")["secrets"]["missing"] == ["API_KEY"]
     with sqlite3.connect(tmp_path / "achilles.sqlite3") as db:
         assert value not in "\n".join(db.iterdump())
@@ -114,6 +110,29 @@ def test_case_variant_cannot_declare_or_mutate_existing_grant(tmp_path):
     assert store.invocation_secrets("home", 1, "hello") == {"API_KEY": "synthetic-canonical"}
 
 
+def test_unavailable_secret_is_left_out_and_warned_once_per_change(tmp_path):
+    store = PageStore(tmp_path)
+    _declare(store, names=("API_KEY", "UNUSED"))
+    value = f"synthetic:{secrets.token_hex(16)}"
+    store.change_page_secret("home", "API_KEY", value=value)
+
+    def warnings():
+        return [
+            event["summary"]
+            for event in reversed(store.page_events("home")["events"])
+            if event["summary"].startswith("Secret unavailable")
+        ]
+
+    for _ in range(3):
+        assert store.invocation_secrets("home", 1, "hello") == {"API_KEY": value}
+    assert warnings() == ["Secret unavailable: UNUSED"]
+    store.change_page_secret("home", "API_KEY", revoke=True)
+    for _ in range(3):
+        assert store.invocation_secrets("home", 1, "hello") == {}
+    assert warnings() == ["Secret unavailable: UNUSED", "Secret unavailable: API_KEY, UNUSED"]
+    assert value not in json.dumps(store.page_events("home"))
+
+
 @pytest.mark.parametrize("component", ["secrets", "home", "API_KEY"])
 def test_secret_paths_refuse_symlinks(tmp_path, component):
     store = PageStore(tmp_path)
@@ -127,8 +146,7 @@ def test_secret_paths_refuse_symlinks(tmp_path, component):
     target = tmp_path / "symlink-target"
     path.rename(target)
     path.symlink_to(target, target_is_directory=target.is_dir())
-    with pytest.raises(SecretUnavailable):
-        store.invocation_secrets("home", 1, "hello")
+    assert store.invocation_secrets("home", 1, "hello") == {}
     if component != "API_KEY":
         with pytest.raises(OSError):
             store.change_page_secret("home", "API_KEY", value="synthetic-replacement")
@@ -268,9 +286,11 @@ export function undeclared(input, ctx) { return Object.keys(ctx.secrets); }
                         await asyncio.sleep(0.01)
                 store.change_page_secret("home", "API_KEY", revoke=True)
                 assert (await asyncio.wait_for(running, 10))["body"]["echo"] == "[redacted]"
-                assert (await route())["error"] == "secret_unavailable"
-                with pytest.raises(PageRuntimeError, match="^secret_unavailable$"):
-                    await runtime.invoke("home", "hello", None)
+                # The page keeps running: the revoked name is simply absent from ctx.secrets.
+                assert (await route())["body"] == {"configured": False}
+                assert (await runtime.invoke("home", "hello", None))["body"] == {
+                    "configured": False
+                }
             finally:
                 if not running.done():
                     running.cancel()
@@ -351,7 +371,7 @@ export function followup(input) { return input; }
                 "envPresent": False,
                 "started": True,
             }
-            assert done["logs"].endswith(" [r")  # exact mask before clipping
+            assert done["logs"].endswith(" [redacted]")  # the tail is kept
             for row in jobs.list("home"):
                 if row["name"] == "followup":
                     jobs.cancel("home", row["id"])
@@ -359,17 +379,18 @@ export function followup(input) { return input; }
             assert await asyncio.wait_for(jobs._attempt(jobs._ready()[0]), 10)
             failed = jobs.inspect("home", denied["id"])
             assert (failed["status"], failed["attempt"], failed["error"]) == (
-                "failed",
+                "queued",
                 1,
-                "secret_unavailable",
+                "handler_failed",
             )
+            assert failed["message"] == "missing private injection"
             health = jobs.list("home", health=True)
             assert value not in json.dumps(health)
             assert any(
                 row["output_preview"] and "[redacted]" in row["output_preview"] for row in health
             )
             events = store.page_events("home")["events"]
-            assert any("secret_unavailable" in event["summary"] for event in events)
+            assert any(event["summary"] == "Secret unavailable: API_KEY" for event in events)
             with sqlite3.connect(docker_homes / "achilles.sqlite3") as db:
                 assert value not in "\n".join(db.iterdump())
                 assert db.execute(

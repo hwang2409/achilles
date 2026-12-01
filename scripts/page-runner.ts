@@ -5,6 +5,7 @@ import { dlopen, ptr, toArrayBuffer } from 'bun:ffi';
 const FRAME = 2 * 1024 * 1024;
 const BODY = 1024 * 1024;
 const LOG = 64 * 1024;
+const MESSAGE = 2048;
 const revisionFile = '/run/achilles-server.mjs';
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const encode = (value: unknown) => JSON.stringify(value);
@@ -70,8 +71,14 @@ async function child() {
     result = typeof exports[name] === 'function'
       ? { value: (await exports[name](input, ctx)) ?? null }
       : { error: 'export_not_found' };
-  } catch {
-    result = { error: 'handler_failed' };
+  } catch (thrown: any) {
+    // The stack goes to the attempt's logs; the bounded message travels with the error code.
+    let message = '';
+    try { message = String(thrown?.message ?? thrown).slice(0, MESSAGE); } catch { /* unprintable */ }
+    let stack = message;
+    try { stack = String(thrown?.stack ?? message); } catch { /* unprintable */ }
+    await new Promise<void>(resolve => process.stderr.write(stack + '\n', () => resolve()));
+    result = message ? { error: 'handler_failed', message } : { error: 'handler_failed' };
   }
   await queue;
   let wire;
@@ -175,6 +182,10 @@ async function invoke(frame, drained: () => void, abort: AbortSignal, capability
         if (['export_not_found', 'handler_failed', 'result_too_large'].includes(result.error)) {
           return { error: result.error, ...detail };
         }
+      }
+      if (result && Object.keys(result).length === 2 && result.error === 'handler_failed'
+          && typeof result.message === 'string' && result.message.length <= MESSAGE) {
+        return { error: result.error, message: result.message, ...detail };
       }
     } catch { /* invalid child response */ }
     return { error: 'handler_protocol', ...detail };

@@ -104,22 +104,26 @@ class PageSecrets:
         return {"name": name, "status": "granted"}
 
     def snapshot(self, db, page_id, declared):
+        """Return granted, readable values and the sorted names left out."""
         directory = self._directory(page_id)
-        values = {}
+        values, missing = {}, []
         for name in declared:
             row = db.execute(
                 "SELECT 1 FROM page_secret WHERE page_id=? AND name=? AND granted=1",
                 (page_id, name),
             ).fetchone()
-            if row is None:
-                raise SecretUnavailable
-            values[name] = self._read(directory, name)
+            try:
+                if row is None:
+                    raise SecretUnavailable
+                values[name] = self._read(directory, name)
+            except SecretUnavailable:
+                missing.append(name)
         stamp = datetime.now(UTC).isoformat()
         db.executemany(
             "UPDATE page_secret SET last_used_at=? WHERE page_id=? AND name=?",
             [(stamp, page_id, name) for name in values],
         )
-        return values
+        return values, sorted(missing)
 
     def _read(self, directory, name):
         if not re.fullmatch(SECRET_NAME, name):

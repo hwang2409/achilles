@@ -293,6 +293,13 @@ _JOB_TOOLS = (
         inputSchema=_JOB_ID_SCHEMA,
     ),
     Tool(
+        name="retry_page_job",
+        description="Queue a new job with a failed job's stored input on the active revision. "
+        "Returns the new job's receipt. The failed job is unchanged; retrying it again "
+        "returns the same retry receipt.",
+        inputSchema=_JOB_ID_SCHEMA,
+    ),
+    Tool(
         name="list_page_schedules",
         description="List this page's schedules, including disabled declarations, "
         "last and next UTC occurrence, and the last enqueue error.",
@@ -787,7 +794,10 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs, webhooks):
                         webhooks.configure, page_id, args["name"], args["action"]
                     )
                 else:
-                    operation = jobs.cancel if params.name == "cancel_page_job" else jobs.inspect
+                    operation = {
+                        "cancel_page_job": jobs.cancel,
+                        "retry_page_job": jobs.retry,
+                    }.get(params.name, jobs.inspect)
                     result = await asyncio.to_thread(operation, page_id, args["id"])
             except ValidationError as exc:
                 result = {"error": error_document(exc)}

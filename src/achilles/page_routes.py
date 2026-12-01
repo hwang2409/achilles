@@ -82,6 +82,10 @@ def _response(value):
 
 
 def _redact(logs):
+    return _scrub(logs)[:2000]
+
+
+def _scrub(logs):
     # Do not forward host or child protocol credentials, common token formats or control bytes.
     logs = re.sub(
         r"(?im)\b(?:bearer\s+\S+|(?:authorization|cookie|api[_-]?key|password|secret|token)\s*[:=].*)",
@@ -89,7 +93,7 @@ def _redact(logs):
         logs,
     )
     logs = re.sub(r"[A-Za-z0-9_+./=-]{32,}", "[redacted]", logs)
-    return "".join(ch for ch in logs if ch in "\n\t" or ch.isprintable()).strip()[:2000]
+    return "".join(ch for ch in logs if ch in "\n\t" or ch.isprintable()).strip()
 
 
 @dataclass
@@ -131,24 +135,24 @@ async def call_page_route(
         result = await runtime.store.activation.run(
             page_id, lambda: call.dispatch(runtime, page_id, args)
         )
-        state, summary = "ok", f"Route returned HTTP {result['status']}"
+        failure = None  # a successful call writes no timeline row
     except (ActivationError, PageRuntimeError) as exc:
         code = exc.code if isinstance(exc, PageRuntimeError) else str(exc)
         result = route_error(code, call.trace_id)
-        state, summary = "error", code
+        failure = code
     except PageStoreError:
         return route_error("route_unavailable", call.trace_id)
     logs = _redact("\n".join(call.logs))
     try:
-        await asyncio.to_thread(
-            runtime.store.record_handler_event,
-            page_id,
-            call.revision,
-            state=state,
-            summary=summary,
-            detail=logs,
-            trace_id=call.trace_id,
-        )
+        if failure is not None:
+            await asyncio.to_thread(
+                runtime.store.record_handler_event,
+                page_id,
+                call.revision,
+                summary=failure,
+                detail=logs,
+                trace_id=call.trace_id,
+            )
     except PageStoreError:
         return route_error("route_unavailable", call.trace_id)
     return {

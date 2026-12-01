@@ -348,15 +348,21 @@ def test_rotation_revoke_and_revision_are_scoped(hook_app):
     ]
 
 
-def test_short_secret_redacts_page_fields_but_not_the_hook_path(hook_app, monkeypatch):
+@pytest.mark.parametrize(("prefix", "expected_job"), [("01", "[redacted]"), ("ed", "")])
+def test_short_secret_redacts_page_fields_but_not_the_hook_path(
+    hook_app, monkeypatch, prefix, expected_job
+):
     application, store = hook_app
+    # A secret that matches the marker must blank the field instead.
+    public_id = prefix * 16
+    with store.transaction() as db:
+        db.execute("UPDATE page_webhook SET public_id=? WHERE name='incoming'", (public_id,))
+    short = SecretRedactor([prefix, "work"])
+    monkeypatch.setattr(store.secrets, "redactor", lambda *_args: short)
     with local(application) as client:
-        path = issue(client, application)["path"]
-        short = SecretRedactor([path.rsplit("/", 1)[1][:2], "work"])
-        monkeypatch.setattr(store.secrets, "redactor", lambda *_args: short)
         shown = issue(client, application)
-    assert shown["path"] == path
-    assert shown["name"] == "incoming" and shown["job"] == "[redacted]"
+    assert shown["path"] == f"/api/hooks/{public_id}"
+    assert shown["name"] == "incoming" and shown["job"] == expected_job
 
 
 def test_revocation_wins_against_a_request_already_reading_its_body(hook_app, monkeypatch):

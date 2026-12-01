@@ -1,15 +1,17 @@
 import asyncio
 import json
+import secrets
 import sqlite3
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
 
 from achilles.page_jobs import ATTEMPT_SECONDS, LEASE_MARGIN, PageJobs, _Lease
-from achilles.page_runtime import PageRuntime, PageRuntimeError
+from achilles.page_runtime import PageRuntime, PageRuntimeError, _Invocation
+from achilles.page_secrets import SecretRedactor
 from achilles.pages import PageStore
 
 
@@ -152,6 +154,75 @@ def test_saturated_runtime_does_not_claim_job(jobs):
         _ACTIVE.release()
     row = jobs.inspect("home", receipt["id"])
     assert (row["status"], row["attempt"], row["lease_expires_at"]) == ("queued", 0, None)
+
+
+def test_failed_job_keeps_redacted_bounded_message_and_log_tail_and_retries(tmp_path):
+    store = PageStore(tmp_path)
+    manifest = {
+        "jobs": [{"name": "count", "export": "count"}, {"name": "ingest", "export": "count"}],
+        "webhooks": {"incoming": {"job": "ingest"}},
+        "secrets": ["API_KEY"],
+    }
+    with store.transaction() as db:
+        db.execute(
+            "INSERT INTO code_revision(page_id,version,source,dependencies,files,created_at) "
+            "VALUES('home',1,'','{}',?,'then')",
+            (json.dumps({"page.json": json.dumps(manifest)}),),
+        )
+        db.execute("UPDATE page SET active_code_revision=1 WHERE id='home'")
+    value = f"synthetic:{secrets.token_hex(8)}"
+    store.change_page_secret("home", "API_KEY", value=value)
+    jobs = PageJobs(PageRuntime(store, "127.0.0.1"))
+    receipt = jobs.enqueue("home", {"name": "count", "input": {"n": 1}})
+    lease = _Lease(jobs, jobs._ready()[0])
+    assert lease._claim()
+    # The real result path: the runner's frame, then the attempt's settle.
+    call = _Invocation(
+        "home", 1, "a" * 32, "b" * 64, time.monotonic() + 60, Future(), lease.logs.append,
+        trace_id=lease.row["trace_id"], redactor=SecretRedactor([value]), job=lease,
+    )  # fmt: skip
+    frame = {"v": 1, "kind": "result", "id": "a" * 32, "token": "b" * 64, "page": "home"}
+    call.accept(
+        frame
+        | {
+            "revision": 1,
+            "error": "handler_failed",
+            "message": f"bad {value} " + "m " * 3000,
+            "logs": "first line\n" + "y " * 20000 + f"\nlast {value}",
+        },
+        time.monotonic(),
+    )
+    error, message = call.result.result()
+    lease.finish(error, None, message)
+
+    failed = jobs.inspect("home", receipt["id"])
+    assert (failed["status"], failed["error"]) == ("failed", "handler_failed")
+    assert failed["message"].startswith("bad [redacted] m m") and len(failed["message"]) <= 2048
+    assert failed["logs"].endswith("last [redacted]") and "first line" not in failed["logs"]
+    assert len(failed["logs"]) <= 16 * 1024
+    listed = jobs.list("home")[0]
+    assert listed["message"] == failed["message"] and "logs" not in listed
+    assert jobs.list("home", health=True)[0]["logs"] == failed["logs"]
+    with closing(sqlite3.connect(tmp_path / "achilles.sqlite3")) as db:
+        assert value not in "\n".join(db.iterdump())
+
+    retried = jobs.retry("home", receipt["id"])
+    assert retried["id"] != receipt["id"]
+    # A repeated retry of one failed job returns the first retry instead of queueing again.
+    repeat = jobs.retry("home", receipt["id"])
+    assert len(jobs.list("home")) == 2, "a second retry queued another job"
+    assert repeat["id"] == retried["id"]
+    health = {job["id"]: job for job in jobs.list("home", health=True)}
+    assert health[receipt["id"]]["retried_by"] == {"id": retried["id"], "status": "queued"}
+    assert health[retried["id"]]["retried_by"] is None
+    again = jobs.inspect("home", retried["id"])
+    assert (again["status"], again["input"], again["message"]) == ("queued", {"n": 1}, None)
+    assert jobs.inspect("home", receipt["id"])["status"] == "failed"
+    with pytest.raises(PageRuntimeError, match="^job_not_failed$"):
+        jobs.retry("home", retried["id"])
+    # A job mapped from a webhook retries by default; others keep one attempt.
+    assert jobs.inspect("home", jobs.enqueue("home", {"name": "ingest"})["id"])["max_attempts"] == 3
+    assert again["max_attempts"] == 1
 
 
 def test_failing_jobs_counts_names_whose_newest_finished_run_failed(jobs):
