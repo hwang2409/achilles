@@ -2,8 +2,8 @@ import { chatDestination, destination, home, pageDestination } from "./destinati
 
 /** The current address an old app address names, or null when `url` is already a current address (it is left as is, with
  * no request). Only an unknown path costs a request: it may be an old page route, so the server resolves it to its page.
- * Old query keys and hashes are dropped. */
-export function legacyAddress(url: { pathname: string; search: string }, fetcher: typeof fetch = fetch): string | Promise<string> | null {
+ * Old query keys and hashes are dropped. A lookup that fails, answers with no page id, or takes over `timeoutMs` goes home. */
+export function legacyAddress(url: { pathname: string; search: string }, fetcher: typeof fetch = fetch, timeoutMs = 5000): string | Promise<string> | null {
   // a chat's session id names it exactly, whichever page or path the old address put it under
   const chat = new URLSearchParams(url.search).get("chat");
   if (chat) return chatDestination(chat, "").path;
@@ -19,7 +19,13 @@ export function legacyAddress(url: { pathname: string; search: string }, fetcher
   if (path === "/chats" || path === "/skills" || path === "/agent-profiles" || /^\/(agents|sessions|projects|mcp)(\/|$)/.test(path)) return home.path;
   try { decodeURIComponent(path); } catch { return home.path; }
   // the server reserves the old place names above, so no page route can hide behind them
-  return fetcher(`/api/pages${path}`, { cache: "no-store" })
-    .then(async (response) => response.ok ? pageDestination(((await response.json()) as { id: string }).id, "").path : home.path)
-    .catch(() => home.path);
+  // the app renders only after this settles, so a hung server must not leave the page blank
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const lookup = fetcher(`/api/pages${path}`, { cache: "no-store", signal: controller.signal }).then(async (response) => {
+    const id = response.ok ? ((await response.json()) as { id?: unknown } | null)?.id : undefined;
+    return typeof id === "string" && id ? pageDestination(id, "").path : home.path;
+  });
+  const timeout = new Promise<string>((resolve) => { timer = setTimeout(resolve, timeoutMs, home.path); });
+  return Promise.race([lookup, timeout]).catch(() => home.path).finally(() => { clearTimeout(timer); controller.abort(); });
 }

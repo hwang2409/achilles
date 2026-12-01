@@ -7,6 +7,8 @@ function lookup() {
   const fetcher = (async (input: string) => {
     asked.push(input);
     if (input === "/api/pages/down") throw new TypeError("network");
+    if (input === "/api/pages/odd") return Response.json({ name: "odd" });
+    if (input === "/api/pages/hung") return new Promise<Response>(() => {});
     const id = pages[input];
     return id ? Response.json({ id }) : new Response("page not found", { status: 404 });
   }) as unknown as typeof fetch;
@@ -72,9 +74,13 @@ describe("legacyAddress", () => {
     ["/team/notes?theme=dark", "/pages/c3d4", "/api/pages/team/notes"],
     ["/gone", "/", "/api/pages/gone"],
     ["/down", "/", "/api/pages/down"],
+    // a 200 answer with no string page id
+    ["/odd", "/", "/api/pages/odd"],
+    // a lookup that never answers goes home after the timeout
+    ["/hung", "/", "/api/pages/hung"],
   ])("%s resolves to %s through one lookup", async (address, expected, request) => {
     const { asked, fetcher } = lookup();
-    expect(await legacyAddress(at(address), fetcher)).toBe(expected);
+    expect(await legacyAddress(at(address), fetcher, 20)).toBe(expected);
     expect(asked).toEqual([request]);
   });
 });
