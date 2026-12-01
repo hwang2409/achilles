@@ -27,6 +27,13 @@ const finished = (job: Job) => ["succeeded", "failed", "cancelled"].includes(job
 // routine rows repeat what the job rows show: route answers, job state changes, schedule and webhook enqueues, runner starts
 const routine = (item: PageEvent) => item.state !== "error" &&
   (["handler", "job", "schedule", "runner"].includes(item.kind) || (item.kind === "webhook" && item.state === "ok"));
+/** Failed jobs, the ones not yet retried (the first opens by default), and the latest non-job error. */
+const failures = (data: Timeline) => {
+  const failedJobs = data.jobs.filter((job) => job.status === "failed");
+  // job failures already show as job rows; the latest other error is the one to read first
+  const latest = data.events.find((event) => event.state === "error" && event.kind !== "job");
+  return { failedJobs, unretried: failedJobs.filter((job) => !job.retried_by), latest };
+};
 const span = (seconds: number) => seconds < 120 ? `${seconds} s` : seconds < 7200 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds / 3600)} h`;
 const every = (schedule: Schedule) => schedule.cron ?? (schedule.interval_seconds ? `every ${span(schedule.interval_seconds)}` : "");
 
@@ -145,10 +152,8 @@ export function PageHealth({ pageId }: { pageId: string }) {
         : <p role="status" className="health-quiet">Reading page health…</p>}
     </section>;
   }
-  const failedJobs = data.jobs.filter((job) => job.status === "failed");
-  // job failures already show as job rows; the latest other error is the one to read first
-  const latest = data.events.find((event) => event.state === "error" && event.kind !== "job");
-  const failing = failedJobs.filter((job) => !job.retried_by).length;
+  const { failedJobs, unretried, latest } = failures(data);
+  const failing = unretried.length;
   const activity = [
     ...data.jobs.filter((job) => job.status !== "failed")
       .map((job) => ({ at: job.created_at * 1000, node: <JobItem key={`j${job.id}`} pageId={pageId} job={job} done={refresh} /> })),
@@ -169,7 +174,7 @@ export function PageHealth({ pageId }: { pageId: string }) {
     {(failedJobs.length > 0 || latest) && <section aria-labelledby="health-failures">
       <h3 id="health-failures">Failures</h3>
       <ul className="health-list">
-        {failedJobs.map((job, index) => <JobItem key={job.id} pageId={pageId} job={job} open={index === 0 && !job.retried_by} done={refresh} />)}
+        {failedJobs.map((job) => <JobItem key={job.id} pageId={pageId} job={job} open={job.id === unretried[0]?.id} done={refresh} />)}
         {latest && <EventItem event={latest} open={!failedJobs.length} />}
       </ul>
     </section>}
