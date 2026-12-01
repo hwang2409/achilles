@@ -18,6 +18,10 @@ git -C .cache/zeta checkout --detach "$(cat zeta.rev)"
 uv sync --project .cache/zeta --frozen
 (cd apps/web && bun run typecheck)
 (cd apps/web && bun run build)
+(cd apps/web-next && bun install --frozen-lockfile)
+bun test --preload ./apps/web-next/src/test-dom.ts ./apps/web-next/src/
+(cd apps/web-next && bun run typecheck)
+(cd apps/web-next && bun run build)
 ZETA_CHECKOUT=$PWD/.cache/zeta bun scripts/real-zeta-gate.ts
 
 start the web app with `uv run achilles serve --host 127.0.0.1 --port 5190` after building the web assets.

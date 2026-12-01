@@ -53,6 +53,13 @@ jobs:
         working-directory: apps/web
       - run: bun run build
         working-directory: apps/web
+      - run: bun install --frozen-lockfile
+        working-directory: apps/web-next
+      - run: bun test --preload ./apps/web-next/src/test-dom.ts ./apps/web-next/src/
+      - run: bun run typecheck
+        working-directory: apps/web-next
+      - run: bun run build
+        working-directory: apps/web-next
 
   gate:
     runs-on: ubuntu-24.04
