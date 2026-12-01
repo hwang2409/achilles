@@ -59,7 +59,8 @@ export function useOneTabStop<T extends HTMLElement>(shown: boolean) {
     demote();
     const watch = new MutationObserver(demote);
     watch.observe(row, { attributes: true, attributeFilter: ["tabindex"] });
-    return () => watch.disconnect();
+    // a row that shows its own content again (a settled steer, an opened group) is fulcrum's tab stop again
+    return () => { watch.disconnect(); row.tabIndex = 0; };
   }, [shown]);
   return ref;
 }

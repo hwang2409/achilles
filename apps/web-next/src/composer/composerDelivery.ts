@@ -37,6 +37,9 @@ export type DeliveryOptions = {
 
 export type ComposerDelivery = {
   getModel(): ComposerModel;
+  /** The delivery id of the message this composer still shows in flight. The one owner of "is this steer pending": the
+   * transcript hides zeta's steer echo with this id, and shows it once the composer lets the row go (zeta sends no live "delivered"). */
+  inFlightId(): string | undefined;
   subscribe(listener: () => void): () => void;
   update(options: DeliveryOptions): void;
   sync(state: ComposerState, defaultValue?: string): void;
@@ -103,6 +106,7 @@ export function createComposerDelivery(options: DeliveryOptions, rows: Omit<Queu
 
   const delivery: ComposerDelivery = {
     getModel: () => model,
+    inFlightId: () => inFlight(model) && model.send?.deliveryId,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

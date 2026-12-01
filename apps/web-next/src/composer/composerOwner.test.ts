@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { createElement } from "react";
 import { createRunStore } from "@fulcrum/core";
 import type { ZetaClient } from "@fulcrum/zeta";
 import type { ActiveChatSnapshot } from "../chat/activeChatOwner";
@@ -8,11 +9,18 @@ import { MAYBE_SENT } from "./composer-machine";
 import * as owner from "./composerOwner";
 import { mountComposer } from "./composerOwner";
 import { createCreateModeOwner } from "../pages/createMode";
+const { cleanup, render } = await import("@testing-library/react");
+const { ReadOnlyTranscript } = await import("../chat/ReadOnlyTranscript");
 
-afterEach(() => sessionStorage.clear());
+// happy-dom has no layout: give the virtual timeline's scroll box a viewport
+const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get() { return this.matches('[data-part="timeline-scroll"]') ? 600 : height?.get?.call(this) ?? 0; } });
+afterAll(() => { if (height) Object.defineProperty(HTMLElement.prototype, "clientHeight", height); else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight"); });
+
+afterEach(() => { sessionStorage.clear(); cleanup(); });
 
 /** `replies`: zeta's scripted answers per method, in order (an Error is thrown; a dropped status with `reason` also reaches the store) */
-function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false, existingMapping = false, opening = false, replies = {} as Record<string, unknown[]> } = {}) {
+function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false, existingMapping = false, opening = false, echo = false, replies = {} as Record<string, unknown[]> } = {}) {
   const id = `session-${pageId}`;
   const store = createRunStore((flush) => flush());
   const ready = (sessionId = id): ActiveChatSnapshot => ({ phase: "ready", pageId, sessionId, store, access: "controller", canWrite: true,
@@ -40,6 +48,8 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
     if (scripted) {
       const { reason } = scripted as { reason?: string };
       if (reason) store.dispatch({ type: "delivery_status", delivery_id: String(params.delivery_id), method: "steer", status: "dropped", content: "", reason });
+      // zeta echoes a steer it takes into the live transcript at once; it has no live event when it reads it later
+      if (echo && method === "steer" && (scripted as { accepted?: boolean }).accepted) store.dispatch({ type: "user_message", text: String(params.text), mode: "steer", delivery_id: String(params.delivery_id) });
       return scripted;
     }
     if (method === "new_session") return { session: { session_id: id } };
@@ -171,17 +181,22 @@ test("an empty selection cannot replace an existing home mapping", async () => {
 const zetaRefuses = (code: number) => Object.assign(new Error(`refused ${code}`), { code });
 const accepted = { accepted: true };
 const delivered = { status: "delivered" };
+const queued = { status: "queued" };
 /** `stop`: Stop, and zeta ends the turn; `again`: the user types the same text again and presses Enter */
-type Step = "enter" | "open" | "fail" | "cancel" | "offline" | "controller" | "stop" | "again";
+type Step = "enter" | "open" | "fail" | "cancel" | "offline" | "controller" | "stop" | "again" | "queued";
 // fail-first on d0f590ba: send -> -32004 -> steer -> -32005 stopped with "no turn is running" (the gate's queued note),
 // and Enter while a new chat opened did nothing: the text stayed in the box and was never sent
-test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; replies?: Record<string, unknown[]>; steps?: Step[]; methods: string[]; queue?: unknown[] }]>([
+/** `shown`: how often the transcript shows the message once it settles (in the composer, never both) */
+test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; replies?: Record<string, unknown[]>; steps?: Step[]; methods: string[]; queue?: unknown[]; shown?: number }]>([
   ["success", { existing: true, methods: ["send"] }],
   ["a turn runs: steer", { existing: true, running: true, replies: { steer: [accepted], delivery_status: [delivered] }, methods: ["steer", "delivery_status"] }],
   ["steer, no turn runs: send", { existing: true, running: true, replies: { steer: [zetaRefuses(-32005)] }, methods: ["steer", "send"] }],
   ["send, a turn runs: steer", { existing: true, replies: { send: [zetaRefuses(-32004)], steer: [accepted], delivery_status: [delivered] }, methods: ["send", "steer", "delivery_status"] }],
   ["send, a turn runs: steer; it ended: send", { existing: true, replies: { send: [zetaRefuses(-32004)], steer: [zetaRefuses(-32005)] }, methods: ["send", "steer", "send"] }],
-  ["a steer its turn ended unread (disconnect): one send", { existing: true, running: true, replies: { steer: [accepted], delivery_status: [{ status: "dropped", reason: "disconnect" }] }, methods: ["steer", "delivery_status", "send"] }],
+  ["a steer its turn ended unread (disconnect): one send", { existing: true, running: true, replies: { steer: [accepted], delivery_status: [{ status: "dropped", reason: "disconnect" }] }, methods: ["steer", "delivery_status", "send"], shown: 1 }],
+  // fail-first on 5fbd3e35: zeta read the steer at the next model step and sent no live event, so the transcript hid it until a reload
+  ["a steer zeta reads mid-turn (no live event): the composer holds it, then the transcript shows it once", { existing: true, running: true,
+    replies: { steer: [accepted], delivery_status: [queued, delivered] }, steps: ["enter", "queued"], methods: ["steer", "delivery_status", "delivery_status"], shown: 1 }],
   ["disconnect at send: maybe sent, never resent", { existing: true, replies: { send: [new Error("socket closed")] }, methods: ["send"], queue: [{ text: "hello", failed: MAYBE_SENT }] }],
   ["disconnect at the steer retry: maybe sent", { existing: true, replies: { send: [zetaRefuses(-32004)], steer: [new Error("socket closed")] }, methods: ["send", "steer"], queue: [{ text: "hello", failed: MAYBE_SENT }] }],
   ["disconnect at the steer's status: maybe sent", { existing: true, running: true, replies: { steer: [accepted], delivery_status: [new Error("socket closed")] }, methods: ["steer", "delivery_status"], queue: [{ text: "hello", failed: MAYBE_SENT }] }],
@@ -191,15 +206,30 @@ test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; r
   ["duplicate Enter: one send", { existing: true, steps: ["enter", "enter"], methods: ["send"] }],
   // fail-first on 2f1c7bdf: the stopped steer became a "not sent" row and the next message only queued behind it
   ["Stop while a steer is pending: the steer goes, and the next message sends", { existing: true, running: true,
-    replies: { steer: [accepted], delivery_status: [{ status: "dropped", reason: "abort" }] }, steps: ["enter", "stop", "again"], methods: ["steer", "abort", "delivery_status", "send"] }],
-])("delivery: %s", async (_, { existing = false, opening = false, running = false, replies, steps = ["enter"], methods, queue = [] }) => {
-  const f = fixture(`delivery-${existing}-${opening}`, { existing, opening, replies });
+    replies: { steer: [accepted], delivery_status: [{ status: "dropped", reason: "abort" }] }, steps: ["enter", "stop", "again"], methods: ["steer", "abort", "delivery_status", "send"], shown: 1 }],
+])("delivery: %s", async (_, { existing = false, opening = false, running = false, replies, steps = ["enter"], methods, queue = [], shown }) => {
+  const f = fixture(`delivery-${existing}-${opening}`, { existing, opening, replies, echo: shown !== undefined });
   if (running) f.store.dispatch({ type: "turn_start" });
   const slot = f.mount();
+  // the transcript renders as zeta's replies come in, as in the app: React flushes its updates itself, outside act()
+  const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const wasAct = actEnvironment.IS_REACT_ACT_ENVIRONMENT;
+  actEnvironment.IS_REACT_ACT_ENVIRONMENT = false;
+  const rendered = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const ui = shown === undefined ? null : render(createElement("div", { style: { height: "600px", display: "flex" } }, createElement(ReadOnlyTranscript, { store: f.store, sessionId: f.id, cwd: null, delivery: slot.delivery })));
+  const inTranscript = () => (ui?.container.textContent ?? "").split("hello").length - 1;
   try {
     slot.delivery.edit("hello");
     const sends: Promise<void>[] = [];
     for (const step of steps) {
+      if (step === "queued") {
+        // zeta holds the steer for its next model step: it is the composer's row only
+        for (let tick = 0; tick < 20 && !f.rpc.some(([method]) => method === "delivery_status"); tick++) await new Promise((resolve) => setTimeout(resolve, 5));
+        await rendered();
+        expect(slot.delivery.getModel().queue.map((row) => row.text)).toEqual(["hello"]);
+        expect(inTranscript()).toBe(0);
+        continue;
+      }
       if (step === "enter") sends.push(slot.delivery.submit());
       else if (step === "open") f.activeChat.select({ pageKey: `delivery-${existing}-${opening}` });
       else if (step === "fail") f.chat(() => ({ phase: "error", error: "page not found" }));
@@ -214,7 +244,9 @@ test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; r
     // every request of one message carries its text, and the chat's model gets it exactly once
     expect(f.rpc.filter(([method]) => method === "send" || method === "steer").every(([, params]) => params.text === "hello")).toBe(true);
     expect(slot.delivery.getModel()).toMatchObject({ draft: "", queue });
-  } finally { slot.dispose(); localStorage.clear(); }
+    await rendered();
+    if (shown !== undefined) expect(inTranscript()).toBe(shown);
+  } finally { slot.dispose(); localStorage.clear(); f.store.dispose(); actEnvironment.IS_REACT_ACT_ENVIRONMENT = wasAct; }
 });
 
 type Snapshot = ActiveChatSnapshot;

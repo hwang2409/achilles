@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ZetaError } from "@fulcrum/zeta";
 import { MAYBE_SENT } from "../composer/composer-machine";
-import { confirmSteerDelivery, deliverChatMessage, DroppedSteerDeliveryError, trackQueuedSteer } from "./message";
+import { confirmSteerDelivery, deliverChatMessage, DroppedSteerDeliveryError } from "./message";
 
 describe("steer delivery confirmation", () => {
   test.each([
@@ -86,23 +86,5 @@ describe("message delivery tracking", () => {
     else await delivery;
     expect(log).toEqual(expected);
     if (accepted !== undefined) expect(recorded, "times the chat was recorded as messaged").toBe(accepted);
-  });
-
-  test.each([
-    { name: "resolves", outcome: async () => "steer" },
-    { name: "rejects with a network error", outcome: async () => { throw new Error("socket closed"); } },
-    { name: "rejects with a second refusal", outcome: async () => { throw refused(-32005); } },
-    { name: "rejects with a dropped steer", outcome: async () => { throw new DroppedSteerDeliveryError("dropped"); } },
-  ])("the queued id leaves the set when the send $name", async ({ outcome }) => {
-    const queued = new Set<string>();
-    let whileSending: string[] = [];
-    const result = trackQueuedSteer(async (track) => {
-      track("d1");
-      whileSending = [...queued];
-      return outcome();
-    }, (id) => queued.add(id), (id) => queued.delete(id));
-    await result.catch(() => {});
-    expect(whileSending).toEqual(["d1"]);
-    expect([...queued]).toEqual([]);
   });
 });
