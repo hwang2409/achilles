@@ -134,7 +134,7 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
     {ready && <span hidden data-session-id={ready.sessionId} />}
     <ApprovalContext.Provider value={approvals}>
       <AuthRecoveryContext.Provider value={authRecovery}>
-        <ChatTranscript owner={owner} connection={connection} sessionId={sessionId} empty={empty} />
+        <ChatTranscript owner={owner} connection={connection} sessionId={sessionId} empty={empty} delivery={slot?.delivery} />
       </AuthRecoveryContext.Provider>
     </ApprovalContext.Provider>
     {build && ready && <BuildReceipt pageId={ready.pageId} sessionId={ready.sessionId} store={ready.store} retry={retry} open={build} />}

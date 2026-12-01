@@ -70,3 +70,22 @@ test("a pending approval is the one accent block; once decided, its tool row say
     store.dispose();
   }
 });
+
+// zeta's history cuts a long reply, so a code fence can lose its closing ``` (ux batch 5, major 4)
+test("a code block from history is never streaming, even when the cut text has no closing fence", async () => {
+  const code = Array.from({ length: 12 }, (_, line) => `line ${line} of a synthetic log`).join("\n");
+  const store = createRunStore((flush) => flush());
+  for (const event of fromZetaHistory([
+    { id: "u-1", role: "user", content: [{ type: "text", text: "show the log" }], tool_result: null },
+    { id: "a-1", role: "assistant", content: [{ type: "text", text: `here:\n\n\`\`\`text\n${code}` }], tool_result: null },
+  ])) store.dispatch(event);
+  try {
+    const ui = render(<div style={{ height: "600px", display: "flex" }}><ReadOnlyTranscript store={store} sessionId="s-1" cwd={null} /></div>);
+    await act(async () => {});
+    expect(ui.container.querySelector('[data-part="md-code-block"]')).not.toBeNull();
+    expect(ui.container.querySelectorAll('[data-state="streaming"]').length).toBe(0);
+    expect(ui.container.textContent).not.toContain("streaming");
+  } finally {
+    store.dispose();
+  }
+});

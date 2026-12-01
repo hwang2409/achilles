@@ -1,8 +1,9 @@
 import type { createRunStore } from "@fulcrum/core";
-import { Fallback, RunProvider, subAgentRow, Timeline, toolSummary, useItem, type Renderers, type TimelineViewport, type ToolItem } from "@fulcrum/react";
-import type { ComponentProps } from "react";
+import { Fallback, RunProvider, subAgentRow, Timeline, toolSummary, useItem, useItemSelector, useRunStatus, type Renderers, type TimelineViewport, type ToolItem } from "@fulcrum/react";
+import { createContext, useContext, useSyncExternalStore, type ComponentProps } from "react";
+import type { ComposerDelivery } from "../composer/composerDelivery";
 import { ApprovalActions } from "./ApprovalActions";
-import { ToolDisclosure } from "./CompactTool";
+import { ToolDisclosure, useOneTabStop } from "./CompactTool";
 import { renderers } from "./renderers";
 import "@fulcrum/react/styles.css";
 import "@fulcrum/highlight/styles.css";
@@ -42,18 +43,40 @@ function SubAgentRow({ id }: { id: string }) {
   </div>;
 }
 
-// no user renderer: fulcrum's default user row has no "branch from here"
-const readRenderers: Renderers = { ...renderers, approval: ReadApproval, sub_agent: SubAgentRow };
+// the composer's in-flight message: its steer echo shows here only once the composer lets the row go
+const InFlightContext = createContext<string | undefined>(undefined);
+const noSubscribe = () => () => {};
+const none = () => undefined;
+
+function UserRow({ id }: { id: string }) {
+  const steer = useItemSelector(id, (item) => item?.type === "user" && item.event.type === "user_message" && item.event.mode === "steer" ? item.event.delivery_id : undefined);
+  const inFlight = useContext(InFlightContext);
+  const pending = steer !== undefined && steer === inFlight;
+  const ref = useOneTabStop<HTMLDivElement>(pending);
+  return pending ? <div ref={ref} data-part="row-empty" hidden /> : <Fallback id={id} />;
+}
+
+/** One quiet line under the transcript while a turn runs, so a turn that has not written anything yet still shows. */
+function TurnActivity() {
+  return useRunStatus() === "running" ? <p className="turn-activity" role="status">Working…</p> : null;
+}
+
+// fulcrum's default user row (Fallback) has no "branch from here"
+const readRenderers: Renderers = { ...renderers, user: UserRow, approval: ReadApproval, sub_agent: SubAgentRow };
 
 /** The chat's transcript: no composer or branch; approval answers only through an ApprovalContext. Its parent must give it a definite height. */
-export function ReadOnlyTranscript({ store, loadMedia, sessionId, cwd, initialViewport }: {
+export function ReadOnlyTranscript({ store, loadMedia, sessionId, cwd, initialViewport, delivery }: {
   store: ReturnType<typeof createRunStore>; loadMedia?: ComponentProps<typeof RunProvider>["loadMedia"]; sessionId: string; cwd: string | null;
+  /** this chat's composer owner: the steer it shows in flight is not drawn twice */
+  delivery?: Pick<ComposerDelivery, "subscribe" | "inFlightId"> | null;
   /** where a new store opens; without it, at the newest message */
   initialViewport?: TimelineViewport;
 }) {
+  const inFlight = useSyncExternalStore(delivery?.subscribe ?? noSubscribe, delivery?.inFlightId ?? none);
   return <div className="transcript">
-    <RunProvider store={store} loadMedia={loadMedia}><ToolDisclosure sessionId={sessionId} cwd={cwd}>
+    <RunProvider store={store} loadMedia={loadMedia}><ToolDisclosure sessionId={sessionId} cwd={cwd}><InFlightContext.Provider value={inFlight}>
       <Timeline renderers={readRenderers} virtual initialViewport={initialViewport} aria-label="transcript" />
-    </ToolDisclosure></RunProvider>
+      <TurnActivity />
+    </InFlightContext.Provider></ToolDisclosure></RunProvider>
   </div>;
 }

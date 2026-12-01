@@ -5,7 +5,7 @@ export type ApprovalStore = {
   getItem(id: string): unknown;
 };
 type WritableApprovalStore = ApprovalStore & {
-  dispatch(event: { type: "approval_end"; request_id: string; data: { decision: "allow" | "deny" } }): void;
+  dispatch(event: { type: "approval_end"; request_id: string; decision: ApprovalMethod; data: { decision: "allow" | "deny" } }): void;
 };
 export type ApprovalClient = {
   request(method: ApprovalMethod, params: Record<string, unknown>, options: { timeoutMs: number }): Promise<unknown>;
@@ -27,7 +27,8 @@ export function createApprovalDecider(client: ApprovalClient, store: WritableApp
   return async (method: ApprovalMethod, requestId: string, always = false) => {
     try {
       const result = await client.request(method, { request_id: requestId, ...(always ? { scope: "always_tool" } : {}) }, { timeoutMs: 15_000 });
-      store.dispatch({ type: "approval_end", request_id: requestId, data: { decision: method === "approve" ? "allow" : "deny" } });
+      // `decision` is what the tool row reads (Denied, not a failure); `data` is zeta's own word for it
+      store.dispatch({ type: "approval_end", request_id: requestId, decision: method, data: { decision: method === "approve" ? "allow" : "deny" } });
       return result;
     } catch (error) {
       if ((error as { code?: unknown }).code === -32006) throw new ApprovalExpired();

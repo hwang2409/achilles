@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ComponentProps } from "react";
 import type { LoadMedia } from "@fulcrum/react";
 import type { Connection } from "../zeta/connection";
 import { Button } from "../layout/Button";
@@ -41,7 +41,9 @@ function presentation(chat: Chat, sessionId: string | null, observer: boolean, e
 }
 
 /** The chat a tab names, read-only: its transcript (kept while it reopens or zeta is away), or one plain line for why there is none. */
-export function ChatTranscript({ owner, connection, sessionId, empty = "No messages yet." }: { owner: ActiveChatOwner; connection: Connection; sessionId: string | null; empty?: string }) {
+export function ChatTranscript({ owner, connection, sessionId, empty = "No messages yet.", delivery }: {
+  owner: ActiveChatOwner; connection: Connection; sessionId: string | null; empty?: string; delivery?: ComponentProps<typeof ReadOnlyTranscript>["delivery"];
+}) {
   const chat = useActiveChat(owner);
   const client = connection.client;
   const loadMedia = useMemo<LoadMedia | undefined>(() => {
@@ -54,6 +56,6 @@ export function ChatTranscript({ owner, connection, sessionId, empty = "No messa
       <p>{notice.text}</p>
       {notice.retry && <Button className="btn" onClick={owner.retry}>Try again</Button>}
     </div>}
-    {shown && <ReadOnlyTranscript key={shown.sessionId} store={shown.store} loadMedia={loadMedia} sessionId={shown.sessionId} cwd={shown.cwd} />}
+    {shown && <ReadOnlyTranscript key={shown.sessionId} store={shown.store} loadMedia={loadMedia} sessionId={shown.sessionId} cwd={shown.cwd} delivery={delivery} />}
   </>;
 }

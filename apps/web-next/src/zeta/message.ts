@@ -165,21 +165,6 @@ function accepted(result: unknown) {
   throw new RefusedError(`zeta did not accept this message (${JSON.stringify(result) ?? "no reply"}).`);
 }
 
-// marks a steer as queued from the moment its delivery id is tracked until the send settles (resolve or reject);
-// zeta has no live "delivered" event, so this settle is the only thing that un-hides the delivered steer
-export async function trackQueuedSteer<T>(
-  send: (track: (id: string) => void) => Promise<T>,
-  add: (id: string) => void,
-  remove: (id: string) => void,
-): Promise<T> {
-  const tracked: string[] = [];
-  try {
-    return await send((id) => { tracked.push(id); add(id); });
-  } finally {
-    for (const id of tracked) remove(id);
-  }
-}
-
 export async function confirmSteerDelivery(
   client: Pick<ZetaClient, "request">,
   deliveryId: string,

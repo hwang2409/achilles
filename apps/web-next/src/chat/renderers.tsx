@@ -1,6 +1,7 @@
 import { createHighlighter } from "@fulcrum/highlight";
+import { parseMarkdown, type Block } from "@fulcrum/markdown";
 import { Markdown, type Fences, type MarkdownProps } from "@fulcrum/markdown/react";
-import { useContext } from "react";
+import { useContext, useMemo } from "react";
 import { Fallback, Message, Notification, useItem, useItemSelector, type Renderers } from "@fulcrum/react";
 import { CodeFence } from "./CodeFence";
 import { CompactTool, useOneTabStop } from "./CompactTool";
@@ -13,7 +14,26 @@ import { AuthRecovery, AuthRecoveryContext } from "./AuthRecovery";
 const highlight = createHighlighter();
 addEventListener("pagehide", () => highlight.dispose(), { once: true });
 const fences: Fences = new Proxy({}, { get: () => CodeFence });
-export const RichMarkdown = (props: MarkdownProps) => <Markdown {...props} highlight={highlight} fences={fences} />;
+export function RichMarkdown(props: MarkdownProps) {
+  const source = useMemo(() => props.streaming ? props.source : closeFence(props.source), [props.source, props.streaming]);
+  return <Markdown {...props} source={source} highlight={highlight} fences={fences} />;
+}
+const endsOpen = (blocks: readonly Block[]): boolean => {
+  const last = blocks.at(-1);
+  if (last?.type === "code") return !!last.open;
+  if (last?.type === "blockquote") return endsOpen(last.children);
+  return last?.type === "list" ? endsOpen(last.items.at(-1)?.children ?? []) : false;
+};
+// fulcrum reads a fence with no closing line as still streaming (a live viewer that follows its tail). A finished
+// message can still end inside a fence (zeta cuts long history text), so it gets the closing line it lost.
+function closeFence(source: string) {
+  if (!endsOpen(parseMarkdown(source))) return source;
+  for (const mark of ["`", "~"]) {
+    const closed = `${source}\n${mark.repeat(64)}\n`;
+    if (!endsOpen(parseMarkdown(closed))) return closed;
+  }
+  return source;
+}
 export function ErrorRow({ id }: { id: string }) {
   const item = useItem(id);
   const recovery = useContext(AuthRecoveryContext);

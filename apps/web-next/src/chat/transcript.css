@@ -1,6 +1,8 @@
 /* The chat transcript: fulcrum's parts in the monochrome reading column. Tokens: layout/tokens.css. */
-.transcript { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; }
-.transcript > [data-part="timeline-frame"] { height: 100%; }
+.transcript { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+.transcript > [data-part="timeline-frame"] { flex: 1 1 0; min-height: 0; }
+/* the running turn's quiet line: its own row under the scroll box, in the reading column */
+.transcript > .turn-activity { flex: none; width: min(var(--reading), calc(100% - var(--s-48))); margin: 0 auto; padding-block: var(--s-4) var(--s-8); background: var(--g-2); color: var(--fg-3); font: var(--text-small) / var(--leading-ui) var(--font-ui); }
 .transcript [data-part="timeline"] { padding-block: var(--s-24) var(--s-16); background: var(--g-2); font: var(--text-reading) / var(--leading-reading) var(--font-ui); font-variant-ligatures: normal; }
 /* virtual rows are absolutely placed and ignore the timeline padding, so each row takes the reading column itself */
 .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: min(var(--reading), calc(100% - var(--s-48))); margin-inline: auto; }
@@ -35,6 +37,12 @@
 .transcript [data-part="message"] > [data-part="code-fence"] { margin-inline-end: calc(-1 * var(--cursor-gutter)); }
 .transcript [data-part="code-fence"] [data-part="md-code-block"] { margin: 0; border: 0; border-radius: 0; background: transparent; }
 .transcript [data-part="code-fence"] [data-part="md-code-block"]::before { display: none; }
+/* a large fence is fulcrum's viewer, which has its own language and copy head: one head per block */
+.transcript [data-part="code-fence"]:has([data-size="large"]) > [data-part="code-fence-head"] { display: none; }
+.transcript [data-part="code-fence"] [data-part="text-viewer"] { background: transparent; }
+.transcript [data-part="code-fence"] [data-part="text-viewer-head"] { border-bottom: var(--rule) solid var(--line); background: transparent; color: var(--fg-3); font-family: var(--font-mono); }
+/* a scroll box in the reading column takes the wheel only while it can scroll that way; then the transcript moves */
+.transcript [data-part="text-viewer"] { overscroll-behavior-y: auto; }
 /* a scroll box clips an outer ring (code-fence hides overflow), so its ring sits inside */
 .transcript :is([data-part="md-code-block"], [data-part="md-table"]):focus-visible { outline-offset: calc(-1 * var(--s-2)); }
 /* boxes that scroll sideways show a firm bar where the browser draws a styled one: overlay bars hide that long lines go on */
@@ -139,7 +147,8 @@
   .transcript .approval .btn:not(.primary, [aria-disabled="true"]):hover { background: var(--hover); }
 }
 @media (max-width: 53rem) {
-  .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: calc(100% - var(--s-16) * 2); }
+  .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]),
+  .transcript > .turn-activity { width: calc(100% - var(--s-16) * 2); }
   .transcript-state { width: calc(100% - var(--s-16) * 2); }
   .transcript [data-part="tool-header"],
   .transcript [data-part="code-fence-head"] button,
