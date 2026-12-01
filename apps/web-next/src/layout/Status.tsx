@@ -56,11 +56,10 @@ export function Status({ view, readOnly, approvals, mode }: { view: ConnectionVi
     {/* narrow widths hide "controller", the usual case; read-only stays */}
     {!view.problem && view.word === "connected" && <span className={readOnly ? undefined : "context"}>{readOnly ? "read-only" : "controller"}</span>}
     <span className="grow" />
-    {/* while it is on, create mode shows here on every tab and turns off with one click; a change is announced */}
-    <span className="mode-state" role="status">{mode.on
-      ? <Button className="mode" aria-pressed="true" aria-disabled={mode.pending || undefined} title="Turn off create mode (Ctrl or Command+.)"
-        onClick={mode.toggle}>create mode · {mode.title}</Button>
-      : mode.on === false && <span className="sr-only">create mode off · {mode.title}</span>}</span>
+    {/* the shown page's create mode, a visible on/off toggle on every tab; a change is announced */}
+    <span className="mode-state" role="status">{mode.on !== null && <Button className="mode" aria-pressed={mode.on} aria-disabled={mode.pending || undefined}
+      title={`Turn ${mode.on ? "off" : "on"} create mode (Ctrl or Command+.)`} onClick={mode.toggle}>
+      {mode.on ? `create mode on · ${mode.title}` : "create mode off"}</Button>}</span>
     {approvals > 0 && <span className="attention">{approvals} {approvals === 1 ? "approval" : "approvals"}</span>}
     <span className={view.problem ? "attention" : undefined} role="status">{view.word}</span>
   </footer>;
