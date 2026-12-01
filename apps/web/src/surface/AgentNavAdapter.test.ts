@@ -249,16 +249,16 @@ test("the day after clocks spring forward, yesterday's chats sit under yesterday
   }
 });
 
-test("an open chat is the one selection: its row is filled and the Chats place is not", async () => {
+test("an open chat is the one selection: its row is filled and the Home place is not", async () => {
   const sidebar = await mountSidebar(chats, "open");
   const place = sidebar.querySelector('.place-link[aria-current="page"]')!;
   const current = sidebar.querySelector(".chat-row.current")!;
   expect(current.getAttribute("data-chat-id")).toBe("open");
   expect(fill(getComputedStyle(current).backgroundColor)).not.toBe("transparent");
-  expect({ place: place.getAttribute("aria-label"), fill: fill(getComputedStyle(place).backgroundColor) }).toEqual({ place: "chats", fill: "transparent" });
+  expect({ place: place.getAttribute("aria-label"), fill: fill(getComputedStyle(place).backgroundColor) }).toEqual({ place: "home", fill: "transparent" });
 });
 
-test("with no chat open the Chats place keeps its fill", async () => {
+test("with no chat open the Home place keeps its fill", async () => {
   const sidebar = await mountSidebar(chats, null);
   expect(sidebar.querySelector(".chat-row.current")).toBeNull();
   expect(fill(getComputedStyle(sidebar.querySelector('.place-link[aria-current="page"]')!).backgroundColor)).not.toBe("transparent");

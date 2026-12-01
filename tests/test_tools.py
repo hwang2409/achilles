@@ -100,6 +100,17 @@ def test_update_schema_requires_record_revision(tmp_path):
     assert caught.value.expected == "required integer property: revision"
 
 
+@pytest.mark.parametrize("combinator", ["oneOf", "anyOf", "allOf"])
+def test_tool_input_schema_rejects_top_level_combinators(tmp_path, combinator):
+    schema = {**BUNDLE["input_schema"], combinator: [{"required": ["text"]}]}
+    store = PageStore(tmp_path)
+    store.set_create_mode("home", True)
+    with pytest.raises(ValidationError) as caught:
+        store.create_tool("home", {**BUNDLE, "input_schema": schema})
+    assert caught.value.path == "/input_schema"
+    assert caught.value.expected == "no top-level oneOf, anyOf, or allOf"
+
+
 @pytest.mark.parametrize(
     "bundle",
     [
@@ -178,14 +189,15 @@ def test_additional_property_errors_never_echo_user_keys(tmp_path, extra_key):
     )
 
 
-def test_sqlite_is_owned_by_pages_module():
+def test_sqlite_is_owned_by_page_storage_modules():
     source_root = __import__("pathlib").Path(__file__).parents[1] / "src"
     offenders = [
         path
         for path in source_root.rglob("*.py")
-        if path.name != "pages.py" and "import sqlite3" in path.read_text()
+        if path.name not in {"pages.py", "page_data.py", "page_jobs.py", "page_webhooks.py"}
+        and "import sqlite3" in path.read_text()
     ]
-    assert not offenders, "keep sqlite3 ownership in src/achilles/pages.py"
+    assert not offenders, "keep sqlite3 ownership in the page storage modules"
 
 
 def test_legacy_tool_uses_derived_output_schema_at_call_time(tmp_path):

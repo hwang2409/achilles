@@ -42,8 +42,7 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
   const missingLogin = useMissingLogin(client);
   const prompt = useRef<HTMLTextAreaElement>(null);
   const submit = useRef<HTMLButtonElement>(null);
-  const { catalog, pageCatalog } = nav;
-  const made = pageCatalog.items?.filter((page) => page.created_by_route != null);
+  const { catalog } = nav;
   const rows = groupTries(activity.rows);
   // a failed start from the form or from "Try again" puts focus in the box, above the error
   useEffect(() => {
@@ -74,7 +73,7 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
           <textarea ref={prompt} aria-label="describe your page" aria-describedby="create-build-status" value={build.draft}
             readOnly={build.pending || build.locked} placeholder="a page to track…" onChange={(event) => build.setDraft(event.target.value)} />
           <div className="create-form-actions">
-            <span data-testid="build-facts">create on · runs in a new chat · {build.approvalMode === "ask" ? "ask before running tools" : build.approvalMode === "allow" ? "auto-approve tools" : "checking approval mode…"}</span>
+            <span data-testid="build-facts">runs in a new chat · {build.approvalMode === "ask" ? "ask before running tools" : build.approvalMode === "allow" ? "auto-approve tools" : "checking approval mode…"}</span>
             <button ref={submit} type="submit" aria-disabled={build.unavailable || !build.draft.trim()} aria-busy={build.unavailable || undefined}>{build.unavailable ? "starting…" : build.error ? "retry build" : "build page"}</button>
           </div>
           <div id="create-build-status" className="create-build-status" role={build.error ? "alert" : "status"}>
@@ -96,12 +95,6 @@ export function CreateLanding({ build, nav, activity, client }: { activity: Buil
           {!rows.length ? catalog.error ? <p>Could not load builds. <Button onClick={catalog.reload}>Retry</Button></p>
             : catalog.loading ? <p role="status">Reading recent builds…</p> : <p>Your builds will show in this list. Describe a page above and press build page.</p>
             : <ul>{rows.slice(0, 4).map((row) => <BuildCard key={row.chat.session_id} row={row} onScreen={activity.onScreen} tryAgain={tryAgain} locked={build.locked} />)}</ul>}
-        </section>
-        <section aria-labelledby="create-made">
-          <header><h2 id="create-made">Made here</h2><a href={surfaceHref("/pages")}>All pages</a></header>
-          {pageCatalog.error ? <p>Could not load pages.</p> : made === undefined ? <p role="status">Reading pages…</p>
-            : !made.length ? <p>Pages you build appear here.</p>
-            : <ul className="create-made">{made.map((page) => <li key={page.id}><a href={surfaceHref(page.route)}><strong>{page.title}</strong><small>{page.route}</small></a></li>)}</ul>}
         </section>
       </div>
     </div>

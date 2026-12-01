@@ -22,6 +22,11 @@ test("accepts only this opaque frame and declared record methods", () => {
   expect(acceptsBridgeMessage(event({ ...valid, method: "delete", id: "r1" }), source, "home", 3)).toBeTrue();
   expect(acceptsBridgeMessage(event({ ...valid, method: "delete" }), source, "home", 3)).toBeFalse();
   expect(acceptsBridgeMessage(event({ ...valid, method: "drop", id: "r1" }), source, "home", 3)).toBeFalse();
+  const route = { pageId: "home", revision: 3, requestId: "2", serverRequest: { path: "/sample", method: "GET" } };
+  expect(acceptsBridgeMessage(event(route), source, "home", 3)).toBeTrue();
+  expect(acceptsBridgeMessage(event(route, "null", {} as Window), source, "home", 3)).toBeFalse();
+  expect(acceptsBridgeMessage(event(route), source, "home", 4)).toBeFalse();
+  expect(acceptsBridgeMessage(event(route, "null", null), null, "home", 3)).toBeFalse();
 });
 
 test("a page that moves to a new revision while open reloads its frame, so records calls still answer", async () => {
@@ -32,7 +37,10 @@ test("a page that moves to a new revision while open reloads its frame, so recor
   const loadedWith = new WeakMap<HTMLIFrameElement, number>();
   const frameOf = (view: ReturnType<typeof render>, revision: number) => {
     const frame = view.container.querySelector("iframe")!;
-    if (!loadedWith.has(frame)) loadedWith.set(frame, revision);
+    if (!loadedWith.has(frame)) {
+      loadedWith.set(frame, revision);
+      Object.defineProperty(frame, "contentWindow", { value: { postMessage() {} } });
+    }
     return frame;
   };
   const view = render(createElement(PageFrame, { pageId: "home", credential: "c", revision: 1 }));
@@ -56,6 +64,7 @@ test("switching to another page at the same revision drops the old page's error 
   const view = render(createElement(PageFrame, { pageId: "a", credential: "c", revision: 1 }));
   try {
     const frame = view.container.querySelector("iframe")!;
+    Object.defineProperty(frame, "contentWindow", { value: { postMessage() {} } });
     await act(async () => {
       dispatchEvent(new MessageEvent("message", { origin: "null", source: frame.contentWindow, data: { pageId: "a", revision: 1, runtimeError: "boom" } }));
     });
@@ -84,6 +93,38 @@ test("a failed records call replies ok:false with {detail}, so the page's promis
     expect(view.container.querySelector(".page-error")).toBeNull();
   } finally {
     view.unmount();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("live pulls require the current document and leave at most one fetch in flight", async () => {
+  const originalFetch = globalThis.fetch;
+  let count = 0;
+  let release!: (response: Response) => void;
+  globalThis.fetch = (() => { count++; return new Promise<Response>(resolve => { release = resolve; }); }) as typeof fetch;
+  const view = render(createElement(PageFrame, { pageId: "home", credential: "c", revision: 3 }));
+  const replies: unknown[] = [];
+  try {
+    const frame = view.container.querySelector("iframe")!;
+    Object.defineProperty(frame, "contentWindow", { value: source });
+    const port = { postMessage: (message: unknown) => replies.push(message), close() {} } as unknown as MessagePort;
+    const data = { pageId: "home", revision: 3, eventsAfter: null };
+    const pull = (overrides: Partial<MessageEventInit> = {}) =>
+      dispatchEvent(new MessageEvent("message", { data, origin: "null", source, ports: [port], ...overrides }));
+    pull({ source: {} as Window });
+    pull({ data: { ...data, revision: 2 } });
+    pull({ data: { ...data, pageId: "other" } });
+    pull({ ports: [] });
+    expect(count).toBe(0);
+    pull();
+    pull();
+    expect(count).toBe(1);
+    expect(replies).toEqual([{ ok: false, result: "retry" }]);
+    await act(async () => { release(Response.json({ events: [{ page_id: "other" }] })); });
+    expect(replies).toEqual([{ ok: false, result: "retry" }, { ok: false, result: "stop" }]);
+  } finally {
+    view.unmount();
+    release?.(Response.json({ events: [] }));
     globalThis.fetch = originalFetch;
   }
 });

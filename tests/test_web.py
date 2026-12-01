@@ -550,26 +550,26 @@ def test_session_mapping_is_atomic_and_private(monkeypatch, tmp_path: Path) -> N
     home = tmp_path / "achilles"
     home.mkdir(mode=0o755)
     monkeypatch.setenv("ACHILLES_HOME", str(home))
-    client = chat_client()
-    assert (
-        client.put("/api/pages/home/session", json={"session_id": "session-a"}).status_code == 200
-    )
+    with chat_client() as client:
+        assert (
+            client.put("/api/pages/home/session", json={"session_id": "session-a"}).status_code
+            == 200
+        )
 
-    def save(value: str):
-        with chat_client() as active:
-            return active.put(
+        def save(value: str):
+            return client.put(
                 "/api/pages/home/session",
                 json={"expected_session_id": "session-a", "session_id": value},
             )
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        responses = list(pool.map(save, ("session-b", "session-c")))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(save, ("session-b", "session-c")))
     assert [response.status_code for response in responses].count(200) == 1
     assert [response.status_code for response in responses].count(409) == 1
     assert home.stat().st_mode & 0o777 == 0o700
     assert (home / "achilles.sqlite3").stat().st_mode & 0o777 == 0o600
     with sqlite3.connect(home / "achilles.sqlite3") as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 12
     for sidecar in (home / "achilles.sqlite3-wal", home / "achilles.sqlite3-shm"):
         if sidecar.exists():
             assert sidecar.stat().st_mode & 0o777 == 0o600
@@ -1907,7 +1907,7 @@ def test_chats_from_a_database_without_the_sent_marker_stay_listed(tmp_path: Pat
         "untitled": (True, None, None),
     }
     with sqlite3.connect(home / "achilles.sqlite3") as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 12
 
 
 def test_versions_lists_tool_versions_with_the_active_one(tmp_path: Path) -> None:
@@ -2197,6 +2197,36 @@ def _mcp(client, token: str):
     return rpc
 
 
+def test_query_page_db_redacts_current_secret_before_result_limit(tmp_path, monkeypatch):
+    from test_page_secrets import _declare
+
+    from achilles import page_data
+
+    value = "x" * 256
+    store = PageStore(tmp_path / "achilles")
+    _declare(store)
+    store.change_page_secret("home", "API_KEY", value=value)
+    with sqlite3.connect(store.root / "pages" / "home" / "data.sqlite3") as db:
+        db.execute("CREATE TABLE test_values(value TEXT)")
+        db.execute("INSERT INTO test_values VALUES (?)", (value,))
+    token = store.ensure_credential("home")
+    with TestClient(homes.app(), client=("127.0.0.1", 1234)) as client:
+        rpc = _mcp(client, token)
+        query = {
+            "name": "query_page_db",
+            "arguments": {"sql": f'SELECT value AS "{value}" FROM test_values'},
+        }
+
+        def result():
+            return json.loads(rpc("tools/call", query)["content"][0]["text"])
+
+        with monkeypatch.context() as limits:
+            limits.setattr(page_data, "_RESULT_LIMIT", 64)
+            assert result() == {"columns": ["[redacted]"], "rows": [["[redacted]"]], "changes": 0}
+        store.change_page_secret("home", "API_KEY", revoke=True)
+        assert result() == {"columns": [value], "rows": [[value]], "changes": 0}
+
+
 def test_render_page_follows_the_edit_gate_and_own_page_rule(tmp_path: Path) -> None:
     store = PageStore(tmp_path / "achilles")
     with store.transaction() as db:
@@ -2363,3 +2393,108 @@ def test_page_chat_list_pages_500_chats_by_cursor(tmp_path: Path) -> None:
     assert pages == 25
     assert seen == [f"c{index:03d}" for index in reversed(range(500))]
     assert stamps == sorted(stamps, reverse=True)
+
+
+def _tool_bundle(name: str, operation: str = "insert") -> dict:
+    schema = {
+        "type": "object",
+        "properties": {"title": {"type": "string"}},
+        "required": ["title"],
+        "additionalProperties": False,
+    }
+    return {
+        "format_version": 1,
+        "kind": "data_operation",
+        "name": name,
+        "description": f"{operation} books",
+        "input_schema": schema,
+        "implementation": {"operation": operation, "collection": "books", "data_schema": schema},
+    }
+
+
+def _store_input_schema(store: PageStore, name: str, version: int, schema: dict) -> None:
+    # an old home: the version was stored before the write-time combinator check existed
+    with store.transaction() as db:
+        row = db.execute(
+            "SELECT v.tool_id, v.bundle FROM tool_version v JOIN tool t ON t.id=v.tool_id "
+            "WHERE t.name=? AND v.version=?",
+            (name, version),
+        ).fetchone()
+        bundle = {**json.loads(row["bundle"]), "input_schema": schema}
+        db.execute(
+            "UPDATE tool_version SET digest=?, bundle=? WHERE tool_id=? AND version=?",
+            (bundle_digest(bundle), json.dumps(bundle), row["tool_id"], version),
+        )
+
+
+_BRANCHES = [
+    {
+        "properties": {"title": {"type": "string"}, "isbn": {"type": "string"}},
+        "required": ["title"],
+    },
+    {"properties": {"title": {"type": "string"}}, "required": ["title", "author"]},
+]
+
+
+@pytest.mark.parametrize(
+    ("row", "name", "operation", "stored"),
+    [
+        ("own tool", "write_page", None, None),
+        ("stored oneOf", "stored", "insert", {"type": "object", "oneOf": _BRANCHES}),
+        ("stored anyOf, no type", "stored", "insert", {"anyOf": _BRANCHES}),
+        ("stored allOf list", "stored", "list", {"type": "object", "allOf": _BRANCHES}),
+        ("restored oneOf version", "restored", "insert", {"type": "object", "oneOf": _BRANCHES}),
+        ("normal tool", "normal", "insert", None),
+    ],
+)
+def test_published_tool_schema_has_no_top_level_combinator(
+    tmp_path: Path, row, name, operation, stored
+) -> None:
+    # Anthropic rejects the whole turn when any listed tool's input_schema has a top-level
+    # oneOf, anyOf or allOf; tools stored or restored before the write-time check still list
+    store = PageStore(tmp_path / "achilles")
+    store.set_create_mode("home", True)
+    if operation:
+        store.create_tool("home", _tool_bundle(name, operation))
+    if stored:
+        _store_input_schema(store, name, 1, stored)
+    if name == "restored":
+        store.create_tool("home", _tool_bundle(name))
+        assert store.rollback_tool("home", name, 1, 2)["version"] == 3
+    with TestClient(homes.app(), client=("127.0.0.1", 1234)) as client:
+        listed = _mcp(client, store.ensure_credential("home"))("tools/list", {})["tools"]
+    for tool in listed:
+        combinators = {"oneOf", "anyOf", "allOf"} & tool["inputSchema"].keys()
+        assert not combinators, f"{row}: {tool['name']} has top-level {sorted(combinators)}"
+        assert tool["inputSchema"].get("type") == "object", f"{row}: {tool['name']}"
+    schema = next(tool["inputSchema"] for tool in listed if tool["name"] == name)
+    if name == "normal":
+        assert schema == _tool_bundle("normal")["input_schema"]
+    elif stored:
+        # every branch property stays visible; only names all branches require stay required
+        assert {"title", "isbn"} <= schema["properties"].keys(), row
+        assert schema.get("required") == ["title"], row
+        assert "author" in schema["description"], row
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {},
+        {"source": "export default 1"},
+        {"dependencies": {}},
+        {"source": "export default 1", "dependencies": {}, "files": {}},
+        {"files": {}, "dependencies": {}},
+    ],
+)
+def test_write_page_rejects_a_mixed_or_missing_shape_by_name(tmp_path, arguments) -> None:
+    store = PageStore(tmp_path / "achilles")
+    store.set_create_mode("home", True)
+    with TestClient(homes.app(), client=("127.0.0.1", 1234)) as client:
+        rpc = _mcp(client, store.ensure_credential("home"))
+        result = rpc("tools/call", {"name": "write_page", "arguments": arguments})
+    assert result["isError"], result
+    error = json.loads(result["content"][0]["text"])
+    assert error["error"] == "invalid_input", error
+    assert "files alone, or source with dependencies" in error["diagnostics"], error
+    assert store.page("home")["active_code_revision"] is None

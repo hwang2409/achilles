@@ -32,13 +32,13 @@
 .create-landing li[data-state] { border-inline-start: var(--g1-selection-width) solid var(--g1-selection); background: var(--g1-selected); }
 .create-landing li[data-state="needs you"] { border-color: var(--fulcrum-warn); background: color-mix(in srgb, var(--fulcrum-warn) 9%, transparent); }
 .create-landing li[data-state="failed"] { border-color: var(--fulcrum-danger); }
-.create-landing li span, .create-landing .create-made a { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.create-landing li span { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .create-landing li span + span { text-align: right; }
 .create-landing li b { font-size: inherit; white-space: nowrap; }
 /* a failed build: its reason, then "Try again", under the row link */
 .create-landing .build-why { display: flex; flex-wrap: wrap; align-items: center; gap: var(--g1-space-2); margin: 0; padding: 0 var(--g1-space-3) var(--g1-space-3); color: var(--fulcrum-fg); }
 .create-landing section ul > li { border-bottom: 1px solid var(--g1-rule); }
-.create-landing .build-meta, .create-made small { font-family: var(--achilles-code-font, var(--g1-font-mono)); }
+.create-landing .build-meta { font-family: var(--achilles-code-font, var(--g1-font-mono)); }
 @media (max-width: 760px), (max-height: 500px) {
   .create-split { flex: 1; min-height: 44px; }
   .create-heading { min-height: 48px; padding-inline: 16px; }

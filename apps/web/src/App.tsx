@@ -32,6 +32,7 @@ import { MAYBE_SENT_LABEL } from "./composer/composer-machine";
 import { draftStore } from "./draftStore";
 import { HistoryDialog } from "./page/HistoryDialog";
 import { ArchivedBar, PageCrumbMenu } from "./page/PageArchive";
+import { HealthLink, useFailingJobs } from "./page/PageHealth";
 import { PageFrame } from "./page/PageFrame";
 import { EmptyChat } from "./EmptyChat";
 import { ModuleState } from "./surface/ModuleState";
@@ -44,7 +45,7 @@ import { TOO_MANY_CHATS } from "./zeta/session";
 import { ChatOpenFailure, failureTitle, openFailure, type OpenFailure } from "./chat/ChatOpenFailure";
 import { parkedRows, subscribeParked } from "./zeta/parked";
 import { keepRowWrites, subscribeRowWrites, verifyChatStates } from "./zeta/rowState";
-import { trackQueuedSteer, useActiveChat, type Page, type ParkedChat, type StopState } from "./useActiveChat";
+import { trackQueuedSteer, useActiveChat, useAddressPage, type Page, type ParkedChat, type StopState } from "./useActiveChat";
 import { useInlineRename } from "./useInlineRename";
 import { watchJumpToLatest } from "./jumpToLatest";
 import "./style.css";
@@ -474,6 +475,10 @@ export function AgentSurface({ connection, childControls, childSend, client, con
   const retryOpen = () => { retried.current = true; active.retryAttachment(); };
   const openFailed = openFailure(active.state, active.creationError);
   const openFrame = openFailed ?? (retryOf && active.state.phase === "loading" ? retryOf : null);
+  // with zeta down, or a chat that cannot open, the page itself still shows beside the chat panel's notice
+  // (a gone page is not read again: achilles already said it is gone)
+  const addressPage = useAddressPage(!landing && !activePage && ((openFrame !== null && openFrame.kind !== "page-missing") || Boolean(failure && !lost)), homeAlias);
+  const addressSurface = addressPage && hasSurface(addressPage.page) ? <PageSurface page={addressPage.page} credential={addressPage.credential} /> : undefined;
   // a frame's Try again: the frame stays while it runs. a failed create's frame stays by itself (its error stays until
   // the retry settles), so it never sets retryOf: a later Start over must not bring back a "Trying…" frame
   const retryFrame = (frame: OpenFailure, run: () => void) => () => { if (frame.kind !== "create") { setRetryOf(frame); retried.current = true; } run(); };
@@ -586,12 +591,13 @@ export function AgentSurface({ connection, childControls, childSend, client, con
     {openFrame ? <ChatOpenFailure failure={openFrame} canWrite={canWrite} trying={!openFailed} kept={keptNew}
         onRetry={openFrame.kind === "create" ? active.retrySaving : retryFrame(openFrame, active.retryAttachment)}
         onNewChat={() => void active.newChat()} onDiscard={active.discardCreation}
-        surface={busyPage && hasSurface(busyPage.page) ? <PageSurface page={busyPage.page} credential={busyPage.credential} /> : undefined}
+        surface={busyPage && hasSurface(busyPage.page) ? <PageSurface page={busyPage.page} credential={busyPage.credential} /> : addressSurface}
         notice={openFrame.kind === "busy" ? <BusyNotice className="limit-state" busy={frameBusy ?? { sessionId: openFrame.sessionId, chat: null, retry: "attach" }} openSessionId={null} onOpen={active.openBusyChat} onRetry={retryFrame(openFrame, active.retryBusy)} trying={!openFailed} canWrite={canWrite} />
           : openFrame.kind !== "refused" ? null
           : openFrame.limit === "parked" ? <LimitNotice kind="parked" className="limit-state" busy={frameBusy ?? undefined} parked={frameBusy?.parked ?? []} stop={active.stop} chats={nav.catalog.chats} onOpen={active.selectChat} onStop={() => void active.stopAndRetry()} onRetryStopped={active.retryStopped} onStay={stay} canWrite={canWrite} />
           : <LimitNotice kind="resident" className="limit-state" parked={parked.map((row) => ({ sessionId: row.session_id, chat: nav.catalog.chats.find((chat) => chat.session_id === row.session_id) ?? null, finishing: false }))} stop={active.stop} chats={nav.catalog.chats} onOpen={active.selectChat} onStop={() => void active.stopAndRetry()} onRetry={retryFrame(openFrame, active.retryLimit)} trying={!openFailed} onRetryStopped={active.retryStopped} onStay={stay} canWrite={canWrite} />} />
-      : failure && !lost ? <ConnectionBanner state={connectionState} connection={connection} />
+      : failure && !lost ? addressSurface ? <div className="page-view docked">{addressSurface}<div className="page-chat"><div className="page-chat-surface"><ConnectionBanner state={connectionState} connection={connection} /></div></div></div>
+        : <ConnectionBanner state={connectionState} connection={connection} />
       : !activePage || !activeStore ? <ChatLoading slow={active.attachSlow} retry={retryOpen} />
       : <RunProvider store={activeStore} loadMedia={loadMedia}>
         <div className={hasPageSurface ? "page-view docked" : "page-view"}>
@@ -620,17 +626,17 @@ export function AgentSurface({ connection, childControls, childSend, client, con
         </div>
       </RunProvider>}
   </>;
-  // a chat on a page that is not home belongs to Pages, as its header crumb says; the address decides, so loading and missing
-  // pages agree. home belongs to Pages too once it shows a page
-  const onPage = current === chatsRoute && (hasPageSurface || (location.pathname !== "/" && location.pathname !== homeAlias));
+  // a chat on a page that is not home belongs to Pages, as its header crumb says; home is Home. the address alone decides,
+  // so loading, missing, and offline pages agree
+  const onPage = current === chatsRoute && location.pathname !== "/" && location.pathname !== homeAlias;
   const place = landing ? createRoute : current === createRoute ? chatsRoute : onPage ? pagesRoute : current;
   return renderShell({ current: place, nav, connectionStatus, banner: observerBanner, hasComposer: !landing && hasComposer,
     newChat: { available: canWrite && (!landing || active.state.phase === "empty"), pending: active.startingChat, run: () => void active.newChat() },
     workspace: landing ? undefined : { createMode },
-    header: !landing && (loadingChat || switching ? <LoadingHeader crumb={loadingCrumb} title={openFrame?.kind === "create" ? failureTitle(openFrame) : openingTitle ?? (openFrame ? (failedChat && titleOf(failedChat)) ?? failureTitle(openFrame) : undefined)} /> : activePage && <ChatHeader page={activePage} docked={hasPageSurface} canWrite={canWrite} readOnlyReason={readOnlyReason} sessionId={ready?.sessionId ?? null} title={title} state={state} stateLabel={stateLabel} onRename={!chatCanWrite ? undefined : ready ? (id, text) => { void active.rename(id, text); } : undefined} onRenameRefused={ready?.controlledElsewhere ? refuseRename : undefined} onHistory={(opener) => { historyOpener.current = opener; setHistoryOpen(true); }} onAgents={ready ? (opener) => setAgents({ sessionId: ready.sessionId, opener }) : undefined} onPageChanged={pageChanged}
+    header: !landing && (loadingChat || switching ? <LoadingHeader crumb={loadingCrumb} title={openFrame?.kind === "create" ? failureTitle(openFrame) : openingTitle ?? (openFrame ? (failedChat && titleOf(failedChat)) ?? failureTitle(openFrame) : undefined)} /> : activePage ? <ChatHeader page={activePage} docked={hasPageSurface} canWrite={canWrite} readOnlyReason={readOnlyReason} sessionId={ready?.sessionId ?? null} title={title} state={state} stateLabel={stateLabel} onRename={!chatCanWrite ? undefined : ready ? (id, text) => { void active.rename(id, text); } : undefined} onRenameRefused={ready?.controlledElsewhere ? refuseRename : undefined} onHistory={(opener) => { historyOpener.current = opener; setHistoryOpen(true); }} onAgents={ready ? (opener) => setAgents({ sessionId: ready.sessionId, opener }) : undefined} onPageChanged={pageChanged}
       tasks={ready && backgroundTasks.running > 0 ? { count: backgroundTasks.running, open: (opener) => setTasksOpen({ sessionId: ready.sessionId, opener }) } : undefined}
 
-      branch={ready && branches.supported && <BranchSwitcher branches={branches.branches} disabledReason={branchOff} pending={branches.pending} onSelect={branches.select} />} />),
+      branch={ready && branches.supported && <BranchSwitcher branches={branches.branches} disabledReason={branchOff} pending={branches.pending} onSelect={branches.select} />} /> : addressPage && <LoadingHeader crumb={pageLabel(addressPage.page)} />),
     children: (activity) => landing ? <CreateLanding build={active.build} nav={nav} activity={activity} client={client} /> : content,
   });
 }
@@ -646,7 +652,7 @@ function openingChat(active: { swapping: boolean; selectedId: string | null }, r
   return {
     switching,
     openingTitle: chat ? titleOf(chat) : undefined,
-    loadingCrumb: switching && page ? `${docked ? "Pages / " : ""}${pageLabel(page)}` : location.pathname === "/" || location.pathname === homeAlias ? "Home" : undefined,
+    loadingCrumb: switching && page ? `${docked && page.id !== "home" ? "Pages / " : ""}${pageLabel(page)}` : location.pathname === "/" || location.pathname === homeAlias ? "home" : undefined,
   };
 }
 
@@ -670,9 +676,10 @@ function ChatLoadingBody({ slow, retry }: { slow: boolean; retry: () => void }) 
 }
 // the header bar of a chat that is attaching: the crumb and title it will show, when known, and no actions yet
 function LoadingHeader({ crumb, title }: { crumb?: string; title?: string }) {
-  return <header className="chat-header"><div className="chat-heading">{crumb && <><span title={crumb}>{crumb}</span><span aria-hidden="true">/</span></>}{title && <strong className="chat-title" title={title}>{title}</strong>}</div></header>;
+  return <header className="chat-header"><div className="chat-heading">{crumb && <><span title={crumb}>{crumb}</span>{title && <span aria-hidden="true">/</span>}</>}{title && <strong className="chat-title" title={title}>{title}</strong>}</div></header>;
 }
-const pageLabel = (page: Page) => page.route === "/" ? "Home" : page.title;
+// one name per page on every surface (Pages, Health, the crumb): its stored title, which rename changes
+const pageLabel = (page: Page) => page.title;
 
 /**
  * A pending approval. In a tab that is not in control it says so, and one click (never an automatic one) takes control:
@@ -864,12 +871,14 @@ function ChatHeader({ page, docked, sessionId, title, state, stateLabel, onRenam
   const taskWords = tasks && `${tasks.count} ${tasks.count === 1 ? "task" : "tasks"}`;
   const agents = <>{tasks && <button type="button" className="chat-tasks-chip" aria-label={`${taskWords} running in the background`} onClick={(event) => tasks.open(event.currentTarget)}>{taskWords}</button>}
     {onAgents && <button type="button" onClick={(event) => onAgents(event.currentTarget)}>Agents</button>}</>;
-  if (docked) return <header className="chat-header"><div className="chat-heading"><span className="page-crumb" title={routeLabel}>Pages <span aria-hidden="true">/</span> {page.id === "home" ? routeLabel : <PageCrumbMenu page={page} onChanged={onPageChanged} canWrite={canWrite} readOnlyReason={readOnlyReason} />}</span><span aria-hidden="true">/</span>{titleNode}</div><div className="chat-actions">{branch}{agents}<button type="button" onClick={(event) => onHistory(event.currentTarget)}>Versions</button></div></header>;
-  return <header className="chat-header"><div className="chat-heading"><span title={routeLabel} aria-label={routeLabel}>{routeLabel}</span><span aria-hidden="true">/</span>{titleNode}</div><div className="chat-actions"><span className={`run-state state-${state}`} role="status" hidden={state === "idle"}>{stateLabel}</span>{branch}{agents}<button type="button" onClick={(event) => onHistory(event.currentTarget)}>Versions</button></div></header>;
+  const health = <HealthLink pageId={page.id} failing={useFailingJobs(page.id)} />;
+  // home is its own place (Home in the sidebar), so its crumb has no "Pages /"
+  if (docked) return <header className="chat-header"><div className="chat-heading"><span className="page-crumb" title={routeLabel}>{page.id === "home" ? routeLabel : <>Pages <span aria-hidden="true">/</span> <PageCrumbMenu page={page} onChanged={onPageChanged} canWrite={canWrite} readOnlyReason={readOnlyReason} /></>}</span><span aria-hidden="true">/</span>{titleNode}</div><div className="chat-actions">{branch}{agents}{health}<button type="button" onClick={(event) => onHistory(event.currentTarget)}>Versions</button></div></header>;
+  return <header className="chat-header"><div className="chat-heading"><span title={routeLabel} aria-label={routeLabel}>{routeLabel}</span><span aria-hidden="true">/</span>{titleNode}</div><div className="chat-actions"><span className={`run-state state-${state}`} role="status" hidden={state === "idle"}>{stateLabel}</span>{branch}{agents}{health}<button type="button" onClick={(event) => onHistory(event.currentTarget)}>Versions</button></div></header>;
 }
 
 const connectionHeadings: Partial<Record<ConnectionState["phase"], string>> = {
-  not_running: "start zeta, and this page connects by itself.",
+  not_running: "start zeta, and this chat connects by itself.",
   controller_taken: "zeta is full",
   auth_failed: "zeta refused this page",
   incompatible: "zeta version mismatch",

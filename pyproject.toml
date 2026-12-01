@@ -5,6 +5,7 @@ description = "a web application for zeta"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "cronsim==2.8",
     "mcp>=2.3,<3",
     "starlette>=0.40,<1",
     "uvicorn>=0.32,<1",
@@ -22,6 +23,9 @@ test = ["httpx>=0.27", "pytest>=8.0", "ruff>=0.8.0"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/achilles"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"scripts/page-runner.ts" = "achilles/page-runner.ts"
 
 [tool.ruff]
 target-version = "py312"

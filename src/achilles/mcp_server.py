@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import secrets
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -16,18 +18,30 @@ from mcp.types import (
     ToolAnnotations,
 )
 
+from .page_activation import ActivationError
+from .page_data import PageDataError
+from .page_package import JOB_NAME, METHODS
+from .page_routes import call_page_route
+from .page_runtime import PageRuntime, PageRuntimeError
 from .pages import (
     CREATE_PAGE_SCHEMA,
     EDIT_PAGE_SCHEMA,
+    FILES_SCHEMA,
     READ_PAGE_FILE_SCHEMA,
     RESTORE_VERSION_SCHEMA,
     PageStore,
+    append_page_event,
     bounded_inspect,
     edits_own_page,
 )
 from .records import call_record, list_input_schema
 from .render_page import RENDER_PAGE_SCHEMA, RenderError, render_page
-from .tools import BUILTIN_TOOL_NAMES, CREATE_TOOL_SCHEMA, derived_output_schema
+from .tools import (
+    BUILTIN_TOOL_NAMES,
+    CREATE_TOOL_SCHEMA,
+    derived_output_schema,
+    published_input_schema,
+)
 from .validation import ValidationError, error_document, validate_schema
 
 _UPDATE_TOOL_EXAMPLE = {
@@ -67,11 +81,41 @@ PAGE_RECORDS_API = (
     "Ask for confirmation inside the page, not with confirm() or alert(). "
 )
 RENDER_WAIT_SECONDS = 5
+PAGE_JSON_EXAMPLE = {
+    "format_version": 1,
+    "client": "src/main.tsx",
+    "server": "server/index.ts",
+    "capabilities": ["sql"],
+    "migrations": ["migrations/0001_init.sql"],
+    "routes": [{"name": "notes", "method": "GET", "path": "/api/notes", "export": "notes"}],
+    "jobs": [
+        {"name": "store", "export": "store", "max_attempts": 3},
+        {"name": "count", "export": "count"},
+    ],
+    "schedules": [{"name": "hourly", "job": "count", "interval_seconds": 3600}],
+    "webhooks": {"notes": {"job": "store", "delivery_id_header": "X-Delivery-ID"}},
+}
+PAGE_JSON_HELP = (
+    "page.json allows only these keys: format_version 1; client src/...; server server/... "
+    '(needed for routes, jobs, secrets); capabilities [] or ["sql"]; migrations '
+    '["migrations/NNNN_name.sql"] listing every migration file in increasing order (needs '
+    'sql; never edit an applied one); secrets ["UPPER_NAME"]; routes [{name, method, path, '
+    "export}]; jobs [{name, export, max_attempts?}] (1-10, default 1 means no retry); "
+    "schedules [{name, job, interval_seconds} or {name, job, cron, timezone}] (numeric "
+    'five-field cron, IANA timezone); webhooks {"<name>": {job, delivery_id_header?}}, an '
+    "object keyed by name. Set delivery_id_header so a retried delivery with the same ID "
+    "returns the first receipt instead of queueing a duplicate job. A webhook job receives "
+    "input {body, headers}. Example: " + json.dumps(PAGE_JSON_EXAMPLE, separators=(",", ":")) + ". "
+)
 RENDER_AFTER_BUILD = "After a visual change, call render_page to see the result. "
 
 INSPECT_PAGE_SCHEMA = {
     "type": "object",
-    "properties": {"route": {"type": "string"}, "page_id": {"type": "string"}},
+    "properties": {
+        "route": {"type": "string"},
+        "page_id": {"type": "string"},
+        "events": {"type": "boolean", "description": "Include the latest page health events."},
+    },
     "additionalProperties": False,
 }
 INSPECT_PAGE_OUTPUT_SCHEMA = {
@@ -82,6 +126,15 @@ INSPECT_PAGE_OUTPUT_SCHEMA = {
         "create_mode": {"type": "boolean"},
         "code": {"type": ["object", "null"]},
         "candidate": {"type": ["object", "null"]},
+        "secrets": {
+            "type": "object",
+            "properties": {
+                name: {"type": "array", "items": {"type": "string"}}
+                for name in ("declared", "granted", "missing")
+            },
+            "additionalProperties": False,
+        },
+        "events": {"type": "array", "items": {"type": "object"}},
         "tools": {"type": "array", "items": {"type": "object"}},
         "collections": {
             "type": "object",
@@ -130,6 +183,8 @@ def _safe_error(exc: ValidationError) -> CallToolResult:
 
 def _write_error(exc: ValidationError) -> CallToolResult:
     document = {"error": exc.code, "diagnostics": exc.hint, **(exc.current or {})}
+    if "trace_id" not in document:
+        document["trace_id"] = secrets.token_hex(16)
     text = json.dumps(document)
     return CallToolResult(isError=True, content=[TextContent(type="text", text=text)])
 
@@ -141,6 +196,30 @@ def _inspect_result(value: dict[str, Any]) -> CallToolResult:
 
 def _inspect_error() -> CallToolResult:
     return _safe_error(ValidationError("", "authorized page", "forbidden"))
+
+
+def _render_health(result: dict[str, Any]) -> tuple[bool, str]:
+    # Screenshots, visible text, console output and request URLs can carry secrets.
+    counts = {
+        label: len(result.get(key, []))
+        for key, label in (
+            ("page_errors", "Page error entries"),
+            ("console_errors", "Console error entries"),
+            ("failed_requests", "Failed request entries"),
+            ("bridge_rejections", "Bridge rejection entries"),
+        )
+    }
+    ready, timed_out = result.get("ready"), result.get("timed_out")
+    failed = bool(not ready or timed_out or result.get("error") or any(counts.values()))
+    detail = "\n".join(
+        (
+            f"Ready: {'yes' if ready else 'no'}",
+            f"Timed out: {'yes' if timed_out else 'no'}",
+            *(f"{label}: {count}" for label, count in counts.items()),
+            f"Screenshot returned to chat: {'yes' if result.get('screenshot') else 'no'}",
+        )
+    )
+    return failed, detail
 
 
 def _with_note(result: dict[str, Any], note: str | None) -> dict[str, Any]:
@@ -171,7 +250,85 @@ def _validate_create(name: str, args: Any) -> None:
         raise
 
 
-def build_mcp(store: PageStore):
+_JOB_ID_SCHEMA = {
+    "type": "object",
+    "properties": {"id": {"type": "string", "pattern": "^[a-f0-9]{32}$"}},
+    "required": ["id"],
+    "additionalProperties": False,
+}
+_JOB_TOOLS = (
+    Tool(
+        name="run_page_job",
+        description="Enqueue a named job from this page's active page.json. "
+        "Returns immediately. Delivery is at-least-once; "
+        "an idempotency key deduplicates enqueue, not effects.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "input": {},
+                "idempotency_key": {"type": "string"},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    ),
+    Tool(
+        name="inspect_page_job",
+        description="Inspect this page's job input, lease, attempts, logs, output and trace. "
+        "Delivery is at-least-once; attempts can repeat effects.",
+        inputSchema=_JOB_ID_SCHEMA,
+        annotations=ToolAnnotations(readOnlyHint=True),
+    ),
+    Tool(
+        name="list_page_jobs",
+        description="List up to 50 recent jobs for this page.",
+        inputSchema={"type": "object", "additionalProperties": False},
+        annotations=ToolAnnotations(readOnlyHint=True),
+    ),
+    Tool(
+        name="cancel_page_job",
+        description="Cancel a queued or running job for this page. "
+        "Does not roll back effects already made.",
+        inputSchema=_JOB_ID_SCHEMA,
+    ),
+    Tool(
+        name="retry_page_job",
+        description="Queue a new job with a failed job's stored input on the active revision. "
+        "Returns the new job's receipt. The failed job is unchanged; retrying it again "
+        "returns the same retry receipt.",
+        inputSchema=_JOB_ID_SCHEMA,
+    ),
+    Tool(
+        name="list_page_schedules",
+        description="List this page's schedules, including disabled declarations, "
+        "last and next UTC occurrence, and the last enqueue error.",
+        inputSchema={"type": "object", "additionalProperties": False},
+        annotations=ToolAnnotations(readOnlyHint=True),
+    ),
+    Tool(
+        name="configure_page_webhook",
+        description="Rotate, revoke or test a declared webhook for this page. Use rotate to set it "
+        "up. A rotate result contains the new bearer once. Keep it out of page source, logs and "
+        "chat. test sends body as one JSON delivery to the enabled hook through the real ingress "
+        "path (delivery_id sets its delivery ID header) and returns receipt_id and job_id for "
+        "inspect_page_job; it never needs or returns the bearer.",
+        inputSchema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["name", "action"],
+            "properties": {
+                "name": {"type": "string", "pattern": f"^{JOB_NAME}$"},
+                "action": {"enum": ["rotate", "revoke", "test"]},
+                "body": {},
+                "delivery_id": {"type": "string"},
+            },
+        },
+    ),
+)
+
+
+def build_mcp(store: PageStore, runtime: PageRuntime, jobs, webhooks):
     sessions: dict[str, set] = {}
     # each render holds a worker thread for up to ~35 s; two at once leaves threads for store calls
     renders = anyio.Semaphore(2)
@@ -204,28 +361,47 @@ def build_mcp(store: PageStore):
             Tool(
                 name="write_page",
                 description="write and compile React/TypeScript that mounts into #root; writes are immediate and audited. "  # noqa: E501
-                "For a small change to existing code, use edit_page instead. "
-                + RENDER_AFTER_BUILD
-                + PAGE_RECORDS_API,
+                "Pass files as a path-to-text map: page.json, package.json "
+                '({"dependencies":{...}}), and the files it lists under src/, server/, '
+                "migrations/. "
+                + PAGE_JSON_HELP
+                + "The client calls window.achilles.server.request(path, "
+                "{method, query, headers, body}). A route export receives "
+                "({method,path,query,headers,body}, ctx) and returns {status,headers,body} with a "
+                "JSON body; a job export receives (input, ctx). With sql granted, use "
+                "ctx.sql(sql, parameters) or ctx.transaction([{sql, parameters}]). "
+                "For a small change use edit_page. " + RENDER_AFTER_BUILD + PAGE_RECORDS_API,
                 inputSchema={
                     "type": "object",
                     "properties": {
-                        "source": {"type": "string"},
+                        "source": {
+                            "type": "string",
+                            "description": "single-file client source; pass with dependencies, "
+                            "not with files",
+                        },
+                        "files": {
+                            **FILES_SCHEMA,
+                            "description": "the whole page as a path-to-text map; pass alone",
+                        },
                         "dependencies": {
                             "type": "object",
                             "additionalProperties": {"type": "string"},
+                            "description": "npm dependencies for source; pass with source",
                         },
-                        "expected_revision": {"type": ["integer", "null"]},
+                        "expected_revision": {
+                            "type": ["integer", "null"],
+                            "description": "the newest code revision: the candidate revision "
+                            "if the newest build failed, else the active one",
+                        },
                     },
-                    "required": ["source", "dependencies"],
                     "additionalProperties": False,
                 },
             ),
             Tool(
                 name="read_page_file",
                 description=(
-                    "read one file of this page's newest code by lines: src/Page.tsx (the "
-                    "source) or package.json (the dependencies). If the newest build failed, "
+                    "read one listed file of this page's newest code by lines (see inspect_page). "
+                    "If the newest build failed, "
                     "this is that failed code, so you can fix it. Returns revision for "
                     "edit_page and next_offset while more lines remain."
                 ),
@@ -248,8 +424,9 @@ def build_mcp(store: PageStore):
                 description=(
                     "open this page's compiled code in headless chromium at 1440 x 900 and "
                     "return a screenshot plus the visible text, console errors, page errors, "
-                    "failed requests, and bridge rejections. The page reads its real records; "
-                    "writes are blocked during the render, so nothing is saved."
+                    "failed requests, and bridge rejections. The page reads its real records and "
+                    "its server.request calls run the real route handlers, writes included; "
+                    "record writes and jobs are refused and live events do not arrive."
                     + (
                         " In create mode, pass route or page_id to render a page this chat created."
                         if page["create_mode"]
@@ -257,10 +434,41 @@ def build_mcp(store: PageStore):
                     )
                 ),
                 inputSchema=RENDER_PAGE_SCHEMA,
-                annotations=ToolAnnotations(readOnlyHint=True),
             ),
         ]
         tools: list[Tool] = [
+            *_JOB_TOOLS,
+            Tool(
+                name="call_page_route",
+                description="Call an exact route in this page's active revision in Docker. "
+                "Returns status, headers, JSON body, logs, duration_ms and trace_id, "
+                "or error and trace_id. "
+                "This executes the handler and may have side effects.",
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "method": {"enum": list(METHODS)},
+                        "path": {"type": "string"},
+                        "query": {"type": "object", "additionalProperties": {"type": "string"}},
+                        "body": {},
+                    },
+                    "required": ["method", "path"],
+                    "additionalProperties": False,
+                },
+            ),
+            Tool(
+                name="query_page_db",
+                description="Run one bound, read-only SQL statement against this page's database. "
+                "Returns columns, rows and changes (zero), or a stable error. "
+                "No database selector.",
+                inputSchema={
+                    "type": "object",
+                    "properties": {"sql": {"type": "string"}, "parameters": {"type": "array"}},
+                    "required": ["sql"],
+                    "additionalProperties": False,
+                },
+                annotations=ToolAnnotations(readOnlyHint=True),
+            ),
             Tool(
                 name="inspect_page",
                 description=(
@@ -274,7 +482,10 @@ def build_mcp(store: PageStore):
                     )
                     + "Inspect the active React package (file sizes, dependency versions), a "
                     "newer failed build as candidate with its diagnostics, code revision "
-                    "history, record counts, tools, and pages created by this page."
+                    "history, record counts, tools, and pages created by this page. "
+                    "Secrets lists declared, granted, and missing names only. Declare names in "
+                    "page.json and ask the user to set values in Page health, never in chat. "
+                    "Set events to true to include the latest page health events."
                 ),
                 inputSchema=INSPECT_PAGE_SCHEMA,
                 outputSchema=INSPECT_PAGE_OUTPUT_SCHEMA,
@@ -349,9 +560,26 @@ def build_mcp(store: PageStore):
                     outputSchema=output_schema if publish_output_schema else None,
                 )
             )
-        return ListToolsResult(tools=tools)
+        return ListToolsResult(
+            tools=[
+                tool.model_copy(update={"input_schema": published_input_schema(tool.input_schema)})
+                for tool in tools
+            ]
+        )
 
     async def write_page(page, args) -> CallToolResult:
+        # the shape rule lives here, not in the schema: Anthropic rejects a top-level oneOf
+        single = {"source", "dependencies"}
+        files_only = "files" in args and not single & args.keys()
+        source_only = "files" not in args and single <= args.keys()
+        if not (files_only or source_only):
+            return _write_error(
+                ValidationError(
+                    "",
+                    "files, or source with dependencies",
+                    hint="pass exactly one shape: files alone, or source with dependencies",
+                )
+            )
         try:
             result = await anyio.to_thread.run_sync(
                 store.write_page,
@@ -359,6 +587,7 @@ def build_mcp(store: PageStore):
                 args.get("source", ""),
                 args.get("dependencies", {}),
                 args.get("expected_revision"),
+                args.get("files"),
             )
         except ValidationError as exc:
             return _write_error(exc)
@@ -386,7 +615,9 @@ def build_mcp(store: PageStore):
             )
         except ValidationError as exc:
             # a build failure reads like write_page's; a bad edit or stale revision is a plain error
-            return _write_error(exc) if exc.path == "/source" else _safe_error(exc)
+            if exc.path == "/source" or (exc.current and "trace_id" in exc.current):
+                return _write_error(exc)
+            return _safe_error(exc)
         return _text(result)
 
     async def render(context, page, args) -> CallToolResult:
@@ -407,8 +638,22 @@ def build_mcp(store: PageStore):
                 and not (page["create_mode"] and target["created_by_page_id"] == page["id"])
             ):
                 return _inspect_error()
-        if not await anyio.to_thread.run_sync(store.page_code, target["id"]):
+        code = await anyio.to_thread.run_sync(store.page_code, target["id"])
+        if not code:
             return _safe_error(ValidationError("", "a compiled page", "no_code"))
+
+        def record_render(summary: str, detail: str, *, ok: bool = False, revision=None):
+            with store.transaction() as db:
+                append_page_event(
+                    db,
+                    target["id"],
+                    revision or code["version"],
+                    kind="render",
+                    state="ok" if ok else "error",
+                    summary=summary,
+                    detail=detail,
+                )
+
         credential = (
             _token(context)
             if target["id"] == page["id"]
@@ -427,9 +672,21 @@ def build_mcp(store: PageStore):
                 render_page, f"http://{host}:{port}", target["id"], credential
             )
         except RenderError as exc:
+            await anyio.to_thread.run_sync(
+                record_render, "Render failed", "The Chromium runner did not return a result."
+            )
             return CallToolResult(isError=True, content=[TextContent(type="text", text=str(exc))])
         finally:
             renders.release()
+        failed, detail = _render_health(result)
+        await anyio.to_thread.run_sync(
+            lambda: record_render(
+                "Render reported errors" if failed else "Render succeeded",
+                detail,
+                ok=not failed,
+                revision=result.get("revision"),
+            )
+        )
         screenshot = result.pop("screenshot", None)
         content: list[TextContent | ImageContent] = [
             TextContent(type="text", text=json.dumps(result, sort_keys=True))
@@ -452,7 +709,11 @@ def build_mcp(store: PageStore):
                 target["id"] != page["id"] and target["created_by_page_id"] != page["id"]
             ):
                 return _inspect_error()
-            summary = await anyio.to_thread.run_sync(store.inspect_page, target["id"])
+            summary = await anyio.to_thread.run_sync(
+                store.inspect_page, target["id"], args.get("events", False)
+            )
+            if target["id"] == page["id"]:
+                summary["webhooks"] = await asyncio.to_thread(webhooks.list, target["id"])
             return _inspect_result(summary)
         except ValidationError as exc:
             return _safe_error(exc)
@@ -502,6 +763,76 @@ def build_mcp(store: PageStore):
                     content=[TextContent(type="text", text="forbidden: create mode is off")],
                 )
             return await render(context, page, args)
+        if params.name == "call_page_route" and page["archived_at"] is None:
+            result = await call_page_route(runtime, page["id"], args)
+            return CallToolResult(
+                isError="error" in result,
+                content=[TextContent(type="text", text=json.dumps(result))],
+            )
+        job_tool = next((tool for tool in _JOB_TOOLS if tool.name == params.name), None)
+        if job_tool is not None and page["archived_at"] is None:
+            is_error = True
+            try:
+                validate_schema(args, job_tool.input_schema)
+                page_id = page["id"]
+                if params.name == "run_page_job":
+                    result = await asyncio.to_thread(jobs.enqueue, page_id, args)
+                elif params.name == "list_page_jobs":
+                    result = {"jobs": await asyncio.to_thread(jobs.list, page_id)}
+                elif params.name == "list_page_schedules":
+                    result = {"schedules": await asyncio.to_thread(jobs.list_schedules, page_id)}
+                elif params.name == "configure_page_webhook" and args["action"] == "test":
+                    result = await asyncio.to_thread(
+                        webhooks.test,
+                        page_id,
+                        args["name"],
+                        args.get("body"),
+                        args.get("delivery_id"),
+                    )
+                elif params.name == "configure_page_webhook":
+                    result = await asyncio.to_thread(
+                        webhooks.configure, page_id, args["name"], args["action"]
+                    )
+                else:
+                    operation = {
+                        "cancel_page_job": jobs.cancel,
+                        "retry_page_job": jobs.retry,
+                    }.get(params.name, jobs.inspect)
+                    result = await asyncio.to_thread(operation, page_id, args["id"])
+            except ValidationError as exc:
+                result = {"error": error_document(exc)}
+            except PageRuntimeError as exc:
+                result = {"error": exc.code}
+            else:
+                is_error = False
+            return CallToolResult(
+                isError=is_error,
+                content=[TextContent(type="text", text=json.dumps(result))],
+            )
+        if params.name == "query_page_db" and page["archived_at"] is None:
+
+            def read_page_db():
+                redactor = store.page_secret_redactor(page["id"])
+                return store.data.query(page["id"], args, redact=redactor.redact)
+
+            async def query():
+                worker = asyncio.create_task(asyncio.to_thread(read_page_db))
+                try:
+                    return (await asyncio.shield(worker))["results"][0]
+                except asyncio.CancelledError:
+                    await asyncio.gather(worker, return_exceptions=True)
+                    raise
+
+            try:
+                result = await store.activation.run(page["id"], query)
+            except PageDataError as exc:
+                result = exc.response()
+            except ActivationError as exc:
+                result = {"error": str(exc)}
+            return CallToolResult(
+                isError="error" in result,
+                content=[TextContent(type="text", text=json.dumps(result))],
+            )
         if params.name == "inspect_page":
             return await inspect_page(page, args)
         if params.name in BUILTIN_TOOL_NAMES:
