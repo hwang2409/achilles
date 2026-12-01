@@ -263,8 +263,11 @@ test("a superseded resume cannot race the next target's attach and join", async 
     f.owner.select(explicit);
     await until(() => f.methods().includes("resume"));
     f.owner.select({ pageKey: "home", sessionId: "next" });
-    await until(() => f.urls.filter((url) => url === "/api/pages/home").length === 2);
-    expect(f.methods()).toEqual(["resume"]);
+    // The fake page, catalog, and credential reads use only promises. Let them drain
+    // while the first resume is still held, so a missing barrier reaches the wire.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(f.urls.filter((url) => url === "/api/pages/home")).toHaveLength(2);
+    expect(f.methods(), "the next resume must wait for the first reply").toEqual(["resume"]);
     first.resolve({ session: { name: "stale" } });
     expect(await phase(f.owner, "ready")).toMatchObject({ sessionId: "next" });
     expect(f.requests.filter(([method]) => method === "resume" || method === "session_history_and_subscribe").map(([m, p]) => `${m}:${p.session_id}`)).toEqual(["resume:chat", "resume:next", "session_history_and_subscribe:next"]);
