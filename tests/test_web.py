@@ -642,6 +642,8 @@ def test_page_index_is_safe_bounded_and_origin_protected(tmp_path: Path) -> None
     limited = client.get("/api/pages?limit=1")
     assert limited.status_code == 200
     assert len(limited.json()["pages"]) == 1
+    searched = client.get("/api/pages?q=READ").json()["pages"]
+    assert [page["route"] for page in searched] == ["/reading"]
     assert client.get("/api/pages", headers={"origin": "http://evil.test"}).status_code == 403
 
     with store.transaction() as db:

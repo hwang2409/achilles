@@ -4,7 +4,7 @@ import { commands, type Destination } from "./destinations";
 import type { OpenDestination } from "./RouteLink";
 import { catalogRows, OTHER_PROJECT, type CatalogRow, type ChatCatalogOwner } from "../chat/chatCatalogOwner";
 import { rowDestination, useChatCatalog } from "../chat/ChatTree";
-import type { PageRow } from "../pages/pageCatalogOwner";
+import { pageRows, type ApiPage, type PageRow } from "../pages/pageCatalogOwner";
 import { pageRowDestination } from "../pages/PageTree";
 
 /** A command that runs here instead of opening a destination. */
@@ -12,20 +12,25 @@ export type PaletteAction = { title: string; meta: string; run: () => void };
 type Option = { item: Destination; row?: CatalogRow; page?: PageRow; action?: PaletteAction };
 const SEARCH_DELAY_MS = 150;
 
-// pages come from the same row model as the sidebar; the server has no page search, so this filters the loaded pages.
-export function Palette({ close, open, catalog, pages, actions = [] }: { close: () => void; open: OpenDestination; catalog: ChatCatalogOwner; pages: PageRow[]; actions?: PaletteAction[] }) {
+type PageSearch = (query: string, signal: AbortSignal) => Promise<ApiPage[]>;
+
+// pages come from the same row model as the sidebar: the loaded pages first, then the server's title search adds the rest
+export function Palette({ close, open, catalog, pages, findPages, actions = [] }: { close: () => void; open: OpenDestination; catalog: ChatCatalogOwner; pages: PageRow[]; findPages: PageSearch; actions?: PaletteAction[] }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const [note, setNote] = useState("");
+  const [found, setFound] = useState<{ term: string; pages: ApiPage[]; failed: boolean } | null>(null);
   const { list, search, scopes } = useChatCatalog(catalog);
   const term = query.trim().toLowerCase();
   // chats come from the same row model as the sidebar: recent rows, or the server's title search
-  const searching = Boolean(term) && (search.query !== term || search.phase === "loading");
+  const searching = Boolean(term) && (search.query !== term || search.phase === "loading" || found?.term !== term);
   const chats: Option[] = catalogRows(term ? search.query === term ? search.chats : [] : list.chats, scopes)
     .slice(0, term ? 8 : 5).map((row) => ({ item: rowDestination(row), row }));
   const local = (items: Destination[]): Option[] => items.filter(({ title }) => title.toLowerCase().includes(term)).map((item) => ({ item }));
-  const pageOptions: Option[] = pages.filter((page) => page.title.toLowerCase().includes(term)).slice(0, term ? 4 : 3).map((page) => ({ item: pageRowDestination(page), page }));
+  const loaded = pages.filter((page) => page.title.toLowerCase().includes(term));
+  const extra = term && found?.term === term ? pageRows(found.pages, list.chats).filter((page) => !loaded.some(({ id }) => id === page.id)) : [];
+  const pageOptions: Option[] = [...loaded, ...extra].slice(0, term ? 4 : 3).map((page) => ({ item: pageRowDestination(page), page }));
   const actionOptions: Option[] = actions.filter(({ title }) => title.toLowerCase().includes(term))
     .map((action) => ({ item: { path: `action:${action.title}`, title: action.title, kind: "command" }, action }));
   const matches = [...pageOptions, ...chats, ...local(commands), ...actionOptions];
@@ -36,6 +41,15 @@ export function Palette({ close, open, catalog, pages, actions = [] }: { close: 
     const timer = setTimeout(() => catalog.search(term), term ? SEARCH_DELAY_MS : 0);
     return () => clearTimeout(timer);
   }, [catalog, term]);
+  useEffect(() => {
+    if (!term) return;
+    // latest query wins: a newer term aborts this read, and a result is kept only with the term it answers
+    const controller = new AbortController();
+    const timer = setTimeout(() => findPages(term, controller.signal).then(
+      (result) => setFound({ term, pages: result, failed: false }),
+      () => { if (!controller.signal.aborted) setFound({ term, pages: [], failed: true }); }), SEARCH_DELAY_MS);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [findPages, term]);
   const choose = (option: Option) => option.action ? option.action.run() : option.row && !option.row.usable ? setNote(OTHER_PROJECT) : open(option.item);
 
   return <dialog ref={dialog} className="pal" aria-label="Command palette" onCancel={(event) => {
@@ -77,8 +91,9 @@ export function Palette({ close, open, catalog, pages, actions = [] }: { close: 
         })}
       </ul>
       {note ? <p className="no-results" role="status">{note}</p>
-        : searching ? <p className="no-results" role="status">Searching chats…</p>
+        : searching ? <p className="no-results" role="status">Searching…</p>
           : term && search.phase === "error" ? <p className="no-results" role="alert">Could not search chats</p>
+          : term && found?.failed ? <p className="no-results" role="alert">Could not search pages</p>
             : !matches.length && <p className="no-results" role="status">No matches</p>}
       <div className="ft"><span><kbd>↑↓</kbd>move</span><span><kbd>↵</kbd>open</span><span><kbd>esc</kbd>close</span></div>
     </div>
