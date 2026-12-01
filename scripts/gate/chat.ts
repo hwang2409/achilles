@@ -62,6 +62,8 @@ export async function chatJourneys(gate: Gate, journey: Journey) {
     await page.reload();
     await tab.text("reply: second gate chat").waitFor();
     if (tab.sessionId() !== second) throw new Error(`reload left the chat: ${page.url()}`);
+    const shown = await page.locator("[data-session-id]").getAttribute("data-session-id");
+    if (shown !== second) throw new Error(`the chat view names session ${shown}, not ${second}`);
     await gate.waitFor(() => tab.composer.isEditable(), "composer editable after reload");
   });
 
