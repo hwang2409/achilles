@@ -65,19 +65,3 @@ export function TabMenu({ id, item, close, children }: { id: string; item: Desti
     </div>
   </>;
 }
-
-export function Page({ item }: { item: Destination }) {
-  return <div className="split">
-    <section className="pane" aria-label="Page preview">
-      <ViewHeader title={item.title} context="personal" />
-      <div className="pg"><h2>{item.title}</h2><p>No page content in this preview.</p>
-      </div>
-    </section>
-    <aside className="pchat" aria-label="Page chat">
-      <h2>page chat</h2>
-      <div className="scroll"><div className="doc">
-        <p>No messages in this preview.</p>
-      </div></div>
-    </aside>
-  </div>;
-}

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { createRunStore } from "@fulcrum/core";
 import type { ZetaClient } from "@fulcrum/zeta";
 import type { ActiveChatSnapshot } from "../chat/activeChatOwner";
@@ -7,6 +7,9 @@ import { createChatCreationOwner } from "./chatCreation";
 import { MAYBE_SENT } from "./composer-machine";
 import * as owner from "./composerOwner";
 import { mountComposer } from "./composerOwner";
+import { createCreateModeOwner } from "../pages/createMode";
+
+afterEach(() => sessionStorage.clear());
 
 function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false, existingMapping = false } = {}) {
   const id = `session-${pageId}`;
@@ -25,9 +28,12 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
     },
   };
   const rpc: [string, Record<string, unknown>][] = [];
+  // every write in order: zeta requests by method, achilles writes as "POST <path>"
+  const writes: string[] = [];
   let failSend = false;
   const client = { features: [], async request(method: string, params: Record<string, unknown>) {
     rpc.push([method, params]);
+    writes.push(method);
     if (method === "new_session") return { session: { session_id: id } };
     if (method === "session_settings") return { approval_mode: "allow" };
     if (method === "send") { if (failSend) throw new Error("socket closed"); return { accepted: true }; }
@@ -42,10 +48,15 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
     subscribe: subscribe(sockets),
   } as Connection;
   let mappingWrites = 0;
+  let createMode = false;
+  const registered: unknown[] = [];
   const request = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
+    if (init?.method && init.method !== "GET") writes.push(`${init.method} ${url}`);
+    if (url.endsWith("/create-mode")) { createMode = JSON.parse(String(init?.body)).enabled; return Response.json({ create_mode: createMode }); }
     if (url.endsWith("/credential")) return Response.json({ credential: "synthetic" });
     if (url.endsWith("/chats") && init?.method === "POST") {
+      registered.push(JSON.parse(String(init.body)));
       if (failRegister) { failRegister = false; return new Response(null, { status: 503 }); }
       return new Response(null, { status: 201 });
     }
@@ -54,13 +65,13 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
       expect(JSON.parse(String(init?.body)).expected_session_id).toBeNull();
       return mappedElsewhere ? Response.json({ session_id: "other-chat" }, { status: 409 }) : new Response(null, { status: 204 });
     }
-    if (url === `/api/pages/${pageId}`) return Response.json({ workspace: "/synthetic", zeta_session_id: existingMapping ? "other-chat" : null });
+    if (url === `/api/pages/${pageId}`) return Response.json({ id: pageId, route: "/", title: "Home", workspace: "/synthetic", zeta_session_id: existingMapping ? "other-chat" : null, create_mode: createMode });
     if (url.startsWith("/api/chats/") && init?.method === "PATCH") return new Response(null, { status: 204 });
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
   const creation = createChatCreationOwner(localStorage, request);
-  return { rpc, id, store, selections, sockets, activeChat, creation, get mappingWrites() { return mappingWrites; },
-    mount: (sessionId = existing ? id : null) => mountComposer(activeChat, { pageId, sessionId }, { connection, request, creation }),
+  return { rpc, writes, registered, request, get createMode() { return createMode; }, id, store, selections, sockets, activeChat, creation, get mappingWrites() { return mappingWrites; },
+    mount: (sessionId = existing ? id : null, purpose?: "page_build") => mountComposer(activeChat, { pageId, sessionId, purpose }, { connection, request, creation }),
     network(mode: "offline" | "observer" | "controller") {
       online = mode === "offline" ? null : client;
       authority = mode === "observer" ? "observer" : "controller";
@@ -68,6 +79,11 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
       for (const listener of [...sockets]) listener();
     },
     loseReply() { failSend = true; },
+    /** a page load: a new creation owner over the same storage, and the new page's empty selection */
+    reload(purpose?: "page_build") {
+      activeChat.select({ pageKey: pageId });
+      return mountComposer(activeChat, { pageId, sessionId: null, purpose }, { connection, request, creation: createChatCreationOwner(localStorage, request) });
+    },
     /** the active chat changes to `next` (built from the ready chat this fixture opens) */
     chat(next: (ready: Extract<ActiveChatSnapshot, { phase: "ready" }>) => ActiveChatSnapshot) {
       chat = next(ready() as Extract<ActiveChatSnapshot, { phase: "ready" }>);
@@ -148,6 +164,91 @@ type Snapshot = ActiveChatSnapshot;
 type Ready = Extract<Snapshot, { phase: "ready" }>;
 
 // fail-first: on d41ffaad an observer tab whose zeta connection dropped could overwrite the shared draft, its images, and its queue.
+test("a page build turns create mode on before zeta makes its session, and two quick sends make one build chat", async () => {
+  const f = fixture("build-once");
+  const slot = f.mount(null, "page_build");
+  try {
+    slot.delivery.edit("a synthetic reading list");
+    const first = slot.delivery.submit();
+    slot.delivery.edit("make it dark");
+    const second = slot.delivery.submit();
+    await Promise.all([first, second, slot.delivery.submit()]);
+    await Promise.resolve();
+    // create mode first, so the session's first tool list has create_page; a build chat never maps the page's session
+    expect(f.writes).toEqual(["POST /api/pages/build-once/create-mode", "new_session", "POST /api/pages/build-once/chats", "session_settings", "send", "PATCH /api/chats/session-build-once", "send", "PATCH /api/chats/session-build-once"]);
+    expect(f.registered).toEqual([{ session_id: f.id, purpose: "page_build" }]);
+    expect(f.mappingWrites).toBe(0);
+    expect(f.rpc.filter(([method]) => method === "send").map(([, params]) => [params.session_id, params.text])).toEqual([[f.id, "a synthetic reading list"], [f.id, "make it dark"]]);
+    expect(slot.delivery.getModel().queue).toEqual([]);
+  } finally { slot.dispose(); }
+});
+
+test("a build whose chat was made but not saved keeps the prompt; only an explicit retry finishes it, in the same chat", async () => {
+  const f = fixture("build-partial", { failRegister: true });
+  const slot = f.mount(null, "page_build");
+  try {
+    slot.delivery.edit("a synthetic reading list");
+    await slot.delivery.submit();
+    expect(slot.delivery.getModel().queue).toMatchObject([{ text: "a synthetic reading list", failed: "could not save chat (503)" }]);
+    expect(f.creation.status("build-partial", "page_build").pending).toMatchObject({ sessionId: f.id, purpose: "page_build", stage: "created" });
+    await Promise.resolve();
+    expect(f.createMode).toBe(true); // create mode is the page's setting: it stays on until the user turns it off
+    // no automatic retry: nothing more goes out until the user asks
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(f.rpc.map(([method]) => method)).toEqual(["new_session"]);
+    await slot.delivery.retry(1);
+    expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "session_settings", "send"]);
+    expect(f.rpc[2][1]).toMatchObject({ session_id: f.id, text: "a synthetic reading list" });
+    expect(f.registered).toEqual([{ session_id: f.id, purpose: "page_build" }, { session_id: f.id, purpose: "page_build" }]);
+    expect(f.creation.status("build-partial", "page_build").pending).toBeNull();
+    expect(f.createMode).toBe(true);
+    expect(slot.delivery.getModel().queue).toEqual([]);
+  } finally { slot.dispose(); }
+});
+
+test("a reload before the New page tab took its build chat resumes that chat: no second chat or page", async () => {
+  const f = fixture("build-reload");
+  const slot = f.mount(null, "page_build");
+  let again: ReturnType<typeof f.mount> | undefined;
+  try {
+    slot.delivery.edit("a synthetic reading list");
+    await slot.delivery.submit();
+    // the page unloads before the tab became the build chat's tab; the reloaded New page is sent again
+    slot.dispose();
+    again = f.reload("page_build");
+    again.delivery.edit("make it dark");
+    await again.delivery.submit();
+    expect(f.rpc.filter(([method]) => method === "new_session")).toHaveLength(1);
+    expect(f.rpc.filter(([method]) => method === "send").map(([, params]) => params.session_id)).toEqual([f.id, f.id]);
+    expect(f.registered).toHaveLength(1);
+  } finally { slot.dispose(); again?.dispose(); }
+});
+
+test("New page turns create mode on once and leaves it on; the palette toggle turns it off", async () => {
+  const f = fixture("build-mode");
+  const build = f.mount(null, "page_build");
+  let ordinary: ReturnType<typeof f.mount> | undefined;
+  try {
+    build.delivery.edit("a synthetic reading list");
+    await build.delivery.submit();
+    f.store.dispatch({ type: "run_end" }); // the build's turn ended: nothing turns create mode off
+    build.dispose();
+    ordinary = f.reload();
+    ordinary.delivery.edit("an ordinary question");
+    await ordinary.delivery.submit();
+    expect(f.writes.filter((write) => write.endsWith("/create-mode"))).toHaveLength(1);
+    expect(f.createMode).toBe(true);
+    // the palette command (and Ctrl/Cmd+.) runs the create mode owner's toggle for home
+    const mode = createCreateModeOwner({ fetcher: f.request });
+    mode.select("build-mode");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mode.getSnapshot()).toMatchObject({ on: true, title: "Home" });
+    await mode.toggle();
+    expect(f.createMode).toBe(false);
+    expect(mode.getSnapshot()).toMatchObject({ on: false, pending: false, error: null });
+  } finally { build.dispose(); ordinary?.dispose(); }
+});
+
 test("composer access: one rule for the draft and for delivery, across control and connection changes", async () => {
   const f = fixture("composer-access", { existing: true });
   const slot = f.mount();

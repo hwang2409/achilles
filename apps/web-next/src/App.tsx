@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "./layout/Button";
 import { Icon } from "./layout/Icon";
@@ -9,7 +9,7 @@ import { EmptyState, TabMenu, ViewHeader } from "./layout/Placeholders";
 import { ConnectionNotice, connectionView, Status, useConnection } from "./layout/Status";
 import { Settings } from "./settings/Settings";
 import { useSettings } from "./settings/settingsStore";
-import { chatIdOf, home, newChat, newPage, pageIdOf, settings, type Destination } from "./layout/destinations";
+import { chatIdOf, home, newChat, newPage, pageDestination, pageIdOf, settings, type Destination } from "./layout/destinations";
 import { useWorkspace } from "./layout/useWorkspace";
 import { focusFirstVisible } from "./layout/focus";
 import { catalogRows, type ChatCatalogOwner } from "./chat/chatCatalogOwner";
@@ -22,6 +22,9 @@ import type { PageCatalogOwner } from "./pages/pageCatalogOwner";
 import type { PageDetailOwner } from "./pages/pageDetailOwner";
 import { PageMenu } from "./pages/PageMenu";
 import { PageTab, usePages } from "./pages/PageTab";
+import type { BuiltPage } from "./pages/buildActivity";
+import { isBuild } from "./pages/buildOwner";
+import { createMode } from "./pages/createMode";
 import "./layout/tokens.css";
 import "./layout/chrome.css";
 import "./layout/workspace.css";
@@ -48,21 +51,31 @@ export function App({ catalog, pages, page, chat, connection }: {
   const keys = { enterSends, vim };
   const chatState = useActiveChat(chat);
   const chatId = chatIdOf(active);
-  // one owner for the app: it follows the active tab, so an inactive chat tab holds no session in zeta. a new chat holds
-  // none either: its first send creates one. a page tab holds its page's newest chat once the page reads as live.
-  const newChatOpen = active.path === newChat.path;
+  // one owner for the app: it follows the active tab, so an inactive chat tab holds no session in zeta. a new chat or a
+  // new page holds none either: its first send creates one. a page tab holds its page's newest chat once the page reads as live.
+  const newChatOpen = active.path === newChat.path || active.path === newPage.path;
   const pageId = pageIdOf(active);
   const livePage = openPage && openPage.id === pageId && !openPage.archived_at ? pageId : null;
   useEffect(() => chat.select(chatId !== null ? { sessionId: chatId } : newChatOpen ? { pageKey: NEW_CHAT_PAGE, fresh: true } : livePage ? { pageKey: livePage } : null), [chat, chatId, newChatOpen, livePage]);
   // the status bar and Home count the same approvals: the catalog's chats waiting for approval
   const approvals = rows.filter((row) => row.attention);
   const failing = pageLists.active.pages.filter((item) => item.failing_jobs > 0);
+  // create mode follows the active page; a chat, New page, or any other tab shows home's
+  useEffect(() => createMode.select(pageId ?? NEW_CHAT_PAGE), [pageId]);
+  const mode = useSyncExternalStore(createMode.subscribe, createMode.getSnapshot);
+  const modeTitle = mode.title || (mode.pageId === NEW_CHAT_PAGE ? "Home" : "this page");
   const readOnly = chatState.phase === "ready" && (chatState.sessionId === chatId || chatState.pageId === livePage) && chatState.access !== "controller";
   const mainRef = useRef<HTMLElement>(null);
+  // a page build chat shows its build receipt; this tab's own New page build is one before the catalog lists it
+  const build = chatId !== null && (list.chats.some((row) => row.session_id === chatId && row.purpose === "page_build") || isBuild(chatId));
+  const openBuilt = (built: BuiltPage) => { pages.reload(); navigate(pageDestination(built.id, built.title)); };
+  // a new chat or new page tab becomes the chat its first send created
+  const replaceTab = (from: Destination, to: Destination) => { workspace.replace(from, to); catalog.reload(); };
 
   // click passes its trigger (WebKit does not focus buttons on click); Ctrl+K passes the focused element.
   function showPalette(from: Element | null) {
     opener.current = from instanceof HTMLElement && from !== document.body ? from : null;
+    createMode.reload(); // another tab may have changed it
     setPalette(true);
   }
   // restore focus synchronously: a frame later leaves BODY focused for anyone reading right after Escape.
@@ -83,7 +96,13 @@ export function App({ catalog, pages, page, chat, connection }: {
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key === ".") {
+        event.preventDefault();
+        void createMode.toggle();
+        return;
+      }
+      if (event.key.toLowerCase() !== "k") return;
       event.preventDefault();
       if (palette) hidePalette();
       else showPalette(document.activeElement);
@@ -112,14 +131,20 @@ export function App({ catalog, pages, page, chat, connection }: {
       pages={{ list: pageLists.active, rows: liveRows, archived: pageLists.archived, more: () => pages.more("active"), reload: pages.reload }} />
     <Tabs active={active} tabs={workspace.tabs} open={menu ? navigateToContent : navigate} close={workspace.close} add={() => navigate(home)} />
     <main className="main" aria-label="achilles" ref={mainRef} tabIndex={-1}>
+      {mode.error && <div className="notice" role="alert"><p>{mode.error}</p>
+        <Button className="btn" aria-disabled={mode.pending || undefined} onClick={() => void createMode.toggle()}>{mode.pending ? "Retrying…" : "Retry"}</Button></div>}
       {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} approvals={approvals} failing={failing}
         notice={<ConnectionNotice connection={connection} view={view} />} /></>
         : active === settings ? <Settings open={navigate} />
-        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={(from, to) => { workspace.replace(from, to); catalog.reload(); }} owner={chat} connection={connection} view={view} keys={keys} />
-        : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} chat={{ owner: chat, connection, view, keys }} />}
+        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={replaceTab} owner={chat} connection={connection} view={view} keys={keys} build={build ? openBuilt : undefined} />
+        : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} replace={replaceTab}
+          openBuilt={openBuilt} chat={{ owner: chat, connection, view, keys }} />}
     </main>
     <Status view={view} readOnly={readOnly} approvals={approvals.length} />
-    {palette && <Palette catalog={catalog} pages={liveRows} close={hidePalette} open={(item) => {
+    {palette && <Palette catalog={catalog} pages={liveRows} close={hidePalette} actions={mode.on === null ? [] : [{
+      title: `Create mode: ${mode.on ? "on" : "off"} · ${modeTitle}`, meta: `turn ${mode.on ? "off" : "on"} · Ctrl/⌘ .`,
+      run: () => { hidePalette(); void createMode.toggle(); },
+    }]} open={(item) => {
       hidePalette();
       navigateToContent(item);
     }} />}

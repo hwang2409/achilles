@@ -3,6 +3,8 @@ import { chatQueues } from "./chatQueues";
 import { applyApprovalMode, pageBinding, swapRefusal } from "../zeta/session";
 
 type ChatPurpose = "chat" | "page_build";
+/** The queue and draft key of a page's composer before its first send creates the chat: one per purpose. */
+export const newChatKey = (pageId: string, purpose?: ChatPurpose) => `${purpose === "page_build" ? "build" : "new"}:${pageId}`;
 
 const STORAGE_KEY = "achilles-pending-chats";
 const MODE_STORAGE_KEY = "achilles-pending-create-modes";
@@ -217,7 +219,7 @@ export function createChatCreationOwner(storage: Storage = localStorage, request
       }
       clearDurable(key);
       // before the chat renders, so its composer takes the new-chat queue; only into this create's own chat (not a 409 one)
-      if (ordinary && attached.sessionId === record.sessionId) chatQueues.created(`new:${input.pageId}`, attached.sessionId);
+      if (attached.sessionId === record.sessionId) chatQueues.created(newChatKey(input.pageId, input.purpose), attached.sessionId);
       await publishReady(attached);
       complete(input.pageId, input.purpose);
       return attached;

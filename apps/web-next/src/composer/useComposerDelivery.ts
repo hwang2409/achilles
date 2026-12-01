@@ -11,16 +11,17 @@ const unsubscribe = () => () => {};
 export function useComposerDelivery(activeChat: ActiveChatOwner, connection: Connection, target: ComposerTarget | null, onCommand?: DeliveryOptions["onCommand"]) {
   const pageId = target?.pageId ?? null;
   const sessionId = target?.sessionId ?? null;
+  const purpose = target?.purpose;
   const command = useRef(onCommand);
   command.current = onCommand;
-  const [mounted, setMounted] = useState<{ activeChat: ActiveChatOwner; connection: Connection; pageId: string | null; sessionId: string | null; slot: ReturnType<typeof mountComposer> } | null>(null);
+  const [mounted, setMounted] = useState<{ activeChat: ActiveChatOwner; connection: Connection; pageId: string | null; sessionId: string | null; purpose: ComposerTarget["purpose"]; slot: ReturnType<typeof mountComposer> } | null>(null);
   useLayoutEffect(() => {
     if (pageId === null) return;
-    const slot = mountComposer(activeChat, { pageId, sessionId }, { connection, onCommand: (parsed, draft) => command.current?.(parsed, draft) ?? false });
-    setMounted({ activeChat, connection, pageId, sessionId, slot });
+    const slot = mountComposer(activeChat, { pageId, sessionId, purpose }, { connection, onCommand: (parsed, draft) => command.current?.(parsed, draft) ?? false });
+    setMounted({ activeChat, connection, pageId, sessionId, purpose, slot });
     return slot.dispose;
-  }, [activeChat, connection, pageId, sessionId]);
-  const slot = pageId !== null && mounted?.activeChat === activeChat && mounted.connection === connection && mounted.pageId === pageId && mounted.sessionId === sessionId ? mounted.slot : null;
+  }, [activeChat, connection, pageId, sessionId, purpose]);
+  const slot = pageId !== null && mounted?.activeChat === activeChat && mounted.connection === connection && mounted.pageId === pageId && mounted.sessionId === sessionId && mounted.purpose === purpose ? mounted.slot : null;
   const model = useSyncExternalStore(slot?.delivery.subscribe ?? unsubscribe, slot?.delivery.getModel ?? idle, idle);
   return slot && model ? { ...slot, model } : null;
 }

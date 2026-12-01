@@ -1,9 +1,10 @@
 import { useEffect, useMemo } from "react";
 import type { ApiChat } from "../chat/chatCatalogOwner";
 import { archivedPages, pageDestination, pageIdOf, type Destination } from "../layout/destinations";
-import { Page } from "../layout/Placeholders";
 import type { OpenDestination } from "../layout/RouteLink";
 import { ArchivedPages } from "./ArchivedPages";
+import type { BuiltPage } from "./buildActivity";
+import { NewPage } from "./NewPage";
 import { pageRows, type ApiPage, type PageCatalogOwner, type PageRow } from "./pageCatalogOwner";
 import type { PageDetail, PageDetailOwner } from "./pageDetailOwner";
 import { usePageCatalog } from "./PageTree";
@@ -11,12 +12,13 @@ import { PageView, usePageDetail } from "./PageView";
 import type { PageChat } from "./PageWorkspace";
 
 /** The main area for every tab that is not home, settings, or a chat: archived pages, one page, or the new-page draft. */
-export function PageTab({ item, detail, catalog, open, close, chat }: {
-  item: Destination; detail: PageDetailOwner; catalog: PageCatalogOwner; open: OpenDestination; close: OpenDestination; chat: PageChat;
+export function PageTab({ item, detail, catalog, open, close, replace, openBuilt, chat }: {
+  item: Destination; detail: PageDetailOwner; catalog: PageCatalogOwner; open: OpenDestination; close: OpenDestination;
+  replace: (from: Destination, to: Destination) => void; openBuilt: (page: BuiltPage) => void; chat: PageChat;
 }) {
   if (item === archivedPages) return <ArchivedPages catalog={catalog} open={open} />;
   if (pageIdOf(item)) return <PageView item={item} detail={detail} catalog={catalog} open={open} close={close} chat={chat} />;
-  return <Page item={item} />;
+  return <NewPage item={item} chat={chat} close={close} replace={replace} open={openBuilt} />;
 }
 
 /** Current page titles by tab path: live and archived rows, then the open page's own detail. */

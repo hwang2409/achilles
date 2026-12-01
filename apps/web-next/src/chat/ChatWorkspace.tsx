@@ -7,6 +7,9 @@ import { Composer, type ComposerKeys } from "../composer/Composer";
 import { draftStore } from "../composer/draftStore";
 import { useComposerDelivery } from "../composer/useComposerDelivery";
 import type { ComposerAccess } from "../composer/composerOwner";
+import { newChatKey } from "../composer/chatCreation";
+import { BuildReceipt } from "../pages/BuildReceipt";
+import type { BuiltPage } from "../pages/buildActivity";
 import { createApprovalDecider } from "../zeta/approvals";
 import type { Connection } from "../zeta/connection";
 import type { ActiveChatOwner, ActiveChatSnapshot } from "./activeChatOwner";
@@ -40,9 +43,9 @@ function writeReason(view: ConnectionView, chat: ActiveChatSnapshot, ready: Read
 
 /** A chat tab: the app's one active-chat owner follows the tab's session, so other tabs hold no session. A new-chat tab
  * becomes its chat's tab (`replace`) once its first send settles; its composer slot stays mounted until then. */
-export function ChatWorkspace({ item, close, replace, owner, connection, view, keys }: {
+export function ChatWorkspace({ item, close, replace, owner, connection, view, keys, build }: {
   item: Destination; close: OpenDestination; replace: (from: Destination, to: Destination) => void;
-  owner: ActiveChatOwner; connection: Connection; view: ConnectionView; keys: ComposerKeys;
+  owner: ActiveChatOwner; connection: Connection; view: ConnectionView; keys: ComposerKeys; build?: (page: BuiltPage) => void;
 }) {
   const sessionId = chatIdOf(item);
   const ready = shownChat(useActiveChat(owner), sessionId, NEW_CHAT_PAGE);
@@ -55,16 +58,18 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
       <TabMenu id="chat-menu" item={item} close={close} />
     </ViewHeader>
     <ConnectionNotice connection={connection} view={view} />
-    <ChatPane owner={owner} connection={connection} view={view} keys={keys} pageId={pageId} sessionId={sessionId}
+    <ChatPane owner={owner} connection={connection} view={view} keys={keys} pageId={pageId} sessionId={sessionId} build={build}
       adopt={(chat) => replace(item, chatDestination(chat.sessionId, chat.title))} />
   </>;
 }
 
 /** One chat's transcript, approvals, and composer. `pageId` null: the chat's page is not known yet, so no composer slot.
- * With `sessionId` null the first send creates the page's chat; `adopt` gets that chat once the send settles. */
-export function ChatPane({ owner, connection, view, keys, pageId, sessionId, adopt, label }: {
+ * With `sessionId` null the first send creates the page's chat (a page build chat with `purpose`); `adopt` gets that chat
+ * once the send settles. `build`: the chat is a page build, so it shows its receipt; the receipt opens built pages with it. */
+export function ChatPane({ owner, connection, view, keys, pageId, sessionId, adopt, label, purpose, build }: {
   owner: ActiveChatOwner; connection: Connection; view: ConnectionView; keys: ComposerKeys;
   pageId: string | null; sessionId: string | null; adopt: (chat: Ready) => void; label?: string;
+  purpose?: "page_build"; build?: (page: BuiltPage) => void;
 }) {
   const chat = useActiveChat(owner);
   useConnection(connection); // a control change rerenders the access below
@@ -73,7 +78,7 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
   const commandRun = useRef(0);
   useEffect(() => { commandRun.current++; setNote(null); }, [sessionId]);
 
-  const slot = useComposerDelivery(owner, connection, pageId === null ? null : { pageId, sessionId }, ({ name, arg }, draft) => {
+  const slot = useComposerDelivery(owner, connection, pageId === null ? null : { pageId, sessionId, purpose }, ({ name, arg }, draft) => {
     const run = ++commandRun.current;
     const text = `/${name}${arg ? ` ${arg}` : ""}`;
     const show = (next: typeof note) => { if (run === commandRun.current) setNote(next); };
@@ -116,12 +121,17 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
     live: (asked) => { const now = writer?.(); return now?.client === asked && now.chat.sessionId === ready.sessionId; },
   } : null, [authId, ready?.sessionId, writer, target?.client, reason]);
 
+  // a build's Try again sends its request as a new message, only while the box is empty and nothing else waits to send
+  const idle = slot && access?.deliveryWritable && !slot.model.sending && !slot.model.queue.length && !slot.model.draft.trim() ? slot : null;
+  const retry = idle && ready && ((request: string) => { idle.delivery.edit(request); void idle.delivery.submit(); });
+
   return <>
     <ApprovalContext.Provider value={approvals}>
       <AuthRecoveryContext.Provider value={authRecovery}>
         <ChatTranscript owner={owner} connection={connection} sessionId={sessionId} />
       </AuthRecoveryContext.Provider>
     </ApprovalContext.Provider>
-    <Composer slot={slot} draft={draftStore.get(sessionId ?? `new:${pageId}`)} reason={reason} locked={!access?.draftWritable} meta={ready?.model ?? null} note={note} keys={keys} label={label} />
+    {build && ready && <BuildReceipt pageId={ready.pageId} sessionId={ready.sessionId} store={ready.store} retry={retry} open={build} />}
+    <Composer slot={slot} draft={draftStore.get(sessionId ?? newChatKey(pageId ?? "", purpose))} reason={reason} locked={!access?.draftWritable} meta={ready?.model ?? null} note={note} keys={keys} label={label} />
   </>;
 }
