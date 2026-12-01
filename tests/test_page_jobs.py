@@ -152,3 +152,22 @@ def test_saturated_runtime_does_not_claim_job(jobs):
         _ACTIVE.release()
     row = jobs.inspect("home", receipt["id"])
     assert (row["status"], row["attempt"], row["lease_expires_at"]) == ("queued", 0, None)
+
+
+def test_failing_jobs_counts_names_whose_newest_finished_run_failed(jobs):
+    def finish(name, status, at):
+        receipt = jobs.enqueue("home", {"name": "count"})
+        with jobs.store.transaction() as db:
+            db.execute(
+                "UPDATE page_job SET name=?,status=?,created_at=? WHERE id=?",
+                (name, status, at, receipt["id"]),
+            )
+
+    assert jobs.store.failing_jobs("home") == 0
+    finish("a", "failed", 1)
+    finish("a", "succeeded", 2)  # recovered
+    finish("b", "succeeded", 1)
+    finish("b", "failed", 2)
+    finish("b", "queued", 3)  # a pending retry does not clear the failure
+    assert jobs.store.failing_jobs("home") == 1
+    assert jobs.store.pages()[0][0]["failing_jobs"] == 1
