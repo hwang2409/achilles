@@ -17,7 +17,7 @@ const paths: PathCompletionResult = { kind: "entries", entries: [{ text: "xs/", 
 
 function Harness({ slot, enterSends = true, vim = false }: { slot: Omit<ComposerSlot, "model">; enterSends?: boolean; vim?: boolean }) {
   const model = useSyncExternalStore(slot.delivery.subscribe, slot.delivery.getModel);
-  return <Composer slot={{ ...slot, model }} draft="" reason={null} meta={null} note={null} keys={{ enterSends, vim }} />;
+  return <Composer slot={{ ...slot, model }} draft="" reason={null} locked={false} meta={null} note={null} keys={{ enterSends, vim }} />;
 }
 
 /** A composer over a real delivery owner; `onSubmit` is zeta's send (it may track a delivery id, then fail). */
@@ -203,4 +203,52 @@ test("vim: the box says its mode, : shows the ex-off note and keeps the draft, a
   expect(c.doc()).toBe("hello");
   await c.keys("Enter");
   expect(c.sent.map(([text]) => text)).toEqual(["hello"]);
+});
+
+// fail-first: on 55cae5c5 a read-only composer still let typing, image removal, and the queue rows change its model.
+test("a composer whose chat moves to another tab: every change is refused, from its controls and at action time", async () => {
+  let fail = true;
+  const sent: string[] = [];
+  const base = {
+    state: "idle" as const, defaultValue: "", onDraftChange: () => {}, onDraftSubmit: () => {},
+    onSubmit: async (text: string) => { sent.push(text); if (fail) throw new Error("socket closed"); },
+  };
+  const delivery = createComposerDelivery(base);
+  mounted.push(delivery.attach());
+  const completions = { slash: async () => null, run: async () => null, paths: async () => ({ kind: "unavailable" }) } as unknown as ComposerSlot["completions"];
+  const view = (locked: boolean) => {
+    function Shown() {
+      const model = useSyncExternalStore(delivery.subscribe, delivery.getModel);
+      return <Composer slot={{ delivery, completions, model }} draft="" reason={locked ? "read-only · this chat is open in another tab or app" : null} locked={locked} meta={null} note={null} keys={{ enterSends: true, vim: false }} />;
+    }
+    return <Shown />;
+  };
+  const ui = render(view(false));
+  // a failed row, a queued row behind it, a draft, and an image
+  await act(async () => { delivery.edit("first"); await delivery.submit(); });
+  fail = false;
+  await act(async () => { delivery.edit("second"); await delivery.submit(); });
+  await act(async () => { delivery.edit("my draft"); await delivery.addImages([new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })]); });
+  expect(delivery.getModel().queue.length).toBe(2);
+  expect(delivery.getModel().images.length).toBe(1);
+
+  // control moves to another tab or app
+  await act(async () => { delivery.update({ ...base, state: "read-only", lockDraft: true }); delivery.sync("read-only"); ui.rerender(view(true)); });
+  const before = JSON.stringify(delivery.getModel());
+  const field = ui.container.querySelector("textarea")!;
+  await act(async () => {
+    fireEvent.change(field, { target: { value: "overwritten" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    for (const name of [/^Remove image/, /^Retry:/, /^Edit:/, /^Cancel message:/, /^Attach images/]) for (const button of ui.queryAllByRole("button", { name })) fireEvent.click(button);
+  });
+  expect(JSON.stringify(delivery.getModel())).toBe(before);
+  // a click that raced the render reaches the owner directly: it refuses too
+  const [failed, queued] = delivery.getModel().queue;
+  await act(async () => {
+    delivery.edit("overwritten"); delivery.removeImage(0); await delivery.addImages([new File([new Uint8Array([1])], "b.png", { type: "image/png" })]);
+    await delivery.retry(failed!.id); delivery.restore(failed!.id); delivery.cancel(queued!.id); delivery.cancel(); await delivery.submit();
+  });
+  expect(JSON.stringify(delivery.getModel())).toBe(before);
+  expect(sent).toEqual(["first"]);
+  expect(field.readOnly).toBe(true);
 });

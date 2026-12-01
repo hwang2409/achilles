@@ -1,7 +1,7 @@
 import type { ZetaClient } from "@fulcrum/zeta";
 import { cutTitle, type ActiveChatOwner, type ActiveChatSnapshot } from "../chat/activeChatOwner";
 import { shellHeaders } from "../shell";
-import { supportsFeature, supportsRequest } from "../zeta/connection";
+import { supportsFeature, supportsRequest, type ConnectionState } from "../zeta/connection";
 import { liveConnection } from "../zeta/live";
 import { deliverChatMessage, steerDropReason, TurnEndedUnreadError } from "../zeta/message";
 import { patchChat } from "../zeta/rowState";
@@ -12,6 +12,11 @@ import type { DeliveryOptions } from "./composerDelivery";
 import { draftStore } from "./draftStore";
 import { IMAGE_FEATURE, IMAGE_REQUEST } from "./images";
 import { completionSource } from "./completionSource";
+
+/** The draft is locked while another tab or app controls zeta or the chat. A tab that lost its connection keeps editing
+ * its own draft: it is still the controller, and the draft goes out when it reconnects. */
+export const draftLocked = (state: ConnectionState, access: "controller" | "observer" | "controlled_elsewhere" | undefined) =>
+  state.phase === "connected" && (state.authority !== "controller" || (access !== undefined && access !== "controller"));
 
 export type ComposerTarget = { pageId: string; sessionId: string | null };
 type Ready = Extract<ActiveChatSnapshot, { phase: "ready" }>;
@@ -41,6 +46,7 @@ export function mountComposer(
     return !sessionId && chat.phase === "empty" && chat.pageId === pageId;
   };
   const running = () => ready()?.store.getState().turn === "running";
+  const lockDraft = () => draftLocked(connection.state, ready()?.access);
   const state = (): DeliveryOptions["state"] => !current() || !controller() || !(ready()?.canWrite || empty()) ? "read-only" : running() ? "steerable" : "idle";
 
   async function createFirst(client: ZetaClient): Promise<Ready> {
@@ -86,7 +92,7 @@ export function mountComposer(
   }
 
   const options = (): DeliveryOptions => ({
-    state: state(), onCommand, defaultValue: draftStore.get(key), isTurnRunning: running,
+    state: state(), lockDraft: lockDraft(), onCommand, defaultValue: draftStore.get(key), isTurnRunning: running,
     onDraftChange: (text) => draftStore.set(key, text),
     onDraftSubmit: (text) => draftStore.confirm(key, text),
     async onSubmit(text, intent, track) {

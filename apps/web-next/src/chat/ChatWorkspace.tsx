@@ -6,6 +6,7 @@ import { ConnectionNotice, useConnection, type ConnectionView } from "../layout/
 import { Composer, type ComposerKeys } from "../composer/Composer";
 import { draftStore } from "../composer/draftStore";
 import { useComposerDelivery } from "../composer/useComposerDelivery";
+import { draftLocked } from "../composer/composerOwner";
 import { createApprovalDecider } from "../zeta/approvals";
 import type { Connection } from "../zeta/connection";
 import type { ActiveChatOwner, ActiveChatSnapshot } from "./activeChatOwner";
@@ -90,6 +91,6 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
     <ApprovalContext.Provider value={approvals}>
       <ChatTranscript owner={owner} connection={connection} sessionId={sessionId} />
     </ApprovalContext.Provider>
-    <Composer slot={slot} draft={draftStore.get(sessionId ?? `new:${NEW_CHAT_PAGE}`)} reason={reason} meta={ready?.model ?? null} note={note} keys={keys} />
+    <Composer slot={slot} draft={draftStore.get(sessionId ?? `new:${NEW_CHAT_PAGE}`)} reason={reason} locked={draftLocked(state, ready?.access)} meta={ready?.model ?? null} note={note} keys={keys} />
   </>;
 }
