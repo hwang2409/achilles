@@ -56,6 +56,10 @@ def _stored_key(key):
     return "\n" + hashlib.sha256(key.encode()).hexdigest()
 
 
+def _retry_key(job_id):
+    return f"retry:{job_id}"
+
+
 def _redact_value(value):
     if isinstance(value, dict):
         return {
@@ -185,7 +189,9 @@ class PageJobs:
                 raise PageRuntimeError("job_not_found")
             if row["status"] != "failed":
                 raise PageRuntimeError("job_not_failed")
-            return self._enqueue(db, page, {"name": row["name"], "input": json.loads(row["input"])})
+            # One retry per failed job: a repeat returns the first retry's receipt.
+            args = {"name": row["name"], "input": json.loads(row["input"])}
+            return self._enqueue(db, page, args | {"idempotency_key": _retry_key(job_id)})
 
     def inspect(self, page, job_id):
         with self.store.transaction() as db:
@@ -215,6 +221,16 @@ class PageJobs:
                 "ORDER BY created_at DESC,id DESC LIMIT ?",
                 (page, 20 if health else 50),
             ).fetchall()
+            retries = {}
+            if health:
+                for row in rows:
+                    if row["status"] == "failed":
+                        retry = db.execute(
+                            "SELECT id,status FROM page_job "
+                            "WHERE page_id=? AND name=? AND idempotency_key=?",
+                            (page, row["name"], _stored_key(_retry_key(row["id"]))),
+                        ).fetchone()
+                        retries[row["id"]] = dict(retry) if retry else None
         return [
             _summary(row, redact)
             | (
@@ -223,6 +239,7 @@ class PageJobs:
                     "output_preview": _json(redact(json.loads(row["output"]))).decode()[:2000]
                     if row["output"] is not None
                     else None,
+                    "retried_by": retries.get(row["id"]),
                 }
                 if health
                 else {}

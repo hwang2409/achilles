@@ -295,7 +295,8 @@ _JOB_TOOLS = (
     Tool(
         name="retry_page_job",
         description="Queue a new job with a failed job's stored input on the active revision. "
-        "Returns the new job's receipt. The failed job is unchanged.",
+        "Returns the new job's receipt. The failed job is unchanged; retrying it again "
+        "returns the same retry receipt.",
         inputSchema=_JOB_ID_SCHEMA,
     ),
     Tool(

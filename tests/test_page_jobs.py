@@ -208,6 +208,13 @@ def test_failed_job_keeps_redacted_bounded_message_and_log_tail_and_retries(tmp_
 
     retried = jobs.retry("home", receipt["id"])
     assert retried["id"] != receipt["id"]
+    # A repeated retry of one failed job returns the first retry instead of queueing again.
+    repeat = jobs.retry("home", receipt["id"])
+    assert len(jobs.list("home")) == 2, "a second retry queued another job"
+    assert repeat["id"] == retried["id"]
+    health = {job["id"]: job for job in jobs.list("home", health=True)}
+    assert health[receipt["id"]]["retried_by"] == {"id": retried["id"], "status": "queued"}
+    assert health[retried["id"]]["retried_by"] is None
     again = jobs.inspect("home", retried["id"])
     assert (again["status"], again["input"], again["message"]) == ("queued", {"n": 1}, None)
     assert jobs.inspect("home", receipt["id"])["status"] == "failed"

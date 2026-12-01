@@ -15,7 +15,7 @@ type PageEvent = {
   summary: string;
   detail: string;
 };
-type Job = { id: string; name: string; status: string; attempt: number; max_attempts: number; trace_id: string; error: string | null; message: string | null; logs: string; output_preview: string | null };
+type Job = { id: string; name: string; status: string; attempt: number; max_attempts: number; trace_id: string; error: string | null; message: string | null; logs: string; output_preview: string | null; retried_by: { id: string; status: string } | null };
 type Schedule = { name: string; job: string; enabled: boolean; last_run_at: string | null; next_run_at: string | null; error: string | null };
 type Webhook = { name: string; job: string; path: string; enabled: boolean; last_received_at: string | null };
 type Timeline = {
@@ -140,7 +140,9 @@ export function PageHealth({ pageId, revision, render }: { pageId: string; revis
             <p>Job {job.id}<br />Trace {job.trace_id}</p>
             {job.error && <p>{job.error}</p>}
             {job.message && <pre>{job.message}</pre>}
-            {job.status === "failed" && <JobRetry pageId={pageId} jobId={job.id} done={() => setAttempt(attempt + 1)} />}
+            {job.status === "failed" && (job.retried_by
+              ? <p>Retried as job {job.retried_by.id} · {job.retried_by.status}</p>
+              : <JobRetry pageId={pageId} jobId={job.id} done={() => setAttempt(attempt + 1)} />)}
             {job.logs && <><p>Logs</p><pre>{job.logs}</pre></>}
             {job.output_preview !== null && <><p>Output preview</p><pre>{job.output_preview}</pre></>}
           </div>
