@@ -81,6 +81,32 @@ PAGE_RECORDS_API = (
     "Ask for confirmation inside the page, not with confirm() or alert(). "
 )
 RENDER_WAIT_SECONDS = 5
+PAGE_JSON_EXAMPLE = {
+    "format_version": 1,
+    "client": "src/main.tsx",
+    "server": "server/index.ts",
+    "capabilities": ["sql"],
+    "migrations": ["migrations/0001_init.sql"],
+    "routes": [{"name": "notes", "method": "GET", "path": "/api/notes", "export": "notes"}],
+    "jobs": [
+        {"name": "store", "export": "store", "max_attempts": 3},
+        {"name": "count", "export": "count"},
+    ],
+    "schedules": [{"name": "hourly", "job": "count", "interval_seconds": 3600}],
+    "webhooks": {"notes": {"job": "store", "delivery_id_header": "X-Delivery-ID"}},
+}
+PAGE_JSON_HELP = (
+    "page.json allows only these keys: format_version 1; client src/...; server server/... "
+    '(needed for routes, jobs, secrets); capabilities [] or ["sql"]; migrations '
+    '["migrations/NNNN_name.sql"] listing every migration file in increasing order (needs '
+    'sql; never edit an applied one); secrets ["UPPER_NAME"]; routes [{name, method, path, '
+    "export}]; jobs [{name, export, max_attempts?}] (1-10, default 1 means no retry); "
+    "schedules [{name, job, interval_seconds} or {name, job, cron, timezone}] (numeric "
+    'five-field cron, IANA timezone); webhooks {"<name>": {job, delivery_id_header?}}, an '
+    "object keyed by name. Set delivery_id_header so a retried delivery with the same ID "
+    "returns the first receipt instead of queueing a duplicate job. A webhook job receives "
+    "input {body, headers}. Example: " + json.dumps(PAGE_JSON_EXAMPLE, separators=(",", ":")) + ". "
+)
 RENDER_AFTER_BUILD = "After a visual change, call render_page to see the result. "
 
 INSPECT_PAGE_SCHEMA = {
@@ -275,15 +301,20 @@ _JOB_TOOLS = (
     ),
     Tool(
         name="configure_page_webhook",
-        description="Rotate or revoke a declared webhook for this page. Use rotate to set it up. "
-        "A rotate result contains the new bearer once. Keep it out of page source, logs and chat.",
+        description="Rotate, revoke or test a declared webhook for this page. Use rotate to set it "
+        "up. A rotate result contains the new bearer once. Keep it out of page source, logs and "
+        "chat. test sends body as one JSON delivery to the enabled hook through the real ingress "
+        "path (delivery_id sets its delivery ID header) and returns receipt_id and job_id for "
+        "inspect_page_job; it never needs or returns the bearer.",
         inputSchema={
             "type": "object",
             "additionalProperties": False,
             "required": ["name", "action"],
             "properties": {
                 "name": {"type": "string", "pattern": f"^{JOB_NAME}$"},
-                "action": {"enum": ["rotate", "revoke"]},
+                "action": {"enum": ["rotate", "revoke", "test"]},
+                "body": {},
+                "delivery_id": {"type": "string"},
             },
         },
     ),
@@ -323,19 +354,15 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs, webhooks):
             Tool(
                 name="write_page",
                 description="write and compile React/TypeScript that mounts into #root; writes are immediate and audited. "  # noqa: E501
-                "Pass files as a path-to-text map: page.json (format_version: 1, client, "
-                "optional server, routes, capabilities, migrations, jobs, schedules and webhooks), "
-                "Each schedule has name, job, and either interval_seconds or numeric five-field "
-                "cron and an IANA timezone. "
-                "package.json (dependencies), "
-                "and listed files under src/, server/, or migrations/. "
-                "Each route has name, method, path and export. "
-                "The client calls window.achilles.server.request(path, "
-                "{method, query, headers, body}). An exported handler receives "
-                "{method,path,query,headers,body} and {pageId,revision,traceId,log}, "
-                'and returns {status,headers,body} with a JSON body. Grant capabilities:["sql"] '
-                "to use ctx.sql(sql, parameters) or ctx.transaction([{sql, parameters}]). "
-                "List migration files as migrations/NNNN_name.sql in increasing order. "
+                "Pass files as a path-to-text map: page.json, package.json "
+                '({"dependencies":{...}}), and the files it lists under src/, server/, '
+                "migrations/. "
+                + PAGE_JSON_HELP
+                + "The client calls window.achilles.server.request(path, "
+                "{method, query, headers, body}). A route export receives "
+                "({method,path,query,headers,body}, ctx) and returns {status,headers,body} with a "
+                "JSON body; a job export receives (input, ctx). With sql granted, use "
+                "ctx.sql(sql, parameters) or ctx.transaction([{sql, parameters}]). "
                 "For a small change use edit_page. " + RENDER_AFTER_BUILD + PAGE_RECORDS_API,
                 inputSchema={
                     "type": "object",
@@ -747,6 +774,14 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs, webhooks):
                     result = {"jobs": await asyncio.to_thread(jobs.list, page_id)}
                 elif params.name == "list_page_schedules":
                     result = {"schedules": await asyncio.to_thread(jobs.list_schedules, page_id)}
+                elif params.name == "configure_page_webhook" and args["action"] == "test":
+                    result = await asyncio.to_thread(
+                        webhooks.test,
+                        page_id,
+                        args["name"],
+                        args.get("body"),
+                        args.get("delivery_id"),
+                    )
                 elif params.name == "configure_page_webhook":
                     result = await asyncio.to_thread(
                         webhooks.configure, page_id, args["name"], args["action"]

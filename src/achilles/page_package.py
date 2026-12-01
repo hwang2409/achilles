@@ -18,6 +18,11 @@ EXPORT = r"[A-Za-z_$][\w$]{0,127}"
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 JOB_NAME = r"[A-Za-z][\w-]{0,63}"
 ROUTE_PATH = r"/(?:[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)?"
+# Shapes shown in diagnostics; "?" marks an optional key.
+ROUTE_SHAPE = '{"name","method":"GET|POST|PUT|PATCH|DELETE","path":"/a/b","export"}'
+JOB_SHAPE = '{"name","export","max_attempts"?:1-10}'
+SCHEDULE_SHAPE = '{"name","job","interval_seconds"} or {"name","job","cron","timezone"}'
+WEBHOOK_SHAPE = '{"<name>":{"job","delivery_id_header"?}}'
 
 
 def canonical(value):
@@ -77,7 +82,11 @@ def validate_files(files):
         or type(manifest.get("format_version")) is not int
         or manifest["format_version"] != 1
     ):
-        invalid("/files/page.json", "a page.json format_version 1 manifest")
+        invalid(
+            "/files/page.json",
+            'an object with "format_version":1 and only client, server, routes, capabilities, '
+            "migrations, jobs, schedules, webhooks, secrets",
+        )
     for key, prefix in (("client", "src/"), ("server", "server/")):
         if key == "server" and key not in manifest:
             continue
@@ -115,9 +124,10 @@ def validate_files(files):
         )
     routes = manifest.get("routes", [])
     if not isinstance(routes, list) or len(routes) > 64 or (routes and "server" not in manifest):
-        invalid("/files/page.json/routes", "up to 64 routes with a server entry")
+        invalid("/files/page.json/routes", f"up to 64 routes [{ROUTE_SHAPE}] with a server entry")
     names, addresses = set(), set()
-    for route in routes:
+    for index, route in enumerate(routes):
+        path = f"/files/page.json/routes/{index}"
         if (
             not isinstance(route, dict)
             or set(route) != {"name", "method", "path", "export"}
@@ -127,21 +137,19 @@ def validate_files(files):
             or len(route["path"]) > 200
             or not re.fullmatch(ROUTE_PATH, route["path"])
         ):
-            invalid("/files/page.json/routes", "unique named routes with exact method and path")
+            invalid(path, f"expected {ROUTE_SHAPE}")
         if not re.fullmatch(EXPORT, route["export"], re.ASCII):
-            invalid(
-                "/files/page.json/routes/export", "a JavaScript export identifier", "invalid_export"
-            )
+            invalid(f"{path}/export", "a JavaScript export identifier", "invalid_export")
         address = route["method"], route["path"]
         if route["name"] in names or address in addresses:
-            invalid("/files/page.json/routes", "unique names and method/path pairs")
+            invalid(path, "a unique name and method/path pair")
         names.add(route["name"])
         addresses.add(address)
     jobs = manifest.get("jobs", [])
     if not isinstance(jobs, list) or len(jobs) > 64 or (jobs and "server" not in manifest):
-        invalid("/files/page.json/jobs", "up to 64 jobs with a server entry")
+        invalid("/files/page.json/jobs", f"up to 64 jobs [{JOB_SHAPE}] with a server entry")
     names = set()
-    for job in jobs:
+    for index, job in enumerate(jobs):
         if (
             not isinstance(job, dict)
             or set(job) - {"name", "export", "max_attempts"}
@@ -153,13 +161,11 @@ def validate_files(files):
             or type(job.get("max_attempts", 1)) is not int
             or not 1 <= job.get("max_attempts", 1) <= 10
         ):
-            invalid(
-                "/files/page.json/jobs", "unique named jobs with an export and max_attempts 1–10"
-            )
+            invalid(f"/files/page.json/jobs/{index}", f"a unique name; expected {JOB_SHAPE}")
         names.add(job["name"])
     schedules = manifest.get("schedules", [])
     if not isinstance(schedules, list) or len(schedules) > 64:
-        invalid("/files/page.json/schedules", "up to 64 schedules")
+        invalid("/files/page.json/schedules", f"up to 64 schedules [{SCHEDULE_SHAPE}]")
     schedule_names = set()
     for index, schedule in enumerate(schedules):
         path = f"/files/page.json/schedules/{index}"
@@ -171,7 +177,7 @@ def validate_files(files):
             or not isinstance(schedule.get("job"), str)
             or schedule["job"] not in names
         ):
-            invalid(path, "a unique schedule name and a declared job name")
+            invalid(path, f"a unique name and a declared job; expected {SCHEDULE_SHAPE}")
         schedule_names.add(schedule["name"])
         fields = set(schedule) - {"name", "job"}
         if fields == {"interval_seconds"}:
@@ -187,12 +193,14 @@ def validate_files(files):
             except (ValueError, ZoneInfoNotFoundError, OSError, UnicodeError):
                 invalid(path, "possible five-field numeric cron and an IANA timezone")
         else:
-            invalid(path, "either interval_seconds or cron and timezone")
+            invalid(path, f"expected {SCHEDULE_SHAPE}")
     hooks = manifest.get("webhooks", {})
     if not isinstance(hooks, dict) or len(hooks) > 64:
-        invalid("/files/page.json/webhooks", "up to 64 named webhooks")
+        invalid("/files/page.json/webhooks", f"an object of up to 64 webhooks {WEBHOOK_SHAPE}")
     for name, hook in hooks.items():
         path = "/files/page.json/webhooks"
+        if re.fullmatch(JOB_NAME, name, re.ASCII):
+            path += f"/{name}"
         if (
             not re.fullmatch(JOB_NAME, name, re.ASCII)
             or not isinstance(hook, dict)
@@ -200,7 +208,7 @@ def validate_files(files):
             or not isinstance(hook.get("job"), str)
             or hook["job"] not in names
         ):
-            invalid(path, "named webhooks mapping to declared jobs")
+            invalid(path, f"a name like my-hook and a declared job; expected {WEBHOOK_SHAPE}")
         if "delivery_id_header" in hook:
             header = hook["delivery_id_header"]
             if (

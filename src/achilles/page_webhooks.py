@@ -8,6 +8,8 @@ from contextlib import closing
 from functools import wraps
 from hashlib import sha256
 
+from starlette.datastructures import Headers
+
 from .page_runtime import PageRuntimeError, _json
 from .pages import append_page_event, now
 
@@ -92,12 +94,17 @@ class PageWebhooks:
         return result | {"bearer": token} if token else result
 
     @staticmethod
-    def _authenticate(db, public_id, authorization):
+    def _authenticate(db, public_id, authorization, page=None):
         row = (
             db.execute(_ACTIVE, (public_id,)).fetchone()
             if _PUBLIC_ID.fullmatch(public_id)
             else None
         )
+        if page is not None:
+            # A test delivery: the caller's page credential stands in for the hashed bearer.
+            if row is None or row["page_id"] != page or row["token_hash"] is None:
+                raise PageRuntimeError("webhook_unauthorized")
+            return row
         token = authorization.removeprefix("Bearer ").encode("utf-8")
         expected = row["token_hash"] if row else None
         matched = secrets.compare_digest(sha256(token).digest(), expected or bytes(32))
@@ -113,7 +120,32 @@ class PageWebhooks:
             self._authenticate(db, public_id, authorization)
 
     @_store_errors
-    def deliver(self, public_id, authorization, headers, raw):
+    def test(self, page, name, body, delivery_id=None):
+        """Sends one delivery to this page's enabled hook through `deliver`, without its bearer."""
+        if not self.jobs.runtime.enabled:
+            raise PageRuntimeError("webhook_unavailable")
+        with closing(self.store._connect()) as db:
+            hook = db.execute(
+                "SELECT public_id,token_hash,delivery_id_header FROM page_webhook "
+                "WHERE page_id=? AND name=?",
+                (page, name),
+            ).fetchone()
+        if hook is None:
+            raise PageRuntimeError("webhook_not_found")
+        if hook["token_hash"] is None:
+            raise PageRuntimeError("webhook_disabled")
+        headers = {"content-type": "application/json"}
+        if hook["delivery_id_header"] and delivery_id is not None:
+            headers[hook["delivery_id_header"]] = delivery_id
+        try:
+            raw = json.dumps(body).encode()
+        except (TypeError, ValueError, RecursionError):
+            raise PageRuntimeError("invalid_webhook_body") from None
+        receipt = self.deliver(hook["public_id"], "", Headers(headers), raw, page)
+        return {"receipt_id": receipt, "job_id": receipt}
+
+    @_store_errors
+    def deliver(self, public_id, authorization, headers, raw, page=None):
         try:
             body = json.loads(raw.decode("utf-8"))
             # Check parsed keys/values too: JSON escapes must not carry a bearer into a job.
@@ -126,7 +158,7 @@ class PageWebhooks:
             safe_headers["content-type"] = "application/json"
         with self.store.transaction() as db:
             # A rotation, revoke, removal or archive can commit while a caller streams its body.
-            hook = self._authenticate(db, public_id, authorization)
+            hook = self._authenticate(db, public_id, authorization, page)
             field = hook["delivery_id_header"]
             digest = None
             if field is not None:
