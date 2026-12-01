@@ -96,7 +96,14 @@ export function VimField({ value, label, describedBy, readOnly, keys, onEdit, on
     const editor = view.current;
     if (editor && editor.state.doc.toString() !== value) editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value } });
   }, [value]);
-  useLayoutEffect(() => { view.current?.dispatch({ effects: editable.reconfigure(EditorState.readOnly.of(readOnly)) }); }, [readOnly]);
+  useLayoutEffect(() => {
+    const editor = view.current;
+    if (!editor) return;
+    editor.dispatch({ effects: editable.reconfigure(EditorState.readOnly.of(readOnly)) });
+    // vim refuses insert mode in a read-only editor: a box that becomes writable starts in insert mode, as a new one does
+    const cm = getCM(editor);
+    if (!readOnly && cm && modeOf(editor) === "normal") { Vim.handleKey(cm, "i", "user"); latest.current.onMode(modeOf(editor)); }
+  }, [readOnly]);
 
   return <div className="comp-vim" data-empty={!value || undefined} data-placeholder={label} ref={host} />;
 }

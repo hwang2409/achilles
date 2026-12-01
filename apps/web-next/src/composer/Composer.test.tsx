@@ -252,3 +252,19 @@ test("a composer whose chat moves to another tab: every change is refused, from 
   expect(sent).toEqual(["first"]);
   expect(field.readOnly).toBe(true);
 });
+
+// fail-first: a vim box that mounted read-only (the chat was opening) stayed in normal mode once writable, so typing ran
+// normal-mode commands instead of inserting text.
+test("vim: a box that mounts read-only starts in insert mode once it becomes writable", async () => {
+  const delivery = createComposerDelivery({ state: "idle", defaultValue: "", onDraftChange: () => {}, onDraftSubmit: () => {}, onSubmit: async () => {} });
+  mounted.push(delivery.attach());
+  const completions = { slash: async () => null, run: async () => null, paths: async () => ({ kind: "unavailable" }) } as unknown as ComposerSlot["completions"];
+  function Shown({ locked }: { locked: boolean }) {
+    const model = useSyncExternalStore(delivery.subscribe, delivery.getModel);
+    return <Composer slot={{ delivery, completions, model }} draft="" reason="opening the chat" locked={locked} meta={null} note={null} keys={{ enterSends: true, vim: true }} />;
+  }
+  const ui = render(<Shown locked />);
+  await act(async () => {});
+  await act(async () => { ui.rerender(<Shown locked={false} />); });
+  expect(ui.container.querySelector(".comp-status")?.textContent).toBe("vim · insert");
+});

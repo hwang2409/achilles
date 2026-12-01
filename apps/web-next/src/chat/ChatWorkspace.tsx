@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChatMenu, ViewHeader } from "../layout/Placeholders";
 import { chatDestination, chatIdOf, type Destination } from "../layout/destinations";
 import type { OpenDestination } from "../layout/RouteLink";
@@ -11,9 +11,11 @@ import { createApprovalDecider } from "../zeta/approvals";
 import type { Connection } from "../zeta/connection";
 import type { ActiveChatOwner, ActiveChatSnapshot } from "./activeChatOwner";
 import { ApprovalContext, type Approvals } from "./ApprovalActions";
+import { authErrorRow, AuthRecoveryContext, type AuthRecoveryTarget } from "./AuthRecovery";
 import { ChatTranscript } from "./ChatTranscript";
 import { useActiveChat } from "./useActiveChat";
 
+const noSubscribe = () => () => {};
 /** A new chat starts on the home page. */
 export const NEW_CHAT_PAGE = "home";
 type Ready = Extract<ActiveChatSnapshot, { phase: "ready" }>;
@@ -83,13 +85,26 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
     reason: view.action === "take" ? `${reason}. take control above to answer.` : ready?.access === "controlled_elsewhere" ? "answer it in the tab or app that has this chat." : reason,
   }), [client, store, reason, view.action, ready?.access]);
 
+  const shownStore = chat.phase === "ready" ? chat.store : null;
+  const authId = useSyncExternalStore(shownStore?.subscribe ?? noSubscribe, () => authErrorRow(shownStore));
+  const authRecovery = useMemo<AuthRecoveryTarget | null>(() => authId && ready ? {
+    id: authId, sessionId: ready.sessionId, client: client && store ? client : null, reason,
+    live: (asked) => {
+      const now = owner.getSnapshot();
+      return connection.client === asked && connection.state.phase === "connected" && connection.state.authority === "controller"
+        && now.phase === "ready" && now.sessionId === ready.sessionId && now.canWrite;
+    },
+  } : null, [authId, ready?.sessionId, client, store, reason, owner, connection]);
+
   return <>
     <ViewHeader title={item.title} context="fulcrum">
       <ChatMenu id="chat-menu" item={item} close={close} />
     </ViewHeader>
     <ConnectionNotice connection={connection} view={view} />
     <ApprovalContext.Provider value={approvals}>
-      <ChatTranscript owner={owner} connection={connection} sessionId={sessionId} />
+      <AuthRecoveryContext.Provider value={authRecovery}>
+        <ChatTranscript owner={owner} connection={connection} sessionId={sessionId} />
+      </AuthRecoveryContext.Provider>
     </ApprovalContext.Provider>
     <Composer slot={slot} draft={draftStore.get(sessionId ?? `new:${NEW_CHAT_PAGE}`)} reason={reason} locked={draftLocked(state, ready?.access)} meta={ready?.model ?? null} note={note} keys={keys} />
   </>;

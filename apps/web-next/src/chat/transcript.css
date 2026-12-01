@@ -100,6 +100,16 @@
 .transcript .approval .btn.primary[aria-disabled="true"] { border-color: var(--line-2); background: var(--g-4); color: var(--fg-3); }
 .transcript .approval-line { margin: 0; color: var(--fg-3); font: var(--text-tab) / var(--leading-ui) var(--font-mono); }
 
+/* auth recovery under the newest auth error: a plain outlined block, grayscale */
+.transcript .auth-recovery { margin-top: var(--s-8); padding: var(--s-10) var(--s-14) var(--s-12); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); color: var(--fg-2); font: var(--text-label) / var(--leading-ui) var(--font-ui); }
+.transcript .auth-recovery h2 { margin: 0 0 var(--s-4); color: var(--fg-0); font-size: var(--text-label); font-weight: 600; }
+.transcript .auth-recovery p { margin: 0 0 var(--s-8); overflow-wrap: anywhere; }
+.transcript .auth-recovery code { color: var(--fg-1); font: var(--text-tab) / 1 var(--font-mono); }
+.transcript .auth-actions { display: flex; flex-wrap: wrap; gap: var(--s-8); margin-bottom: var(--s-8); }
+.transcript .auth-actions .btn { display: inline-flex; align-items: center; min-height: var(--control); padding-inline: var(--s-10); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); color: var(--fg-1); font: var(--text-tab) / 1 var(--font-ui); }
+.transcript .auth-actions .btn.primary { border-color: var(--inv-bg); background: var(--inv-bg); color: var(--inv-fg); }
+.transcript .auth-actions .btn[aria-disabled="true"] { color: var(--fg-3); cursor: default; }
+
 /* jump to latest: a plain outline control in its own lane */
 .transcript [data-part="jump-to-latest"] { min-height: var(--control); padding-inline: var(--s-10); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); background: var(--g-2); color: var(--fg-1); font: var(--text-tab) / 1 var(--font-ui); }
 
@@ -119,7 +129,8 @@
   .transcript [data-part="code-fence-head"] button,
   .transcript [data-part="item"][data-kind="error"] summary,
   .transcript [data-part="tool-raw"] summary,
-  .transcript [data-part="jump-to-latest"] { min-height: var(--s-40); }
+  .transcript [data-part="jump-to-latest"],
+  .transcript .auth-actions .btn { min-height: var(--s-40); }
   .transcript .approval .btn { min-height: var(--touch); }
 }
 @media (pointer: coarse) {
