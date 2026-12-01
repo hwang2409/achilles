@@ -67,9 +67,10 @@ const PAGE_SIZE = 100;
 const loading: PageList = { phase: "loading", pages: [], next: null, more: "idle" };
 
 /** One `/api/pages` read: the parsed rows and the next cursor; throws on a failed or malformed answer. */
-async function readPages(fetcher: Fetcher, archived: boolean, before: string | null, signal: AbortSignal) {
+async function readPages(fetcher: Fetcher, archived: boolean, before: string | null, signal: AbortSignal, query = "") {
   const params = new URLSearchParams({ limit: String(PAGE_SIZE), archived: archived ? "1" : "0" });
   if (before) params.set("before", before);
+  if (query) params.set("q", query);
   const response = await fetcher(`/api/pages?${params}`, { cache: "no-store", signal });
   if (!response.ok) throw new Error(`could not load pages (${response.status})`);
   const body: unknown = await response.json();
@@ -150,6 +151,8 @@ export function createPageCatalogOwner({ fetcher = fetch }: Options = {}) {
       if (!response.ok) throw new Error((await response.text().catch(() => "")) || `The page did not change (${response.status}).`);
       reload();
     },
+    /** The first live pages whose title contains `query`, read from the server; throws on failure or abort. */
+    search: async (query: string, signal: AbortSignal) => (await readPages(fetcher, false, null, signal, query)).pages,
     /** Loads both lists and returns the stop. */
     start() {
       reload();
