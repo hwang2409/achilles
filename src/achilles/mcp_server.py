@@ -36,7 +36,12 @@ from .pages import (
 )
 from .records import call_record, list_input_schema
 from .render_page import RENDER_PAGE_SCHEMA, RenderError, render_page
-from .tools import BUILTIN_TOOL_NAMES, CREATE_TOOL_SCHEMA, derived_output_schema
+from .tools import (
+    BUILTIN_TOOL_NAMES,
+    CREATE_TOOL_SCHEMA,
+    derived_output_schema,
+    published_input_schema,
+)
 from .validation import ValidationError, error_document, validate_schema
 
 _UPDATE_TOOL_EXAMPLE = {
@@ -518,7 +523,12 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs, webhooks):
                     outputSchema=output_schema if publish_output_schema else None,
                 )
             )
-        return ListToolsResult(tools=tools)
+        return ListToolsResult(
+            tools=[
+                tool.model_copy(update={"input_schema": published_input_schema(tool.input_schema)})
+                for tool in tools
+            ]
+        )
 
     async def write_page(page, args) -> CallToolResult:
         # the shape rule lives here, not in the schema: Anthropic rejects a top-level oneOf

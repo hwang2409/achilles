@@ -2395,18 +2395,86 @@ def test_page_chat_list_pages_500_chats_by_cursor(tmp_path: Path) -> None:
     assert stamps == sorted(stamps, reverse=True)
 
 
-def test_every_mcp_tool_schema_is_a_plain_object_for_anthropic(tmp_path: Path) -> None:
-    # Anthropic rejects a tool whose input_schema has oneOf, anyOf or allOf at the top level
+def _tool_bundle(name: str, operation: str = "insert") -> dict:
+    schema = {
+        "type": "object",
+        "properties": {"title": {"type": "string"}},
+        "required": ["title"],
+        "additionalProperties": False,
+    }
+    return {
+        "format_version": 1,
+        "kind": "data_operation",
+        "name": name,
+        "description": f"{operation} books",
+        "input_schema": schema,
+        "implementation": {"operation": operation, "collection": "books", "data_schema": schema},
+    }
+
+
+def _store_input_schema(store: PageStore, name: str, version: int, schema: dict) -> None:
+    # an old home: the version was stored before the write-time combinator check existed
+    with store.transaction() as db:
+        row = db.execute(
+            "SELECT v.tool_id, v.bundle FROM tool_version v JOIN tool t ON t.id=v.tool_id "
+            "WHERE t.name=? AND v.version=?",
+            (name, version),
+        ).fetchone()
+        bundle = {**json.loads(row["bundle"]), "input_schema": schema}
+        db.execute(
+            "UPDATE tool_version SET digest=?, bundle=? WHERE tool_id=? AND version=?",
+            (bundle_digest(bundle), json.dumps(bundle), row["tool_id"], version),
+        )
+
+
+_BRANCHES = [
+    {
+        "properties": {"title": {"type": "string"}, "isbn": {"type": "string"}},
+        "required": ["title"],
+    },
+    {"properties": {"title": {"type": "string"}}, "required": ["title", "author"]},
+]
+
+
+@pytest.mark.parametrize(
+    ("row", "name", "operation", "stored"),
+    [
+        ("own tool", "write_page", None, None),
+        ("stored oneOf", "stored", "insert", {"type": "object", "oneOf": _BRANCHES}),
+        ("stored anyOf, no type", "stored", "insert", {"anyOf": _BRANCHES}),
+        ("stored allOf list", "stored", "list", {"type": "object", "allOf": _BRANCHES}),
+        ("restored oneOf version", "restored", "insert", {"type": "object", "oneOf": _BRANCHES}),
+        ("normal tool", "normal", "insert", None),
+    ],
+)
+def test_published_tool_schema_has_no_top_level_combinator(
+    tmp_path: Path, row, name, operation, stored
+) -> None:
+    # Anthropic rejects the whole turn when any listed tool's input_schema has a top-level
+    # oneOf, anyOf or allOf; tools stored or restored before the write-time check still list
     store = PageStore(tmp_path / "achilles")
     store.set_create_mode("home", True)
+    if operation:
+        store.create_tool("home", _tool_bundle(name, operation))
+    if stored:
+        _store_input_schema(store, name, 1, stored)
+    if name == "restored":
+        store.create_tool("home", _tool_bundle(name))
+        assert store.rollback_tool("home", name, 1, 2)["version"] == 3
     with TestClient(homes.app(), client=("127.0.0.1", 1234)) as client:
         listed = _mcp(client, store.ensure_credential("home"))("tools/list", {})["tools"]
-    assert "write_page" in {tool["name"] for tool in listed}
     for tool in listed:
-        schema = tool["inputSchema"]
-        assert schema.get("type") == "object", tool["name"]
-        combinators = {"oneOf", "anyOf", "allOf"} & schema.keys()
-        assert not combinators, f"{tool['name']} has top-level {sorted(combinators)}"
+        combinators = {"oneOf", "anyOf", "allOf"} & tool["inputSchema"].keys()
+        assert not combinators, f"{row}: {tool['name']} has top-level {sorted(combinators)}"
+        assert tool["inputSchema"].get("type") == "object", f"{row}: {tool['name']}"
+    schema = next(tool["inputSchema"] for tool in listed if tool["name"] == name)
+    if name == "normal":
+        assert schema == _tool_bundle("normal")["input_schema"]
+    elif stored:
+        # every branch property stays visible; only names all branches require stay required
+        assert {"title", "isbn"} <= schema["properties"].keys(), row
+        assert schema.get("required") == ["title"], row
+        assert "author" in schema["description"], row
 
 
 @pytest.mark.parametrize(
