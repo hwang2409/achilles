@@ -22,7 +22,7 @@ import type { PageCatalogOwner } from "./pages/pageCatalogOwner";
 import type { PageDetailOwner } from "./pages/pageDetailOwner";
 import { PageTab, usePages } from "./pages/PageTab";
 import type { BuiltPage } from "./pages/buildActivity";
-import { followParked, isBuild } from "./pages/buildOwner";
+import { followBuilds, isBuild } from "./pages/buildOwner";
 import "./layout/tokens.css";
 import "./layout/chrome.css";
 import "./layout/workspace.css";
@@ -34,7 +34,7 @@ export function App({ catalog, pages, page, chat, connection }: {
   const { list, scopes } = useChatCatalog(catalog);
   const rows = useMemo(() => catalogRows(list.chats, scopes), [list.chats, scopes]);
   useEffect(() => catalog.start(), [catalog]);
-  useEffect(() => followParked(connection, NEW_CHAT_PAGE), [connection]);
+  useEffect(() => followBuilds(connection, chat, NEW_CHAT_PAGE), [connection, chat]);
   const { active, retitle } = workspace;
   const { lists: pageLists, rows: liveRows, titles: pageTitles, page: openPage } = usePages(pages, page, active, list.chats);
   // open tabs follow renames: chat rows by path, and page rows and the open page's detail

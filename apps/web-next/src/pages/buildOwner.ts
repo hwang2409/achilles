@@ -1,5 +1,5 @@
 import type { Connection } from "../zeta/connection";
-import { parkedRows, subscribeParked } from "../zeta/parked";
+import type { ActiveChatOwner } from "../chat/activeChatOwner";
 
 /**
  * The one owner of this tab's page builds, kept in sessionStorage so a reload of the tab keeps it:
@@ -81,27 +81,37 @@ export async function end(pageId: string, sessionId: string | null, request: typ
   await setCreateMode(request, pageId, false);
 }
 
-/** A build this tab shows another chat over keeps running parked in zeta: its lease ends when zeta lists it idle or drops it. */
-export function followParked(connection: Connection, pageId: string) {
-  let client: object | null = null;
-  let unsubscribe = () => {};
-  const seen = new Set<string>();
-  const check = () => {
-    const rows = parkedRows(client);
-    for (const id of read().active) {
-      const row = rows.find((item) => item.session_id === id);
-      if (row && (row.state !== "idle" || row.pending_approvals)) { seen.add(id); continue; }
-      if (row || seen.has(id)) { seen.delete(id); void end(pageId, id).catch((error: unknown) => console.error(error)); }
-    }
+const POLL_MS = 2000;
+const object = (value: unknown) => value !== null && typeof value === "object" ? value as Record<string, unknown> : undefined;
+const busy = (row: Record<string, unknown> | undefined) => !!row && (row.state === "running" || row.state === "tool" || (Array.isArray(row.pending_approvals) ? row.pending_approvals.length > 0 : Number(row.pending_approvals) > 0));
+
+/**
+ * A build the shown chat is not (the user went to another tab) keeps running in zeta, attached or parked: while one holds
+ * a lease, zeta's `status` is read every 2 s, and the lease ends once zeta shows that build idle or no longer holds it.
+ * The shown build's receipt ends its own lease.
+ */
+export function followBuilds(connection: Connection, chat: Pick<ActiveChatOwner, "getSnapshot" | "subscribe">, pageId: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const shown = () => { const snapshot = chat.getSnapshot(); return snapshot.phase === "ready" ? snapshot.sessionId : null; };
+  const unseen = () => read().active.filter((id) => id !== UNBOUND && id !== shown());
+  const tick = async () => {
+    timer = undefined;
+    const client = connection.client;
+    if (stopped || !client || !unseen().length) return;
+    try {
+      const status = object(await client.request("status", {}));
+      const attached = object(status?.session)?.session_id;
+      const parked = Array.isArray(status?.parked_sessions) ? status.parked_sessions.map(object) : [];
+      for (const id of unseen()) {
+        const running = id === attached ? busy(status) : busy(parked.find((row) => row?.session_id === id));
+        if (!running) await end(pageId, id);
+      }
+    } catch (error) { console.error("could not read zeta's status for a page build", error); }
+    if (!stopped && unseen().length) timer = setTimeout(() => void tick(), POLL_MS);
   };
-  const follow = () => {
-    if (connection.client === client) return;
-    unsubscribe(); seen.clear();
-    client = connection.client;
-    unsubscribe = client ? subscribeParked(client, check) : () => {};
-    check();
-  };
-  const stop = connection.subscribe(follow);
-  follow();
-  return () => { stop(); unsubscribe(); };
+  const wake = () => { if (!timer && !stopped) timer = setTimeout(() => void tick(), POLL_MS); };
+  const unsubscribe = [connection.subscribe(wake), chat.subscribe(wake)];
+  wake();
+  return () => { stopped = true; unsubscribe.forEach((stop) => stop()); clearTimeout(timer); };
 }
