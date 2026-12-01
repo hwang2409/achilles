@@ -1,4 +1,4 @@
-import { pageTitle } from "./pageCatalogOwner";
+import { pageTitle, type Fetcher } from "./pageCatalogOwner";
 
 /** `/api/pages/{id}`: what the page workspace, its actions, and health read about one page. */
 export type PageDetail = {
@@ -37,7 +37,7 @@ export function parseDetail(v: unknown): PageDetail | null {
 }
 
 /** Owns the open page's detail: one id at a time, and a late answer for an earlier id is dropped. No DOM. */
-export function createPageDetailOwner({ fetcher = fetch }: { fetcher?: typeof fetch } = {}) {
+export function createPageDetailOwner({ fetcher = fetch }: { fetcher?: Fetcher } = {}) {
   let snapshot: PageDetailSnapshot = { id: null, phase: "idle", page: null };
   let work: AbortController | null = null;
   const listeners = new Set<() => void>();

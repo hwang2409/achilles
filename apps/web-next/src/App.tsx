@@ -5,18 +5,16 @@ import { Icon } from "./layout/Icon";
 import { Palette } from "./layout/Palette";
 import { RouteLink } from "./layout/RouteLink";
 import { Sidebar, Status, Tabs } from "./layout/WorkspaceChrome";
-import { Chat, ChatMenu, EmptyState, Page, ViewHeader } from "./layout/Placeholders";
+import { Chat, ChatMenu, EmptyState, ViewHeader } from "./layout/Placeholders";
 import { Settings, useTheme } from "./layout/Settings";
-import { archivedPages, home, newChat, newPage, pageDestination, pageIdOf, settings, type Destination } from "./layout/destinations";
+import { home, newChat, newPage, settings, type Destination } from "./layout/destinations";
 import { useWorkspace } from "./layout/useWorkspace";
 import { focusFirstVisible } from "./layout/focus";
 import { catalogRows, type ChatCatalogOwner } from "./chat/chatCatalogOwner";
 import { rowDestination, useChatCatalog } from "./chat/ChatTree";
-import { pageRows, type PageCatalogOwner } from "./pages/pageCatalogOwner";
+import type { PageCatalogOwner } from "./pages/pageCatalogOwner";
 import type { PageDetailOwner } from "./pages/pageDetailOwner";
-import { pageRowDestination, usePageCatalog } from "./pages/PageTree";
-import { PageView, usePageDetail } from "./pages/PageView";
-import { ArchivedPages } from "./pages/ArchivedPages";
+import { PageTab, usePages } from "./pages/PageTab";
 import "./layout/tokens.css";
 import "./layout/chrome.css";
 import "./layout/workspace.css";
@@ -25,21 +23,11 @@ export function App({ catalog, pages, page }: { catalog: ChatCatalogOwner; pages
   const workspace = useWorkspace();
   const { list, scopes } = useChatCatalog(catalog);
   const rows = useMemo(() => catalogRows(list.chats, scopes), [list.chats, scopes]);
-  const pageLists = usePageCatalog(pages);
-  const liveRows = useMemo(() => pageRows(pageLists.active.pages, list.chats), [pageLists.active.pages, list.chats]);
-  const detail = usePageDetail(page);
   useEffect(() => catalog.start(), [catalog]);
-  useEffect(() => pages.start(), [pages]);
-  useEffect(() => page.stop, [page]);
-  const { active } = workspace;
-  useEffect(() => page.select(pageIdOf(active)), [page, active.path]);
-  const { retitle } = workspace;
-  // open tabs follow renames: chat and page rows by path, and the open page by its own detail
-  useEffect(() => retitle(new Map([
-    ...rows.map((row) => [rowDestination(row).path, row.title] as const),
-    ...[...liveRows, ...pageRows(pageLists.archived.pages)].map((row) => [pageRowDestination(row).path, row.title] as const),
-    ...detail.page ? [[pageDestination(detail.page.id, detail.page.title).path, detail.page.title] as const] : [],
-  ])), [rows, liveRows, pageLists.archived.pages, detail.page]);
+  const { active, retitle } = workspace;
+  const { lists: pageLists, rows: liveRows, titles: pageTitles } = usePages(pages, page, active, list.chats);
+  // open tabs follow renames: chat rows by path, and page rows and the open page's detail
+  useEffect(() => retitle(new Map([...rows.map((row) => [rowDestination(row).path, row.title] as const), ...pageTitles])), [rows, pageTitles]);
   const [theme, setTheme] = useTheme();
   const [sidebar, setSidebar] = useState(true);
   const [menu, setMenu] = useState(false);
@@ -99,9 +87,7 @@ export function App({ catalog, pages, page }: { catalog: ChatCatalogOwner; pages
     <Tabs active={active} tabs={workspace.tabs} open={navigate} close={workspace.close} add={() => navigate(home)} />
     <main className="main" aria-label="achilles">
       {active === home ? <><ViewHeader /><EmptyState open={navigate} showPalette={clickPalette} /></> : active === settings ? <Settings theme={theme} setTheme={setTheme} /> : isChat ? <Chat item={active} close={workspace.close} />
-        : active === archivedPages ? <ArchivedPages catalog={pages} open={navigate} />
-          : pageIdOf(active) ? <PageView item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} />
-            : <Page item={active} />}
+        : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} />}
     </main>
     <Status isChat={isChat} />
     {palette && <Palette catalog={catalog} pages={liveRows} close={hidePalette} open={(item) => {

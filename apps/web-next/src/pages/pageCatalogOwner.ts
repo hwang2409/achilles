@@ -60,9 +60,26 @@ export function pageRows(pages: readonly ApiPage[], chats: readonly PageChat[] =
   });
 }
 
-type Options = { fetcher?: typeof fetch };
+/** The callable part of `fetch` the page owners use, so a test fake needs no static members. */
+export type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+type Options = { fetcher?: Fetcher };
 const PAGE_SIZE = 100;
 const loading: PageList = { phase: "loading", pages: [], next: null, more: "idle" };
+
+/** One `/api/pages` read: the parsed rows and the next cursor; throws on a failed or malformed answer. */
+async function readPages(fetcher: Fetcher, archived: boolean, before: string | null, signal: AbortSignal) {
+  const params = new URLSearchParams({ limit: String(PAGE_SIZE), archived: archived ? "1" : "0" });
+  if (before) params.set("before", before);
+  const response = await fetcher(`/api/pages?${params}`, { cache: "no-store", signal });
+  if (!response.ok) throw new Error(`could not load pages (${response.status})`);
+  const body: unknown = await response.json();
+  signal.throwIfAborted();
+  if (!isObject(body) || !Array.isArray(body.pages)) throw new Error("invalid page list");
+  return {
+    pages: body.pages.map(parsePage).filter((page): page is ApiPage => page !== null),
+    next: typeof body.next === "string" && body.next ? body.next : null,
+  };
+}
 
 /** Owns the live and archived page lists, their paging, and restore. No DOM. */
 export function createPageCatalogOwner({ fetcher = fetch }: Options = {}) {
@@ -82,15 +99,7 @@ export function createPageCatalogOwner({ fetcher = fetch }: Options = {}) {
     // a reload keeps the rows on screen until the new page arrives, so focus and scroll do not jump
     set(more ? { more: "loading" } : { phase: snapshot[key].phase === "ready" ? "ready" : "loading", more: "idle" });
     try {
-      const params = new URLSearchParams({ limit: String(PAGE_SIZE), archived: key === "archived" ? "1" : "0" });
-      if (before) params.set("before", before);
-      const response = await fetcher(`/api/pages?${params}`, { cache: "no-store", signal });
-      if (!response.ok) throw new Error(`could not load pages (${response.status})`);
-      const body: unknown = await response.json();
-      signal.throwIfAborted();
-      if (!isObject(body) || !Array.isArray(body.pages)) throw new Error("invalid page list");
-      const pages = body.pages.map(parsePage).filter((page): page is ApiPage => page !== null);
-      const next = typeof body.next === "string" && body.next ? body.next : null;
+      const { pages, next } = await readPages(fetcher, key === "archived", before, signal);
       set({ phase: "ready", more: "idle", next, pages: more ? [...snapshot[key].pages, ...pages] : pages });
     } catch {
       if (!signal.aborted) set(more ? { more: "error" } : { phase: "error" });
