@@ -381,9 +381,9 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs, webhooks):
                 description=(
                     "open this page's compiled code in headless chromium at 1440 x 900 and "
                     "return a screenshot plus the visible text, console errors, page errors, "
-                    "failed requests, and bridge rejections. The page reads its real records; "
-                    "writes and server handlers are blocked during the render. "
-                    "Use call_page_route to execute a real handler."
+                    "failed requests, and bridge rejections. The page reads its real records and "
+                    "its server.request calls run the real route handlers, writes included; "
+                    "record writes and jobs are refused and live events do not arrive."
                     + (
                         " In create mode, pass route or page_id to render a page this chat created."
                         if page["create_mode"]
@@ -391,7 +391,6 @@ def build_mcp(store: PageStore, runtime: PageRuntime, jobs, webhooks):
                     )
                 ),
                 inputSchema=RENDER_PAGE_SCHEMA,
-                annotations=ToolAnnotations(readOnlyHint=True),
             ),
         ]
         tools: list[Tool] = [
