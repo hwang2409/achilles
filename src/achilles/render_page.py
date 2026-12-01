@@ -27,7 +27,8 @@ class RenderError(RuntimeError):
 def render_page(
     origin: str, page_id: str, credential: str, timeout: float = RENDER_TIMEOUT_SECONDS
 ) -> dict[str, Any]:
-    """Render the page's live frame in headless chromium at 1440 x 900; never writes records.
+    """Render the page's live frame in headless chromium at 1440 x 900. Route calls run the real
+    handlers; record writes and jobs are refused.
     Returns the runner's bounded result; `screenshot` is base64 JPEG when the page got ready."""
     bun = shutil.which("bun")
     if bun is None:
