@@ -260,10 +260,12 @@ try {
     ACHILLES_ZETA_HOME: authHome,
     ZETA_ALLOW_API_KEY: "0",
   };
+  const authPagesRoot = join(temp, "auth-achilles", "pages");
   const serveAuth = async (scripted: boolean) => {
+    await mkdir(authPagesRoot, { recursive: true, mode: 0o700 });
     const child = start("uv", ["run", "--project", zeta, "zeta", "serve", "--port", "0", "--ws", "0", "--ws-origin", origin, "--provider", "claude"], zetaEnv({
       ...authEnv, ZETA_TEST_SCRIPTED_PROVIDER: scripted ? "1" : "0",
-    }, { tempRoot: temp }), join(temp, "auth-achilles", "pages"));
+    }, { tempRoot: temp }), authPagesRoot);
     await waitFor(async () => await Bun.file(authDiscovery).exists(), "switch-then-reply zeta discovery");
     const discovery = await readDiscovery(authDiscovery);
     const ps = await Bun.$`ps eww -p ${discovery.pid ?? child.pid!}`.quiet().nothrow();
@@ -472,11 +474,13 @@ try {
   if (process.env.ACCOUNTS_PROOF_ONLY === "1") {
     passed = true;
   } else {
+  const sharedPagesRoot = join(achillesHome, "pages");
+  await mkdir(sharedPagesRoot, { recursive: true, mode: 0o700 });
   const sharedProcess = start(
     "uv",
     ["run", "--project", zeta, "zeta", "serve", "--port", "0", "--ws", "0", "--ws-origin", origin, "--provider", "codex"],
     zetaEnv(env, { tempRoot: temp }),
-    join(achillesHome, "pages"),
+    sharedPagesRoot,
   );
   await waitFor(async () => await Bun.file(sharedDiscovery).exists(), "shared zeta discovery");
   const shared = await readDiscovery(sharedDiscovery);
