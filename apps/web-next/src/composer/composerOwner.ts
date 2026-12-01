@@ -70,7 +70,13 @@ export function mountComposer(
   };
   const running = () => ready()?.store.getState().turn === "running";
   const access = () => composerAccess(connection.state, activeChat.getSnapshot(), { pageId, sessionId: sessionId ?? createdId ?? null });
-  const state = (): DeliveryOptions["state"] => !current() || !access().deliveryWritable ? "read-only" : running() ? "steerable" : "idle";
+  const state = (): DeliveryOptions["state"] => {
+    if (!current()) return "read-only";
+    const now = access();
+    if (now.deliveryWritable) return running() ? "steerable" : "idle";
+    // only a new chat that opens waits: its draft is this tab's, and it takes writes once open (see composerAccess)
+    return now.draftWritable && now.reason === "chat" && !sessionId && !createdId ? "waiting" : "read-only";
+  };
   /** This tab's write target, read when an action runs: the controlling client and the attached chat, only while `access` allows delivery. */
   const writer = () => {
     const chat = ready(); const client = controller();

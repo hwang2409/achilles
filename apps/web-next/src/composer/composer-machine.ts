@@ -1,6 +1,7 @@
 import { imageLimitError, type ComposerImage } from "./images";
 
-export type ComposerState = "idle" | "running" | "steerable" | "read-only";
+/** `waiting`: the chat opens; Enter queues the message, and it goes out once the chat takes writes */
+export type ComposerState = "idle" | "running" | "steerable" | "waiting" | "read-only";
 
 export type ComposerError = { kind: "submit" | "stop"; text: string };
 /**
@@ -81,14 +82,14 @@ export function createComposerModel(draft: string, state: ComposerState, rows: O
   return { state, draft, images: [], sending: false, stopping: false, queue: rows.map((row, index) => ({ ...row, id: index + 1 })), nextAttempt: 1, nextQueueId: rows.length + 1 };
 }
 
-const canSend = (state: ComposerState) => state !== "running" && state !== "read-only";
+const canSend = (state: ComposerState) => state === "idle" || state === "steerable";
 const busy = (model: ComposerModel) => model.sending || model.queue.length > 0;
 
 /** What Enter does now: send the box, queue it behind other messages, or nothing. On an empty box it lets held rows go. */
 export function submitAction(model: ComposerModel): "send" | "queue" | null {
-  if (!canSend(model.state)) return null;
+  if (!canSend(model.state) && model.state !== "waiting") return null;
   if (!model.draft.trim() && !model.images.length) return model.held && model.queue.length ? "queue" : null;
-  return busy(model) ? "queue" : "send";
+  return busy(model) || model.state === "waiting" ? "queue" : "send";
 }
 
 /** The in-flight message, if any. */
@@ -110,6 +111,7 @@ export function composerStatus(model: ComposerModel): { text: string; problem?: 
   if (model.error) return { text: model.error.text, problem: true };
   if (model.stopping) return { text: "stopping" };
   if (model.held && model.queue.length) return { text: "the rest wait for your next enter" };
+  if (model.state === "waiting" && model.queue.some((item) => !item.failed)) return { text: "sends when the chat opens" };
   if (inFlight(model)) return { text: model.send?.steer ? "next step" : "sending" };
   if (model.queue[0]?.images && !model.queue[0].failed && model.state === "steerable") return { text: "images go when the turn ends" };
   if (model.queue[0]?.failed && model.queue[0].held) return { text: MAYBE_SENT, problem: true };
