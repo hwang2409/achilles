@@ -46,11 +46,11 @@ export function ViewHeader({ title, context, detail, children }: { title?: strin
   </header>;
 }
 
-// rendered twice (chat header on desktop, mobile bar on narrow); CSS shows exactly one, so ids differ.
-export function ChatMenu({ id, item, close }: { id: string; item: Destination; close: OpenDestination }) {
+// a chat or page tab's actions. rendered twice (view header on desktop, mobile bar on narrow); CSS shows exactly one, so ids differ.
+export function TabMenu({ id, item, close }: { id: string; item: Destination; close: OpenDestination }) {
   return <>
-    <Button className="ib" popoverTarget={id} aria-label="More chat actions" title="More chat actions"><Icon small name="more" /></Button>
-    <div className="menu" id={id} popover="auto" aria-label="Chat actions">
+    <Button className="ib" popoverTarget={id} aria-label={`More ${item.kind} actions`} title={`More ${item.kind} actions`}><Icon small name="more" /></Button>
+    <div className="menu" id={id} popover="auto" aria-label={`${item.kind === "page" ? "Page" : "Chat"} actions`}>
       <Button className="row" onClick={() => {
         void navigator.clipboard?.writeText(location.href);
         document.getElementById(id)?.hidePopover();

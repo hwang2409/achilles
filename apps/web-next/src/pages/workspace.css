@@ -1,0 +1,18 @@
+/* a page tab: the frame is the canvas, the page chat a fixed side pane; below 44rem of room, one side at a time */
+.page-ws { flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
+.page-switch { display: none; flex: none; align-items: stretch; gap: var(--s-4); padding-inline: var(--s-8); background: var(--g-1); border-bottom: var(--rule) solid var(--line); font-size: var(--text-label); }
+.page-switch > button { min-height: var(--touch); padding-inline: var(--s-12); color: var(--fg-2); border-bottom: calc(var(--rule) * 2) solid transparent; }
+.page-switch > [aria-pressed="true"] { color: var(--fg-0); border-bottom-color: var(--fg-0); }
+.page-switch .m { margin-inline-start: auto; align-self: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); font-size: var(--text-meta); }
+.page-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(var(--page-chat-min), 40%, var(--page-chat)); }
+.page-split > .pane { min-height: 0; }
+.page-split > .pane:focus { outline: none; }
+.page-split > .pchat { width: auto; min-height: 0; }
+.pchat .transcript :is([data-part="timeline"], [data-part="jump-to-latest-lane"]) { background: var(--g-1); }
+@container (max-width: 44rem) {
+  .page-switch { display: flex; }
+  .page-split { grid-template-columns: minmax(0, 1fr); }
+  .page-split > .pchat { border-inline-start: 0; }
+  .page-split > .pchat > h2 { display: none; }
+  .page-split[data-show="chat"] > .pane, .page-split[data-show="page"] > .pchat { display: none; }
+}
