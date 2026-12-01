@@ -1,30 +1,28 @@
-const pageTitles = [
-  ["Reading list", "building"], ["Training log"], ["Monthly budget"], ["CI flake tracker"],
-  ["Recipe box"], ["Plant watering schedule", "failed"], ["Conference talk outline"],
-  ["Home network inventory"], ["Weekly meal plan"], ["Bike maintenance log"],
-  ["Tax documents 2026"], ["Gym equipment checklist"],
-];
-
 export type Destination = { path: string; title: string; kind: "chat" | "page" | "command"; meta?: string };
-// shortcut: fixture pages until the pages catalog slice replaces them.
-export const pages: Destination[] = pageTitles.map(([title, meta], index) => ({
-  path: index === 0 ? "/pages" : `/pages/${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-  title, kind: "page", meta,
-}));
 export const settings: Destination = { path: "/settings", title: "Settings", kind: "command" };
 export const home: Destination = { path: "/", title: "New tab", kind: "command" };
 // shortcut: one shared draft per kind until the chat and page slices create real ones.
 export const newChat: Destination = { path: "/chats/new", title: "New chat", kind: "chat" };
 export const newPage: Destination = { path: "/pages/new", title: "New page", kind: "page" };
-export const commands = [newChat, newPage, settings, home];
-const fixed = [...pages, ...commands];
-// a chat's route is its zeta session id, so a tab and a URL name one chat whatever its title becomes.
+// page ids are hex (or "home"), so this path never names a page.
+export const archivedPages: Destination = { path: "/pages/archived", title: "Archived pages", kind: "command" };
+export const commands = [newChat, newPage, archivedPages, settings, home];
+// a chat's route is its zeta session id, and a page's its page id, so a tab and a URL name one thing whatever its title becomes.
 export const chatDestination = (sessionId: string, title: string): Destination => ({ path: `/chats/${encodeURIComponent(sessionId)}`, title, kind: "chat" });
-export function destination(path: string, title = "Chat") {
+export const pageDestination = (id: string, title: string): Destination => ({ path: `/pages/${encodeURIComponent(id)}`, title, kind: "page" });
+/** The page id a page tab shows, or null for any other tab. */
+export function pageIdOf(item: Destination) {
+  const match = item.kind === "page" && item.path !== newPage.path ? /^\/pages\/([^/]+)$/.exec(item.path) : null;
+  try { return match ? decodeURIComponent(match[1]!) : null; } catch { return null; }
+}
+export function destination(path: string, title?: string) {
   const trimmed = path.replace(/(.)\/$/, "$1");
-  const known = fixed.find((item) => item.path === trimmed);
+  const known = commands.find((item) => item.path === trimmed);
   if (known) return known;
-  const chat = /^\/chats\/([^/]+)$/.exec(trimmed);
-  if (!chat) return home;
-  try { return chatDestination(decodeURIComponent(chat[1]!), title); } catch { return home; }
+  const match = /^\/(chats|pages)\/([^/]+)$/.exec(trimmed);
+  if (!match) return home;
+  try {
+    const id = decodeURIComponent(match[2]!);
+    return match[1] === "chats" ? chatDestination(id, title ?? "Chat") : pageDestination(id, title ?? "Page");
+  } catch { return home; }
 }
