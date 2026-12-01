@@ -14,7 +14,8 @@ type Entry = {
 
 // Order here is the order in both navigation and the palette.
 export const surfaceRoutes = ([
-  { id: "chats", label: "chats", group: "work", capability: "agent", icon: "M3 3h10v8H7l-3 2v-2H3z" },
+  // "/" and /chats show the home page and its chats, so the place is named Home
+  { id: "chats", label: "home", group: "work", capability: "agent", icon: "M2 7.5 8 2.5l6 5 M3.5 6.5V13.5h9V6.5" },
   { id: "pages", label: "pages", group: "work", capability: "agent", icon: "M4 2h5l3 3v9H4z M9 2v4h3" },
   { id: "agents", label: "agents", group: "work", capability: "read", icon: "M6 2h4v4H6z M2 10h4v4H2z M10 10h4v4h-4z M8 6v2 M4 10V8h8v2", children: true },
   { id: "sessions", label: "sessions", group: "work", capability: "read", icon: "M3 4h10 M3 8h10 M3 12h7", children: true },

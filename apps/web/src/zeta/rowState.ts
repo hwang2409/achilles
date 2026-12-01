@@ -44,6 +44,8 @@ const lastWritten = new Map<string, RowState>();
 export const forgetRowWrites = () => lastWritten.clear();
 /** The chats this tab holds now: a chat released, taken by another tab or device, or closed is forgotten. */
 export const keepRowWrites = (held: ReadonlySet<string>) => { for (const id of lastWritten.keys()) if (!held.has(id)) lastWritten.delete(id); };
+/** A chat this tab just took: the state achilles stores for it counts as written, so writing the same state is skipped. */
+export const noteStoredState = (sessionId: string, state: RowState | null | undefined) => { if (state) lastWritten.set(sessionId, state); };
 const written = new Set<(remote: boolean) => void>();
 const notify = (remote: boolean) => { for (const listener of [...written]) listener(remote); };
 // the other tabs of this browser hear each chat write here (a post never reaches its own sender); other browsers and

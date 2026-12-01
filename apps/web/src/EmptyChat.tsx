@@ -13,7 +13,8 @@ type Starter = { text: string; detail?: string; tag?: string; onSelect: () => vo
 // home already edits its own code without it (pages.py edits_own_page), but adding a tool (create_tool)
 // and making a page do not. Create mode stays on for the page, so only those starters turn it on.
 function genericStarters(page: Page): { text: string; create: boolean }[] {
-  if (page.route === "/") return [
+  // home with no page of its own is where new pages start; home that shows a page gets that page's starters
+  if (page.route === "/" && !page.code) return [
     { text: "Make a page that tracks something you care about", create: true },
     { text: "Add a tool to this page", create: true },
   ];
@@ -80,8 +81,7 @@ export function EmptyChat({ page, sessionId, send, continueWaiting, toggleCreate
     if (!page.create_mode) await toggleCreateMode();
     await send1(text);
   };
-  // home is a system page: named "Home" as in the crumb (App.tsx pageLabel), not by its stored title
-  const pageName = page.route === "/" ? "Home" : page.title;
+  const pageName = page.title;
   const resolvedTools = error ? [] : tools;
   const pageStarters = resolvedTools === null ? []
     : resolvedTools.length > 0

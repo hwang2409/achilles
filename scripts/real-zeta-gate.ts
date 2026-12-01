@@ -843,7 +843,7 @@ with _database() as db:
         await observerTelemetry.evaluate(() => document.fonts.ready.then(() => undefined));
         const notice = observerTelemetry.locator(".telemetry-placeholder");
         if (await notice.evaluate(element => element.scrollTop) !== 0) throw new Error("telemetry recovery must be tested without scrolling");
-        for (const action of [notice.getByRole("button", { name: "Check again", exact: true }), notice.getByRole("link", { name: "Back to chats", exact: true })]) {
+        for (const action of [notice.getByRole("button", { name: "Check again", exact: true }), notice.getByRole("link", { name: "Back to home", exact: true })]) {
           const geometry = await action.evaluate(element => {
             const { left, top, right, bottom, width, height } = element.getBoundingClientRect();
             const hit = element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
@@ -2270,15 +2270,13 @@ with _database() as db:
   await gateWait.playwright(page.locator(".page-frame"), "waitFor", { state: "visible", timeout: 20_000 });
   const homeOpened = await newestChatId("home");
   if (!homeOpened) throw new Error("no listed home chat before achilles restart");
-  const homeIdleWrite = gateWait.playwright(page, "waitForResponse", (response) => {
-    if (response.request().method() !== "PATCH" || requestPath(response.url()) !== `/api/chats/${encodeURIComponent(homeOpened)}`) return false;
-    try { return JSON.parse(response.request().postData() ?? "null")?.last_state === "idle"; } catch { return false; }
-  }).catch(() => { throw new Error("missing home idle state write before achilles restart"); });
   await page.goto(origin);
   await gateWait.playwright(page.getByRole("textbox", { name: "message" }), "waitFor", { timeout: 20000 });
   await page.locator('[data-part="timeline-scroll"]').evaluate((element) => { element.scrollTop = 0; });
   await gateWait.playwright(page.locator('[data-part="message"]').first(), "waitFor", { timeout: 20_000 }).catch(() => { throw new Error("reconnected home did not render prior transcript content"); });
-  if (!(await homeIdleWrite).ok()) throw new Error("home idle state write failed before achilles restart");
+  // the open home chat is stored idle before the restart (the tab writes it only when the stored state differs)
+  const storedState = async () => ((await (await fetch(`${origin}/api/chats?limit=200`, { signal: AbortSignal.timeout(10_000) })).json()) as { chats: { session_id: string; last_state: string | null }[] }).chats.find((chat) => chat.session_id === homeOpened)?.last_state;
+  await waitFor(async () => await storedState() === "idle", "home chat stored idle before achilles restart");
   const zetaPidBeforeRestart = JSON.parse(await Bun.file(control).text()).pid;
   let failedToggleFinished = false;
   const failToggle = async (route: Route) => {

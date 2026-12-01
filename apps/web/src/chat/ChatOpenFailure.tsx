@@ -55,7 +55,7 @@ type Ways = { retry: ReactNode; newChat: ReactNode; discard: ReactNode };
  * kind (refused, busy) shows the notice the app hands in, with its own sentence and actions.
  */
 const FRAMES: Record<OpenFailure["kind"], { title: string; body: "notice" | { line: string; actions: (ways: Ways) => ReactNode } }> = {
-  missing: { title: CHAT_MISSING_TITLE, body: { line: CHAT_MISSING_LINE, actions: (ways) => <>{ways.newChat}<ButtonLink href={surfaceHref(chatsRoute.path)}>Back to chats</ButtonLink></> } },
+  missing: { title: CHAT_MISSING_TITLE, body: { line: CHAT_MISSING_LINE, actions: (ways) => <>{ways.newChat}<ButtonLink href={surfaceHref(chatsRoute.path)}>Back to home</ButtonLink></> } },
   "page-missing": { title: "Page not found", body: { line: "This page no longer exists.", actions: (ways) => <><ButtonLink href="/">Go home</ButtonLink>{ways.newChat}</> } },
   error: { title: "Chat not opened", body: { line: "This chat could not be opened", actions: (ways) => <>{ways.retry}{ways.newChat}</> } },
   create: { title: "New chat", body: { line: "This chat could not be created", actions: (ways) => <>{ways.retry}{ways.discard}</> } },
