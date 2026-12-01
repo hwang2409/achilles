@@ -81,7 +81,7 @@ def test_old_page_chats_are_backed_up_once_and_named(tmp_path, monkeypatch) -> N
     first = h.post()
     assert first["sessions"] == [sid(1)]
     [(folder, files)] = h.backups().items()
-    assert folder.startswith("pre-project-migration-") and first["backup"].endswith(folder)
+    assert folder.startswith("pre-project-migration-") and first["backup"] == folder
     assert files == {f"{sid(1)}.meta.json": old}
     # zeta rewrites the metadata on resume (the chat is still project-less, so still a candidate):
     # a later call keeps the first copy and the one folder
@@ -151,6 +151,15 @@ def test_a_home_that_is_not_serves_refuses_before_any_backup(tmp_path, monkeypat
     h.project("p_" + "c" * 32, h.pages / "home")
     assert "inside" in h.post()["refused"]
     assert h.backups() == {}
+    # the browser gets the reason, never a local path
+    for answer in (h.post(), h.post(project_id=OTHER)):
+        assert str(tmp_path) not in json.dumps(answer), answer
+
+
+def test_a_fresh_zeta_home_without_sessions_is_done_not_refused(tmp_path, monkeypatch) -> None:
+    h = Homes(tmp_path, monkeypatch)
+    assert not (h.zeta / "sessions").exists()  # zeta made no session yet: nothing to move
+    assert h.post() == {"done": True}
 
 
 def test_symlinked_sessions_are_never_read_or_backed_up(tmp_path, monkeypatch) -> None:
@@ -350,7 +359,7 @@ def test_a_retry_with_the_same_chats_writes_nothing(tmp_path, monkeypatch) -> No
     h.session(sid(1))
     h.session(sid(2))
     first = h.post()
-    folder = Path(first["backup"])
+    folder = h.achilles / "backups" / first["backup"]
     os.utime(folder, ns=(1_000_000_000, 1_000_000_000))  # any write in the folder moves this
     listing = sorted(os.listdir(folder))
     assert h.post() == first  # both still unmoved, e.g. in use

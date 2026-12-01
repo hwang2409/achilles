@@ -127,7 +127,8 @@ function EventItem({ event, open }: { event: PageEvent; open?: boolean }) {
   return <li><details open={initial}>
     <summary>
       <span className="health-name">{event.summary}</span>
-      <span className="health-state" data-failed={failed || undefined}>{failed && <span aria-hidden="true">× </span>}{failed ? "error" : event.kind}</span>
+      {/* the summary already names what happened ("Build succeeded"); only an error gets a tag */}
+      {failed && <span className="health-state" data-failed><span aria-hidden="true">× </span>error</span>}
       <span className="health-meta"><When at={event.created_at} />{event.revision !== null && ` · revision ${event.revision}`}</span>
     </summary>
     <div className="health-detail">
