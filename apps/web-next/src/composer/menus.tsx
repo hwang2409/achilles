@@ -70,6 +70,7 @@ export function usePathList(id: string, complete: CompletePaths | undefined, ins
   useEffect(() => () => paths?.close(), [paths]);
   const shown = paths ? list : null;
   const optionId = (index: number) => `${id}-path-${index}`;
+  const note = shown && !shown.entries.length ? "no matching paths" : "";
   const choose = (field: HTMLTextAreaElement, index?: number) => {
     const chosen = paths?.choose(field.value, field.selectionStart, index);
     if (chosen) insert(chosen.value, chosen.caret);
@@ -89,13 +90,15 @@ export function usePathList(id: string, complete: CompletePaths | undefined, ins
     onKeyDown,
     sync: (field: HTMLTextAreaElement) => paths?.update(caretText(field)),
     close: () => paths?.close(),
+    /** what an empty result says; the composer's status region announces it, since focus stays in the field */
+    note,
     field: shown ? { "aria-controls": `${id}-paths`, "aria-expanded": true, ...(shown.entries.length ? { "aria-activedescendant": optionId(shown.active) } : {}) } : {},
     list: (field: () => HTMLTextAreaElement | null) => shown && <div className="comp-list" id={`${id}-paths`} role="listbox" aria-label="path completions">
       {shown.entries.map((entry, index) => <div key={entry.text} id={optionId(index)} role="option" aria-selected={index === shown.active}
         onMouseDown={(event) => event.preventDefault()} onClick={() => { const target = field(); if (target) choose(target, index); }}>
         <span className="mono">{entry.display}</span><span className="m">{entry.kind}</span>
       </div>)}
-      {!shown.entries.length && <div className="m" role="presentation">no matching paths</div>}
+      {note && <div className="m" role="presentation">{note}</div>}
       {shown.truncated && <div className="m" role="presentation">more matches: keep typing</div>}
     </div>,
   };

@@ -141,9 +141,14 @@ test("an @path with no match says so; escape closes it and enter still sends", a
   await act(async () => { fireEvent.change(c.field, { target: { value: "look at @apps", selectionStart: 13, selectionEnd: 13 } }); });
   await act(() => new Promise((resolve) => setTimeout(resolve, PATH_DEBOUNCE_MS + 30)));
   expect(pathList()?.textContent).toBe("no matching paths");
+  // focus stays in the field, so the composer's live status region announces the empty result
+  const status = () => document.getElementById(c.field.getAttribute("aria-describedby")!);
+  expect(status()?.getAttribute("role")).toBe("status");
+  expect(status()?.textContent).toContain("no matching paths");
   expect(c.field.hasAttribute("aria-activedescendant")).toBe(false);
   await c.key("Escape");
   expect(pathList()).toBeNull();
+  expect(status()?.textContent).not.toContain("no matching paths");
   await act(async () => { fireEvent.change(c.field, { target: { value: "look at @app", selectionStart: 12, selectionEnd: 12 } }); });
   await act(() => new Promise((resolve) => setTimeout(resolve, PATH_DEBOUNCE_MS + 30)));
   expect(pathList()).not.toBeNull();
