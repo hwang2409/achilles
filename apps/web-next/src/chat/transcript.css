@@ -43,6 +43,8 @@
 .transcript [data-part="code-fence"] [data-part="text-viewer-head"] { border-bottom: var(--rule) solid var(--line); background: transparent; color: var(--fg-3); font-family: var(--font-mono); }
 /* a scroll box in the reading column takes the wheel only while it can scroll that way; then the transcript moves */
 .transcript [data-part="text-viewer"] { overscroll-behavior-y: auto; }
+/* the large text viewer: the app's mono face, not the browser's default monospace */
+.transcript [data-part="text-viewer"] pre { font-family: var(--font-mono); }
 /* a scroll box clips an outer ring (code-fence hides overflow), so its ring sits inside */
 .transcript :is([data-part="md-code-block"], [data-part="md-table"]):focus-visible { outline-offset: calc(-1 * var(--s-2)); }
 /* boxes that scroll sideways show a firm bar where the browser draws a styled one: overlay bars hide that long lines go on */
