@@ -4,24 +4,30 @@ const meta = globalThis.document?.querySelector<HTMLMetaElement>(SELECTOR);
 // a serve restart makes a new token: shellFetch replaces this one from a fresh read of the app shell
 let token = meta?.content;
 meta?.remove();
-// web.py answers every shell-token refusal with this exact 403 text
+// web.py's exact 403 texts: a wrong (stale) shell token, and a request that is not same-origin loopback
 const REFUSAL = "shell request required";
+const NOT_SAME_ORIGIN = "same-origin request required";
 
 export function shellHeaders(): HeadersInit {
   return token ? { "X-Achilles-Shell": token } : {};
 }
 
 let refreshing: Promise<string | undefined> | null = null;
-let restarted = false;
+/** "restarted": even a fresh token was refused, only a reload helps. "refused": refused for another reason. */
+export type ShellRefusal = "restarted" | "refused" | null;
+let refusal: ShellRefusal = null;
 const listeners = new Set<() => void>();
-
-/** True when even a fresh token was refused: only a reload helps. */
-export const shellRestart = {
+export const shellRefusal = {
   subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-  getSnapshot: () => restarted,
+  getSnapshot: () => refusal,
 };
+function tell(next: ShellRefusal) {
+  if (next === refusal) return;
+  refusal = next;
+  for (const listener of [...listeners]) listener();
+}
 
-const refused = async (response: Response) => response.status === 403 && await response.clone().text().catch(() => "") === REFUSAL;
+const refusalText = async (response: Response) => response.status === 403 ? await response.clone().text().catch(() => "") : "";
 
 // one read at a time; the token stays in memory only (never logged, stored, or put in a URL)
 function refresh(fetcher: typeof fetch) {
@@ -35,7 +41,8 @@ function refresh(fetcher: typeof fetch) {
 
 /**
  * Every shell-authorized request: sends the shell token, and on the server's shell refusal (a restart made a new
- * token) reads the new token once and retries once. A second refusal shows the restart notice and is returned as is.
+ * token) reads the new token once and retries once. A second refusal shows the restart notice; a not-same-origin
+ * refusal shows the neutral notice without a retry. Either response is returned as is.
  */
 export async function shellFetch(input: string, init: RequestInit = {}, fetcher: typeof fetch = fetch): Promise<Response> {
   const send = () => {
@@ -45,14 +52,13 @@ export async function shellFetch(input: string, init: RequestInit = {}, fetcher:
   };
   const sent = token;
   const first = await send();
-  if (!await refused(first)) return first;
+  const firstText = await refusalText(first);
+  if (firstText === NOT_SAME_ORIGIN) tell("refused");
+  if (firstText !== REFUSAL) return first;
   // another request may have read the new token already
   if (sent === token) await refresh(fetcher);
   const second = await send();
-  const failed = await refused(second);
-  if (failed !== restarted) {
-    restarted = failed;
-    for (const listener of [...listeners]) listener();
-  }
+  const secondText = await refusalText(second);
+  tell(secondText === REFUSAL ? "restarted" : secondText === NOT_SAME_ORIGIN ? "refused" : null);
   return second;
 }
