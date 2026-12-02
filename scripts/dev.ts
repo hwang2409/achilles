@@ -4,8 +4,11 @@ import { chmod, mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
 import { dockerEnv } from "./dockerEnv";
+import { ownedProcessMatches, processIdentity, type ProcessIdentity } from "./processOwnership";
 import { PAGES_PROJECT } from "./serveRoot";
 import { zetaEnv, type ZetaHomes } from "./zetaEnv";
+
+export { ownedProcessMatches, processIdentity, type ProcessIdentity } from "./processOwnership";
 
 export const root = resolve(process.env.ACHILLES_ROOT ?? new URL("..", import.meta.url).pathname);
 export const port = Number(process.env.PORT ?? 5191);
@@ -17,7 +20,6 @@ const pagesRoot = resolve(achillesHome, "pages");
 
 type Discovery = { pid: number; port: number; origins: string[]; observer_token?: string };
 export type ServeDecision = { kind: "reuse"; document: Discovery; origin: string } | { kind: "start" } | { kind: "origin-missing"; command: string };
-export type ProcessIdentity = { pid: number; started: string; command: string };
 type AchillesState = ProcessIdentity & { stamp: string };
 // agentShell: make dev started this serve with ZETA_TOOL_SUBPROCESS set; a state from before the field reads as false
 type ZetaServeState = ProcessIdentity & { executable: string; pin: string; cwd?: string; agentShell?: boolean };
@@ -51,10 +53,6 @@ export function mcpDecision(current: McpConfig | null, url: string, executable =
   return { kind: "different", command: `${command} mcp remove achilles --scope user && ${command} mcp add --scope user --url ${shellQuote(url)} achilles` };
 }
 
-export function ownedProcessMatches(saved: ProcessIdentity, current: ProcessIdentity | null): boolean {
-  return current !== null && saved.pid === current.pid && saved.started === current.started && saved.command === current.command;
-}
-
 export function achillesDecision(saved: AchillesState | null, current: ProcessIdentity | null, stamp: string, portPid: number | null): AchillesDecision {
   if (saved && ownedProcessMatches(saved, current)) return saved.stamp === stamp ? { kind: "reuse" } : { kind: "restart", saved };
   if (current) return { kind: "foreign", pid: current.pid };
@@ -66,13 +64,6 @@ function run(args: string[], cwd = root, capture = false, env: NodeJS.ProcessEnv
   const result = Bun.spawnSync(args, { cwd, stdout: capture ? "pipe" : "inherit", stderr: capture ? "pipe" : "inherit", env: { ...env, PWD: cwd } });
   if (result.exitCode !== 0) throw new Error(`${args.join(" ")} failed${capture ? `: ${result.stderr.toString().trim()}` : ""}`);
   return capture ? result.stdout.toString() : "";
-}
-export async function processIdentity(pid: number): Promise<ProcessIdentity | null> {
-  if (!Number.isInteger(pid) || pid <= 0) return null;
-  const started = Bun.spawnSync(["ps", "-p", String(pid), "-o", "lstart="]);
-  const command = Bun.spawnSync(["ps", "-o", "args=", "-p", String(pid)]);
-  if (started.exitCode || command.exitCode) return null;
-  return { pid, started: started.stdout.toString().trim(), command: command.stdout.toString().trim() };
 }
 async function readDiscovery(path: string): Promise<unknown> {
   try { return JSON.parse(await readFile(path, "utf8")); } catch { return null; }
