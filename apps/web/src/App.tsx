@@ -41,9 +41,11 @@ export function App({ catalog, pages, page, chat, connection }: {
   const { list, archived, scopes } = useChatCatalog(catalog);
   const rows = useMemo(() => catalogRows(list.chats, scopes), [list.chats, scopes]);
   const archivedRows = useMemo(() => catalogRows(archived.chats, scopes), [archived.chats, scopes]);
+  // the attention set: archive only hides a chat from Chats, so an archived chat's approval is still counted, checked, notified, and marks its page
+  const watched = useMemo(() => [...list.chats, ...archived.chats], [list.chats, archived.chats]);
   useEffect(() => catalog.start(), [catalog]);
   const { active, retitle } = workspace;
-  const { lists: pageLists, rows: liveRows, titles: pageTitles, page: openPage } = usePages(pages, page, active, list.chats);
+  const { lists: pageLists, rows: liveRows, titles: pageTitles, page: openPage } = usePages(pages, page, active, watched);
   // open tabs follow renames: chat rows by path, and page rows and the open page's detail
   useEffect(() => retitle(new Map([...[...rows, ...archivedRows].map((row) => [rowDestination(row).path, row.title] as const), ...pageTitles])), [rows, archivedRows, pageTitles]);
   useEffect(() => { document.title = active === home ? "achilles" : `${active.title} · achilles`; }, [active]);
@@ -57,8 +59,8 @@ export function App({ catalog, pages, page, chat, connection }: {
   const { enterSends, vim } = useSettings();
   const keys = { enterSends, vim };
   const chatState = useActiveChat(chat);
-  const shownChat = useChatRowSync({ catalog, chat, snapshot: chatState, chats: list.chats, connection, reloadPages: pages.reload });
-  useChatNotifications(list.chats, (item) => navigateToContent(item), shownChat);
+  const shownChat = useChatRowSync({ catalog, chat, snapshot: chatState, chats: watched, connection, reloadPages: pages.reload });
+  useChatNotifications(watched, (item) => navigateToContent(item), shownChat);
   const chatId = chatIdOf(active);
   // shortcut: only loaded archived pages are searched, so an archived chat past them opens with no notice (a send still restores it); add a by-id read if that matters.
   const chatRow = list.chats.find((row) => row.session_id === chatId) ?? archived.chats.find((row) => row.session_id === chatId) ?? null;
@@ -71,8 +73,8 @@ export function App({ catalog, pages, page, chat, connection }: {
   const pageId = pageIdOf(active);
   const livePage = openPage && openPage.id === pageId && !openPage.archived_at ? pageId : null;
   useEffect(() => chat.select(chatId !== null ? { sessionId: chatId } : newChatOpen ? { pageKey: NEW_CHAT_PAGE, fresh: true } : livePage ? { pageKey: livePage } : null), [chat, chatId, newChatOpen, livePage]);
-  // the status bar and Home count the same approvals: the catalog's chats waiting for approval
-  const approvals = rows.filter((row) => row.attention);
+  // the status bar and Home count the same approvals: the watched chats waiting for approval
+  const approvals = [...rows, ...archivedRows].filter((row) => row.attention);
   const failing = pageLists.active.pages.filter((item) => item.failing_jobs > 0);
   const lastTabs = useMemo(() => reopenable(workspace.lastTabs, { list, rows }, pageLists), [workspace.lastTabs, list, rows, pageLists]);
   // create mode follows the active page; a chat, New page, or any other tab shows home's

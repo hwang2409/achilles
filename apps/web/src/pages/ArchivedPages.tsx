@@ -7,7 +7,7 @@ import { pageRows, type PageCatalogOwner } from "./pageCatalogOwner";
 import { pageRowDestination, usePageCatalog } from "./PageTree";
 import { archivedOn, useRestore } from "./PageView";
 
-export type ArchivedRow = { id: string; title: string; label: string; meta: string; item: Destination };
+export type ArchivedRow = { id: string; title: string; label: string; meta: string; item: Destination; attention?: boolean };
 type Paged = { phase: "loading" | "ready" | "error"; next: string | null; more: "idle" | "loading" | "error" };
 
 /** Where archived pages or chats are found and restored; a restored row goes back to its sidebar list. */
@@ -33,7 +33,7 @@ export function ArchivedList({ title, blurb, noun, list, rows, restore: write, r
           return <li className="archive-row" key={row.id}>
             <RouteLink item={row.item} open={open} title={row.label}>
               <span className="t">{row.title}</span>
-              <span className="m">{row.meta}</span>
+              <span className={row.attention ? "m attention" : "m"}>{row.meta}</span>
             </RouteLink>
             <Button className="btn" aria-label={`Restore ${row.title}`} aria-disabled={pending} onClick={(event) => {
               // the row leaves this list once restored: focus moves to its neighbour, or to the heading
