@@ -19,7 +19,8 @@ process.on('SIGTERM', () => { require('node:fs').writeFileSync(path + '.term', '
 process.on('SIGUSR1', () => process.exit(7));
 console.error(${JSON.stringify(raw)} + '!'.repeat(100_000));
 console.log(${JSON.stringify(raw)});
-await Bun.write(path + '.fixture', JSON.stringify({ env: process.env, argv: process.argv.slice(2) }));
+const descendant = Bun.spawn(['/bin/sleep', '12'], { stdout: 'ignore', stderr: 'ignore' });
+await Bun.write(path + '.fixture', JSON.stringify({ env: process.env, argv: process.argv.slice(2), pid: process.pid, descendant: descendant.pid }));
 setInterval(() => {}, 1000);
 `;
 
@@ -84,6 +85,17 @@ async function running(f: Awaited<ReturnType<typeof setup>>) {
   throw new Error("fixture children did not start");
 }
 
+async function childFixture(f: Awaited<ReturnType<typeof setup>>, bin: string) {
+  return JSON.parse(await readFile(join(f.achillesHome, `${bin}.fixture`), "utf8")) as {
+    env: Record<string, string>; argv: string[]; pid: number; descendant: number;
+  };
+}
+
+function alive(pid: number) {
+  const row = Bun.spawnSync(["/bin/ps", "-p", String(pid), "-o", "stat="]);
+  return row.exitCode === 0 && !row.stdout.toString().trim().startsWith("Z");
+}
+
 test("hosted allowlists child env and keeps state and logs bounded; dev and hosted stop are disjoint", async () => {
   await fixture(async f => {
     const runner = f.spawn("run");
@@ -97,7 +109,7 @@ test("hosted allowlists child env and keeps state and logs bounded; dev and host
         PATH: `${dirname(process.execPath)}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
       };
       for (const bin of ["zeta", "achilles"]) {
-        const child = JSON.parse(await readFile(join(f.achillesHome, `${bin}.fixture`), "utf8"));
+        const child = await childFixture(f, bin);
         const discovery = join(f.data, "run/zeta-ws.json");
         expect(child.env).toEqual(bin === "zeta" ? common : {
           ...common, ACHILLES_ZETA_DISCOVERY: discovery,
@@ -122,14 +134,17 @@ test("hosted allowlists child env and keeps state and logs bounded; dev and host
       expect(await dev.exited).not.toBe(0);
       expect((await result(f.spawn("status"))).exit).toBe(0);
       // A second dev fixture must survive hosted stop, even with a valid dev record.
-      const nextDev = Bun.spawn(["/bin/sleep", "30"], f.options);
+      const nextDev = Bun.spawn(["/bin/sleep", "30"], { ...f.options, detached: true });
       try {
         await writeFile(devState, JSON.stringify(await processIdentity(nextDev.pid, "stop")));
         expect(await result(f.spawn("stop"))).toEqual({ exit: 0, out: "stopping\n", err: "" });
         expect(await result(runner)).toEqual({ exit: 0, out: "", err: "" });
         expect(nextDev.exitCode).toBeNull();
         expect(await Bun.file(devState).exists()).toBe(true);
-        for (const bin of ["zeta", "achilles"]) expect(await readFile(join(f.achillesHome, `${bin}.term`), "utf8")).toBe("term");
+        for (const bin of ["zeta", "achilles"]) {
+          expect(await readFile(join(f.achillesHome, `${bin}.term`), "utf8")).toBe("term");
+          expect(alive((await childFixture(f, bin)).descendant), `${bin} descendant survived normal stop`).toBe(false);
+        }
         expect(await result(f.spawn("status"))).toEqual({ exit: 0, out: "stopped\n", err: "" });
       } finally { nextDev.kill(); await nextDev.exited; }
       const log = await readFile(f.log, "utf8");
@@ -189,17 +204,26 @@ test("occupied ports and stale, reused, malformed or foreign identities fail clo
   });
 }, 20_000);
 
-test("a child failure stops its peer without retaining child output", async () => {
+test("a child failure stops both groups, but leaves a foreign group running", async () => {
   await fixture(async f => {
     const runner = f.spawn("run");
+    const foreign = Bun.spawn(["/bin/sleep", "30"], { ...f.options, detached: true });
     try {
       await running(f);
-      const { processes } = JSON.parse(await readFile(f.state, "utf8"));
-      process.kill(processes[1].pid, "SIGUSR1");
+      const zeta = await childFixture(f, "zeta");
+      const app = await childFixture(f, "achilles");
+      process.kill(zeta.pid, "SIGUSR1");
       expect(await result(runner)).toEqual({ exit: 1, out: "", err: "hosted child exited\n" });
       expect(await readFile(join(f.achillesHome, "achilles.term"), "utf8")).toBe("term");
       expect(await readFile(f.log, "utf8")).toBe("hosted child exited\n");
       expect(await Bun.file(f.state).exists()).toBe(false);
-    } finally { if (runner.exitCode === null) runner.kill("SIGTERM"); await runner.exited; }
+      expect(alive(zeta.descendant), "failed child descendant survived").toBe(false);
+      expect(alive(app.descendant), "peer descendant survived").toBe(false);
+      expect(alive(foreign.pid)).toBe(true);
+    } finally {
+      if (runner.exitCode === null) runner.kill("SIGTERM");
+      if (foreign.exitCode === null) foreign.kill();
+      await Promise.all([runner.exited, foreign.exited]);
+    }
   });
 }, 20_000);

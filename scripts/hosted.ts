@@ -66,6 +66,10 @@ type Config = Awaited<ReturnType<typeof config>>;
 type Row = { pid: number; started: string; command: string };
 type State = { key: string; socket: string; processes: Row[] };
 const snapshot = ({ pid, started, command }: ProcessIdentity): Row => ({ pid, started, command: digest(command) });
+const groupArgs = (c: Config, args: string[]) =>
+  [process.execPath, "--no-env-file", join(c.release, "scripts/hosted.ts"), "_child", c.data, ...args];
+const isLeader = (current: ProcessIdentity, parent: number, args: string[]) =>
+  current.parent === parent && current.pgid === current.pid && current.command === args.join(" ");
 const socketPath = (c: Config, state: State) => join(c.run, `${state.socket}.sock`);
 
 async function readState(c: Config): Promise<State | null> {
@@ -88,11 +92,11 @@ async function readState(c: Config): Promise<State | null> {
     if (state.key !== c.key || !/^[a-f0-9]{16}$/.test(state.socket) ||
         !Array.isArray(state.processes) || state.processes.length !== 3 ||
         new Set(state.processes.map(row => row.pid)).size !== 3) throw badState();
-    const expected = [null, c.zetaArgs, c.appArgs];
+    const expected = [null, groupArgs(c, c.zetaArgs), groupArgs(c, c.appArgs)];
     for (const [i, saved] of state.processes.entries()) {
       const current = await processIdentity(saved.pid, "hosted");
       if (!current || !ownedProcessMatches(saved, snapshot(current)) ||
-          (expected[i] && (current.parent !== state.processes[0].pid || current.command !== expected[i]!.join(" ")))) throw badState();
+          (expected[i] && !isLeader(current, state.processes[0].pid, expected[i]!))) throw badState();
     }
     if (!(await lstat(socketPath(c, state))).isSocket()) throw badState();
     return state;
@@ -123,6 +127,75 @@ async function publish(c: Config, path: string, text: string) {
 
 const event = (c: Config, value: string) => publish(c, c.log, `${value}\n`);
 
+// The group leader stays alive after the server exits so a failed server's group is still verifiable.
+async function groupLeader(data: string, args: string[]) {
+  let stop!: () => void;
+  const stopping = new Promise<void>(ok => { stop = ok; });
+  process.on("SIGTERM", stop);
+  const hold = setInterval(() => {}, 1000);
+  try {
+    const child = Bun.spawn(args, {
+      env: zetaEnv(process.env, { hostedRoot: data }), stdin: "ignore", stdout: "ignore", stderr: "ignore",
+    });
+    process.stdout.write("R");
+    await child.exited;
+    process.stdout.write("X");
+    await stopping;
+  } finally { clearInterval(hold); process.off("SIGTERM", stop); }
+}
+
+function ownChild(c: Config, args: string[], cwd: string, env: NodeJS.ProcessEnv, failed: () => void) {
+  const argv = groupArgs(c, args);
+  const leader = Bun.spawn(argv, { cwd, env: zetaEnv(env, { hostedRoot: c.data }), detached: true,
+    stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const output = leader.stdout.getReader();
+  // Only the leader can write this pipe: R after spawn, X when the server exits.
+  const ready = output.read().then(({ value }) => value?.length === 1 && value[0] === 82, () => false);
+  void ready.then(async started => {
+    if (started) await output.read().catch(() => {});
+    failed();
+  });
+  const identity = processIdentity(leader.pid, "hosted").then(current => {
+    if (!current || !isLeader(current, process.pid, argv)) throw new HostedError("hosted group did not start with the expected identity");
+    return current;
+  });
+  return {
+    pid: leader.pid,
+    async started() {
+      const current = await identity;
+      const launched = await Promise.race([ready, new Promise<false>(ok => setTimeout(() => ok(false), 5000).unref())]);
+      if (!launched) throw new HostedError("hosted server did not start");
+      return current;
+    },
+    async terminate() {
+      const saved = await identity.catch(() => null);
+      const current = await processIdentity(leader.pid, "hosted");
+      if (!saved || !current || !isLeader(current, process.pid, argv) || !ownedProcessMatches(saved, current)) return;
+      try { process.kill(-leader.pid, "SIGTERM"); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    },
+    release() { void output.cancel().catch(() => {}); leader.unref(); },
+  };
+}
+
+async function stopChildren(children: ReturnType<typeof ownChild>[]) {
+  const deadline = performance.now() + 10_000;
+  await Promise.all(children.map(child => child.terminate()));
+  const groups = new Set(children.map(child => child.pid));
+  while (groups.size && performance.now() < deadline) {
+    const ps = Bun.spawnSync(["/bin/ps", "-ax", "-o", "pgid=", "-o", "stat="], { env: { LC_ALL: "C" }, stderr: "ignore" });
+    if (ps.exitCode !== 0) return false;
+    const live = ps.stdout.toString().trim().split("\n").some(row => {
+      const [pgid, status] = row.trim().split(/\s+/);
+      return groups.has(Number(pgid)) && !status.startsWith("Z");
+    });
+    if (!live) return true;
+    await Bun.sleep(50);
+  }
+  return !groups.size;
+}
+
 async function supervise(c: Config) {
   process.umask(0o077);
   try { await mkdir(c.run, { mode: 0o700 }); } catch (error) {
@@ -134,19 +207,14 @@ async function supervise(c: Config) {
   const stop = () => finish("stop");
   const control = createServer(socket => { stop(); socket.end("stopping\n"); });
   const state: State = { key: c.key, socket: randomBytes(8).toString("hex"), processes: [] };
-  const children: { child: Bun.Subprocess; identity: ProcessIdentity | null; exited: boolean }[] = [];
+  const children: ReturnType<typeof ownChild>[] = [];
   let reason = "startup failed";
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   async function launch(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
-    const child = Bun.spawn(args, { cwd, env: zetaEnv(env, { hostedRoot: c.data }), stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-    const owned = { child, identity: null as ProcessIdentity | null, exited: false };
-    children.push(owned);
-    void child.exited.then(() => { owned.exited = true; finish("child-exit"); });
-    const current = await processIdentity(child.pid, "hosted");
-    if (!current || current.parent !== process.pid || current.command !== args.join(" ")) throw new HostedError("hosted child did not start with the expected identity");
-    owned.identity = current;
-    state.processes.push(snapshot(current));
+    const group = ownChild(c, args, cwd, env, () => finish("child-exit"));
+    children.push(group);
+    state.processes.push(snapshot(await group.started()));
   }
   try {
     for (const port of c.ports) {
@@ -172,18 +240,7 @@ async function supervise(c: Config) {
   } finally {
     control.close();
     try {
-      // Signal the live child handles, never a PID loaded from disk or an inferred group.
-      for (const owned of children) {
-        if (owned.exited || !owned.identity) continue;
-        const current = await processIdentity(owned.child.pid, "hosted");
-        if (!owned.exited && current?.parent === process.pid && ownedProcessMatches(owned.identity, current)) owned.child.kill("SIGTERM");
-      }
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const stopped = await Promise.race([
-        Promise.all(children.map(({ child }) => child.exited)).then(() => true),
-        new Promise<false>(ok => { timer = setTimeout(() => ok(false), 10_000); }),
-      ]).finally(() => clearTimeout(timer));
-      if (!stopped) {
+      if (!await stopChildren(children)) {
         await event(c, "shutdown incomplete; state retained");
         throw new HostedError("hosted shutdown incomplete; state retained");
       }
@@ -191,7 +248,7 @@ async function supervise(c: Config) {
       for (const path of [c.state, c.discovery, socketPath(c, state)]) await rm(path, { force: true });
       await rmdir(c.run);
     } finally {
-      for (const { child } of children) child.unref();
+      for (const child of children) child.release();
       process.off("SIGTERM", stop);
       process.off("SIGINT", stop);
     }
@@ -210,6 +267,7 @@ async function requestStop(path: string) {
 
 async function main() {
   const [action, ...rest] = process.argv.slice(2);
+  if (action === "_child") return await groupLeader(rest[0], rest.slice(1));
   if (rest.length || !["run", "status", "stop"].includes(action)) throw new HostedError("usage: bun --no-env-file scripts/hosted.ts run|status|stop");
   const c = await config();
   if (action === "run") return await supervise(c);
