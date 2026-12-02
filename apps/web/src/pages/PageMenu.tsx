@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore, type FormEvent } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "../layout/Button";
 import type { Destination } from "../layout/destinations";
@@ -11,59 +11,11 @@ import { HistoryPanel } from "./HistoryPanel";
 import { InstructionsPanel } from "./InstructionsPanel";
 import type { PageCatalogOwner } from "./pageCatalogOwner";
 import type { PageDetail, PageDetailOwner } from "./pageDetailOwner";
-import { PagePanel, PanelNote } from "./PagePanel";
+import { PagePanel, PanelNote, useWrite } from "./PagePanel";
+import { RenamePanel } from "./RenamePanel";
 
 type Panel = "history" | "instructions" | "health" | "rename" | "archive";
 const actions: [Panel, string][] = [["history", "History"], ["instructions", "Instructions"], ["health", "Health"], ["rename", "Rename"], ["archive", "Archive"]];
-export const TITLE_MAX = 200;
-
-/** One write that keeps its panel open with the server's reason when it fails. */
-function useWrite() {
-  const [state, setState] = useState<{ pending: boolean; error: string | null }>({ pending: false, error: null });
-  return {
-    ...state,
-    async run(write: () => Promise<unknown>) {
-      if (state.pending) return false;
-      setState({ pending: true, error: null });
-      try {
-        await write();
-        setState({ pending: false, error: null });
-        return true;
-      } catch (error) {
-        setState({ pending: false, error: error instanceof Error ? error.message : String(error) });
-        return false;
-      }
-    },
-  };
-}
-
-/** A new title for the page: a blank or unchanged title is not sent. The tree and tab follow the lists and the detail. */
-function RenamePanel({ page, catalog, detail, close }: { page: PageDetail; catalog: PageCatalogOwner; detail: PageDetailOwner; close: () => void }) {
-  const [title, setTitle] = useState(page.title);
-  const write = useWrite();
-  const next = title.trim();
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!next) return;
-    if (next === page.title) return close();
-    void write.run(() => catalog.update(page.id, { title: next })).then((done) => {
-      if (!done) return;
-      detail.reload();
-      close();
-    });
-  };
-  return <PagePanel title="Rename page" close={close}>
-    <form className="rename" onSubmit={submit}>
-      <input data-autofocus aria-label="Page title" maxLength={TITLE_MAX} value={title} onChange={(event) => setTitle(event.target.value)}
-        onFocus={(event) => event.currentTarget.select()} />
-      <div className="panel-actions">
-        <PanelNote note={write.error ? { text: write.error, error: true } : !next ? { text: "A page needs a title.", error: false } : null} />
-        <Button className="btn" onClick={close}>Cancel</Button>
-        <Button type="submit" className="btn primary" aria-disabled={write.pending || !next || undefined}>{write.pending ? "Renaming…" : "Rename"}</Button>
-      </div>
-    </form>
-  </PagePanel>;
-}
 
 /** Archive hides the page from Pages and search; nothing is deleted, and Archived pages restores it. */
 function ArchivePanel({ page, catalog, detail, close }: { page: PageDetail; catalog: PageCatalogOwner; detail: PageDetailOwner; close: () => void }) {
@@ -106,7 +58,8 @@ export function PageMenu({ id, item, close, page, detail, catalog }: {
     {panel === "history" && <HistoryPanel page={page} close={shut} changed={detail.reload} />}
     {panel === "instructions" && <InstructionsPanel pageId={page.id} close={shut} />}
     {panel === "health" && <PagePanel title="Health" close={shut} wide><PageHealth pageId={page.id} /></PagePanel>}
-    {panel === "rename" && <RenamePanel {...props} />}
+    {panel === "rename" && <RenamePanel noun="page" title={page.title} close={shut}
+      save={async (title) => { await catalog.update(page.id, { title }); detail.reload(); }} />}
     {panel === "archive" && <ArchivePanel {...props} />}
   </>;
 }

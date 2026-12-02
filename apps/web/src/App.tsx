@@ -16,6 +16,7 @@ import { focusFirstVisible } from "./layout/focus";
 import { catalogRows, type ChatCatalogOwner } from "./chat/chatCatalogOwner";
 import { rowDestination, useChatCatalog } from "./chat/ChatTree";
 import type { ActiveChatOwner } from "./chat/activeChatOwner";
+import { ChatMenu } from "./chat/ChatMenu";
 import { ChatWorkspace, NEW_CHAT_PAGE } from "./chat/ChatWorkspace";
 import { useActiveChat } from "./chat/useActiveChat";
 import { useChatRowSync } from "./chat/rowSync";
@@ -57,6 +58,9 @@ export function App({ catalog, pages, page, chat, connection }: {
   const shownChat = useChatRowSync({ catalog, chat, snapshot: chatState, chats: list.chats, connection, reloadPages: pages.reload });
   useChatNotifications(list.chats, (item) => navigateToContent(item), shownChat);
   const chatId = chatIdOf(active);
+  // another project's chat (a greyed row, or one zeta refused to open) is read-only here: its menu has no Rename
+  const otherProject = rows.find((row) => row.sessionId === chatId)?.usable === false
+    || (chatState.phase === "missing" && chatState.sessionId === chatId && !!chatState.otherProject);
   // one owner for the app: it follows the active tab, so an inactive chat tab holds no session in zeta. a new chat or a
   // new page holds none either: its first send creates one. a page tab holds its page's newest chat once the page reads as live.
   const newChatOpen = active.path === newChat.path || active.path === newPage.path;
@@ -125,7 +129,8 @@ export function App({ catalog, pages, page, chat, connection }: {
       <div className="mobile-title">{active.title}</div>
       <Button ref={paletteTriggers[0]} aria-label="Open command palette" onClick={clickPalette}><Icon name="search" /></Button>
       {livePage && openPage ? <PageMenu id="tab-menu-narrow" item={active} close={workspace.close} page={openPage} detail={page} catalog={pages} />
-        : (isChat || pageId) && <TabMenu id="tab-menu-narrow" item={active} close={workspace.close} />}
+        : isChat ? <ChatMenu id="tab-menu-narrow" item={active} close={workspace.close} writable={!otherProject} />
+        : pageId && <TabMenu id="tab-menu-narrow" item={active} close={workspace.close} />}
     </header>
     <nav className="ribbon" aria-label="Workspace shortcuts">
       <Button className="rb" aria-label="Toggle sidebar" title="Toggle sidebar" aria-expanded={sidebar} aria-controls="workspace-sidebar" onClick={() => setSidebar(!sidebar)}><Icon name="side" /></Button>
@@ -144,7 +149,7 @@ export function App({ catalog, pages, page, chat, connection }: {
       {active === home ? <><ViewHeader /><Home open={navigate} showPalette={clickPalette} approvals={approvals} failing={failing}
         notice={<ConnectionNotice connection={connection} view={view} />} /></>
         : active === settings ? <Settings open={navigate} />
-        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={replaceTab} owner={chat} connection={connection} view={view} keys={keys} build={build ? openBuilt : undefined} />
+        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={replaceTab} owner={chat} connection={connection} view={view} keys={keys} build={build ? openBuilt : undefined} writable={!otherProject} />
         : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} replace={replaceTab}
           openBuilt={openBuilt} chat={{ owner: chat, connection, view, keys }} />}
     </main>
