@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants, existsSync } from "node:fs";
+import { closeSync, constants, existsSync, openSync } from "node:fs";
 import { chmod, mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
@@ -233,6 +233,10 @@ async function ensureMcp(url: string, executable: string) {
   run([executable, "mcp", "add", "--scope", "user", "--url", url, "achilles"], home, false, zetaEnv({ ...process.env, ZETA_HOME: home }, { realHome: true }));
   console.log("mcp.json: changed");
 }
+/** One fresh log per start: a single fd shared by stdout and stderr, so the streams interleave instead of overwriting. */
+function openLog(path: string) {
+  return openSync(path, "w");
+}
 async function tail(path: string) {
   try { return (await readFile(path, "utf8")).trim().split("\n").slice(-8).join("\n"); } catch { return ""; }
 }
@@ -284,13 +288,15 @@ async function chooseOwnedServe(discovery: string, requestedOrigin: string, exec
   if (saved && owned) await stopAchilles(saved, "owned zeta serve");
   const ws = await freePort(); let control = await freePort(); while (control === ws) control = await freePort(); await mkdir(cache, { recursive: true });
   const runDir = dirname(discovery); await mkdir(runDir, { recursive: true, mode: 0o700 }); await chmod(runDir, 0o700);
-  const logPath = resolve(cache, "zeta-serve.log"); const log = Bun.file(logPath);
+  const logPath = resolve(cache, "zeta-serve.log");
   const alternate = requestedOrigin.replace("127.0.0.1", "localhost");
   const args = [executable, "serve", "--port", String(control), "--ws", String(ws), "--ws-discovery", discovery, "--ws-origin", requestedOrigin, "--ws-origin", alternate];
   const warning = toolSubprocessWarning(process.env); if (warning) console.error(warning);
   await mkdir(pagesRoot, { recursive: true, mode: 0o700 });
   registerPagesProject(executable, pagesRoot, { ...process.env, ZETA_HOME: home }, { realHome: true });
+  const log = openLog(logPath);
   const child = Bun.spawn(args, { cwd: pagesRoot, stdout: log, stderr: log, env: zetaEnv(dockerEnv({ ...process.env, PWD: pagesRoot, ZETA_HOME: home }), { realHome: true }), detached: true });
+  closeSync(log);
   let outcome: "ready" | "exited";
   try { outcome = await Promise.race([waitForSpawnedServe(discovery, child.pid, ws).then(() => "ready" as const), child.exited.then(() => "exited" as const)]); }
   catch (error) { child.kill(); await child.exited; throw new Error(`${error instanceof Error ? error.message : error}. fix the error and retry:\n${await tail(logPath)}`); }
@@ -328,10 +334,11 @@ async function startAchilles(appOrigin: string, stamp: string) {
   if (decision.kind === "reuse") { console.log(`achilles already running on ${port}; unchanged, open ${appOrigin}`); return; }
   if (decision.kind === "foreign") { console.log(`achilles on ${port} was not started by make dev; to let make dev manage it: kill ${decision.pid} && make dev PORT=${port}`); return; }
   if (decision.kind === "restart") await stopAchilles(decision.saved);
-  await mkdir(cache, { recursive: true }); const logPath = resolve(cache, "achilles.log"); const log = Bun.file(logPath);
+  await mkdir(cache, { recursive: true }); const logPath = resolve(cache, "achilles.log"); const log = openLog(logPath);
   const args = ["uv", "run", "achilles", "serve", "--host", "127.0.0.1", "--port", String(port)];
   // page builds run docker: use the explicit endpoint, not the current docker context
   const child = Bun.spawn(args, { stdout: log, stderr: log, env: dockerEnv(process.env), detached: true });
+  closeSync(log);
   let ready = false;
   for (let i = 0; i < 150; i++) {
     const outcome = await Promise.race([fetch(`${appOrigin}/`).then(() => "ready" as const).catch(() => "wait" as const), child.exited.then(() => "exited" as const)]);

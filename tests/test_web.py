@@ -1735,13 +1735,18 @@ def test_discovery_rejects_invalid_port(monkeypatch, tmp_path: Path, port: objec
 @pytest.mark.parametrize(
     ("discovery", "port", "start"),
     [
-        (None, 5191, None),
+        (
+            None,
+            5191,
+            'zeta project init {pages} --name "achilles pages" --scope directory && '
+            "zeta serve --ws 0 --ws-origin http://127.0.0.1:5191 --cwd {pages}",
+        ),
         ("home", 5191, "make dev"),
         ("home", 5297, "make dev PORT=5297"),
     ],
 )
 def test_stopped_zeta_names_the_command_for_this_achilles(
-    monkeypatch, tmp_path: Path, discovery: str | None, port: int, start: str | None
+    monkeypatch, tmp_path: Path, discovery: str | None, port: int, start: str
 ) -> None:
     monkeypatch.setenv("ACHILLES_HOME", str(tmp_path / "achilles"))
     monkeypatch.setenv("ZETA_HOME", str(tmp_path / "zeta"))
@@ -1754,7 +1759,7 @@ def test_stopped_zeta_names_the_command_for_this_achilles(
         "/api/zeta/discovery", headers={"origin": origin, "host": f"127.0.0.1:{port}"}
     )
     assert response.status_code == 503
-    assert response.json()["start"] == start
+    assert response.json()["start"] == start.format(pages=(tmp_path / "achilles/pages").resolve())
 
 
 def test_attached_zeta_recovery_launches_in_the_registered_pages_project(

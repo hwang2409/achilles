@@ -140,19 +140,18 @@ def _parse_chat_cursor(cursor: str | None) -> tuple[str, str] | None:
     return value[0], value[1]
 
 
-def _start_command(request, attached: str | None, origin: str) -> str | None:
+def _start_command(request, attached: str | None, origin: str) -> str:
     """The command that starts the zeta serve this achilles reads, for the zeta-down screen."""
-    if attached is None:
-        return None  # zeta's default discovery: the page names `zeta serve` on the last port it saw
-    if Path(attached).resolve() == (_home() / "run/serve.json").resolve():
+    if attached is not None and Path(attached).resolve() == (_home() / "run/serve.json").resolve():
         port = request.url.port
         return "make dev" if port in (None, 5191) else f"make dev PORT={port}"
+    # no attached file: zeta's default discovery ($ZETA_HOME/run/serve.ws.json) is the one read here
+    discovery = "" if attached is None else f" --ws-discovery {shlex.quote(attached)}"
     # zeta selects its launch project at startup, before the browser can register it.
     pages = shlex.quote(str((_home() / "pages").resolve()))
     return (
         f'zeta project init {pages} --name "achilles pages" --scope directory && '
-        f"zeta serve --ws 0 --ws-discovery {shlex.quote(attached)}"
-        f" --ws-origin {shlex.quote(origin)} --cwd {pages}"
+        f"zeta serve --ws 0{discovery} --ws-origin {shlex.quote(origin)} --cwd {pages}"
     )
 
 
