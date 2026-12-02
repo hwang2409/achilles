@@ -1,0 +1,1 @@
+eval fixture subprocess signal death could yield blank stderr (#526, main run 46852363421); fixture builds now get a 120s deadline, and failures report the command, signal or exit code, elapsed time, and bounded output.

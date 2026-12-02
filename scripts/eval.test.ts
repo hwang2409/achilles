@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { assertTurnBudget, enforceTurnBudget, reserveTurns } from "./eval-protocol";
-import { approvalDecision, browserRow, classifyTaskSupport, createDecisionQueue, finalAnswer, parseHistory, relatedPages, scanArtifactTree, scanSecrets, selectTasks, stopsSuite, validateCatalog, validateReservedBundles, verifySetup } from "./eval";
+import { approvalDecision, browserRow, classifyTaskSupport, createDecisionQueue, finalAnswer, parseHistory, preparePage, relatedPages, scanArtifactTree, scanSecrets, selectTasks, stopsSuite, validateCatalog, validateReservedBundles, verifySetup } from "./eval";
 import { gradeCheck, gradeReference, validateTask, type TaskSetup } from "./eval-grade";
+import type { EvalStack } from "./eval-stack";
 
 const targetRun = (target: string) => async (command: string, args: string[], cwd?: string) => {
   const python = command === "uv" && args[0] === "run" && !Bun.which("uv") ? args.slice(args.indexOf("python")) : [command, ...args];
@@ -192,6 +193,19 @@ test("related pages include both ends of successful page-tool calls only", () =>
   ];
   expect(relatedPages(before, after, calls)).toEqual(["home", "review", "review", "review"]);
 });
+test("fixture page builds get a build deadline and report a silent nonzero exit", async () => {
+  const task = validateTask(await Bun.file(new URL("../evals/tasks/own-page-edit-create-off.json", import.meta.url)).json());
+  let deadline: number | undefined;
+  const run: EvalStack["run"] = async (_command, _args, _cwd, timeoutMs) => {
+    deadline = timeoutMs;
+    return { exitCode: 143, stdout: "", stderr: "" };
+  };
+  const result = await preparePage({ run, root: "/tmp", achillesDir: "." } as EvalStack, task, new AbortController().signal)
+    .catch((error: Error) => error.message);
+  expect(result).toMatch(/^fixture page notes failed: uv run --project exited with code 143 after \d+\.\d{2}s; last output: \(none\)$/);
+  expect(deadline).toBe(120_000);
+});
+
 test("every declared seed key is verified before setup and grading", () => {
   const setup: TaskSetup = { tools: [{ name: "add_note", operation: "insert", collection: "notes", input_schema: { type: "object", required: ["text"] } }], records: [{ id: "note-1", collection: "notes", data: { text: "seeded" } }] };
   const stored = { tool_versions: [{ page_id: "home", ...setup.tools[0] }], records: [{ page_id: "home", ...setup.records[0] }] } as Record<string, any>;

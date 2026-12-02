@@ -162,19 +162,25 @@ async function setCreateMode(stack: EvalStack, pageId: string, plan: PagePlan, s
   const response = await fetchDeadline(`${stack.achillesOrigin}/api/pages/${pageId}/create-mode`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: plan.create_mode }) }, signal);
   if (!response.ok) throw new Error(`could not set create mode for ${plan.alias} (${response.status})`);
 }
+function setupExit({ exitCode, stdout, stderr }: Awaited<ReturnType<EvalStack["run"]>>, started: number) {
+  return `uv run --project exited with code ${exitCode} after ${((performance.now() - started) / 1000).toFixed(2)}s; last output: ${(stderr.trim() || stdout.trim()).slice(-500) || "(none)"}`;
+}
 // Returns the page id of every non-created alias: home, or the fixture page at its route.
 export async function preparePage(stack: EvalStack, task: EvalTask, signal: AbortSignal) {
   const pages = new Map<string, string>();
   for (const plan of task.page_plan.filter(page => page.source === "fixture" && page.route)) {
-    const process = await stack.run("uv", ["run", "--project", stack.achillesDir, "python", "-c", FIXTURE_PAGE_SCRIPT, join(stack.root, "achilles-home"), plan.route!, JSON.stringify(plan.code ?? null)], stack.achillesDir);
-    if (process.exitCode !== 0) throw new Error(`fixture page ${plan.alias} failed: ${process.stderr}`);
+    // Creating a fixture runs a Docker page build, which can outlast the default command deadline.
+    const started = performance.now();
+    const process = await stack.run("uv", ["run", "--project", stack.achillesDir, "python", "-c", FIXTURE_PAGE_SCRIPT, join(stack.root, "achilles-home"), plan.route!, JSON.stringify(plan.code ?? null)], stack.achillesDir, 120_000);
+    if (process.exitCode !== 0) throw new Error(`fixture page ${plan.alias} failed: ${setupExit(process, started)}`);
     pages.set(plan.alias, (JSON.parse(process.stdout) as { id: string }).id);
   }
   const plan = task.page_plan.find(page => page.source !== "created" && !page.route);
   if (task.setup) {
     const setup = { tools: task.setup.tools.map(tool => bundle(tool.name, tool.operation, tool.collection, tool.input_schema, tool.data_schema)), records: task.setup.records };
+    const started = performance.now();
     const process = await stack.run("uv", ["run", "--project", stack.achillesDir, "python", "-c", SETUP_SCRIPT, join(stack.root, "achilles-home"), "home", JSON.stringify(setup)], stack.achillesDir);
-    if (process.exitCode !== 0) throw new Error(`task setup failed: ${process.stderr}`);
+    if (process.exitCode !== 0) throw new Error(`task setup failed: ${setupExit(process, started)}`);
     verifySetup(task.setup, JSON.parse(process.stdout));
   }
   for (const page of task.page_plan.filter(page => page.source !== "created" && !pages.has(page.alias))) pages.set(page.alias, "home");

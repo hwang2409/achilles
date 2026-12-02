@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFi
 import { createConnection } from "node:net";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
-import { fetchDeadline, retryAddressInUse, startEvalStack } from "./eval-stack";
+import { fetchDeadline, ProcessOwner, retryAddressInUse, startEvalStack } from "./eval-stack";
 
 type ProcessRow = { pid: number; ppid: number; pgid: number; executable: string; command: string };
 function processRows() {
@@ -85,6 +85,14 @@ test("a setup child that exits but leaves a background process returns at once a
     await rm(marker, { recursive: true, force: true });
   }
 }, 180_000);
+
+test("run() reports the command and signal when a child dies before its deadline", async () => {
+  const owner = new ProcessOwner();
+  try {
+    await expect(owner.run("/bin/sh", ["-c", "kill -KILL $$"], undefined, 30_000))
+      .rejects.toThrow(/^\/bin\/sh -c kill -KILL \$\$ killed by SIGKILL after \d+\.\d{2}s; last output: \(none\)$/);
+  } finally { await owner.close(); }
+});
 
 test("run() keeps its exit code, output, and deadline while bun's event loop is blocked", async () => {
   if (!Bun.which("uv")) return; // The web job reruns eval tests after installing uv.
