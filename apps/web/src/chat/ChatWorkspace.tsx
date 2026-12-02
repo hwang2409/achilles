@@ -56,11 +56,11 @@ function ArchivedNotice({ sessionId, at }: { sessionId: string; at: string }) {
 }
 
 /** A chat zeta no longer has: nothing to read or send, so instead of a composer it offers to take the row out of Chats. */
-function GoneChat({ sessionId }: { sessionId: string }) {
+function GoneChat({ sessionId, archived }: { sessionId: string; archived: boolean }) {
   const write = useWrite();
   return <section className="empty"><div className="box">
     <h1>This chat no longer exists</h1>
-    <Button className="empty-action" aria-disabled={write.pending || undefined} onClick={() => void write.run(() => archiveChat(sessionId, true))}>{write.pending ? "Archiving…" : "Archive chat"}</Button>
+    {!archived && <Button className="empty-action" aria-disabled={write.pending || undefined} onClick={() => void write.run(() => archiveChat(sessionId, true))}>{write.pending ? "Archiving…" : "Archive chat"}</Button>}
     {write.error && <p role="alert">{write.error}</p>}
   </div></section>;
 }
@@ -77,7 +77,7 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
   const chat = useActiveChat(owner);
   const ready = shownChat(chat, sessionId, NEW_CHAT_PAGE);
   const archivedAt = row?.archived_at ?? null;
-  const gone = writable && row && !archivedAt && chat.phase === "missing" && chat.sessionId === sessionId && !chat.otherProject;
+  const gone = writable && row && chat.phase === "missing" && chat.sessionId === sessionId && !chat.otherProject;
   // a named chat's page comes from its first open, and stays through reconnects so the slot (and its draft) stays mounted
   const pages = useRef(new Map<string, string>());
   if (sessionId && ready) pages.current.set(sessionId, ready.pageId);
@@ -88,7 +88,7 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
     </ViewHeader>
     <ConnectionNotice connection={connection} view={view} />
     {sessionId && archivedAt && <ArchivedNotice sessionId={sessionId} at={archivedAt} />}
-    {gone ? <GoneChat sessionId={sessionId} /> : <ChatPane owner={owner} connection={connection} view={view} keys={keys} pageId={pageId} sessionId={sessionId} build={build}
+    {gone ? <GoneChat sessionId={sessionId} archived={!!archivedAt} /> : <ChatPane owner={owner} connection={connection} view={view} keys={keys} pageId={pageId} sessionId={sessionId} build={build}
       autoFocus={sessionId === null && matchMedia("(pointer: fine)").matches}
       adopt={(chat) => replace(item, chatDestination(chat.sessionId, chat.title))} />}
   </>;
