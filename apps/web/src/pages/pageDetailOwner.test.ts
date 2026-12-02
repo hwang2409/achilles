@@ -39,3 +39,36 @@ test("a late answer for an earlier tab does not replace the selected tab", async
   await settled();
   expect(owner.getSnapshot()).toMatchObject(selected);
 });
+
+test("a failed read reads again once when the server answers again", async () => {
+  let up = false;
+  let reachable = true;
+  const listeners = new Set<() => void>();
+  const reach = {
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    getSnapshot: () => reachable,
+  };
+  const tell = (next: boolean) => { reachable = next; listeners.forEach((listener) => listener()); };
+  let reads = 0;
+  const owner = createPageDetailOwner({
+    reach,
+    fetcher: async () => {
+      reads++;
+      if (!up) throw new TypeError("Failed to fetch");
+      return Response.json(detail("p", "Page"));
+    },
+  });
+  owner.select("p");
+  await settled();
+  expect(owner.getSnapshot()).toMatchObject({ id: "p", phase: "error" });
+  tell(false);
+  up = true;
+  tell(true);
+  await settled();
+  expect([reads, owner.getSnapshot().phase]).toEqual([2, "ready"]);
+  // ready: the next server return reads nothing
+  tell(false);
+  tell(true);
+  await settled();
+  expect(reads).toBe(2);
+});
