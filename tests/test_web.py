@@ -2113,6 +2113,8 @@ def test_fresh_home_is_plain_chat_and_a_codeless_page_keeps_the_notice(tmp_path:
     assert home["code"] is None
     assert home["unsupported_format"] is None
     assert old["unsupported_format"] == web.EMPTY_PAGE
+    assert home["old_layout_path"] is None
+    assert old["old_layout_path"] is None
 
 
 def test_a_codeless_page_in_a_migrated_home_names_the_layout_backup(tmp_path: Path) -> None:
@@ -2134,6 +2136,7 @@ def test_a_codeless_page_in_a_migrated_home_names_the_layout_backup(tmp_path: Pa
     assert old["unsupported_format"] == (
         f"{web.EMPTY_PAGE} the old layout of this page is saved in {backup}"
     )
+    assert old["old_layout_path"] == str(backup)
 
 
 def test_page_bridge_updates_and_deletes_only_its_own_records(tmp_path: Path) -> None:
