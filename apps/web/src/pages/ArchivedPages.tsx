@@ -15,7 +15,7 @@ export function ArchivedPages({ catalog, open }: { catalog: PageCatalogOwner; op
   const when = new Map(archived.pages.map((page) => [page.id, page.archived_at]));
 
   return <>
-    <ViewHeader title="Archived pages" />
+    <ViewHeader />
     <div className="pg archive">
       <h2 ref={heading} tabIndex={-1}>Archived pages</h2>
       <p>Archive hides a page from Pages and search. Its records and versions are kept.</p>

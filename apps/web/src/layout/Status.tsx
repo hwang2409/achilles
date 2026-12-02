@@ -10,25 +10,25 @@ export const useConnection = (connection: Connection) => useSyncExternalStore(co
 export type ConnectionView = { word: string; problem: boolean; detail: string | null; action: "retry" | "take" | null };
 
 const FAILURES: Partial<Record<ConnectionState["phase"], [word: string, detail: string]>> = {
-  not_running: ["zeta is not running", "start zeta with the command below, and this page connects by itself."],
-  unresponsive: ["zeta is not responding", "this page tries again by itself."],
-  incompatible: ["zeta version mismatch", "this zeta version is not compatible with achilles."],
-  controller_taken: ["zeta is full", "too many tabs or apps are connected. close one, and this page reconnects by itself."],
+  not_running: ["Zeta is not running", "Start zeta with the command below, and this page connects by itself."],
+  unresponsive: ["Zeta is not responding", "This page tries again by itself."],
+  incompatible: ["Zeta version mismatch", "This zeta version is not compatible with achilles."],
+  controller_taken: ["Zeta is full", "Too many tabs or apps are connected. Close one, and this page reconnects by itself."],
 };
 
 export function connectionView(state: ConnectionState): ConnectionView {
   if (state.phase === "connected") {
     return state.authority === "controller" ? { word: "connected", problem: false, detail: null, action: null }
-      : { word: "read-only · zeta is full", problem: true, detail: "this tab shows updates but cannot act. close another zeta tab, then take control.", action: "take" };
+      : { word: "Read-only · zeta is full", problem: true, detail: "This tab shows updates but cannot act. Close another zeta tab, then take control.", action: "take" };
   }
   if (state.phase === "connecting" && !state.lost) return { word: "connecting", problem: false, detail: null, action: null };
-  const tries = state.attempt > 0 ? ` tried ${state.attempt} time${state.attempt === 1 ? "" : "s"}.` : "";
+  const tries = state.attempt > 0 ? ` Tried ${state.attempt} time${state.attempt === 1 ? "" : "s"}.` : "";
   if (state.phase === "auth_failed") {
-    const detail = state.reason === "origin" ? `restart zeta serve with --ws-origin ${location.origin}.` : "zeta rejected this browser connection.";
-    return { word: "zeta refused this page", problem: true, detail: detail + tries, action: "retry" };
+    const detail = state.reason === "origin" ? `Restart zeta serve with --ws-origin ${location.origin}.` : "Zeta rejected this browser connection.";
+    return { word: "Zeta refused this page", problem: true, detail: detail + tries, action: "retry" };
   }
-  const [word, detail] = FAILURES[state.phase] ?? ["reconnecting", "the connection to zeta was lost. this page reconnects by itself."];
-  return { word: state.phase === "connecting" ? "reconnecting" : word, problem: true, detail: detail + tries, action: "retry" };
+  const [word, detail] = FAILURES[state.phase] ?? ["Reconnecting", "The connection to zeta was lost. This page reconnects by itself."];
+  return { word: state.phase === "connecting" ? "Reconnecting" : word, problem: true, detail: detail + tries, action: "retry" };
 }
 
 /** The connection problem and its one action. Home and the chat tab show it; the status bar says the same word. */
@@ -71,8 +71,8 @@ export function Status({ view, readOnly, approvals, mode }: { view: ConnectionVi
   const server = useSyncExternalStore(serverReach.subscribe, serverReach.getSnapshot);
   // the server refused a request: after a restart even its new shell token ("restarted"), or for another reason
   const refusal = useSyncExternalStore(shellRefusal.subscribe, shellRefusal.getSnapshot);
-  const word = refusal === "restarted" ? "achilles restarted" : refusal ? "achilles refused this request"
-    : server ? view.word : "achilles server is not reachable";
+  const word = refusal === "restarted" ? "Achilles restarted" : refusal ? "Achilles refused this request"
+    : server ? view.word : "Achilles server is not reachable";
   return <footer className="status" aria-label="Workspace status">
     {server && !view.problem && view.word === "connected" && readOnly && <span>read-only</span>}
     <span className="grow" />

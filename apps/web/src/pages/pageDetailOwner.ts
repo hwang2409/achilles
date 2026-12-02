@@ -14,8 +14,8 @@ export type PageDetail = {
   workspace: string | null;
   /** the active code revision; null for home or a page that was never built */
   code: { version: number; digest: string } | null;
-  /** set when the page holds an old format this app cannot show */
-  unsupported_format: string | null;
+  /** where the old block layout of a migrated page is saved; null when there is none */
+  old_layout_path: string | null;
 };
 export type PageDetailSnapshot = {
   id: string | null;
@@ -30,10 +30,10 @@ export function parseDetail(v: unknown): PageDetail | null {
   if (!isObject(v) || typeof v.id !== "string" || typeof v.route !== "string" || typeof v.title !== "string") return null;
   const code = isObject(v.code) && typeof v.code.version === "number" && typeof v.code.digest === "string" ? { version: v.code.version, digest: v.code.digest } : null;
   return {
-    id: v.id, route: v.route, title: pageTitle({ title: v.title }),
+    id: v.id, route: v.route, title: pageTitle({ id: v.id, title: v.title }),
     zeta_session_id: text(v.zeta_session_id), archived_at: text(v.archived_at), create_mode: v.create_mode === true,
     failing_jobs: typeof v.failing_jobs === "number" && v.failing_jobs > 0 ? Math.floor(v.failing_jobs) : 0,
-    approval_mode: text(v.approval_mode), workspace: text(v.workspace), code, unsupported_format: text(v.unsupported_format),
+    approval_mode: text(v.approval_mode), workspace: text(v.workspace), code, old_layout_path: text(v.old_layout_path),
   };
 }
 

@@ -38,7 +38,9 @@ export function parsePage(v: unknown): ApiPage | null {
   };
 }
 
-export const pageTitle = (page: { title: string }) => page.title.trim() || "Untitled page";
+// the seeded home page is titled `home`; it reads `Home` (display only: its id and route stay `home`)
+export const pageTitle = (page: { id: string; title: string }) =>
+  page.id === "home" && page.title === "home" ? "Home" : page.title.trim() || "Untitled page";
 type PageChat = Pick<ApiChat, "page_id" | "purpose" | "last_state">;
 
 /**
