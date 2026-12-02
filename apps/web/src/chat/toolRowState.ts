@@ -1,4 +1,4 @@
-import type { RunItem } from "@fulcrum/core";
+import type { RunEvent, RunItem } from "@fulcrum/core";
 import type { ItemState } from "@fulcrum/react";
 import { errorLine, tailText } from "./toolError";
 import { toolPhraseParts, type ToolPhrase } from "./toolPhrase";
@@ -14,13 +14,26 @@ export type ToolRow = {
   phrase: ToolPhrase;
   /** a mark right after the phrase while it runs or after it failed */
   mark?: "running" | "failed";
-  /** a decision is a word */
-  word?: "Stopped" | "Denied";
+  /** how a call that never ran ended, one word for the row, its group, and its approval line */
+  word?: Unran;
   /** a failed call's cause in one plain line */
   error?: string;
   /** the state fulcrum's tool bodies take */
   bodyState: ItemState;
 };
+
+export type ApprovalWord = "allowed" | Unran;
+export type Unran = "denied" | "stopped" | "not answered";
+
+/** How an ended approval reads: only a stopped turn is "stopped"; zeta closes the rest unanswered (its controller left,
+ * a restart, a child's cleanup), and an end with no stored outcome was not answered either. */
+export function approvalWord(ended: RunEvent): ApprovalWord {
+  // fulcrum sets an approval's `ended` (and a tool's `approval`) only from an approval_end
+  const end = ended as Extract<RunEvent, { type: "approval_end" }>;
+  if (end.decision === "approve") return "allowed";
+  if (end.decision === "deny") return "denied";
+  return end.decision === "abort" && end.data?.reason === "turn_canceled" ? "stopped" : "not answered";
+}
 
 /** One tool call's state, the same live and replayed. The order matters. */
 export function toolState(item: ToolItem): ToolState {
@@ -35,6 +48,14 @@ export function toolState(item: ToolItem): ToolState {
   return item.result ? "done" : "stopped";
 }
 
+/** How a call that never ran ended, by the same words as its approval line; undefined for one that ran or runs. */
+export function unranWord(item: ToolItem, state = toolState(item)): Unran | undefined {
+  if (state === "denied") return "denied";
+  if (state !== "stopped") return undefined;
+  // an aborted approval reads as its approval line does ("not answered" when its controller left); any other stop was a stop
+  return item.approval?.type === "approval_end" && item.approval.decision === "abort" ? approvalWord(item.approval) as Unran : "stopped";
+}
+
 const BODY: Record<ToolState, ItemState> = { running: "streaming", done: "done", failed: "error", stopped: "canceled", denied: "error" };
 
 /** Everything a tool call's closed line shows; cwd is the chat folder, or null when unknown. */
@@ -45,8 +66,8 @@ export function toolRow(item: ToolItem, cwd?: string | null): ToolRow {
   const phrase = toolPhraseParts(name, item.tool_call.arguments, state === "running" || state === "failed" ? state : "done");
   const row: ToolRow = { state, phrase, bodyState: BODY[state] };
   if (state === "running" || state === "failed") row.mark = state;
-  if (state === "stopped") row.word = "Stopped";
-  if (state === "denied") row.word = "Denied";
+  const word = unranWord(item, state);
+  if (word) row.word = word;
   if (state === "failed") row.error = errorLine(tailText(item.result?.finalContent ?? item.output), item.view?.kind === "shell" || name === "bash", cwd);
   return row;
 }
