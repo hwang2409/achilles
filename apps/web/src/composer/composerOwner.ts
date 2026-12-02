@@ -46,6 +46,27 @@ export function composerAccess(state: ConnectionState, chat: ActiveChatSnapshot,
 }
 let liveCreation: ReturnType<typeof createChatCreationOwner> | undefined;
 
+type Pane = { writable(): boolean; add(note: string): void };
+const panes = new Map<string, Pane>();
+const paneListeners = new Set<() => void>();
+const noteListeners = new Set<(pageId: string) => void>();
+/** The mounted page chat panes, by page: Health puts a note into a pane's draft here, through that pane's slot. */
+export const paneDraft = {
+  subscribe(listener: () => void) { paneListeners.add(listener); return () => { paneListeners.delete(listener); }; },
+  /** true while the page's pane is mounted and this tab may write its draft (not an observer) */
+  writable: (pageId: string) => panes.get(pageId)?.writable() ?? false,
+  /** adds `note` to the pane's draft on its own line (never sends), then tells `onNote` listeners so the pane shows and takes focus */
+  add(pageId: string, note: string) {
+    const pane = panes.get(pageId);
+    if (!pane?.writable()) return false;
+    pane.add(note);
+    for (const listener of noteListeners) listener(pageId);
+    return true;
+  },
+  onNote(listener: (pageId: string) => void) { noteListeners.add(listener); return () => { noteListeners.delete(listener); }; },
+};
+const panesChanged = () => { for (const listener of paneListeners) listener(); };
+
 /** Mounts one slot for the selected chat. The empty slot owns its first send through settlement,
  * even while activeChat attaches the newly created chat. Dispose the slot on user navigation. */
 export function mountComposer(
@@ -211,9 +232,18 @@ export function mountComposer(
     const next = options();
     delivery.update(next);
     if (next.state !== delivery.getModel().state || next.defaultValue !== delivery.getModel().draft) delivery.sync(next.state, next.defaultValue);
+    if (fromPane) panesChanged();
   };
   // Reconcile at track time too: history may already contain a held delivery when a queue is reopened.
   const subscriptions = [activeChat.subscribe(refresh), connection.subscribe(refresh), delivery.subscribe(reconcile), draftStore.subscribeRemote(key, refresh)];
+  const pane: Pane = {
+    writable: () => current() && access().draftWritable,
+    add(note) {
+      const draft = delivery.getModel().draft.trimEnd();
+      delivery.edit(draft ? `${draft}\n${note}` : note);
+    },
+  };
+  if (fromPane) panes.set(pageId, pane);
   refresh();
   const detach = delivery.attach();
   return {
@@ -228,6 +258,7 @@ export function mountComposer(
       if (!current()) return;
       lifetime.abort(); detach(); unsubscribeStore?.();
       for (const unsubscribe of subscriptions) unsubscribe();
+      if (panes.get(pageId) === pane) { panes.delete(pageId); panesChanged(); }
       chatQueues.settle();
     },
   };
