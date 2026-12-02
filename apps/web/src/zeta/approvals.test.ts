@@ -14,6 +14,6 @@ test("an expired approval leaves the store unchanged", async () => {
   const dispatch = mock();
   const request = async () => { throw Object.assign(new Error("approval not found"), { code: -32006 }); };
   const decide = createApprovalDecider({ request }, { getState: () => ({ outline: [] }), getItem: () => undefined, dispatch });
-  await expect(decide("approve", "waiting")).rejects.toThrow("this approval expired while you were disconnected");
+  await expect(decide("approve", "waiting")).rejects.toThrow("this approval is no longer open");
   expect(dispatch).not.toHaveBeenCalled();
 });
