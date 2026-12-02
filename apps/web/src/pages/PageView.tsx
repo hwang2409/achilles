@@ -12,22 +12,22 @@ export const usePageDetail = (owner: PageDetailOwner) => useSyncExternalStore(ow
 const day = new Intl.DateTimeFormat([], { month: "short", day: "numeric", year: "numeric" });
 export const archivedOn = (iso: string) => Number.isNaN(Date.parse(iso)) ? "Archived" : `Archived ${day.format(new Date(iso))}`;
 
-/** One restore at a time: which page is restoring, and the last failure's words for that page. */
-export function useRestore(catalog: PageCatalogOwner) {
+/** One restore at a time: which page or chat is restoring, and the last failure's words for it. */
+export function useRestore(restore: (id: string) => Promise<unknown>) {
   const [state, setState] = useState<{ id: string; error: string | null } | null>(null);
   return {
     pending: (id: string) => state?.id === id && state.error === null,
     error: (id: string) => state?.id === id ? state.error : null,
-    /** resolves true once the page is restored and the lists reload */
+    /** resolves true once the row is restored and the lists reload */
     async run(id: string) {
       if (state && state.error === null) return false;
       setState({ id, error: null });
       try {
-        await catalog.restore(id);
+        await restore(id);
         setState(null);
         return true;
       } catch (error) {
-        setState({ id, error: error instanceof Error ? error.message : "Could not restore this page. Try again." });
+        setState({ id, error: error instanceof Error ? error.message : "Could not restore. Try again." });
         return false;
       }
     },
@@ -39,7 +39,7 @@ export function PageView({ item, detail, catalog, open, close, chat }: {
   item: Destination; detail: PageDetailOwner; catalog: PageCatalogOwner; open: OpenDestination; close: OpenDestination; chat: PageChat;
 }) {
   const snapshot = usePageDetail(detail);
-  const restore = useRestore(catalog);
+  const restore = useRestore(catalog.restore);
   // after a restore the Restore button goes away: focus moves to the page instead of the body
   const [restored, setRestored] = useState(false);
   const title = useRef<HTMLElement>(null);

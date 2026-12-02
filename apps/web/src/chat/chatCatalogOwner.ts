@@ -14,6 +14,8 @@ export type ApiChat = {
   last_state: RowState | null;
   /** bumped by each state write: a compare-and-set reads it */
   state_version: number;
+  /** set while the chat is archived: hidden from Chats and search, listed under Archived chats */
+  archived_at: string | null;
 };
 /** What zeta's `list_sessions` says about one session: `in_scope` null or absent is unknown. */
 export type ChatScope = { inScope: boolean | null; resident: boolean };
@@ -36,6 +38,7 @@ export type ChatList = {
 };
 export type CatalogSnapshot = {
   list: ChatList;
+  archived: ChatList;
   search: ChatList & { query: string };
   scopes: ReadonlyMap<string, ChatScope>;
 };
@@ -107,11 +110,11 @@ const LIST_PAGE = 50;
 const SEARCH_PAGE = 20;
 const empty: ChatList = { phase: "ready", chats: [], next: null, more: "idle" };
 
-/** Owns the chat catalog: the sidebar's paged list, the palette's search, and zeta's scope per session. No DOM. */
+/** Owns the chat catalog: the sidebar's paged list, the archived chats, the palette's search, and zeta's scope per session. No DOM. */
 export function createChatCatalogOwner({ connection, fetcher = fetch }: Options = {}) {
-  let snapshot: CatalogSnapshot = { list: { ...empty, phase: "loading" }, search: { ...empty, query: "" }, scopes: new Map() };
+  let snapshot: CatalogSnapshot = { list: { ...empty, phase: "loading" }, archived: { ...empty, phase: "loading" }, search: { ...empty, query: "" }, scopes: new Map() };
   const listeners = new Set<() => void>();
-  const work = { list: null as AbortController | null, search: null as AbortController | null, scopes: null as AbortController | null };
+  const work = { list: null as AbortController | null, archived: null as AbortController | null, search: null as AbortController | null, scopes: null as AbortController | null };
   const publish = (next: Partial<CatalogSnapshot>) => {
     snapshot = { ...snapshot, ...next };
     for (const listener of [...listeners]) listener();
@@ -121,8 +124,9 @@ export function createChatCatalogOwner({ connection, fetcher = fetch }: Options 
     return work[key] = new AbortController();
   };
 
-  async function page(query: string, before: string | null, limit: number, signal: AbortSignal) {
+  async function page(query: string, before: string | null, limit: number, signal: AbortSignal, archived: boolean) {
     const params = new URLSearchParams({ limit: String(limit) });
+    if (archived) params.set("archived", "1");
     if (query) params.set("q", query);
     if (before) params.set("before", before);
     const response = await fetcher(`/api/chats?${params}`, { cache: "no-store", signal });
@@ -157,14 +161,14 @@ export function createChatCatalogOwner({ connection, fetcher = fetch }: Options 
     if (!signal.aborted) publish({ scopes });
   }
 
-  async function load(key: "list" | "search", query: string, more: boolean) {
+  async function load(key: "list" | "archived" | "search", query: string, more: boolean) {
     const current = snapshot[key];
     const signal = restart(key).signal;
     const before = more ? current.next : null;
     const set = (next: Partial<ChatList>) => publish({ [key]: { ...snapshot[key], ...next } });
     set(more ? { more: "loading" } : { phase: "loading", more: "idle", ...(key === "search" ? { query, chats: [], next: null } : {}) });
     try {
-      const result = await page(query, before, key === "list" ? LIST_PAGE : SEARCH_PAGE, signal);
+      const result = await page(query, before, key === "search" ? SEARCH_PAGE : LIST_PAGE, signal, key === "archived");
       set({ phase: "ready", more: "idle", next: result.next, chats: more ? [...snapshot[key].chats, ...result.chats] : result.chats });
     } catch {
       if (!signal.aborted) set(more ? { more: "error" } : { phase: "error" });
@@ -173,6 +177,7 @@ export function createChatCatalogOwner({ connection, fetcher = fetch }: Options 
 
   function reload() {
     void load("list", "", false);
+    void load("archived", "", false);
     if (connection?.client) void readScopes(connection.client);
   }
 
@@ -184,8 +189,8 @@ export function createChatCatalogOwner({ connection, fetcher = fetch }: Options 
     getSnapshot: () => snapshot,
     /** Reads the first list page again, and zeta's scopes when connected. */
     reload,
-    more() {
-      if (snapshot.list.next && snapshot.list.more !== "loading") void load("list", "", true);
+    more(key: "list" | "archived") {
+      if (snapshot[key].next && snapshot[key].more !== "loading") void load(key, "", true);
     },
     /** The palette's server-side title search; an empty query clears it. */
     search(query: string) {
@@ -204,6 +209,7 @@ export function createChatCatalogOwner({ connection, fetcher = fetch }: Options 
       };
       const unsubscribe = connection?.subscribe(follow);
       void load("list", "", false);
+      void load("archived", "", false);
       follow();
       return () => {
         unsubscribe?.();

@@ -8,14 +8,14 @@ import type { PageCatalogOwner, PageList, PageRow } from "./pageCatalogOwner";
 export const usePageCatalog = (owner: PageCatalogOwner) => useSyncExternalStore(owner.subscribe, owner.getSnapshot);
 export const pageRowDestination = (row: PageRow) => pageDestination(row.id, row.title);
 /** "3 archived", "100+ archived"; null hides the row while none are known. */
-export const archivedCount = (list: PageList) => list.pages.length ? `${list.pages.length}${list.next ? "+" : ""} archived` : null;
+export const archivedCount = (count: number, more: string | null) => count ? `${count}${more ? "+" : ""} archived` : null;
 
 /** The Pages group's rows: live, paged, with a state word or a twin's route at the row end, then the way to archived pages. */
 export function PageTree({ list, rows, archived, active, open, more, reload, hidden }: {
   list: PageList; rows: PageRow[]; archived: PageList; active: Destination; open: OpenDestination;
   more: () => void; reload: () => void; hidden: boolean;
 }) {
-  const archivedLabel = archivedCount(archived);
+  const archivedLabel = archivedCount(archived.pages.length, archived.next);
   const showMore = useShowMore(rows.length, list.more, more);
   return <ul ref={showMore.list} id="sidebar-page" hidden={hidden} aria-label="Pages" aria-busy={list.phase === "loading"}>
     {rows.map((row) => {
