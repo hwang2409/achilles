@@ -100,6 +100,24 @@ test("a pending approval is the one accent block; once decided, its tool row say
   }
 });
 
+// the tool row and the approval line say one word for an approval zeta ended unanswered (ideation-2 S2)
+test.each([
+  ["grace_expired", "Not answered"],
+  ["controller_disconnected", "Not answered"],
+  ["turn_canceled", "Stopped"],
+])("a tool row whose approval was aborted with %s reads %s", async (reason, word) => {
+  const store = createRunStore((flush) => flush());
+  for (const event of fromZetaHistory(rows)) store.dispatch(event);
+  try {
+    const ui = render(<div style={{ height: "600px", display: "flex" }}><ReadOnlyTranscript store={store} sessionId="s-1" cwd={null} /></div>);
+    await act(async () => {});
+    act(() => store.dispatch({ type: "approval_end", request_id: "q-1", decision: "abort", data: { reason } }));
+    expect(ui.container.querySelector('[data-part=tool][data-state="stopped"] [data-part=tool-status]')?.textContent).toBe(word);
+  } finally {
+    store.dispose();
+  }
+});
+
 // zeta 425e6086 closes an approval whose controller left with abort and controller_disconnected: it was not answered
 test.each([
   ["a controller that left", "not answered", { decision: "abort", reason: "controller_disconnected" }],

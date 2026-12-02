@@ -143,16 +143,6 @@ describe("toolGroupLabel with calls that never ran", () => {
     expect(toolGroupLabel(calls)).toBe(label);
   });
 
-  // zeta closes an approval whose controller left with abort and controller_disconnected: the row says what its line says
-  test.each([
-    ["controller_disconnected", "not answered"],
-    ["turn_canceled", "stopped"],
-  ])("a call whose approval was aborted with %s reads %s", async (reason, word) => {
-    const { unranWord } = await import("./toolRowState");
-    const item = { type: "tool", tool_call: { id: "c", name: "edit", arguments: {} }, active: false,
-      approval: { type: "approval_end", request_id: "q", decision: "abort", data: { reason } } } as unknown as Parameters<typeof unranWord>[0];
-    expect(unranWord(item)).toBe(word);
-  });
 });
 
 test("an assistant turn that shows nothing does not split calls; one with text, reasoning, or still streaming does", async () => {
