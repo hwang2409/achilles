@@ -186,6 +186,7 @@ describe("loadSession", () => {
     // a steer zeta read only after the turn ended: dropped as "disconnect" with the browser still there, then resent
     ["unread steer dropped as disconnect, then resent", [said("u1", "first", "a"), drop("steer", "disconnect"), said("u2", "steer", "b")], [["first", undefined], ["steer", undefined]]],
     ["unread steer dropped at turn_end, then resent", [said("u1", "first", "a"), drop("steer", "turn_end"), said("u2", "steer", "b")], [["first", undefined], ["steer", undefined]]],
+    ["a disconnect drop followed by a different message stays not delivered", [said("u1", "first", "a"), drop("steer", "disconnect"), said("u2", "other", "b")], [["first", undefined], ["steer", "dropped"], ["other", undefined]]],
     ["a lost connection with no resend stays not delivered", [said("u1", "first", "a"), drop("steer", "disconnect")], [["first", undefined], ["steer", "dropped"]]],
     ["a stop is never resent: a later same text is a new message", [said("u1", "first", "a"), drop("steer", "abort"), said("u2", "steer", "b")], [["first", undefined], ["steer", "dropped"], ["steer", undefined]]],
   ])("history delivery: %s", async (_name, rows, expected) => {
