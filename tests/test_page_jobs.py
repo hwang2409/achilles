@@ -242,3 +242,21 @@ def test_failing_jobs_counts_names_whose_newest_finished_run_failed(jobs):
     finish("b", "queued", 3)  # a pending retry does not clear the failure
     assert jobs.store.failing_jobs("home") == 1
     assert jobs.store.pages()[0][0]["failing_jobs"] == 1
+
+
+def test_health_lists_a_failing_jobs_run_older_than_the_newest_20(jobs):
+    def finish(name, status, at):
+        receipt = jobs.enqueue("home", {"name": "count"})
+        with jobs.store.transaction() as db:
+            db.execute(
+                "UPDATE page_job SET name=?,status=?,created_at=? WHERE id=?",
+                (name, status, at, receipt["id"]),
+            )
+        return receipt["id"]
+
+    failed = finish("b", "failed", 1)
+    for at in range(2, 27):
+        finish("a", "succeeded", at)
+    health = [job["id"] for job in jobs.list("home", health=True)]
+    assert failed in health, "health misses a failing job older than the newest 20 runs"
+    assert len(health) == len(set(health)) == 21

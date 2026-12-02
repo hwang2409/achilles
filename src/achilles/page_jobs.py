@@ -16,7 +16,7 @@ from .page_activation import ActivationError
 from .page_routes import _redact, _scrub
 from .page_runtime import _BODY, PageRuntimeError, _json
 from .page_schedule import next_run
-from .pages import append_page_event, page_manifest
+from .pages import FAILING_RUNS_SQL, append_page_event, page_manifest
 
 ATTEMPT_SECONDS = 15 * 60
 LEASE_MARGIN = 120
@@ -216,11 +216,21 @@ class PageJobs:
             fields += ",logs,output"
         with self.store.transaction() as db:
             redact = self.store.secrets.redactor(db, page).redact
-            rows = db.execute(
-                f"SELECT {fields} FROM page_job WHERE page_id=? "
-                "ORDER BY created_at DESC,id DESC LIMIT ?",
-                (page, 20 if health else 50),
-            ).fetchall()
+            if health:
+                # the newest 20 runs plus each failing job's newest failed run
+                newest = "SELECT id FROM page_job WHERE page_id=? ORDER BY created_at DESC,id DESC"
+                rows = db.execute(
+                    f"SELECT {fields} FROM page_job WHERE page_id=? AND (id IN ({newest} LIMIT 20) "
+                    f"OR id IN ({FAILING_RUNS_SQL.format(page='?')})) "
+                    "ORDER BY created_at DESC,id DESC",
+                    (page, page, page),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    f"SELECT {fields} FROM page_job WHERE page_id=? "
+                    "ORDER BY created_at DESC,id DESC LIMIT 50",
+                    (page,),
+                ).fetchall()
             retries = {}
             if health:
                 for row in rows:
