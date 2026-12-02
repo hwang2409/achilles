@@ -148,6 +148,12 @@ test.each([
     [user, { kind: "tool", state: "stopped", text: "Ran sleep 60", word: "Stopped" }]],
   ["denied approval", chat([{ calls: [{ call: bash("a", "rm -rf build"), approval: "deny", result: { content: "denied by the user", is_error: true } }] }]),
     [user, { kind: "tool", state: "denied", text: "Ran rm -rf build", word: "Denied" }]],
+  // a denied call in a group is counted by how it ended, never by its verb (ideation-2 S2)
+  ["a denied edit in a group", chat([{ calls: [...reads(["a"]), { call: bash("b", "echo hi"), result: shell("hi\n", "") }, { call: bash("c", "true"), result: shell("", "") },
+    { call: call("d", "edit", { path: `${CWD}/a.ts`, old_string: "x", new_string: "y" }), approval: "deny", result: { content: "denied by the user", is_error: true } }] }]),
+    [user, { kind: "tool-group", state: "done", text: "Read 1 file, ran 2 commands, 1 denied" }]],
+  ["one of two commands denied", chat([{ calls: [{ call: bash("a", "git status"), result: shell("", "") }, { call: bash("b", "git push"), approval: "deny", result: { content: "denied by the user", is_error: true } }] }]),
+    [user, { kind: "tool-group", state: "done", text: "Ran 1 command, 1 denied" }]],
   ["running", chat([{ calls: [{ call: bash("a", "sleep 60") }] }], "running"),
     [user, { kind: "tool", state: "running", text: "Running sleep 60", mark: "running" }]],
   ["running group", chat([{ calls: reads(["a", "b", "c"], (id) => id === "c" ? undefined : { content: `contents of ${id}` }) }], "running"),
