@@ -27,7 +27,7 @@ export function chatTab(page: Page) {
     },
     /** Opens a new chat, sends its first message, and waits for the tab to become that chat's tab. */
     async create(text: string, reply = `reply: ${text}`) {
-      await page.getByRole("navigation", { name: "Workspace shortcuts" }).getByRole("link", { name: "New chat", exact: true }).click();
+      await page.getByRole("complementary", { name: "Workspace sidebar" }).getByRole("link", { name: "New chat", exact: true }).click();
       await page.waitForURL((url) => url.pathname === "/chats/new");
       await this.send(text);
       await page.waitForURL((url) => /^\/chats\/(?!new$)[^/]+$/.test(url.pathname), { timeout: 20_000 });

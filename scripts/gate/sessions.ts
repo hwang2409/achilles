@@ -61,7 +61,7 @@ export async function gateCapacity(gate: Gate, discovery: Discovery) {
     // the chat tab leaves: its slot and its chat are free
     await holder.close();
     await take.click();
-    await tab.status.getByRole("status").getByText("connected", { exact: true }).waitFor();
+    await tab.status.getByRole("status").getByText("connected", { exact: true }).waitFor({ state: "attached" });
     if (reader.url() !== `${gate.origin}/chats/${id}`) throw new Error(`take control left the chat: ${reader.url()}`);
     await gate.waitFor(() => tab.composer.isEditable(), "composer editable after Take control");
     await tab.send("after take control");
@@ -89,7 +89,7 @@ export async function gatePark(gate: Gate, discovery: Discovery, release: string
     }
     await gate.waitFor(async () => JSON.stringify(parked(0)?.map((row) => row.session_id)) === JSON.stringify(ids.slice(0, 3)), "zeta lists the first three chats as parked");
     // a fifth busy chat would park a fourth: zeta refuses, and the tab says why
-    await page.getByRole("navigation", { name: "Workspace shortcuts" }).getByRole("link", { name: "New chat", exact: true }).click();
+    await page.getByRole("complementary", { name: "Workspace sidebar" }).getByRole("link", { name: "New chat", exact: true }).click();
     await tab.send("park hold 5");
     await tab.queue.getByText("this tab already keeps the most chats running that zeta allows").waitFor();
     // a reload takes the parked chats back before the shown one opens
@@ -132,7 +132,7 @@ export async function gateNoEmptyChat(gate: Gate, discovery: Discovery, home: st
     const loads = async (page: Page, paths: string[], label: string) => {
       for (const path of paths) for (let n = 1; n <= 3; n++) {
         await page.goto(`${gate.origin}${path}`);
-        await page.getByRole("contentinfo", { name: "Workspace status" }).getByRole("status").getByText("connected", { exact: true }).waitFor();
+        await page.getByRole("contentinfo", { name: "Workspace status" }).getByRole("status").getByText("connected", { exact: true }).waitFor({ state: "attached" });
         // a create that followed the load would have started by now
         await Bun.sleep(1_500);
         await expect(`${label}: load ${n} of ${path}`);

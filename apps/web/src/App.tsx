@@ -142,8 +142,6 @@ export function App({ catalog, pages, page, chat, connection }: {
     <nav className="ribbon" aria-label="Workspace shortcuts">
       <Button className="rb" aria-label="Toggle sidebar" title="Toggle sidebar" aria-expanded={sidebar} aria-controls="workspace-sidebar" onClick={() => setSidebar(!sidebar)}><Icon name="side" /></Button>
       <Button ref={paletteTriggers[1]} className="rb" aria-label="Open command palette" title="Open command palette (Ctrl or Command+K)" data-active={palette} onClick={clickPalette}><Icon name="search" /></Button>
-      <RouteLink className="rb" item={newChat} open={navigate} title="New chat" aria-label="New chat"><Icon name="chatPlus" /></RouteLink>
-      <RouteLink className="rb" item={newPage} open={navigate} title="New page" aria-label="New page"><Icon name="filePlus" /></RouteLink>
       <span className="grow" />
       <RouteLink className="rb" item={settings} open={navigate} title="Settings" aria-label="Settings" aria-current={active === settings ? "page" : undefined}><Icon name="sliders" /></RouteLink>
     </nav>

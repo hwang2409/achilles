@@ -115,7 +115,7 @@ export function createBrowserDriver(options: { chromium: any; origin: string; si
   // the way a user would (its row in the sidebar), so the turn's approvals can still be answered on its card
   async function newChat(tab: Tab, text: string, row: Record<string, unknown>) {
     const before = tab.frames.length;
-    await tab.page.getByRole("navigation", { name: "Workspace shortcuts" }).getByRole("link", { name: "New chat", exact: true }).click();
+    await tab.page.getByRole("complementary", { name: "Workspace sidebar" }).getByRole("link", { name: "New chat", exact: true }).click();
     await tab.page.waitForURL((url: URL) => url.pathname === "/chats/new", { timeout: READY_MS });
     await box(tab).waitFor({ timeout: READY_MS }); await type(tab, text); row.new_chat_typed = true;
     // the page answers an Enter at once: a send, a steer, or a failed row; zeta answers a request within this wait

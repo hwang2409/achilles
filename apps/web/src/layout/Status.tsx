@@ -82,7 +82,8 @@ export function Status({ view, readOnly, approvals, mode }: { view: ConnectionVi
       {mode.on ? `create mode on · ${mode.title}` : "create mode off"}</Button>}
     <span className="sr-only" role="status">{said}</span>
     {approvals > 0 && <span className="attention">{approvals} {approvals === 1 ? "approval" : "approvals"}</span>}
-    <span className={view.problem || !server || refusal ? "attention" : undefined} role="status">{word}</span>
+    {/* healthy is quiet: "connected" is only announced, so a screen reader still hears the recovery */}
+    <span className={view.problem || !server || refusal ? "attention" : "sr-only"} role="status">{word}</span>
     {refusal && <Button className="mode" onClick={() => location.reload()}>Reload</Button>}
   </footer>;
 }
