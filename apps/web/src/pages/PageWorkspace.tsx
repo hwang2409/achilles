@@ -1,8 +1,10 @@
-import { useState, type Ref } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
+import { flushSync } from "react-dom";
 import { ChatPane } from "../chat/ChatWorkspace";
 import { useActiveChat } from "../chat/useActiveChat";
 import type { ActiveChatOwner } from "../chat/activeChatOwner";
 import type { ComposerKeys } from "../composer/Composer";
+import { paneDraft } from "../composer/composerOwner";
 import { Button } from "../layout/Button";
 import type { Destination } from "../layout/destinations";
 import { ViewHeader } from "../layout/ViewHeader";
@@ -36,6 +38,15 @@ export function PageWorkspace({ item, page, phase, detail, catalog, chat, close,
   const parts = [building && "building", page.code && `revision ${page.code.version}`, page.failing_jobs && `${page.failing_jobs} failing`]
     .filter(Boolean).join(" · ");
   const state = parts.charAt(0).toUpperCase() + parts.slice(1);
+  // a note from Health went into this page's chat draft: show the chat (narrow) and put the caret at the end of the box
+  const pane = useRef<HTMLElement>(null);
+  useEffect(() => paneDraft.onNote((noted) => {
+    if (noted !== page.id) return;
+    flushSync(() => setShow("chat"));
+    const box = pane.current?.querySelector<HTMLElement>(".comp textarea, .comp .cm-content");
+    box?.focus();
+    if (box instanceof HTMLTextAreaElement) box.setSelectionRange(box.value.length, box.value.length);
+  }), [page.id]);
 
   return <div className="page-ws">
     <div className="page-switch" role="group" aria-label="Show">
@@ -51,7 +62,7 @@ export function PageWorkspace({ item, page, phase, detail, catalog, chat, close,
         {phase === "error" && <div className="notice" role="alert"><p>Could not refresh this page.</p><Button className="btn" onClick={detail.reload}>Retry</Button></div>}
         <PageCanvas page={page} detail={detail} />
       </section>
-      <aside className="pchat" aria-label="Page chat">
+      <aside className="pchat" aria-label="Page chat" ref={pane}>
         <h2>Page chat</h2>
         <ConnectionNotice connection={chat.connection} view={chat.view} />
         <ChatPane owner={chat.owner} connection={chat.connection} view={chat.view} keys={chat.keys} label="Change this page" fromPane
