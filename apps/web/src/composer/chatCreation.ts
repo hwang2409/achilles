@@ -13,8 +13,8 @@ const OWED_STORAGE_KEY = "achilles-unregistered-chats";
 const stages = ["created", "registered", "approvalApplied", "mapped", "attached", "modeApplied"] as const;
 type Stage = typeof stages[number];
 
-export type PendingChat = { sessionId: string; pageId: string; mode: "ask" | "allow"; purpose?: ChatPurpose; stage: Stage; expectedSessionId?: string | null; mappedSessionId?: string; lastError?: string };
-export type ChatCreationInput = { client: ZetaClient; pageId: string; credential: string; cwd: string; mode: "ask" | "allow"; purpose?: ChatPurpose; mapExpectedSessionId?: string | null };
+export type PendingChat = { sessionId: string; pageId: string; mode: "ask" | "allow"; purpose?: ChatPurpose; fromPane?: true; stage: Stage; expectedSessionId?: string | null; mappedSessionId?: string; lastError?: string };
+export type ChatCreationInput = { client: ZetaClient; pageId: string; credential: string; cwd: string; mode: "ask" | "allow"; purpose?: ChatPurpose; fromPane?: true; mapExpectedSessionId?: string | null };
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem"> & Partial<Pick<globalThis.Storage, "removeItem">>;
 type AttachedChat = { sessionId: string };
 /**
@@ -45,6 +45,7 @@ function isPendingChat(value: unknown): value is PendingChat {
     && typeof record.pageId === "string" && record.pageId.length > 0
     && (record.mode === "ask" || record.mode === "allow")
     && (!Object.hasOwn(record, "purpose") || record.purpose === "chat" || record.purpose === "page_build")
+    && (!Object.hasOwn(record, "fromPane") || record.fromPane === true)
     && stages.includes(record.stage as Stage)
     && (!Object.hasOwn(record, "expectedSessionId") || hasMapping)
     && (!Object.hasOwn(record, "lastError") || typeof record.lastError === "string")
@@ -76,7 +77,7 @@ function writeModes(storage: Storage, modes: Record<string, boolean>) {
   else storage.removeItem?.(MODE_STORAGE_KEY);
 }
 
-type OwedChat = { sessionId: string; pageId: string; purpose?: ChatPurpose };
+type OwedChat = { sessionId: string; pageId: string; purpose?: ChatPurpose; fromPane?: true };
 
 function readOwed(storage: Storage): OwedChat[] {
   try {
@@ -125,14 +126,15 @@ export function createChatCreationOwner(storage: Storage = localStorage, request
   };
 
   const forget = (pageId: string, purpose?: ChatPurpose) => { clearDurable(keyOf(pageId, purpose)); complete(pageId, purpose); };
-  const register = (pageId: string, sessionId: string, purpose?: ChatPurpose) => request(`/api/pages/${encodeURIComponent(pageId)}/chats`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session_id: sessionId, purpose }),
+  // `fromPane`: the page's own chat pane made it, so that pane lists it (home's plain chats stay out of home's pane)
+  const register = (pageId: string, sessionId: string, purpose?: ChatPurpose, fromPane?: true) => request(`/api/pages/${encodeURIComponent(pageId)}/chats`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session_id: sessionId, purpose, ...(fromPane && { from_pane: true }) }),
   });
   // registers every owed session; one stays owed until the server has its row (ok), or cannot take it (page gone, or another page's)
   const settle = async () => {
     for (const owed of readOwed(storage)) {
       try {
-        const response = await register(owed.pageId, owed.sessionId, owed.purpose);
+        const response = await register(owed.pageId, owed.sessionId, owed.purpose, owed.fromPane === true || undefined);
         if (!response.ok && response.status !== 404 && response.status !== 409) throw new Error(`could not save chat (${response.status})`);
         writeOwed(storage, readOwed(storage).filter((item) => item.sessionId !== owed.sessionId));
       } catch (caught) { console.error("could not save the chat of a stopped create; it is retried on the next create", caught); }
@@ -141,7 +143,7 @@ export function createChatCreationOwner(storage: Storage = localStorage, request
   // never throws: it runs while a create stops, and that create's own error is the one to show
   const owe = (record: PendingChat) => {
     try {
-      writeOwed(storage, [...readOwed(storage).filter((item) => item.sessionId !== record.sessionId), { sessionId: record.sessionId, pageId: record.pageId, purpose: record.purpose }]);
+      writeOwed(storage, [...readOwed(storage).filter((item) => item.sessionId !== record.sessionId), { sessionId: record.sessionId, pageId: record.pageId, purpose: record.purpose, ...(record.fromPane && { fromPane: true }) }]);
     } catch (caught) { console.error("could not keep the chat of a stopped create", caught); }
     void settle();
   };
@@ -181,12 +183,12 @@ export function createChatCreationOwner(storage: Storage = localStorage, request
         const sessionId = result.session?.session_id;
         if (!sessionId) throw new Error("zeta did not return a session id");
         // saved before the staleness check, so a stale create still registers the session it made
-        record = { sessionId, pageId: input.pageId, mode: input.mode, purpose: input.purpose, stage: "created", ...(Object.hasOwn(input, "mapExpectedSessionId") ? { expectedSessionId: input.mapExpectedSessionId } : {}) }; save(record);
+        record = { sessionId, pageId: input.pageId, mode: input.mode, purpose: input.purpose, ...(input.fromPane && { fromPane: true }), stage: "created", ...(Object.hasOwn(input, "mapExpectedSessionId") ? { expectedSessionId: input.mapExpectedSessionId } : {}) }; save(record);
         live();
       }
       if (record.stage === "created") {
-        const { sessionId, purpose } = record;
-        const response = await step(() => register(input.pageId, sessionId, purpose));
+        const { sessionId, purpose, fromPane } = record;
+        const response = await step(() => register(input.pageId, sessionId, purpose, fromPane));
         if (!response.ok) throw new Error(`could not save chat (${response.status})`);
         record = advance(record, { stage: "registered" }); save(record);
       }

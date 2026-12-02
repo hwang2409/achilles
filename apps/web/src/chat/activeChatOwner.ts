@@ -5,7 +5,7 @@ import { holdAttached, reclaimHeld, refreshParked } from "../zeta/parked";
 import { patchChat, writeRowState, type RowState } from "../zeta/rowState";
 import { ChatBusyError, CONTROLLED_RETRIES, loadSession, openHomeSession, pageBinding, ParkedLimitError, SessionControlledError, SessionNotFoundError, TooManyChatsError } from "../zeta/session";
 import { createTurnEndOwner, whenTurnEnds } from "../zeta/turnEnd";
-import { findChatRow, type ChatRow } from "./chatRows";
+import { findChatRow, paneChatRows, type ChatRow } from "./chatRows";
 
 type Page = { id: string; zeta_session_id: string | null; workspace: string; approval_mode?: string | null };
 // a chat tab names only its session: the owner finds its page. `fresh`: a new chat, so attach none of the page's chats.
@@ -101,8 +101,8 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         finish({ phase: "missing", pageId: page.id, sessionId: target.sessionId });
         return;
       }
-      const newest = target.sessionId || target.fresh ? null : await findChatRow(fetcher, { pageId: page.id }, signal);
-      const ids = target.sessionId ? [target.sessionId] : target.fresh ? [] : new Set([newest?.session_id, page.zeta_session_id]);
+      const pane = target.sessionId || target.fresh ? [] : await paneChatRows(fetcher, page, signal);
+      const ids = target.sessionId ? [target.sessionId] : pane.map((row) => row.session_id);
       const serverMode = page.approval_mode ?? null;
       const auth = writer && [...ids].some(Boolean) ? await credentialOf(page, signal) : null;
       if (writer) {
@@ -119,7 +119,7 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         if (!id) continue;
         sessionId = id;
         signal.throwIfAborted();
-        const row = selected ?? (newest?.session_id === id ? newest : await findChatRow(fetcher, { sessionId: id }, signal));
+        const row = selected ?? pane.find((chat) => chat.session_id === id) ?? null;
         signal.throwIfAborted();
         let access: Ready["access"] = writer ? "controller" : "observer";
         let session: { name: string | null; approvalMode?: string | null; model: string | null; pending: boolean; rebind: boolean; cwd: string | null } = {

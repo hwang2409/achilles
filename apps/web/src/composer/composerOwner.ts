@@ -14,8 +14,9 @@ import { completionSource } from "./completionSource";
 import { bind, unadopted } from "../pages/buildOwner";
 import { setCreateMode } from "../pages/createMode";
 
-/** `purpose: "page_build"`: the first send creates a page build chat (create mode on, never the page's mapped chat). */
-export type ComposerTarget = { pageId: string; sessionId: string | null; purpose?: "page_build" };
+/** `purpose: "page_build"`: the first send creates a page build chat (create mode on, never the page's mapped chat).
+ * `fromPane`: the composer is the page's own chat pane, so the chat its first send creates is the page's. */
+export type ComposerTarget = { pageId: string; sessionId: string | null; purpose?: "page_build"; fromPane?: true };
 type Ready = Extract<ActiveChatSnapshot, { phase: "ready" }>;
 
 /** `draftWritable`: the draft and its images; `deliveryWritable`: send, retry, edit or cancel a queued row, stop.
@@ -49,7 +50,7 @@ let liveCreation: ReturnType<typeof createChatCreationOwner> | undefined;
  * even while activeChat attaches the newly created chat. Dispose the slot on user navigation. */
 export function mountComposer(
   activeChat: Pick<ActiveChatOwner, "getSnapshot" | "subscribe" | "select">,
-  { pageId, sessionId, purpose }: ComposerTarget,
+  { pageId, sessionId, purpose, fromPane }: ComposerTarget,
   { connection, request = fetch, creation = liveCreation ??= createChatCreationOwner(), onCommand = () => false }: {
     connection: Connection; request?: typeof fetch; creation?: ReturnType<typeof createChatCreationOwner>; onCommand?: DeliveryOptions["onCommand"];
   },
@@ -130,7 +131,7 @@ export function mountComposer(
       if (!empty() || !current() || controller() !== client) throw new Error("the chat changed before it could be created");
     }
     const attached = await creation.ensure({
-      input: { client, pageId, credential, cwd: page.workspace, mode: creationApprovalMode(page.approval_mode), purpose,
+      input: { client, pageId, credential, cwd: page.workspace, mode: creationApprovalMode(page.approval_mode), purpose, ...(fromPane && { fromPane }),
         // An empty selection can mean the mapped session is controlled elsewhere. Never replace that mapping. A build chat maps nothing.
         ...(page.zeta_session_id === null && !purpose ? { mapExpectedSessionId: null } : {}), },
       current,
