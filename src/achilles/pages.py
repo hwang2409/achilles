@@ -759,7 +759,7 @@ class PageStore:
             (stamp, stamp),
         )
         db.execute(
-            "INSERT OR IGNORE INTO chat(session_id,page_id,created_at,updated_at) SELECT zeta_session_id,id,created_at,updated_at FROM page WHERE zeta_session_id IS NOT NULL"  # noqa: E501
+            "INSERT OR IGNORE INTO chat(session_id,page_id,created_at,updated_at,from_pane) SELECT zeta_session_id,id,created_at,updated_at,id<>'home' FROM page WHERE zeta_session_id IS NOT NULL"  # noqa: E501
         )
         if version < 10:
             db.execute("PRAGMA user_version = 10")
