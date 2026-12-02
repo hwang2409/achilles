@@ -10,11 +10,20 @@ cd achilles
 make dev
 ```
 
-prerequisites: `make`, `uv`, `bun` 1.3.13 (other versions pack fulcrum archives whose hashes do not match `apps/web/bun.lock`), `git`, docker (page builds), and playwright chromium (`render_page`; install with `cd apps/web && bun node_modules/playwright/cli.js install chromium`), plus a provider and model in the zeta home. `make dev` prepares its pinned zeta checkout; set `ACHILLES_USE_PATH_ZETA=1` only when you want to use `zeta` on `PATH`. providers that use an account must be logged in; local ollama does not need credentials.
+prerequisites: `make`, `uv`, `bun` 1.3.13 (the version CI pins; other versions can pack fulcrum archives whose hashes differ from `apps/web/bun.lock`), `git`, docker (page builds), and playwright chromium (`render_page`; install with `cd apps/web && bun node_modules/playwright/cli.js install chromium`), plus a provider and model in the zeta home. `make dev` prepares its pinned zeta checkout; set `ACHILLES_USE_PATH_ZETA=1` only when you want to use `zeta` on `PATH`. providers that use an account must be logged in; local ollama does not need credentials.
 
 `make dev` installs dependencies, prepares pinned zeta in `.cache/zeta` with its own virtual environment, builds pinned fulcrum packages and the web app when needed, configures achilles in `$ZETA_HOME/mcp.json`, starts or reuses its own zeta serve under the achilles data directory, starts achilles in yolo mode, and opens the app. to use zeta from `PATH` instead, set `ACHILLES_USE_PATH_ZETA=1`; an older path zeta is rejected without changing it.
 
-without `make dev`: check out fulcrum at `fulcrum.rev` into `.cache/fulcrum`, run `FULCRUM_DIR=$PWD/.cache/fulcrum bun scripts/fulcrum.ts`, build the web app with `(cd apps/web && bun run build)`, then run `uv run achilles serve --host 127.0.0.1 --port 5190`. achilles serves the last build in `apps/web/dist`: after a pull, build the web app again.
+without `make dev`: check out fulcrum at `fulcrum.rev` into `.cache/fulcrum`, run `FULCRUM_DIR=$PWD/.cache/fulcrum bun scripts/fulcrum.ts`, build the web app with `(cd apps/web && bun run build)`, then run `uv run achilles serve --host 127.0.0.1 --port 5190`. achilles serves the last build in `apps/web/dist`: after a pull, build the web app again. then, in a second terminal, register achilles with zeta and start a zeta serve that allows the app's origin (`.cache/zeta/.venv/bin/zeta` or `zeta` on `PATH`):
+
+```sh
+pages=~/.local/share/achilles/pages  # $ACHILLES_HOME/pages when ACHILLES_HOME is set
+zeta mcp add --scope user --url http://127.0.0.1:5190/mcp/ achilles
+zeta project init "$pages" --name "achilles pages" --scope directory
+zeta serve --ws 0 --ws-origin http://127.0.0.1:5190 --cwd "$pages"
+```
+
+open `http://127.0.0.1:5190`; the origin must match `--ws-origin` exactly. while zeta is not running, the app shows the serve command for its own address.
 
 set `ACHILLES_APPROVAL=ask` to require approval for tool calls.
 

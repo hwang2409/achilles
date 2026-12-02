@@ -9,7 +9,7 @@ export const useConnection = (connection: Connection) => useSyncExternalStore(co
 export type ConnectionView = { word: string; problem: boolean; detail: string | null; action: "retry" | "take" | null };
 
 const FAILURES: Partial<Record<ConnectionState["phase"], [word: string, detail: string]>> = {
-  not_running: ["zeta is not running", "start zeta serve, and this page connects by itself."],
+  not_running: ["zeta is not running", "start zeta with the command below, and this page connects by itself."],
   unresponsive: ["zeta is not responding", "this page tries again by itself."],
   incompatible: ["zeta version mismatch", "this zeta version is not compatible with achilles."],
   controller_taken: ["zeta is full", "too many tabs or apps are connected. close one, and this page reconnects by itself."],
@@ -43,7 +43,7 @@ export function ConnectionNotice({ connection, view }: { connection: Connection;
     setWorking(false);
   };
   return <div className="notice" role="status">
-    <p><span className="attention">{view.word}.</span> {view.detail}{feedback && ` ${feedback}`}</p>
+    <p><span className="attention">{view.word}.</span> {view.detail}{feedback && ` ${feedback}`}{connection.state.phase === "not_running" && <code>{connection.startCommand}</code>}</p>
     {view.action === "take" ? <Button className="btn" aria-disabled={working || undefined} onClick={() => void take()}>{working ? "Taking control…" : "Take control"}</Button>
       : view.action === "retry" && <Button className="btn" onClick={() => connection.retryNow()}>Retry now</Button>}
   </div>;

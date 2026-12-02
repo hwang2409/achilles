@@ -20,4 +20,11 @@ def main() -> None:
         import uvicorn
 
         host = "127.0.0.1" if args.host == "localhost" else args.host
-        uvicorn.run(create_app(bind_host=host), host=host, port=args.port)
+        app = create_app(bind_host=host)
+        # the lifespan holds this lock; checking first turns the traceback into one line
+        try:
+            with app.store.serve_lock():
+                pass
+        except RuntimeError as error:
+            raise SystemExit(f"achilles: {error}") from None
+        uvicorn.run(app, host=host, port=args.port)

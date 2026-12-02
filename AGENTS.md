@@ -20,7 +20,7 @@ uv sync --project .cache/zeta --frozen
 (cd apps/web && bun run build)
 ZETA_CHECKOUT=$PWD/.cache/zeta bun scripts/gate/main.ts
 
-start the web app with `uv run achilles serve --host 127.0.0.1 --port 5190` after building the web assets.
+start the web app with `make dev`, or after building the web assets with `uv run achilles serve --host 127.0.0.1 --port 5190` plus the zeta serve that README.md names for that path.
 ```
 
 local real-zeta gates are parallel-safe: each uses its own temporary home and a free port, with no lock needed.
