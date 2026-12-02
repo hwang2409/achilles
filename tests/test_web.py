@@ -1615,6 +1615,8 @@ def test_discovery_requires_same_origin_loopback(
     response = client.get("/api/zeta/discovery", headers=headers)
     assert response.status_code == 403
     assert "secret" not in response.text
+    # not "shell request required": a new shell token would not help (shell.ts)
+    assert response.text != "shell request required"
 
 
 def test_discovery_allows_browser_same_origin(monkeypatch, tmp_path: Path) -> None:
