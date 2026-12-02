@@ -12,7 +12,7 @@ beforeEach(() => { sessionStorage.clear(); });
 
 const idle = { state: "idle", pending_approvals: [] };
 const joined = (status: { state: string; pending_approvals: unknown[] } = idle) => ({ messages: [], next_before: null, status });
-const row = (id: string, page = "home") => ({ session_id: id, page_id: page, title: id, message_sent: true });
+const row = (id: string, page = "home", from_pane = true) => ({ session_id: id, page_id: page, title: id, message_sent: true, from_pane });
 const refusal = (reason: string, id: string) => Object.assign(new Error(reason), { data: { code: reason, session_id: id } });
 const turnRunning = Object.assign(new Error("a turn is already running"), { code: -32004 });
 type Rpc = { session_id?: string; approval_mode?: string; mcp_bindings?: unknown[] };
@@ -69,7 +69,13 @@ function server({ home = null, rows = [row("chat")], mode = "allow" }: { home?: 
     if (init?.method && init.method !== "GET") writes.push(`${init.method} ${url}`);
     if (url.endsWith("/credential")) return Response.json({ credential: "synthetic-page" });
     if (url.startsWith("/api/pages/")) return Response.json({ id: url.split("/").at(-1), zeta_session_id: url === "/api/pages/home" ? home : null, workspace: "/tmp", approval_mode: mode });
-    if (url.startsWith("/api/chats?")) return Response.json({ chats: rows, next: null });
+    if (url.startsWith("/api/chats?")) {
+      // the server's filters: a page's rows, only those its pane made, unsent ones only when named
+      const query = new URL(url, "http://achilles.test").searchParams;
+      const chats = rows.filter((chat) => (chat.message_sent || chat.session_id === query.get("include"))
+        && (!query.has("page") || chat.page_id === query.get("page")) && (query.get("pane") !== "1" || chat.from_pane));
+      return Response.json({ chats, next: null });
+    }
     if (url.startsWith("/api/chats/")) return new Response(null, { status: 204 });
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
@@ -143,6 +149,15 @@ test("opening a page without a named chat lands on the newest chat, not its home
       expect(next.requests.filter(([method]) => method === "resume")).toEqual([["resume", expect.objectContaining({ session_id: "latest" })]]);
       expect(f.releases).toEqual(["latest"]);
     } finally { hook.unmount(); }
+  } finally { f.owner.dispose(); }
+});
+
+test("the home pane opens none of home's plain chats, not even its mapping", async () => {
+  const f = fixture({ server: server({ home: "plain", rows: [row("plain", "home", false), row("other plain", "home", false)] }) });
+  try {
+    f.owner.select({ pageKey: "home" });
+    expect(await phase(f.owner, "empty")).toMatchObject({ phase: "empty", pageId: "home" });
+    expect(f.methods()).toEqual([]);
   } finally { f.owner.dispose(); }
 });
 
