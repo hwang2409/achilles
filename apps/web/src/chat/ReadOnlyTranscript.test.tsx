@@ -100,6 +100,25 @@ test("a pending approval is the one accent block; once decided, its tool row say
   }
 });
 
+// zeta 425e6086 closes an approval whose controller left with abort and controller_disconnected: it was not answered
+test.each([
+  ["a controller that left", "not answered", { decision: "abort", reason: "controller_disconnected" }],
+  ["a stopped turn", "stopped", { decision: "abort", reason: "turn_canceled" }],
+  ["no stored outcome", "not answered", {}],
+  ["an allow", "allowed", { decision: "allow" }],
+])("an approval ended by %s with no tool row reads as %s", async (_, word, data) => {
+  const store = createRunStore((flush) => flush());
+  const event = { session_id: "s-1", request_id: "q-1", tool_call: { id: "c-9", name: "bash", arguments: { command: "true" } }, delegated: false };
+  for (const wire of [{ event: "approval_request", ...event }, { event: "approval_end", ...event, data }]) for (const item of fromZetaEvent(wire)) store.dispatch(item);
+  try {
+    const ui = render(<div style={{ height: "600px", display: "flex" }}><ReadOnlyTranscript store={store} sessionId="s-1" cwd={null} /></div>);
+    await act(async () => {});
+    expect(ui.container.querySelector("[data-part=approval][data-state=done]")?.textContent).toBe(`bash ${word}`);
+  } finally {
+    store.dispose();
+  }
+});
+
 // zeta's history cuts a long reply, so a code fence can lose its closing ``` (ux batch 5, major 4)
 test("a code block from history is never streaming, even when the cut text has no closing fence", async () => {
   const code = Array.from({ length: 12 }, (_, line) => `line ${line} of a synthetic log`).join("\n");
