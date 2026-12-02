@@ -27,12 +27,19 @@ const finished = (job: Job) => ["succeeded", "failed", "cancelled"].includes(job
 // routine rows repeat what the job rows show: route answers, job state changes, schedule and webhook enqueues, runner starts
 const routine = (item: PageEvent) => item.state !== "error" &&
   (["handler", "job", "schedule", "runner"].includes(item.kind) || (item.kind === "webhook" && item.state === "ok"));
-/** Failed jobs, the ones not yet retried (the first opens by default), and the latest non-job error. */
-const failures = (data: Timeline) => {
-  const failedJobs = data.jobs.filter((job) => job.status === "failed");
+/**
+ * The failing jobs, their failed runs (the ones not yet retried; the first opens by default), and the latest non-job error.
+ * A job is failing when its newest finished run failed: the server rule (`FAILING_JOBS_SQL` in pages.py) behind the sidebar, tab, and Home counts.
+ */
+const failures = (data: Pick<Timeline, "events" | "jobs">) => {
+  // shortcut: health reads the newest 20 runs, so a job whose newest finished run is older is missed; send the server count with /events if that bites.
+  const newest = new Map<string, string>();
+  for (const job of data.jobs) if (["succeeded", "failed"].includes(job.status) && !newest.has(job.name)) newest.set(job.name, job.status);
+  const failedJobs = data.jobs.filter((job) => job.status === "failed" && newest.get(job.name) === "failed");
   // job failures already show as job rows; the latest other error is the one to read first
   const latest = data.events.find((event) => event.state === "error" && event.kind !== "job");
-  return { failedJobs, unretried: failedJobs.filter((job) => !job.retried_by), latest };
+  const failing = [...newest.values()].filter((status) => status === "failed").length;
+  return { failing, failedJobs, unretried: failedJobs.filter((job) => !job.retried_by), latest };
 };
 const span = (seconds: number) => seconds < 120 ? `${seconds} s` : seconds < 7200 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds / 3600)} h`;
 const every = (schedule: Schedule) => schedule.cron ?? (schedule.interval_seconds ? `every ${span(schedule.interval_seconds)}` : "");
@@ -153,10 +160,10 @@ export function PageHealth({ pageId }: { pageId: string }) {
         : <p role="status" className="health-quiet">Reading page health…</p>}
     </section>;
   }
-  const { failedJobs, unretried, latest } = failures(data);
-  const failing = unretried.length;
+  const { failing, failedJobs, unretried, latest } = failures(data);
   const activity = [
-    ...data.jobs.filter((job) => job.status !== "failed")
+    // a failed run of a job that has since succeeded is history, not a failure
+    ...data.jobs.filter((job) => !failedJobs.includes(job))
       .map((job) => ({ at: job.created_at * 1000, node: <JobItem key={`j${job.id}`} pageId={pageId} job={job} done={refresh} /> })),
     ...data.events.filter((event) => event !== latest && event.kind !== "job" && !routine(event))
       .map((event) => ({ at: Date.parse(event.created_at), node: <EventItem key={`e${event.id}`} event={event} /> })),
@@ -166,7 +173,8 @@ export function PageHealth({ pageId }: { pageId: string }) {
     <header className="health-head">
       <h2 id="health-heading">Health</h2>
       <span className="health-summary" data-failed={failing > 0 || undefined}>
-        {failing ? `${failing} failing ${failing === 1 ? "job" : "jobs"}` : latest ? "Last error below" : "No failures"}
+        {failing ? `${failing} failing ${failing === 1 ? "job" : "jobs"}${failedJobs.length > failing ? ` · ${failedJobs.length} failed runs` : ""}`
+          : latest ? "Last error below" : "No failures"}
       </span>
     </header>
     {health.failed && health.at !== null && <p className="health-stale" role="alert">
