@@ -203,6 +203,13 @@ async function vimBox(doc: string) {
   return { ...c, keys, doc: () => c.delivery.getModel().draft, status: () => c.ui.container.querySelector(".comp-status")?.textContent };
 }
 
+test("vim: editing after an external draft update appends at the end", async () => {
+  const draft = "sync_stock failed on revision 1: handler_failed\ntrace synthetic";
+  const c = await vimBox(draft);
+  fireEvent.keyDown(c.ui.getByLabelText("Message zeta"), { key: "Enter", shiftKey: true });
+  expect(c.doc()).toBe(`${draft}\n`);
+});
+
 test.each([
   { name: "r replaces the char under the cursor", doc: "hello", keys: ["Escape", "0", "r", "Z"], expected: "Zello" },
   { name: "~ toggles case", doc: "hello", keys: ["Escape", "0", "~"], expected: "Hello" },
