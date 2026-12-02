@@ -1,8 +1,35 @@
 import { useEffect, useState } from "react";
-import { destination, home, type Destination } from "./destinations";
+import { chatIdOf, destination, home, pageIdOf, type Destination } from "./destinations";
 
 const MAX_TABS = 8;
 const tabKey = "achilles.open-tabs";
+const lastKey = "achilles.last-tabs";
+
+export type LastTab = { kind: "chat" | "page"; id: string };
+/** The chat and page tabs a window last had open, by id only (no titles or text), so a new window can offer them once. */
+export type LastTabs = { tabs: LastTab[]; active: number };
+
+/** Reads the stored record defensively: any other shape (corrupt, older, or hand-edited) reads as no record. */
+export function parseLastTabs(raw: string | null): LastTabs | null {
+  let saved: unknown;
+  try { saved = JSON.parse(raw ?? "null"); } catch { return null; }
+  if (!saved || typeof saved !== "object" || !Array.isArray((saved as LastTabs).tabs)) return null;
+  const tabs = (saved as LastTabs).tabs.filter((tab: unknown): tab is LastTab => !!tab && typeof tab === "object"
+    && ((tab as LastTab).kind === "chat" || (tab as LastTab).kind === "page") && typeof (tab as LastTab).id === "string" && !!(tab as LastTab).id)
+    .map(({ kind, id }) => ({ kind, id })).slice(0, MAX_TABS);
+  const active = (saved as LastTabs).active;
+  return tabs.length ? { tabs, active: Number.isInteger(active) && active >= 0 && active < tabs.length ? active : tabs.length - 1 } : null;
+}
+function lastTabsOf(tabs: Destination[], active: Destination): LastTabs {
+  const kept = tabs.flatMap((tab): (LastTab & { tab: Destination })[] => {
+    const chat = chatIdOf(tab), page = pageIdOf(tab);
+    return chat ? [{ kind: "chat", id: chat, tab }] : page ? [{ kind: "page", id: page, tab }] : [];
+  });
+  return { tabs: kept.map(({ kind, id }) => ({ kind, id })), active: Math.max(0, kept.findIndex(({ tab }) => same(tab, active))) };
+}
+function readLastTabs() {
+  try { return parseLastTabs(localStorage.getItem(lastKey)); } catch { return null; }
+}
 
 // tabs are the same destination when their paths match: chat titles change, chat routes do not.
 const same = (a: Destination, b: Destination) => a.path === b.path;
@@ -25,6 +52,8 @@ function restoreTabs(active: Destination) {
 export function useWorkspace() {
   const [active, setActive] = useState(() => destination(location.pathname));
   const [tabs, setTabs] = useState(() => restoreTabs(active));
+  // a window that starts with only the home tab may offer the tabs another window last had; read before this window writes
+  const [lastTabs, setLastTabs] = useState(() => tabs.length === 1 && tabs[0] === home ? readLastTabs() : null);
   useEffect(() => {
     const sync = () => {
       setTabs((open) => {
@@ -39,7 +68,12 @@ export function useWorkspace() {
   useEffect(() => {
     try { sessionStorage.setItem(tabKey, JSON.stringify(tabs.map((tab) => [tab.path, tab.title]))); }
     catch { /* storage is optional */ }
-  }, [tabs]);
+    // opening any tab ends the offer
+    if (tabs.some((tab) => tab !== home)) setLastTabs(null);
+    // a window with no chat or page tab keeps the record as it is, so an empty new window never erases the offer
+    const last = lastTabsOf(tabs, active);
+    if (last.tabs.length) try { localStorage.setItem(lastKey, JSON.stringify(last)); } catch { /* storage is optional */ }
+  }, [tabs, active]);
 
   function open(next: Destination, replace = false) {
     if (location.pathname !== next.path) {
@@ -77,5 +111,12 @@ export function useWorkspace() {
     setActive(fix);
   }
 
-  return { active, tabs, open, close, replace, retitle };
+  /** Opens the offered tabs in their order, with `current` active, and ends the offer. */
+  function reopen(next: Destination[], current: Destination) {
+    history.pushState(null, "", current.path);
+    setActive(current);
+    setTabs(next);
+  }
+
+  return { active, tabs, open, close, replace, retitle, lastTabs, reopen };
 }
