@@ -265,6 +265,7 @@ test("the real dev entry preserves MCP wiring and owns its process lifecycle", a
     cp(resolve(root, "pyproject.toml"), resolve(testRoot, "pyproject.toml")),
     cp(resolve(root, "uv.lock"), resolve(testRoot, "uv.lock")),
     cp(resolve(root, "scripts/dev.ts"), resolve(testRoot, "scripts/dev.ts")),
+    cp(resolve(root, "scripts/processOwnership.ts"), resolve(testRoot, "scripts/processOwnership.ts")),
     cp(resolve(root, "scripts/dockerEnv.ts"), resolve(testRoot, "scripts/dockerEnv.ts")),
     cp(resolve(root, "scripts/stop.ts"), resolve(testRoot, "scripts/stop.ts")),
     cp(resolve(root, "scripts/zetaEnv.ts"), resolve(testRoot, "scripts/zetaEnv.ts")),
@@ -800,6 +801,7 @@ test("web dependencies reinstall when apps/web changed even if the fulcrum build
   await Promise.all([
     cp(resolve(root, "fulcrum.rev"), resolve(testRoot, "fulcrum.rev")),
     cp(resolve(root, "scripts/dev.ts"), resolve(testRoot, "scripts/dev.ts")),
+    cp(resolve(root, "scripts/processOwnership.ts"), resolve(testRoot, "scripts/processOwnership.ts")),
     cp(resolve(root, "scripts/dockerEnv.ts"), resolve(testRoot, "scripts/dockerEnv.ts")),
     cp(resolve(root, "scripts/zetaEnv.ts"), resolve(testRoot, "scripts/zetaEnv.ts")),
     cp(resolve(root, "scripts/serveRoot.ts"), resolve(testRoot, "scripts/serveRoot.ts")),

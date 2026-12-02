@@ -1,0 +1,284 @@
+import { createHash, randomBytes } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { createConnection, createServer, type Server } from "node:net";
+import { userInfo } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ownedProcessMatches, processIdentity, type ProcessIdentity } from "./processOwnership";
+import { zetaEnv } from "./zetaEnv";
+
+class HostedError extends Error {}
+const badConfig = () => new HostedError("invalid hosted configuration");
+const badState = () => new HostedError("hosted state is incomplete, stale, or does not match this release/configuration");
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+const loopback = "127.0.0.1";
+
+async function config() {
+  const env = process.env;
+  const path = env.ACHILLES_HOSTED_DATA ?? "";
+  const origin = env.ACHILLES_HOSTED_ORIGIN ?? "";
+  const login = env.ACHILLES_HOSTED_LOGIN ?? "";
+  const url = URL.parse(origin);
+  if (!isAbsolute(path) || !url || url.protocol !== "https:" || url.origin !== origin ||
+      !/^[^\s,@]+@[^\s,@]+$/.test(login) || login.length > 254) throw badConfig();
+  const ports = [env.ACHILLES_HOSTED_APP_PORT, env.ACHILLES_HOSTED_ZETA_PORT, env.ACHILLES_HOSTED_ZETA_WS_PORT].map(value => {
+    if (!/^[1-9][0-9]{0,4}$/.test(value ?? "")) throw badConfig();
+    const port = Number(value);
+    if (port < 1024 || port > 65535) throw badConfig();
+    return port;
+  });
+  if (new Set(ports).size !== ports.length) throw badConfig();
+  const data = await realpath(path);
+  const release = await realpath(fileURLToPath(new URL("..", import.meta.url)));
+  const { homedir, uid } = userInfo();
+  const within = (child: string, parent: string) => child === parent || child.startsWith(`${parent}/`);
+  const protectedDirs = [join(homedir, ".zeta"), join(homedir, ".local/share/achilles"), release];
+  for (const dir of [...protectedDirs]) protectedDirs.push(await realpath(dir).catch(() => dir));
+  const meta = await lstat(data);
+  if (data === "/" || !meta.isDirectory() || meta.uid !== uid || (meta.mode & 0o077) ||
+      protectedDirs.some(dir => within(data, dir) || within(dir, data))) throw badConfig();
+
+  const run = join(data, "run");
+  if (Buffer.byteLength(join(run, `${"0".repeat(16)}.sock`)) >= 104) throw badConfig();
+  const discovery = join(run, "zeta-ws.json");
+  const achillesHome = join(data, "achilles");
+  const pages = join(achillesHome, "pages");
+  const childEnv = {
+    PATH: `${dirname(process.execPath)}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+    HOME: join(data, "home"), XDG_DATA_HOME: join(data, "xdg"), TMPDIR: join(data, "tmp"),
+    ACHILLES_HOME: achillesHome, ZETA_HOME: join(data, "zeta"), ZETA_ACCOUNT_HOME: join(data, "accounts"),
+  };
+  const [app, control, ws] = ports;
+  const appBin = join(release, ".venv/bin");
+  const zetaBin = join(release, ".cache/zeta/.venv/bin");
+  const appArgs = [join(appBin, "python"), join(appBin, "achilles"), "serve", "--host", loopback, "--port", String(app)];
+  const zetaArgs = [join(zetaBin, "python"), join(zetaBin, "zeta"), "serve", "--port", String(control), "--ws", String(ws),
+    "--ws-discovery", discovery, "--ws-origin", `http://${loopback}:${app}`];
+  return {
+    data, release, run, discovery, achillesHome, pages, childEnv, ports, appArgs, zetaArgs, origin, login, uid,
+    key: digest(JSON.stringify([release, data, ports, origin, login])),
+    state: join(run, "state.json"), log: join(data, "last-event"),
+  };
+}
+
+type Config = Awaited<ReturnType<typeof config>>;
+type Row = { pid: number; started: string; command: string };
+type State = { key: string; socket: string; processes: Row[] };
+const snapshot = ({ pid, started, command }: ProcessIdentity): Row => ({ pid, started, command: digest(command) });
+const groupArgs = (c: Config, args: string[]) =>
+  [process.execPath, "--no-env-file", join(c.release, "scripts/hosted.ts"), "_child", c.data, ...args];
+const isLeader = (current: ProcessIdentity, parent: number, args: string[]) =>
+  current.parent === parent && current.pgid === current.pid && current.command === args.join(" ");
+const socketPath = (c: Config, state: State) => join(c.run, `${state.socket}.sock`);
+
+async function readState(c: Config): Promise<State | null> {
+  const dir = await lstat(c.run).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!dir) return null;
+  if (!dir.isDirectory() || dir.uid !== c.uid || (dir.mode & 0o077)) throw badState();
+  try {
+    const file = await open(c.state, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    let state: State;
+    try {
+      const bytes = Buffer.alloc(2049);
+      if (!(await file.stat()).isFile()) throw badState();
+      const { bytesRead } = await file.read(bytes);
+      if (bytesRead > 2048) throw badState();
+      state = JSON.parse(bytes.subarray(0, bytesRead).toString());
+    } finally { await file.close(); }
+    if (state.key !== c.key || !/^[a-f0-9]{16}$/.test(state.socket) ||
+        !Array.isArray(state.processes) || state.processes.length !== 3 ||
+        new Set(state.processes.map(row => row.pid)).size !== 3) throw badState();
+    const expected = [null, groupArgs(c, c.zetaArgs), groupArgs(c, c.appArgs)];
+    for (const [i, saved] of state.processes.entries()) {
+      const current = await processIdentity(saved.pid, "hosted");
+      if (!current || !ownedProcessMatches(saved, snapshot(current)) ||
+          (expected[i] && !isLeader(current, state.processes[0].pid, expected[i]!))) throw badState();
+    }
+    if (!(await lstat(socketPath(c, state))).isSocket()) throw badState();
+    return state;
+  } catch { throw badState(); }
+}
+
+function listen(server: Server, address: number | string) {
+  return new Promise<void>((ok, fail) => {
+    server.once("error", fail);
+    const ready = () => { server.removeListener("error", fail); ok(); };
+    if (typeof address === "number") server.listen(address, loopback, ready);
+    else server.listen(address, ready);
+  });
+}
+
+async function privateDir(path: string, uid: number) {
+  await mkdir(path, { mode: 0o700, recursive: true });
+  const meta = await lstat(path);
+  if (!meta.isDirectory() || meta.uid !== uid || (meta.mode & 0o077)) throw badConfig();
+}
+
+async function publish(c: Config, path: string, text: string) {
+  // Readers never see partial state; rename also avoids following an old log symlink.
+  const next = join(c.run, "next");
+  await writeFile(next, text, { mode: 0o600, flag: "wx" });
+  await rename(next, path);
+}
+
+const event = (c: Config, value: string) => publish(c, c.log, `${value}\n`);
+
+// The group leader stays alive after the server exits so a failed server's group is still verifiable.
+async function groupLeader(data: string, args: string[]) {
+  let stop!: () => void;
+  const stopping = new Promise<void>(ok => { stop = ok; });
+  process.on("SIGTERM", stop);
+  const hold = setInterval(() => {}, 1000);
+  try {
+    const child = Bun.spawn(args, {
+      env: zetaEnv(process.env, { hostedRoot: data }), stdin: "ignore", stdout: "ignore", stderr: "ignore",
+    });
+    process.stdout.write("R");
+    await child.exited;
+    process.stdout.write("X");
+    await stopping;
+  } finally { clearInterval(hold); process.off("SIGTERM", stop); }
+}
+
+function ownChild(c: Config, args: string[], cwd: string, env: NodeJS.ProcessEnv, failed: () => void) {
+  const argv = groupArgs(c, args);
+  const leader = Bun.spawn(argv, { cwd, env: zetaEnv(env, { hostedRoot: c.data }), detached: true,
+    stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const output = leader.stdout.getReader();
+  // Only the leader can write this pipe: R after spawn, X when the server exits.
+  const ready = output.read().then(({ value }) => value?.length === 1 && value[0] === 82, () => false);
+  void ready.then(async started => {
+    if (started) await output.read().catch(() => {});
+    failed();
+  });
+  const identity = processIdentity(leader.pid, "hosted").then(current => {
+    if (!current || !isLeader(current, process.pid, argv)) throw new HostedError("hosted group did not start with the expected identity");
+    return current;
+  });
+  return {
+    pid: leader.pid,
+    async started() {
+      const current = await identity;
+      const launched = await Promise.race([ready, new Promise<false>(ok => setTimeout(() => ok(false), 5000).unref())]);
+      if (!launched) throw new HostedError("hosted server did not start");
+      return current;
+    },
+    async terminate() {
+      const saved = await identity.catch(() => null);
+      const current = await processIdentity(leader.pid, "hosted");
+      if (!saved || !current || !isLeader(current, process.pid, argv) || !ownedProcessMatches(saved, current)) return;
+      try { process.kill(-leader.pid, "SIGTERM"); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    },
+    release() { void output.cancel().catch(() => {}); leader.unref(); },
+  };
+}
+
+async function stopChildren(children: ReturnType<typeof ownChild>[]) {
+  const deadline = performance.now() + 10_000;
+  await Promise.all(children.map(child => child.terminate()));
+  const groups = new Set(children.map(child => child.pid));
+  while (groups.size && performance.now() < deadline) {
+    const ps = Bun.spawnSync(["/bin/ps", "-ax", "-o", "pgid=", "-o", "stat="], { env: { LC_ALL: "C" }, stderr: "ignore" });
+    if (ps.exitCode !== 0) return false;
+    const live = ps.stdout.toString().trim().split("\n").some(row => {
+      const [pgid, status] = row.trim().split(/\s+/);
+      return groups.has(Number(pgid)) && !status.startsWith("Z");
+    });
+    if (!live) return true;
+    await Bun.sleep(50);
+  }
+  return !groups.size;
+}
+
+async function supervise(c: Config) {
+  process.umask(0o077);
+  try { await mkdir(c.run, { mode: 0o700 }); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw badState();
+    throw error;
+  }
+  let finish!: (reason: "stop" | "child-exit") => void;
+  const done = new Promise<"stop" | "child-exit">(ok => { finish = ok; });
+  const stop = () => finish("stop");
+  const control = createServer(socket => { stop(); socket.end("stopping\n"); });
+  const state: State = { key: c.key, socket: randomBytes(8).toString("hex"), processes: [] };
+  const children: ReturnType<typeof ownChild>[] = [];
+  let reason = "startup failed";
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+  async function launch(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
+    const group = ownChild(c, args, cwd, env, () => finish("child-exit"));
+    children.push(group);
+    state.processes.push(snapshot(await group.started()));
+  }
+  try {
+    for (const port of c.ports) {
+      const server = createServer(socket => socket.destroy());
+      try { await listen(server, port); } catch { throw new HostedError("hosted loopback port is unavailable"); }
+      await new Promise<void>(ok => server.close(() => ok()));
+    }
+    for (const dir of [c.childEnv.HOME, c.childEnv.XDG_DATA_HOME, c.childEnv.TMPDIR, c.achillesHome,
+      c.childEnv.ZETA_HOME, c.childEnv.ZETA_ACCOUNT_HOME, c.pages]) await privateDir(dir, c.uid);
+    const owner = await processIdentity(process.pid, "hosted");
+    if (!owner) throw badState();
+    state.processes.push(snapshot(owner));
+    await launch(c.zetaArgs, c.pages, c.childEnv);
+    await launch(c.appArgs, c.release, {
+      ...c.childEnv, ACHILLES_ZETA_DISCOVERY: c.discovery, ACHILLES_HOSTED_ORIGIN: c.origin, ACHILLES_HOSTED_LOGIN: c.login,
+    });
+    await listen(control, socketPath(c, state));
+    await event(c, "running (processes only)");
+    await publish(c, c.state, JSON.stringify(state));
+    const outcome = await done;
+    reason = outcome === "stop" ? "stopped" : "hosted child exited";
+    if (outcome !== "stop") throw new HostedError(reason);
+  } finally {
+    control.close();
+    try {
+      if (!await stopChildren(children)) {
+        await event(c, "shutdown incomplete; state retained");
+        throw new HostedError("hosted shutdown incomplete; state retained");
+      }
+      await event(c, reason);
+      for (const path of [c.state, c.discovery, socketPath(c, state)]) await rm(path, { force: true });
+      await rmdir(c.run);
+    } finally {
+      for (const child of children) child.release();
+      process.off("SIGTERM", stop);
+      process.off("SIGINT", stop);
+    }
+  }
+}
+
+async function requestStop(path: string) {
+  await new Promise<void>((ok, fail) => {
+    const socket = createConnection(path);
+    socket.setTimeout(2_000, () => socket.destroy(badState()));
+    socket.once("error", fail);
+    socket.once("data", () => { socket.destroy(); ok(); });
+    socket.once("end", () => fail(badState()));
+  });
+}
+
+async function main() {
+  const [action, ...rest] = process.argv.slice(2);
+  if (action === "_child") return await groupLeader(rest[0], rest.slice(1));
+  if (rest.length || !["run", "status", "stop"].includes(action)) throw new HostedError("usage: bun --no-env-file scripts/hosted.ts run|status|stop");
+  const c = await config();
+  if (action === "run") return await supervise(c);
+  const state = await readState(c);
+  if (action === "stop" && state) await requestStop(socketPath(c, state));
+  console.log(!state ? "stopped" : action === "stop" ? "stopping" : "running (processes only)");
+}
+
+if (import.meta.main) {
+  try { await main(); } catch (error) {
+    console.error(error instanceof HostedError ? error.message : "hosted operation failed");
+    process.exitCode = 1;
+  }
+}
