@@ -93,6 +93,7 @@ function shellWait(script: string, ...args: string[]) {
   return new Promise<boolean>(resolveWait => { child.once("exit", code => resolveWait(code === 0)); child.once("error", () => resolveWait(false)); });
 }
 const groupGone = (pgid: number, tries: number) => shellWait('i=0; while [ "$i" -lt "$2" ] && ps -axo pgid= | grep -qx " *$1"; do /bin/sleep 0.1; i=$((i+1)); done; ! ps -axo pgid= | grep -qx " *$1"', String(pgid), String(tries));
+class ProcessTimeoutError extends Error {}
 // a process left in a finished run()'s group, other than the group's own watchdog
 export type Leftover = { command: string; processes: string[] };
 export class ProcessOwner {
@@ -135,7 +136,11 @@ export class ProcessOwner {
       } finally { if (pgid) reap(pgid); }
       const stdout = out.read(); const stderr = err.read(); const lastOutput = `${stdout}${stderr}`.trim().slice(-500) || "(none)";
       if (exit.error) throw new Error(`${label} failed to start: ${exit.error}; last output: ${lastOutput}`);
-      if (exit.signal && performance.now() - started >= timeoutMs) throw new Error(`${label} timed out after ${timeoutMs / 1000}s; last output: ${lastOutput}`);
+      if (exit.signal) {
+        const elapsed = performance.now() - started;
+        if (elapsed >= timeoutMs) throw new ProcessTimeoutError(`${label} timed out after ${timeoutMs / 1000}s; last output: ${lastOutput}`);
+        throw new Error(`${label} killed by ${exit.signal} after ${(elapsed / 1000).toFixed(2)}s; last output: ${lastOutput}`);
+      }
       return { exitCode: exit.code ?? -1, stdout, stderr };
     } finally { out.close(); err.close(); }
   }
@@ -212,7 +217,7 @@ async function withTargetWebLock(owner: ProcessOwner, achillesDir: string, work:
   const release = async () => { await rm(marker, { force: true }); if (holder.exitCode === null && holder.signalCode === null) await owner.kill(holder); };
   try {
     const locked = await owner.run("/bin/sh", ["-c", 'until [ -s "$1" ]; do kill -0 "$2" 2>/dev/null || exit 3; /bin/sleep 0.1; done', "sh", marker, String(holder.pid ?? 0)], undefined, LOCK_TIMEOUT_MS)
-      .catch((error: Error) => { throw /timed out/.test(error.message) ? new Error(`timed out after ${LOCK_TIMEOUT_MS / 1000}s waiting for ${path}; another eval on this checkout holds it`) : error; });
+      .catch((error: Error) => { throw error instanceof ProcessTimeoutError ? new Error(`timed out after ${LOCK_TIMEOUT_MS / 1000}s waiting for ${path}; another eval on this checkout holds it`) : error; });
     if (locked.exitCode) throw new Error(`could not lock ${path}`);
     await work();
   } catch (error) { await release().catch(() => {}); throw error; } // a failed release must not hide why the work failed
@@ -248,7 +253,7 @@ async function waitForAchilles(owner: ProcessOwner, origin: string, process: Chi
   const script = 'until grep -q "Uvicorn running on" "$1" 2>/dev/null && curl -q -sf -o /dev/null --max-time 1 "$2"; do kill -0 "$3" 2>/dev/null || exit 3; /bin/sleep 0.1; done';
   const ready = await owner.run("/bin/sh", ["-c", script, "sh", join(root, "achilles-home/serve.log"), `${origin}/api/pages/home`, String(process.pid ?? 0)], undefined, STARTUP_TIMEOUT_MS).catch((error: Error) => error);
   signal?.throwIfAborted();
-  if (ready instanceof Error) { if (/timed out/.test(ready.message)) await startupFailure(root, "timed out waiting for achilles"); throw ready; }
+  if (ready instanceof Error) { if (ready instanceof ProcessTimeoutError) await startupFailure(root, "timed out waiting for achilles"); throw ready; }
   if (ready.exitCode) await startupFailure(root, "achilles exited during startup");
 }
 async function waitForDiscovery(owner: ProcessOwner, root: string, process: ChildProcess, signal?: AbortSignal) {
@@ -256,7 +261,7 @@ async function waitForDiscovery(owner: ProcessOwner, root: string, process: Chil
   // zeta replaces the file atomically, so a non-empty file is the whole row
   const ready = await owner.run("/bin/sh", ["-c", 'until [ -s "$1" ]; do kill -0 "$2" 2>/dev/null || exit 3; /bin/sleep 0.1; done', "sh", path, String(process.pid ?? 0)], undefined, STARTUP_TIMEOUT_MS).catch((error: Error) => error);
   signal?.throwIfAborted();
-  if (ready instanceof Error) { if (/timed out/.test(ready.message)) await startupFailure(root, "timed out waiting for zeta discovery"); throw ready; }
+  if (ready instanceof Error) { if (ready instanceof ProcessTimeoutError) await startupFailure(root, "timed out waiting for zeta discovery"); throw ready; }
   if (ready.exitCode) await startupFailure(root, "zeta exited during startup");
   const row = JSON.parse(readFileSync(path, "utf8")); return { url: `ws://127.0.0.1:${row.port}`, controller_token: row.controller_token as string };
 }
