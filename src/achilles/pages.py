@@ -237,6 +237,12 @@ class ChatChanged(Exception):
     """A compare-and-set chat write found the row changed since the writer read it."""
 
 
+def _contains(query: str) -> str:
+    """A LIKE pattern (with ESCAPE '\\') matching text that contains `query` literally."""
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -1578,13 +1584,20 @@ class PageStore:
         return row
 
     def pages(
-        self, limit: int = 200, before: tuple[str, str] | None = None, archived: bool = False
+        self,
+        limit: int = 200,
+        before: tuple[str, str] | None = None,
+        archived: bool = False,
+        query: str | None = None,
     ) -> tuple[list[dict[str, Any]], tuple[str, str] | None]:
-        """The live pages, or with `archived` only the archived ones."""
+        """The live pages, or with `archived` the archived ones; `query` keeps matching titles."""
         with self._connect() as db:
             # stable order (home, then newest created): a setting toggle never moves navigation
             clauses = ["p.archived_at IS NOT NULL" if archived else "p.archived_at IS NULL"]
             parameters: list[Any] = []
+            if query is not None:
+                clauses.append("p.title LIKE ? ESCAPE '\\' COLLATE NOCASE")
+                parameters.append(_contains(query))
             if before is not None:
                 created_at, page_id = before
                 clauses.append("p.id<>'home'")
@@ -1641,9 +1654,8 @@ class PageStore:
                 clauses.append("(c.updated_at < ? OR (c.updated_at = ? AND c.session_id < ?))")
                 parameters.extend((updated_at, updated_at, session_id))
             if query is not None:
-                escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                 clauses.append("COALESCE(c.title, c.first_title) LIKE ? ESCAPE '\\' COLLATE NOCASE")
-                parameters.append(f"%{escaped}%")
+                parameters.append(_contains(query))
             where = f"WHERE {' AND '.join(clauses)}"
             rows = db.execute(
                 "SELECT c.session_id,c.page_id,p.route AS page_route,p.title AS page_title,"
@@ -2381,6 +2393,14 @@ class PageStore:
                 db.execute(
                     "INSERT INTO audit(page_id,action,version_digest,created_at,actor) VALUES(?,?,?,?,?)",  # noqa: E501
                     (page_id, "restore_code", source["digest"], stamp, "page"),
+                )
+                append_page_event(
+                    db,
+                    page_id,
+                    new_version,
+                    kind="restore",
+                    state="ok",
+                    summary=f"Restored revision {version} as revision {new_version}",
                 )
             if migrations:
                 # A successful historical revision never reapplies or reverses a migration.

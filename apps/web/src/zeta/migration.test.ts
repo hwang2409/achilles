@@ -117,12 +117,14 @@ test("an older zeta without project_init_v1 gets no migration at all", async () 
   expect(posts).toEqual([]);
 });
 
-test("a refused server answer (unknown zeta home) opens no socket", async () => {
-  answers = [{ refused: "ACHILLES_ZETA_HOME is not set: the zeta home of serve is unknown" }];
+test("a backup refusal from achilles logs the repair reason and opens no migration socket", async () => {
+  const reason = "Permission denied: /synthetic/backup";
+  answers = [{ refused: reason }];
   const { calls, opened } = await connectOnce(ok);
   expect(calls).toEqual([]);
   expect(opened).toEqual([undefined]);
   expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining(reason));
 });
 
 test("a per-chat failure is logged once and does not stop the rest", async () => {

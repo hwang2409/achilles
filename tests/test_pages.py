@@ -421,6 +421,13 @@ def test_create_write_inspect_history_and_restore_code(built, tmp_path):
     assert restored == {"revision": 3, "restored_from": 1, "digest": "digest-1"}
     assert store.page_code(page_id)["source"] == source
     assert store.versions(page_id)["code"][0]["restored_from"] == 1
+    # the restore shows in the page's recent activity
+    latest = store.page_events(page_id)["events"][0]
+    assert (latest["kind"], latest["revision"], latest["summary"]) == (
+        "restore",
+        3,
+        "Restored revision 1 as revision 3",
+    )
 
 
 def test_inspect_bounds_non_ascii_candidate_diagnostics(built, monkeypatch, tmp_path):
@@ -549,6 +556,38 @@ def test_page_list_order_survives_setting_toggles(built, tmp_path) -> None:
     first, cursor = store.pages(limit=1)
     assert [page["route"] for page in first] == ["/"]
     assert [page["route"] for page in store.pages(limit=1, before=cursor)[0]] == ["/reading"]
+
+
+def test_page_title_search_matches_literally_and_skips_archived(built, tmp_path) -> None:
+    store = PageStore(tmp_path / "achilles")
+    store.set_create_mode("home", True)
+    ids = {
+        title: store.create_page(f"/{route}", title)[0]["id"]
+        for route, title in [
+            ("a", "Reading list"),
+            ("b", "50% done"),
+            ("c", "plan_b"),
+            ("d", "planxb"),
+            ("e", "back\\slash"),
+            ("f", "old reading"),
+        ]
+    }
+    store.update_page(ids["old reading"], archived=True)
+
+    def titles(query: str, **options) -> list[str]:
+        return [page["title"] for page in store.pages(query=query, **options)[0]]
+
+    assert titles("READING") == ["Reading list"]
+    assert titles("READING", archived=True) == ["old reading"]
+    assert titles("%") == ["50% done"]
+    assert titles("_") == ["plan_b"]
+    assert titles("\\") == ["back\\slash"]
+    assert titles("plan") == ["planxb", "plan_b"]
+    first, cursor = store.pages(limit=1, query="plan")
+    assert [page["title"] for page in first] == ["planxb"]
+    assert [page["title"] for page in store.pages(limit=1, before=cursor, query="plan")[0]] == [
+        "plan_b"
+    ]
 
 
 @pytest.mark.parametrize(

@@ -16,7 +16,8 @@ function fakeClient(answers: Array<() => unknown>, features = [PROJECT_INIT_FEAT
   return { client: client as unknown as ZetaClient, calls };
 }
 const created = () => ({ data: { project_id: "p_pages", name: PAGES_PROJECT_NAME, root: ROOT, created: true } });
-const rpc = (code: number, reason?: string) => () => { throw Object.assign(new Error("refused"), { code, data: reason ? { code: "invalid_params", reason } : undefined }); };
+const bearer = "fixture-controller-bearer";
+const rpc = (code: number, reason?: string) => () => { throw Object.assign(new Error(`refused ${bearer}`), { code, data: reason ? { code: "invalid_params", reason } : undefined }); };
 const noWait = async () => {};
 const warn = spyOn(console, "warn").mockImplementation(() => {});
 afterEach(() => warn.mockClear());
@@ -67,4 +68,5 @@ test("a busy registry (-32004) is retried with a bounded backoff", async () => {
   expect(busy.calls.length).toBe(4);
   expect(warn).toHaveBeenCalledTimes(1);
   expect(String(warn.mock.calls[0][0])).toContain("(-32004)");
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(bearer);
 });

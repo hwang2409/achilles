@@ -1,5 +1,7 @@
-import type { ComposerState } from "@fulcrum/react";
 import { imageLimitError, type ComposerImage } from "./images";
+
+/** `waiting`: the chat opens; Enter queues the message, and it goes out once the chat takes writes */
+export type ComposerState = "idle" | "running" | "steerable" | "waiting" | "read-only";
 
 export type ComposerError = { kind: "submit" | "stop"; text: string };
 /**
@@ -80,12 +82,12 @@ export function createComposerModel(draft: string, state: ComposerState, rows: O
   return { state, draft, images: [], sending: false, stopping: false, queue: rows.map((row, index) => ({ ...row, id: index + 1 })), nextAttempt: 1, nextQueueId: rows.length + 1 };
 }
 
-const canSend = (state: ComposerState) => state !== "running" && state !== "read-only";
+const canSend = (state: ComposerState) => state === "idle" || state === "steerable";
 const busy = (model: ComposerModel) => model.sending || model.queue.length > 0;
 
 /** What Enter does now: send the box, queue it behind other messages, or nothing. On an empty box it lets held rows go. */
 export function submitAction(model: ComposerModel): "send" | "queue" | null {
-  if (!canSend(model.state)) return null;
+  if (!canSend(model.state) && model.state !== "waiting") return null;
   if (!model.draft.trim() && !model.images.length) return model.held && model.queue.length ? "queue" : null;
   return busy(model) ? "queue" : "send";
 }
@@ -96,24 +98,25 @@ export const inFlight = (model: ComposerModel) => model.sending ? model.queue.fi
 /** The rows to show: the in-flight message leaves the list once the transcript shows it, so it never shows twice. */
 export const shownQueue = (model: ComposerModel) => model.send?.echoed ? model.queue.filter((item) => item !== inFlight(model)) : model.queue;
 
-/** The one status line both composers show, and its tone. */
-export function composerStatus(model: ComposerModel): { text: string; tone?: "danger" | "busy" } {
-  if (model.error) return { text: model.error.text, tone: "danger" };
-  if (model.stopping) return { text: "stopping", tone: "busy" };
-  if (model.held && model.queue.length) return { text: "the rest wait for your next enter", tone: "busy" };
-  if (inFlight(model)) return { text: model.send?.steer ? "next step" : "sending", tone: "busy" };
-  if (model.queue[0]?.images && !model.queue[0].failed && model.state === "steerable") return { text: "images go when the turn ends", tone: "busy" };
-  if (model.queue[0]?.failed && model.queue[0].held) return { text: MAYBE_SENT, tone: "danger" };
-  if (model.queue[0]?.failed) return { text: "a message was not sent. retry, edit, or cancel it", tone: "danger" };
-  return { text: "" };
-}
-
 /** What the header shows for this composer: it counts only the rows that are not in flight (an in-flight steer is "next step").
  * `held`: the failed head is maybe sent, not "not sent". */
 export function composerActivity(model: ComposerModel): { sending: boolean; queued: number; failed: boolean; held: boolean } {
   const waiting = model.queue.filter((item) => item !== inFlight(model) && !item.failed).length;
   const head = model.queue[0];
   return { sending: Boolean(inFlight(model)), queued: waiting, failed: Boolean(head?.failed), held: Boolean(head?.failed && head.held) };
+}
+
+/** The one status line the composer shows, and whether it is a problem. */
+export function composerStatus(model: ComposerModel): { text: string; problem?: true } {
+  if (model.error) return { text: model.error.text, problem: true };
+  if (model.stopping) return { text: "stopping" };
+  if (model.held && model.queue.length) return { text: "the rest wait for your next enter" };
+  if (model.state === "waiting" && model.queue.some((item) => !item.failed)) return { text: "sends when the chat opens" };
+  if (inFlight(model)) return { text: model.send?.steer ? "next step" : "sending" };
+  if (model.queue[0]?.images && !model.queue[0].failed && model.state === "steerable") return { text: "images go when the turn ends" };
+  if (model.queue[0]?.failed && model.queue[0].held) return { text: MAYBE_SENT, problem: true };
+  if (model.queue[0]?.failed) return { text: "a message was not sent. retry, edit, or cancel it", problem: true };
+  return { text: "" };
 }
 
 const start = (model: ComposerModel, item: QueuedMessage, steer: boolean): ComposerTransition => {

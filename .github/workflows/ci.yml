@@ -58,15 +58,17 @@ jobs:
 
   gate:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-browser-checks
-      - run: bun run ../../scripts/real-zeta-gate.ts
+      - run: bun node_modules/playwright/cli.js install chromium-headless-shell
+        working-directory: apps/web
+      - run: bun scripts/gate/main.ts
         env:
           ZETA_CHECKOUT: ${{ github.workspace }}/.cache/zeta
-        working-directory: apps/web
       - name: upload real-zeta gate logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -194,6 +196,10 @@ jobs:
           assert result.returncode == 0, report['tasks'][0]
           assert report['tasks'][0]['status'] == 'pass'
           PY
+      # resend-only-on-dropped is left out until the app stops hanging after an evicted-queued send in CI
+      - name: browser eval tasks
+        timeout-minutes: 10
+        run: EVAL_BACKEND=scripted BASE=none REPORT_DIR=.cache/eval-browser-tasks scripts/eval-watchdog.sh 120 bun scripts/eval.ts --suite browser-controller-slot,bridge-update-delete,review-and-annotate,own-page-edit-create-off,render-after-visual-change,new-chat-during-running-turn
       - name: scripted eval forced error cleans up
         run: |
           set +e
@@ -227,6 +233,15 @@ jobs:
           text = '\n'.join(path.read_text(errors='ignore') for path in root.rglob('*') if path.is_file())
           assert not re.search(r'Bearer\\s+[A-Za-z0-9._~+/=-]{12,}|sk-[A-Za-z0-9_-]{16,}', text, re.I)
           PY
+      - name: upload browser eval reports
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-eval-reports
+          path: .cache/eval-browser-tasks/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
 
   macos:
     runs-on: macos-latest

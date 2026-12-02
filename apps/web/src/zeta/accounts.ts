@@ -95,10 +95,6 @@ export async function readAccounts(client: AccountClient, sessionId?: string, op
   return catalog(result, idle);
 }
 
-export async function listAccounts(client: ZetaClient, sessionId: string): Promise<Account[]> {
-  return (await readAccounts(client, sessionId)).accounts;
-}
-
 const providerOf = (account: string) => account.split(":", 1)[0];
 
 /** If more than one provider has a current account, the auth error cannot identify which failed. */

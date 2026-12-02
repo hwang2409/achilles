@@ -1,16 +1,17 @@
-import { useEffect, useState } from "react";
-import { getSettings, useSettings } from "./settings";
-import { approvalIntent } from "./surface/routes";
-import { chatHref, titleOf, type Chat } from "./surface/AgentNavAdapter";
+import { useEffect, useRef, useState } from "react";
+import { useSettings } from "./settings/settingsStore";
+import { chatDestination, type Destination } from "./layout/destinations";
+import { titleOf, type ApiChat } from "./chat/chatCatalogOwner";
 
 /**
- * Browser notifications for chat rows (opt-in in settings). A row that turns "approval" says "<title> needs you"; a row
+ * Browser notifications for chat rows (opt-in in Settings). A row that turns "approval" says "<title> needs you"; a row
  * that goes from running to idle says "<title> finished". Only while this tab is hidden, and only in the leader tab.
  * Each tab compares a row with the state it last saw, so a list reload (a reconnect, focus, another tab's write) repeats
  * nothing; the tag (the chat) makes the browser replace, not add, a note shown twice in a leader handover.
  */
-export type Note = { tag: string; title: string; href: string };
-export type Notifier = { update(chats: readonly Chat[]): void };
+/** `approval`: the note says the chat needs you, so its click takes focus to the approval. */
+export type Note = { tag: string; title: string; item: Destination; approval: boolean };
+export type Notifier = { update(chats: readonly ApiChat[]): void };
 
 export function createNotifier({ show, hide, shouldShow }: {
   show(note: Note): void;
@@ -19,7 +20,7 @@ export function createNotifier({ show, hide, shouldShow }: {
   // read at each transition: the setting is on, this tab leads, and it is hidden
   shouldShow(): boolean;
 }): Notifier {
-  const last = new Map<string, Chat["last_state"]>();
+  const last = new Map<string, ApiChat["last_state"]>();
   return {
     update(chats) {
       for (const chat of chats) {
@@ -30,7 +31,8 @@ export function createNotifier({ show, hide, shouldShow }: {
         if (before === "approval") hide(chat.session_id);
         const kind = chat.last_state === "approval" ? "needs you" : before === "running" && chat.last_state === "idle" ? "finished" : null;
         if (!kind || !shouldShow()) continue;
-        show({ tag: chat.session_id, title: `${titleOf(chat)} ${kind}`, href: chatHref(chat) + (kind === "needs you" ? approvalIntent : "") });
+        const title = titleOf(chat);
+        show({ tag: chat.session_id, title: `${title} ${kind}`, item: chatDestination(chat.session_id, title), approval: kind === "needs you" });
       }
     },
   };
@@ -72,60 +74,49 @@ export async function allowNotifications(): Promise<boolean> {
   return Notification.permission === "granted";
 }
 
-/** Notifies for the chat rows this tab lists, while the setting is on. */
-export function useChatNotifications(chats: readonly Chat[]) {
+const APPROVAL_WAIT_MS = 2000;
+/**
+ * After a "needs you" click: once the chat shows and waits, its approval card's first answer takes focus (the card can
+ * render a few frames after the state). `waiting()` reads the shown chat: null while it is not shown yet, else whether
+ * it waits. The intent ends at the first of: the answer takes focus, the chat shows and does not wait, or APPROVAL_WAIT_MS.
+ */
+export function focusApproval(waiting: () => boolean | null, start = performance.now()) {
+  const shown = waiting();
+  if (shown === false || performance.now() - start > APPROVAL_WAIT_MS) return;
+  const action = shown && document.querySelector<HTMLElement>(".approval-actions button:not([aria-disabled=true])");
+  if (action) action.focus();
+  else requestAnimationFrame(() => focusApproval(waiting, start));
+}
+
+type Shown = { sessionId: string; state: ApiChat["last_state"] } | null;
+/** Notifies for the chat rows this tab lists, while the setting is on. A note's click shows this tab with that chat;
+ * `shown` is the shown chat and its live state. */
+export function useChatNotifications(chats: readonly ApiChat[], open: (item: Destination) => void, shown: Shown) {
   const on = useSettings().notify && notificationsSupported();
   const [notifier, setNotifier] = useState<Notifier | null>(null);
+  const opener = useRef(open);
+  opener.current = open;
+  const current = useRef(shown);
+  current.current = shown;
   useEffect(() => {
     if (!on) return;
     const lead = leadTabs(navigator.locks, document);
     const shown = new Map<string, Notification>();
     setNotifier(createNotifier({
       hide: (tag) => { shown.get(tag)?.close(); shown.delete(tag); },
-      shouldShow: () => getSettings().notify && Notification.permission === "granted" && lead.leader() && document.visibilityState === "hidden",
-      show: ({ tag, title, href }) => {
+      shouldShow: () => Notification.permission === "granted" && lead.leader() && document.visibilityState === "hidden",
+      show: ({ tag, title, item, approval }) => {
         const note = new Notification(title, { tag });
         shown.set(tag, note);
-        note.onclick = () => { window.focus(); note.close(); location.assign(href); };
+        note.onclick = () => {
+          window.focus();
+          note.close();
+          opener.current(item);
+          if (approval) focusApproval(() => current.current?.sessionId === tag ? current.current.state === "approval" : null);
+        };
       },
     }));
     return () => { lead.stop(); setNotifier(null); };
   }, [on]);
   useEffect(() => { notifier?.update(chats); }, [notifier, chats]);
-}
-
-const approvalIntentWaitMs = 2000;
-type Intent = { chatId: string; armedAt: number };
-
-/**
- * The approval intent (a note's click, the "needs you" link: `?chat=<id>#approval`) is a value this hook owns. It is
- * taken once from the URL, on mount or on a hash change (a click from the tab that already shows the chat), and the hash
- * leaves the URL at once, so nothing reads it again. `approval` is the shown chat's state: null while it loads, false when
- * loaded and not waiting, true when waiting. The intent ends at the first of: another chat shows (no focus), the chat is
- * loaded and not waiting (no focus), the first enabled action of its approval takes focus (tried on each frame, as
- * fulcrum's "jump to approval", since the card can render late), or `approvalIntentWaitMs` after it was taken.
- */
-export function useApprovalIntent({ chatId, approval }: { chatId: string | null; approval: boolean | null }) {
-  const [intent, setIntent] = useState<Intent | null>(null);
-  useEffect(() => {
-    const take = () => {
-      if (location.hash !== approvalIntent) return;
-      const chat = new URLSearchParams(location.search).get("chat");
-      history.replaceState(history.state, "", location.pathname + location.search);
-      setIntent(chat ? { chatId: chat, armedAt: performance.now() } : null);
-    };
-    take();
-    addEventListener("hashchange", take);
-    return () => removeEventListener("hashchange", take);
-  }, []);
-  useEffect(() => {
-    if (!intent) return;
-    if (approval === false || (approval === true && chatId !== intent.chatId)) { setIntent(null); return; }
-    let frame = requestAnimationFrame(function tryFocus() {
-      if (performance.now() - intent.armedAt > approvalIntentWaitMs) return setIntent(null);
-      const action = approval && document.querySelector<HTMLElement>("[data-part=approval-actions] button:not([aria-disabled=true])");
-      if (action) { action.focus(); setIntent(null); } else frame = requestAnimationFrame(tryFocus);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [intent, chatId, approval]);
 }

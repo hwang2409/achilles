@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createComposerDelivery } from "./useComposerDelivery";
+import { createComposerDelivery } from "./composerDelivery";
 
 type Command = { name: string; arg: string };
 

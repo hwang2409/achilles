@@ -1,53 +1,179 @@
-/* The pane owns the transcript scroll area; page blocks and chat scroll separately. */
-.transcript { position: relative; font: var(--achilles-ui-size, 14px) / 1.5 var(--achilles-ui-font, var(--g1-font-ui)); flex: 1 1 0; min-height: 0; overflow: hidden; padding: 0; }
-html[data-density="compact"] .transcript { line-height: 1.35; }
-.transcript > [data-part="timeline-frame"] { width: 100%; max-width: none; height: 100%; margin: 0; }
-/* virtual rows are absolutely placed and ignore the timeline padding: the gap under the header lives on the scrollport */
-.transcript [data-part="timeline-scroll"] { scroll-behavior: auto; margin-top: var(--g1-space-4); }
-.transcript [data-part="timeline"] { width: 100%; max-width: none; margin: 0; padding: 32px 0 16px; }
-.transcript [data-part="timeline"] > [data-virtual-id], .transcript [data-part="timeline"] > [data-id] { width: min(var(--g1-content-max), calc(100% - 48px)); margin-inline: auto; }
+/* The chat transcript: fulcrum's parts in the monochrome reading column. Tokens: layout/tokens.css. */
+.transcript { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+.transcript > [data-part="timeline-frame"] { flex: 1 1 0; min-height: 0; }
+/* the running turn's quiet line: its own row under the scroll box, in the reading column */
+.transcript > .turn-activity { flex: none; width: min(var(--reading), calc(100% - var(--s-48))); margin: 0 auto; padding-block: var(--s-4) var(--s-8); background: var(--g-2); color: var(--fg-3); font: var(--text-small) / var(--leading-ui) var(--font-ui); }
+.transcript [data-part="timeline"] { padding-block: var(--s-24) var(--s-16); background: var(--g-2); font: var(--text-reading) / var(--leading-reading) var(--font-ui); font-variant-ligatures: normal; }
+/* virtual rows are absolutely placed and ignore the timeline padding, so each row takes the reading column itself */
+.transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: min(var(--reading), calc(100% - var(--s-48))); margin-inline: auto; }
+.transcript [data-part="timeline-frame"] :focus-visible { outline: var(--rule) solid var(--focus); outline-offset: var(--s-2); }
+.transcript ::selection { background: var(--g-4); color: var(--fg-0); }
 
-/* fills the transcript's box exactly (never taller) and scrolls its own content, so a tall
-   page above it or a short viewport never pushes starters under the composer;
-   see minor-7 and A-2/A-4 in firstrun-c028cdd.md and firstrun-e797f07.md. */
-.empty-chat { position: absolute; z-index: 1; top: 0; right: 0; bottom: 0; left: 0; overflow-y: auto; padding: min(20vh, 180px) max(24px, calc((100% - var(--g1-content-max)) / 2)) 32px; }
-.empty-chat h1 { display: -webkit-box; overflow: hidden; margin: 0 0 14px; max-width: 34ch; font-size: var(--g1-type-title); line-height: 32px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-/* the docked panel has one 16px text edge: its head, the empty-chat heading, and the starter text (the buttons hang their padding outside it) */
-.page-chat-docked .empty-chat { padding-top: var(--g1-space-4); padding-inline: var(--g1-space-4); }
-.page-chat-docked .chat-starters { margin-inline: calc(-1 * var(--g1-space-2)); }
-.page-chat-docked .empty-chat h1 { font-size: var(--g1-type-title); line-height: 1.35; }
-/* starters are secondary buttons: the same control border at rest as .ui-button (3:1 on every surface), the shared gated hover fill */
-.chat-starters { display: grid; gap: var(--g1-space-2); margin-top: 24px; }
-.chat-starters button { border-color: var(--g1-control-border); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--g1-space-2); width: 100%; padding: var(--g1-space-2); text-align: start; }
-/* a page title with no spaces breaks inside the button instead of pushing it wider */
-.chat-starters span { text-wrap: pretty; overflow-wrap: anywhere; }
-.chat-starters i { color: var(--fulcrum-muted); font-style: normal; font-size: inherit; }
-
-@media (max-width: 760px), (max-height: 500px) {
-  /* less top padding than the desktop rule: at narrow widths there is less room to spare, so
-     content starts close to the top instead of visually centering. */
-  .empty-chat { padding: 16px 12px 24px; }
-  /* a starter with a tag puts it on a second line; one without keeps one line at the touch height */
-  .chat-starters button { grid-template-columns: minmax(0, 1fr); min-height: var(--g1-touch-height); }
-  .chat-starters button:has(> i) { grid-template-rows: auto auto; row-gap: 4px; min-height: 60px; }
-  .chat-starters i { display: block; }
-  /* the 12px side inset lives on the pane, not the timeline: virtual rows are absolutely placed and ignore the timeline padding.
-     12px matches the composer, so bubbles, tool rows and sub-agent cards share its edges */
-  .transcript:not(.page-chat-docked *) { padding-inline: 12px; }
-  .transcript [data-part="timeline"] { padding: 14px 0 8px; }
-  .transcript [data-part="timeline"] > [data-virtual-id], .transcript [data-part="timeline"] > [data-id] { width: 100%; }
+/* zeta's reply is plain document text; your turn is a raised flat block */
+.transcript [data-part="message"] { max-width: none; color: var(--fg-1); font: inherit; }
+.transcript [data-part="message"][data-role="user"],
+.transcript [data-part="item"][data-kind="user"] {
+  display: block; padding: var(--s-10) var(--s-14); border: var(--rule) solid var(--line); border-radius: var(--radius-panel);
+  background: var(--g-3); color: var(--fg-0); font: var(--text-reading) / var(--leading-reading) var(--font-ui);
 }
+.transcript [data-part="message-prompt"] { display: none; }
+.transcript [data-part="delivery-note"] { color: var(--fg-2); font-size: var(--text-small); }
 
-/* a chat that is still attaching: the skeleton sits where the first message will, in the transcript's own column */
-/* no inset of its own (the column has it) and body-size copy, as the first message it stands in for */
-.transcript:is(.chat-loading, .chat-open-failed) > :is(.module-state, .limit-state) { width: min(var(--g1-content-max), calc(100% - 48px)); margin: var(--g1-space-4) auto 0; padding-top: var(--g1-space-8); padding-inline: 0; }
-.transcript:is(.chat-loading, .chat-open-failed) > .module-state h2 { font-size: var(--g1-type-md); }
-@media (max-width: 760px), (max-height: 500px) { .transcript:is(.chat-loading, .chat-open-failed) > :is(.module-state, .limit-state) { width: 100%; } }
-/* a chat that could not be opened: its raw reason behind a toggle, then its two ways on */
-.transcript.chat-open-failed summary { display: inline-flex; align-items: center; min-height: var(--g1-touch-height); margin-top: var(--g1-space-2); color: var(--g1-muted); cursor: pointer; }
-.transcript.chat-open-failed .module-state details > p { margin-top: 0; font-family: var(--achilles-code-font, var(--g1-font-mono)); }
-.transcript.chat-open-failed .module-state-actions { display: flex; flex-wrap: wrap; gap: var(--g1-space-3); }
-/* a way on that is a link (Back to chats, Go home) stands like its button neighbours */
-.transcript.chat-open-failed .module-state-actions > a { min-height: var(--g1-touch-height); margin-top: var(--g1-space-4); }
-/* the sentence takes focus only so a keyboard user is not left on the page body: no ring around plain text */
-.transcript.chat-open-failed :is(.module-state h2, .limit-state):focus { outline: none; }
+/* markdown */
+.transcript [data-part="md-paragraph"] { margin: 0 0 var(--s-12); }
+.transcript [data-part="md-heading"] { margin: var(--s-20) 0 var(--s-8); color: var(--fg-0); font-size: var(--text-reading); font-weight: 600; line-height: var(--leading-ui); }
+.transcript [data-part="md-list"] { margin: 0 0 var(--s-12); padding-inline-start: var(--s-20); }
+.transcript [data-part="md-list-item"] + [data-part="md-list-item"] { margin-top: var(--s-4); }
+.transcript [data-part="md-blockquote"] { margin: 0 0 var(--s-12); padding-inline-start: var(--s-14); border-inline-start: var(--rule) solid var(--line-2); color: var(--fg-2); }
+.transcript [data-part="md-link"] { color: var(--fg-0); text-decoration: underline; text-underline-offset: var(--s-2); }
+.transcript [data-part="md-strong"] { color: var(--fg-0); }
+.transcript [data-part="md-code-inline"] { padding-inline: var(--s-4); border: var(--rule) solid var(--line); border-radius: var(--radius-inline); background: var(--g-3); font: 0.875em / 1 var(--font-mono); }
+.transcript [data-part="code-fence"] { margin: 0 0 var(--s-12); border: var(--rule) solid var(--line); border-radius: var(--radius-panel); background: var(--g-3); overflow: hidden; }
+.transcript [data-part="code-fence-head"] { display: flex; align-items: center; justify-content: space-between; min-height: var(--control); padding-inline: var(--s-12) var(--s-4); border-bottom: var(--rule) solid var(--line); color: var(--fg-3); font: var(--text-small) / 1 var(--font-mono); }
+.transcript [data-part="code-fence-head"] button { min-width: var(--control); min-height: var(--control); padding-inline: var(--s-8); border: 0; border-radius: var(--radius-control); background: none; color: var(--fg-2); font: inherit; cursor: pointer; }
+/* a fence with no language has no head: the block is its own box */
+.transcript [data-part="md-code-block"] { margin: 0 0 var(--s-12); padding: var(--s-10) var(--s-12); border: var(--rule) solid var(--line); border-radius: var(--radius-panel); background: var(--g-3); color: var(--fg-1); font: var(--text-tab) / var(--leading-reading) var(--font-mono); tab-size: 2; overflow-x: auto; user-select: text; }
+/* fulcrum gives a bare code block the cursor gutter back so it lines up with the column's boxes; the framed fence too */
+.transcript [data-part="message"] > [data-part="code-fence"] { margin-inline-end: calc(-1 * var(--cursor-gutter)); }
+.transcript [data-part="code-fence"] [data-part="md-code-block"] { margin: 0; border: 0; border-radius: 0; background: transparent; }
+.transcript [data-part="code-fence"] [data-part="md-code-block"]::before { display: none; }
+/* a large fence is fulcrum's viewer, which has its own language and copy head: one head per block */
+.transcript [data-part="code-fence"]:has([data-size="large"]) > [data-part="code-fence-head"] { display: none; }
+.transcript [data-part="code-fence"] [data-part="text-viewer"] { background: transparent; }
+.transcript [data-part="code-fence"] [data-part="text-viewer-head"] { border-bottom: var(--rule) solid var(--line); background: transparent; color: var(--fg-3); font-family: var(--font-mono); }
+/* a scroll box in the reading column takes the wheel only while it can scroll that way; then the transcript moves */
+.transcript [data-part="text-viewer"] { overscroll-behavior-y: auto; }
+/* the large text viewer: the app's mono face, not the browser's default monospace */
+.transcript [data-part="text-viewer"] pre { font-family: var(--font-mono); }
+/* a scroll box clips an outer ring (code-fence hides overflow), so its ring sits inside */
+.transcript :is([data-part="md-code-block"], [data-part="md-table"]):focus-visible { outline-offset: calc(-1 * var(--s-2)); }
+/* boxes that scroll sideways show a firm bar where the browser draws a styled one: overlay bars hide that long lines go on */
+.transcript [data-part="timeline"] *::-webkit-scrollbar { width: var(--s-8); height: var(--s-8); }
+.transcript [data-part="timeline"] *::-webkit-scrollbar-track { background: transparent; }
+.transcript [data-part="timeline"] *::-webkit-scrollbar-thumb { border-radius: 0; background: var(--fg-3); }
+.transcript [data-part="timeline"] *::-webkit-scrollbar-corner { background: transparent; }
+@supports not selector(::-webkit-scrollbar) {
+  .transcript [data-part="timeline"] * { scrollbar-width: thin; scrollbar-color: var(--fg-3) transparent; }
+}
+.transcript [data-part="md-table"] { display: block; width: fit-content; max-width: 100%; margin: 0 0 var(--s-12); overflow-x: auto; border: var(--rule) solid var(--line); border-radius: var(--radius-panel); border-collapse: collapse; font-size: var(--text-label); line-height: var(--leading-ui); }
+.transcript [data-part="md-table"] :is(th, td) { padding: var(--s-6) var(--s-12); border: 0 solid var(--line); border-width: var(--rule) 0 0 var(--rule); text-align: start; }
+.transcript [data-part="md-table"] tr > :first-child { border-inline-start-width: 0; }
+.transcript [data-part="md-table"] thead > tr > * { border-top-width: 0; }
+.transcript [data-part="md-table"] th { background: var(--g-1); color: var(--fg-0); font-weight: 600; }
+.transcript [data-part="md-rule"] { border: 0; border-top: var(--rule) solid var(--line); }
+
+/* a tool step is one mono line in secondary gray; the open body is the only box */
+.transcript [data-part="tool"] { display: flow-root; border: 0; background: transparent; color: var(--fg-2); font: var(--text-tab) / var(--leading-ui) var(--font-mono); content-visibility: visible; contain: none; }
+.transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id] { contain: none !important; }
+.transcript [data-part="tool-header"] { display: flex; align-items: center; gap: var(--s-8); min-height: var(--control); padding: 0; border-radius: var(--radius-control); background: none; cursor: pointer; }
+.transcript [data-part="tool-header"]::before,
+.transcript [data-part="tool-header"]::marker { display: none; content: none; }
+.transcript [data-part="tool-phrase"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transcript [data-part="tool-object"] { color: var(--fg-1); }
+.transcript :is([data-part="tool-status"], [data-part="text-viewer-status"])::before { display: none; }
+.transcript [data-part="tool-status"] { flex: none; color: var(--fg-3); font-size: var(--text-small); }
+.transcript [data-part="tool-status"][data-status="running"]::before { content: "running"; }
+.transcript [data-part="tool-status"][data-status="failed"] { display: inline-flex; color: var(--fg-0); }
+/* a failed step's error sits on its own line under the phrase, in the tool's own words */
+.transcript [data-part="tool-header"]:has(> .compact-tool-error) { flex-wrap: wrap; row-gap: 0; padding-block: var(--s-4); }
+.transcript .compact-tool-error { flex-basis: 100%; min-width: 0; overflow: hidden; color: var(--fg-0); text-overflow: ellipsis; white-space: nowrap; }
+.transcript [data-part="tool"][data-state="failed"] [data-part="tool-phrase"] { color: var(--fg-1); }
+.transcript .compact-tool[data-group="member"] { margin-inline-start: var(--s-16); }
+.transcript [data-part="tool-body"] { margin: var(--s-4) 0 var(--s-8); border: var(--rule) solid var(--line); border-radius: var(--radius-panel); background: var(--g-3); color: var(--fg-1); overflow: hidden; user-select: text; }
+.transcript [data-part="tool-detail"] { display: flex; flex-wrap: wrap; gap: var(--s-4) var(--s-12); margin: 0; padding: var(--s-8) var(--s-12); border-bottom: var(--rule) solid var(--line); color: var(--fg-2); }
+.transcript [data-part="tool-argument"] { color: var(--fg-1); white-space: pre-wrap; overflow-wrap: anywhere; }
+.transcript [data-part="tool-duration"] { font-variant-numeric: tabular-nums; }
+.transcript [data-part="tool-body"] pre { overflow-x: auto; }
+.transcript [data-part="tool-summary-preview"] { padding: var(--s-8) var(--s-12); white-space: pre-wrap; }
+.transcript [data-part="tool-summary-preview"] > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transcript [data-part="tool-raw"] { display: block; margin: 0 var(--s-12) var(--s-8); color: var(--fg-2); }
+.transcript [data-part="tool-raw"] summary { min-height: var(--control); cursor: pointer; }
+/* consecutive tool steps read as one list: no gap between them; an empty row (a closed group's member) takes none.
+   fulcrum puts the row gap in an inline padding, so only !important reaches it */
+.transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id]:has(> [data-part="tool"]):has(+ [data-virtual-id] > :is([data-part="tool"], [data-part="row-empty"])),
+.transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id]:has(> [data-part="row-empty"]):has(+ [data-virtual-id] > :is([data-part="tool"], [data-part="row-empty"])) { padding-block-end: 0 !important; }
+
+/* a diff is gray: removed lines dimmed, added lines brighter on a raised gray */
+.transcript [data-part="diff-line"][data-kind="remove"] { color: var(--fg-3); }
+.transcript [data-part="diff-line"][data-kind="add"] { background: var(--g-4); color: var(--fg-0); }
+
+/* a sub-agent is one row between hairlines: name, task, meta */
+.transcript [data-part="sub-agent"] { display: flex; align-items: center; min-height: var(--palette-row); padding: 0; border: 0; border-block: var(--rule) solid var(--line); background: none; color: var(--fg-2); font: var(--text-tab) / var(--leading-ui) var(--font-ui); }
+.transcript [data-part="sub-agent-head"] { flex: 1; gap: var(--s-8); align-items: center; min-width: 0; }
+.transcript [data-part="sub-agent-status"]::before { display: none; }
+.transcript [data-part="sub-agent"] { gap: var(--s-12); }
+.transcript [data-part="sub-agent-name"] { flex: none; color: var(--fg-0); font-weight: 600; }
+.transcript [data-part="sub-agent-task"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transcript [data-part="sub-agent-meta"] { flex: none; margin-inline-start: auto; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+
+/* errors read by weight, not hue */
+.transcript [data-part="item"][data-kind="error"] { padding: var(--s-8) var(--s-12); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); color: var(--fg-0); font: var(--text-label) / var(--leading-ui) var(--font-ui); }
+.transcript [data-part="item"][data-kind="error"] summary { min-height: var(--control); color: var(--fg-2); cursor: pointer; }
+.transcript [data-part="item"], .transcript [data-part="notification"] { color: var(--fg-2); font-size: var(--text-label); }
+.transcript .chat-continuation { margin: 0; padding-block: var(--s-8); border-top: var(--rule) solid var(--line); color: var(--fg-2); font-size: var(--text-label); }
+
+/* approval: pending is the one accent block in the transcript; decided is a quiet line */
+.transcript .approval { border: var(--rule) solid var(--accent-line); border-radius: var(--radius-panel); font: var(--text-label) / var(--leading-ui) var(--font-ui); }
+.transcript .approval header { display: flex; justify-content: space-between; gap: var(--s-8); padding: var(--s-10) var(--s-14) 0; color: var(--fg-3); font-size: var(--text-small); }
+.transcript .approval-command { margin: var(--s-8) var(--s-14) 0; padding: var(--s-8) var(--s-10); border-radius: var(--radius-control); background: var(--g-3); color: var(--fg-0); font: var(--text-tab) / var(--leading-ui) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.transcript .approval p { margin: 0; padding: var(--s-8) var(--s-14) var(--s-12); color: var(--fg-2); }
+.transcript .approval-actions { display: flex; flex-wrap: wrap; gap: var(--s-8); padding: 0 var(--s-14) var(--s-12); }
+/* fulcrum resets buttons inside the transcript: the answers keep the app's outline and primary buttons */
+.transcript .approval .btn { min-height: var(--control); padding-inline: var(--s-10); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); background: transparent; color: var(--fg-1); font: var(--text-tab) / 1 var(--font-ui); }
+.transcript .approval .btn.primary { border-color: var(--inv-bg); background: var(--inv-bg); color: var(--inv-fg); }
+.transcript .approval-actions + p { padding-top: 0; }
+.transcript .approval [aria-disabled="true"] { color: var(--fg-3); cursor: default; }
+.transcript .approval .btn.primary[aria-disabled="true"] { border-color: var(--line-2); background: var(--g-4); color: var(--fg-3); }
+.transcript .approval-line { margin: 0; color: var(--fg-3); font: var(--text-tab) / var(--leading-ui) var(--font-mono); }
+
+/* auth recovery under the newest auth error: a plain outlined block, grayscale */
+.transcript .auth-recovery { margin-top: var(--s-8); padding: var(--s-10) var(--s-14) var(--s-12); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); color: var(--fg-2); font: var(--text-label) / var(--leading-ui) var(--font-ui); }
+.transcript .auth-recovery h2 { margin: 0 0 var(--s-4); color: var(--fg-0); font-size: var(--text-label); font-weight: 600; }
+.transcript .auth-recovery p { margin: 0 0 var(--s-8); overflow-wrap: anywhere; }
+.transcript .auth-recovery code { color: var(--fg-1); font: var(--text-tab) / 1 var(--font-mono); }
+.transcript .auth-actions { display: flex; flex-wrap: wrap; gap: var(--s-8); margin-bottom: var(--s-8); }
+.transcript .auth-actions .btn { display: inline-flex; align-items: center; min-height: var(--control); padding-inline: var(--s-10); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); color: var(--fg-1); font: var(--text-tab) / 1 var(--font-ui); }
+.transcript .auth-actions .btn.primary { border-color: var(--inv-bg); background: var(--inv-bg); color: var(--inv-fg); }
+.transcript .auth-actions .btn[aria-disabled="true"] { color: var(--fg-3); cursor: default; }
+
+/* jump to latest: a plain outline control in its own lane */
+.transcript [data-part="jump-to-latest"] { min-height: var(--control); padding-inline: var(--s-10); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); background: var(--g-2); color: var(--fg-1); font: var(--text-tab) / 1 var(--font-ui); }
+
+.transcript-state { flex: 1 1 0; width: min(var(--reading), calc(100% - var(--s-48))); margin: 0 auto; padding-top: var(--s-24); color: var(--fg-2); font-size: var(--text-label); }
+.transcript-state p { margin: 0 0 var(--s-12); }
+
+@media (hover: hover) and (pointer: fine) {
+  .transcript [data-part="tool-header"]:hover [data-part="tool-phrase"],
+  .transcript [data-part="code-fence-head"] button:hover { color: var(--fg-0); }
+  .transcript [data-part="jump-to-latest"]:hover,
+  .transcript .approval .btn:not(.primary, [aria-disabled="true"]):hover { background: var(--hover); }
+}
+@media (max-width: 53rem) {
+  .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]),
+  .transcript > .turn-activity { width: calc(100% - var(--s-16) * 2); }
+  .transcript-state { width: calc(100% - var(--s-16) * 2); }
+  .transcript [data-part="tool-header"],
+  .transcript [data-part="code-fence-head"] button,
+  .transcript [data-part="item"][data-kind="error"] summary,
+  .transcript [data-part="tool-raw"] summary,
+  .transcript [data-part="jump-to-latest"],
+  .transcript .auth-actions .btn,
+  .transcript :is([data-part="tool-body"], [data-part="md-code-block"]) button { min-height: var(--s-40); }
+  .transcript .approval .btn { min-height: var(--touch); }
+  /* a failed step reads in full on a phone: the phrase wraps beside its mark, the error wraps */
+  .transcript [data-part="tool-header"]:has(> .compact-tool-error) > [data-part="tool-phrase"] { max-width: calc(100% - var(--s-24)); }
+  .transcript [data-part="tool"][data-state="failed"] > summary > [data-part="tool-phrase"],
+  .transcript .compact-tool-error { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+}
+/* a touch browser shows no scroll sign before a swipe, and a phone column cuts most lines: code wraps there.
+   a wrapped line hangs 2ch, so a diff's +/- column stays clear of the text */
+@media (max-width: 53rem), (pointer: coarse) {
+  .transcript [data-part="md-code-block"]:not([data-size="large"]) { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .transcript [data-part="md-code-block"]:not([data-size="large"]) > code { display: block; text-indent: 2ch hanging each-line; }
+}
+@media (pointer: coarse) {
+  .transcript [data-part="tool-header"],
+  .transcript [data-part="code-fence-head"] button,
+  .transcript [data-part="item"][data-kind="error"] summary,
+  .transcript [data-part="tool-raw"] summary { min-height: var(--touch); }
+}

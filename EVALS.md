@@ -47,7 +47,9 @@ the one-command flow:
 - repeats: `make eval TASK=record-crud N=3` runs each task `N` times
 - override the model: `make eval TASK=record-crud MODEL=provider/model`
   (default resolves from the account home settings)
-- an older achilles revision: `make eval ACHILLES_DIR=/path/to/old/checkout`
+- an older achilles revision: `make eval ACHILLES_DIR=/path/to/old/checkout`.
+  browser tasks drive the current UI, so an older checkout must be at or after
+  the UI cutover merge
 - a zeta revision: `make eval ZETA_REV=<sha>` (cloned into the cache and pinned)
 - keep the full private stack after the run: `make eval KEEP_EVAL=1`
 - compare with an earlier run: every run puts a "changes since" section after
@@ -178,14 +180,18 @@ a task is one json file in `evals/tasks/<id>.json`. fields:
   - `prompt` and `annotate`: send the `prompt` text to the chat over zeta's
     protocol.
   - `browser_prompt`: type the `prompt` into the real page in a browser and send
-    it from the page's composer. it can take:
+    it from the page's composer. the browser opens a page at its route; the home
+    page (route `/`, which is the Home view in the web app) opens at
+    `/pages/<id>`. an `approval_mode: "ask"` task starts achilles serve with
+    `ACHILLES_APPROVAL=ask`, so the page's chat asks. it can take:
     - `reload` (`{ on, tool?, nth? }`, `on` is `tool_start`, `assistant_delta`,
       or `approval_request`): reload the page once, at the `nth` matching zeta
       event of the turn.
     - `follow_up` (needs `reload`): text typed into the reloaded page while the
       turn may still run.
-    - `new_chat` (needs `reload`, no `follow_up`): click "new chat" on the
-      reloaded page and send this text there.
+    - `new_chat` (needs `reload`, no `follow_up`): click "New chat" on the
+      reloaded page, send this text there, then open the running chat again from
+      the sidebar.
     - `delivery_fault` (no `reload`): one fault on the page's socket to zeta for
       this send: `dropped`, `evicted_delivered`, `evicted_queued`,
       `evicted_unknown`, `closed_before_send`, or `closed_after_send`.

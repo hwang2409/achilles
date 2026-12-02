@@ -1,6 +1,6 @@
 import { inFlight, MAYBE_SENT, type QueuedMessage } from "./composer-machine";
 import type { ComposerImage } from "./images";
-import { createComposerDelivery, type ComposerDelivery, type DeliveryOptions } from "./useComposerDelivery";
+import { createComposerDelivery, type ComposerDelivery, type DeliveryOptions } from "./composerDelivery";
 /** a row that had not left for zeta when the page unloaded */
 export const NOT_SENT = "not sent before the page reloaded";
 

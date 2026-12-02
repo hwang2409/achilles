@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Transport } from "@fulcrum/zeta";
 import { holdAttached, parkedRows, readHeld, reclaimHeld, refreshParked, stopParked, StopError, subscribeParked, takeParkedEvent } from "./parked";
+import { forgetRowWrites } from "./rowState";
 import { controlledRetry } from "./session";
 import { teeRunEnds } from "./turnEnd";
 
@@ -9,6 +10,7 @@ let patches: string[] = [];
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   patches = [];
+  forgetRowWrites();
   sessionStorage.clear();
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => { patches.push(`${String(input)} ${String(init?.body)}`); return new Response(null, { status: 204 }); }) as typeof fetch;
 });

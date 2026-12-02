@@ -524,6 +524,34 @@ def test_cross_site_frame_request_does_not_start_a_rebuild(monkeypatch, tmp_path
     assert calls == [], "another site must not start a docker rebuild"
 
 
+def test_missing_bundle_frame_tells_its_host_and_echoes_no_request_input(
+    monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ACHILLES_HOME", str(tmp_path / "achilles"))
+    monkeypatch.setenv("ZETA_HOME", str(tmp_path / "zeta"))
+    _missing_bundle_revision(tmp_path / "achilles")
+    _fake_containers(monkeypatch, _build_outputs(), exit_codes=(1, 1, 1))
+    monkeypatch.setattr(page_build.shutil, "which", lambda _name: "/usr/bin/docker")
+
+    probe = "/api/pages/home/frame?probe=%3Cscript%3EMARKER"
+    cross_site = {"sec-fetch-site": "cross-site", "sec-fetch-dest": "iframe"}
+    with TestClient(homes.app(), base_url="http://127.0.0.1") as client:
+        # a cross-site frame finds no bundle; achilles' own frame finds a rebuild that fails
+        frames = [client.get(probe, headers=cross_site), client.get(probe)]
+    expected = (
+        "<!doctype html><meta charset='utf-8'><script>parent.postMessage("
+        '{"pageId": "home", "revision": 1, "frameError": "missing_artifact"}'
+        ",'*')</script>page artifact not found"
+    )
+    for frame in frames:
+        policy = frame.headers["content-security-policy"]
+        assert frame.status_code == 404
+        assert "sandbox allow-scripts" in policy and "allow-same-origin" not in policy
+        assert "frame-ancestors 'self'" in policy
+        assert "MARKER" not in frame.text
+        assert frame.text == expected
+
+
 # real container builds with a local package; no package registry is contacted
 _docker = shutil.which("docker")
 _real_docker = pytest.mark.skipif(

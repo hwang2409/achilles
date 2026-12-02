@@ -4,7 +4,7 @@ import os
 import tempfile
 from pathlib import Path
 
-_FIX = "set ZETA_HOME to a temp dir; run through bun scripts/real-zeta-gate.ts"
+_FIX = "set ZETA_HOME to a temp dir; run through bun scripts/gate/main.ts"
 
 
 def private_proof_home() -> Path:

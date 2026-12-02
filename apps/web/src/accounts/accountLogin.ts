@@ -1,5 +1,5 @@
 import type { ZetaClient } from "@fulcrum/zeta";
-import type { Connection } from "../zeta";
+import type { Connection } from "../zeta/connection";
 import { readAccounts, safeAccountId, type AccountCatalog } from "../zeta/accounts";
 
 export type LoginTarget = { provider: "claude" | "codex"; account?: string };

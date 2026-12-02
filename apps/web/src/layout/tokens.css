@@ -1,0 +1,156 @@
+/* achilles v2: monochrome, flat, hairline. one muted accent for state only. */
+@font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono-latin-wght-normal.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+  --g-0: light-dark(#ededed, #131313);
+  --g-1: light-dark(#f4f4f4, #171717);
+  --g-2: light-dark(#ffffff, #1c1c1c);
+  --g-3: light-dark(#f3f3f3, #232323);
+  --g-4: light-dark(#e7e7e7, #2b2b2b);
+  --line: light-dark(#e3e3e3, #2a2a2a);
+  --line-2: light-dark(#cfcfcf, #383838);
+  --fg-0: light-dark(#111111, #ececec);
+  --fg-1: light-dark(#262626, #cfcfcf);
+  --fg-2: light-dark(#5e5e5e, #9a9a9a);
+  --fg-3: light-dark(#686868, #878787);
+  --inv-bg: light-dark(#1d1d1d, #dedede);
+  --inv-fg: light-dark(#f5f5f5, #141414);
+  --accent: light-dark(#82652b, #b59d6e);
+  --accent-line: light-dark(#d4c6a6, #5a4f3a);
+  --scrim: light-dark(rgba(0,0,0,.18), rgba(0,0,0,.55));
+  --hover: var(--g-3);
+  /* a primary (inverted) button under the pointer */
+  --inv-hover: light-dark(#3a3a3a, #c2c2c2);
+  --focus: var(--fg-0);
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --text-status: 0.6875rem;
+  --text-meta: 0.71875rem;
+  --text-small: 0.75rem;
+  --text-tab: 0.78125rem;
+  --text-ui: 0.8125rem;
+  --text-label: 0.84375rem;
+  --text-reading: 0.9375rem;
+  --text-input: 1rem;
+  --text-heading: 1.25rem;
+  --text-title: 1.5rem;
+  --leading-ui: 1.45;
+  --leading-reading: 1.62;
+  --s-2: 0.125rem;
+  --s-4: 0.25rem;
+  --s-6: 0.375rem;
+  --s-8: 0.5rem;
+  --s-10: 0.625rem;
+  --s-12: 0.75rem;
+  --s-14: 0.875rem;
+  --s-16: 1rem;
+  --s-18: 1.125rem;
+  --s-20: 1.25rem;
+  --s-24: 1.5rem;
+  --s-28: 1.75rem;
+  --s-40: 2.5rem;
+  --s-48: 3rem;
+  --empty-offset: 19dvh;
+  --palette-offset: min(6rem, 12dvh);
+  --rule: 1px;
+  --radius-inline: 2px;
+  --radius-control: 3px;
+  --radius-panel: 4px;
+  --radius-dialog: 6px;
+  --icon: 1rem;
+  --icon-small: 0.875rem;
+  --tree-row: 2rem;
+  --palette-row: 2.125rem;
+  --control: 2rem;
+  --ribbon-control: 2rem;
+  --view-bar: 2.25rem;
+  --tab-bar: 2.5rem;
+  /* the status bar holds a control (the create mode toggle): a full control height, a touch target on narrow widths */
+  --status-control: var(--control);
+  --status-bar: calc(var(--status-control) + var(--rule));
+  --search-bar: 3rem;
+  --touch: 2.75rem;
+  --wait-label: 4.5rem;
+  --ribbon: 2.75rem;
+  --sidebar: 16.5rem;
+  --tab-width: 13.125rem;
+  --tab-min: 6.25rem;
+  --reading: 45rem;
+  --page-chat: 24.5rem;
+  --page-chat-min: 18rem;
+  --settings-nav: 13.75rem;
+  --settings-width: 42.5rem;
+  --empty-width: 27.5rem;
+  --palette-width: 40rem;
+  --select-width: 8.25rem;
+  --menu-width: 11rem;
+  --panel-width: 30rem;
+  --hint-column: 4rem;
+  --compose-padding: var(--s-16);
+  --duration-instant: 0s;
+  /* fulcrum's transcript parts in the same grays; failures show by weight, never by hue */
+  --fulcrum-bg: var(--g-2);
+  --fulcrum-fg: var(--fg-1);
+  --fulcrum-muted: var(--fg-2);
+  --fulcrum-surface: var(--g-3);
+  --fulcrum-border: var(--line);
+  --fulcrum-accent: var(--fg-0);
+  --fulcrum-danger: var(--fg-0);
+  --fulcrum-ok: var(--fg-2);
+  --fulcrum-warn: var(--fg-0);
+  --fulcrum-live: var(--fg-2);
+  --fulcrum-cursor: var(--fg-0);
+  --fulcrum-font: var(--font-mono);
+  --fulcrum-measure: var(--reading);
+  --fulcrum-gap: var(--s-12);
+  --fulcrum-ui-added: var(--fg-0);
+  --fulcrum-ui-removed: var(--fg-3);
+  --fulcrum-ui-number: var(--fg-2);
+  --fulcrum-ui-path: var(--fg-1);
+  --fulcrum-ui-pattern: var(--fg-0);
+  --fulcrum-ui-type: var(--fg-2);
+  --fulcrum-tok-keyword: var(--fg-0);
+  --fulcrum-tok-function: var(--fg-0);
+  --fulcrum-tok-type: var(--fg-0);
+  --fulcrum-tok-tag: var(--fg-0);
+  --fulcrum-tok-string: var(--fg-2);
+  --fulcrum-tok-number: var(--fg-1);
+  --fulcrum-tok-constant: var(--fg-1);
+  --fulcrum-tok-attribute: var(--fg-1);
+  --fulcrum-tok-variable: var(--fg-1);
+  --fulcrum-tok-regexp: var(--fg-2);
+  --fulcrum-tok-operator: var(--fg-2);
+  --fulcrum-tok-punctuation: var(--fg-2);
+  --fulcrum-tok-comment: var(--fg-3);
+  --fulcrum-tok-inserted: var(--fg-0);
+  --fulcrum-tok-deleted: var(--fg-3);
+  --fulcrum-ansi-black: var(--fg-3);
+  --fulcrum-ansi-red: var(--fg-0);
+  --fulcrum-ansi-green: var(--fg-1);
+  --fulcrum-ansi-yellow: var(--fg-1);
+  --fulcrum-ansi-blue: var(--fg-1);
+  --fulcrum-ansi-magenta: var(--fg-1);
+  --fulcrum-ansi-cyan: var(--fg-1);
+  --fulcrum-ansi-white: var(--fg-1);
+  --fulcrum-ansi-bright-black: var(--fg-2);
+  --fulcrum-ansi-bright-red: var(--fg-0);
+  --fulcrum-ansi-bright-green: var(--fg-0);
+  --fulcrum-ansi-bright-yellow: var(--fg-0);
+  --fulcrum-ansi-bright-blue: var(--fg-0);
+  --fulcrum-ansi-bright-magenta: var(--fg-0);
+  --fulcrum-ansi-bright-cyan: var(--fg-0);
+  --fulcrum-ansi-bright-white: var(--fg-0);
+}
+:root[data-theme="light"] { color-scheme: light; }
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] { color-scheme: light; }
+}
+/* compact density on fine pointers keeps 32px hit boxes; coarse pointers get full touch targets */
+@media (pointer: coarse) {
+  :root { --tree-row: var(--touch); --control: var(--touch); --ribbon-control: var(--touch); }
+}
+/* narrow widths (the shell's one-column layout) give the status bar's control a touch target */
+@media (max-width: 53rem) {
+  :root { --status-control: var(--touch); }
+}

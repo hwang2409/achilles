@@ -13,7 +13,7 @@ const output = (text: string, extra: Partial<ToolBodyProps["output"]> = {}): Too
   version: 1, length: text.length, bytes: text.length, lines: text.split("\n").length, retainedBytes: text.length,
   omission: null, protocolTruncated: false, *chunks() { yield { start: 0, line: 0, text }; }, ...extra,
 });
-const item = (arguments_: unknown): ToolItem => ({ id: "tool", type: "tool", tool_call: { id: "call", name: "list_books", arguments: arguments_ }, output: output("[]"), active: false, is_error: false, canceled: false, version: 1 });
+const item = (arguments_: unknown): ToolItem => ({ id: "tool", type: "tool", tool_call: { id: "call", name: "list_books", arguments: arguments_ as Record<string, unknown> }, output: output("[]"), active: false, is_error: false, canceled: false, version: 1 });
 
 afterEach(cleanup);
 
@@ -180,7 +180,7 @@ describe("a tool call is one quiet line", () => {
     store.dispatch({ type: "tool_start", tool_call: call, ...(view ? { view } : {}) });
     store.dispatch({ type: "tool_end", tool_call: call, tool_result: { tool_call_id: call.id, content, is_error }, ...(view ? { view: { ...view, durationMs: 1234 } } : {}) });
     const id = "tool:call";
-    const mounted = render(React.createElement(RunProvider, { store }, React.createElement(ToolDisclosure, { sessionId: "s" }, React.createElement(CompactTool, { id }))));
+    const mounted = render(React.createElement(RunProvider, { store }, React.createElement(ToolDisclosure, { sessionId: "s", children: React.createElement(CompactTool, { id }) })));
     return { mounted, header: mounted.container.querySelector<HTMLElement>('[data-part="tool-header"]')! };
   };
 
@@ -202,7 +202,7 @@ describe("a tool call is one quiet line", () => {
   test.each(cases)("a failed %s shows its failure verb, mark, and plain error line while closed", (name, args, _content, _phrase, failed) => {
     const { header } = mount(name, args, "boom: no such file", true);
     expect(header.querySelector('[data-part="tool-status"][data-status="failed"]')?.getAttribute("aria-label")).toBe("Failed");
-    expect(header.querySelector(".compact-tool-error")?.textContent).toBe("Boom: no such file");
+    expect(header.querySelector(".compact-tool-error")?.textContent).toBe("boom: no such file");
     expect(header.querySelector('[data-part="tool-phrase"]')?.textContent).toBe(failed);
     expect(header.textContent).not.toMatch(/\bdone\b|\d\s*ms\b/);
   });

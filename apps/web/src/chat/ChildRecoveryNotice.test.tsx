@@ -4,8 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createRunStore } from "@fulcrum/core";
 import { Fallback, Notification, RunProvider, Timeline } from "@fulcrum/react";
 import { fromZetaEvent, fromZetaHistory } from "@fulcrum/zeta";
-import { stamp } from "../agents/AgentRunDetail";
-import { withChildRecovery } from "./ChildRecoveryNotice";
+import { stamp, withChildRecovery } from "./ChildRecoveryNotice";
 const { act, cleanup, render } = await import("@testing-library/react");
 
 afterEach(() => { cleanup(); document.body.replaceChildren(); });

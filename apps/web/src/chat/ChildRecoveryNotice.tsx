@@ -1,9 +1,10 @@
 import type { ComponentType } from "react";
 import type { RunItem } from "@fulcrum/core";
 import { useItem } from "@fulcrum/react";
-import { stamp } from "../agents/AgentRunDetail";
-import { displayControl } from "../agents/childControls";
 
+export const stamp = (time: number) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+// one line of zeta text: no control or format characters, bounded
+const displayControl = (value: string, limit: number) => value.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, limit);
 const kinds = new Set(["child_suspended", "child_recovered"]);
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 type Notice = { kind: string; text: string; next?: number };

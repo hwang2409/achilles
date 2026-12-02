@@ -1,7 +1,7 @@
 import { fromZetaEvent, fromZetaHistory, statusTurnOutcome, type SessionLease, type ZetaClient } from "@fulcrum/zeta";
 import type { RunEvent } from "@fulcrum/core";
-import { sessionOwned } from "../chat/continuation";
 import { supportsFeature } from "./connection";
+import { UNREAD_DROPS } from "./message";
 
 type Status = { session?: { session_id: string } | null; state: "idle" | "running" | "tool"; pending_approvals?: Array<{ request_id: string; tool_call: unknown; delegated: boolean; resolution_pending?: string }>; last_turn_outcome?: { turn_id?: unknown; reason?: unknown } | null };
 
@@ -70,7 +70,13 @@ export function creationApprovalMode(serverMode: string | null | undefined, auto
   return serverMode === "ask" || !autoApproveDefault ? "ask" : "allow";
 }
 
-export class SessionNotFoundError extends Error {}
+/** zeta cannot open this chat: deleted, or (`otherProject`) outside this serve's project and not held by it. */
+export class SessionNotFoundError extends Error {
+  constructor(readonly otherProject = false) { super(otherProject ? "this chat belongs to another project" : "this chat no longer exists"); }
+}
+export class SessionOwnedError extends Error {
+  constructor() { super("session_owned"); }
+}
 /** zeta refuses `resume` (-32014, `data.code: "session_controlled"`) while another client, such as another tab, holds the chat. */
 export class SessionControlledError extends Error {
   constructor(readonly sessionId: string) { super("this chat is open or kept running in another tab."); }
@@ -100,8 +106,8 @@ export async function openHomeSession(client: ZetaClient, id: string, credential
       break;
     } catch (caught) {
       const { code: reason, session_id: refusedId } = (caught as { data?: { code?: string; session_id?: string } }).data ?? {};
-      if (reason === "session_not_found") throw new SessionNotFoundError("this chat no longer exists");
-      if (reason === "session_owned") throw new Error(sessionOwned);
+      if (reason === "session_not_found" || reason === "session_out_of_scope") throw new SessionNotFoundError(reason === "session_out_of_scope");
+      if (reason === "session_owned") throw new SessionOwnedError();
       const refusal = swapRefusal(caught);
       if (refusal !== caught) throw refusal;
       if (reason === "session_controlled") {
@@ -132,6 +138,32 @@ const terminal = (id: string, status: Status): RunEvent[] => {
   const outcome = status.session?.session_id === id ? statusTurnOutcome(status.last_turn_outcome) : undefined;
   return [{ type: "run_end", ...(outcome === "cancelled" || outcome === "disconnected" ? { outcome } : {}) }];
 };
+
+type Row = { event?: unknown; role?: unknown; status?: unknown; reason?: unknown; tool_result?: unknown; content?: unknown } | null;
+const rowText = (row: Row) => Array.isArray(row?.content) ? row.content.map((block: { type?: unknown; text?: unknown } | null) => block?.type === "text" && typeof block.text === "string" ? block.text : "").join("") : "";
+
+/**
+ * The composer resends a steer zeta dropped unread (UNREAD_DROPS) as a new message, and live that resend takes over
+ * the steer's row. Zeta's history has no link between the drop and the resend, so a drop whose text the next user row
+ * repeats was delivered by that row and is not shown. fulcrum folds only `turn_end` drops this way; zeta also drops an
+ * unread steer as `disconnect` when it starts no next turn, with the browser still connected.
+ * shortcut: within one load's rows, as fulcrum's own fold.
+ */
+function withoutResentDrops(rows: unknown[]): unknown[] {
+  const resent = new Set<unknown>();
+  let pending: { row: unknown; text: string }[] = [];
+  for (const value of rows) {
+    const row = value as Row;
+    if (row?.event === "delivery_status" && row.status === "dropped" && UNREAD_DROPS.has(row.reason)) pending.push({ row, text: rowText(row) });
+    else if (row?.event === undefined && row?.role === "user" && row.tool_result == null) {
+      const text = rowText(row);
+      const matched = pending.filter((drop) => drop.text === text);
+      for (const drop of matched) resent.add(drop.row);
+      pending = matched.length ? pending.filter((drop) => drop.text !== text) : [];
+    }
+  }
+  return resent.size ? rows.filter((row) => !resent.has(row)) : rows;
+}
 
 type Joined = { messages?: unknown[]; next_before: number | null; history_validator: { repair_generation?: string | null }; status: Status };
 
@@ -193,7 +225,7 @@ export async function loadSession(client: ZetaClient, id: string, current: () =>
         status = { ...status, session: read.session, last_turn_outcome: read.last_turn_outcome };
       }
       const rows = [...(cursor === null ? [] : older!.rows), ...(joined.messages ?? [])];
-      return [...fromZetaHistory(rows), ...statusEvents(id, status), ...terminal(id, status)];
+      return [...fromZetaHistory(withoutResentDrops(rows)), ...statusEvents(id, status), ...terminal(id, status)];
     };
     for (;;) {
       try {

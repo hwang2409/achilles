@@ -38,7 +38,7 @@ export async function joinPagesProject(client: ZetaClient, root: string, wait = 
       if (inside && typeof data.detail === "string") readableProjects.set(client, data.detail);
       const line = inside
         ? `achilles chats join zeta project ${String(data.detail)}: it is registered on a folder that contains ${root}, so "${PAGES_PROJECT_NAME}" was not created`
-        : `achilles chats stay outside a zeta project: project_init for ${root} failed (${String(data?.reason ?? code ?? error)})`;
+        : `achilles chats stay outside a zeta project: project_init for ${root} failed (${data?.reason === "inside_git_repository" ? data.reason : typeof code === "number" ? code : "unknown"})`;
       warnOnce(line);
       return null;
     }
@@ -75,7 +75,7 @@ let running: Promise<MoveResult | "done" | null> | null = null;
  */
 export function moveOldChats(projectId: string, open: () => Promise<ZetaClient>, prepare = prepareOnServer): Promise<MoveResult | "done" | null> {
   running ??= moveOnce(projectId, open, prepare)
-    .catch((error) => { warnOnce(`achilles could not move old chats into zeta project ${projectId}: ${String(error)}`); return null; })
+    .catch(() => { warnOnce(`achilles could not move old chats into zeta project ${projectId}`); return null; })
     .finally(() => { running = null; });
   return running;
 }
@@ -83,6 +83,7 @@ export function moveOldChats(projectId: string, open: () => Promise<ZetaClient>,
 async function moveOnce(projectId: string, open: () => Promise<ZetaClient>, prepare: typeof prepareOnServer): Promise<MoveResult | "done" | null> {
   const prepared = await prepare(projectId);
   if (prepared.done === true || typeof prepared.not_configured === "string") return "done";
+  // this reason comes from the local backup preparation, not from a zeta RPC.
   if (typeof prepared.refused === "string") { warnOnce(`achilles old chats stay outside zeta project ${projectId}: ${prepared.refused}`); return null; }
   const ids = Array.isArray(prepared.sessions) ? prepared.sessions.filter((id): id is string => typeof id === "string") : [];
   if (!ids.length) return null;
@@ -98,21 +99,21 @@ async function moveOnce(projectId: string, open: () => Promise<ZetaClient>, prep
         if (kind === "closed") { result.skipped.push(...ids.slice(index)); break; }
         if (IN_USE.has(code as number)) { result.skipped.push(id); continue; }
         result.failed.push(id);
-        warnOnce(`achilles could not open old chat ${id} to move it into zeta project ${projectId}: ${String(error)}`);
+        warnOnce(`achilles could not open old chat ${id} to move it into zeta project ${projectId}`);
         continue;
       }
       try {
         const out = await client.request("slash_run", { session_id: id, text: "/project init" }, { timeoutMs: MIGRATION_TIMEOUT_MS }) as { text?: unknown } | null;
         if (String(out?.text ?? "").includes(`(${projectId})`)) result.moved.push(id);
-        else { result.failed.push(id); warnOnce(`achilles old chat ${id} did not join zeta project ${projectId}: ${String(out?.text)}`); }
-      } catch (error) {
+        else { result.failed.push(id); warnOnce(`achilles old chat ${id} did not join zeta project ${projectId}`); }
+      } catch {
         result.failed.push(id);
-        warnOnce(`achilles could not move old chat ${id} into zeta project ${projectId}: ${String(error)}`);
+        warnOnce(`achilles could not move old chat ${id} into zeta project ${projectId}`);
       }
     }
   } finally {
     // gives the last session back; a close error must not hide what happened above
-    try { client.close(); } catch (error) { console.warn(`achilles migration socket did not close: ${String(error)}`); }
+    try { client.close(); } catch { console.warn("achilles migration socket did not close"); }
   }
   if (result.moved.length) console.info(`achilles moved ${result.moved.length} old chats into zeta project ${projectId}${result.skipped.length ? `; ${result.skipped.length} in use, tried again on a later connect` : ""}`);
   // the server tries these last, so a chat that always fails cannot hold back the rest

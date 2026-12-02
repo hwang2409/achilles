@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { ACCOUNT_LIST_IDLE_FEATURE, type Connection } from "../zeta";
+import { ACCOUNT_LIST_IDLE_FEATURE } from "../zeta/accounts";
+import type { Connection } from "../zeta/connection";
 import { createAccountLogin } from "./accountLogin";
 
 // the review's bound; these tests never reach it
@@ -30,7 +31,7 @@ function setup(start: unknown, status: unknown = { state: "succeeded" }, cancel:
   } as unknown as Connection["client"];
   const login = createAccountLogin({
     get client() { return connected ? client : null; },
-    get state() { return connected ? { phase: "connected", authority } : { phase: "connecting" }; },
+    get state() { return connected ? { phase: "connected" as const, authority } : { phase: "connecting" as const, attempt: 0, lost: false }; },
     async takeControl() { calls.push(["take", {}]); authority = "controller"; return null; },
   }, () => { calls.push(["open", {}]); return blocked ? null : popup; }, 25);
   const drop = () => { connected = false; listeners.forEach(fn => fn()); };
@@ -79,7 +80,7 @@ test.each([
     }
     expect((await receipt(h)).state).toBe(expected);
     expect(h.calls).toEqual([["open", {}], ["take", {}], ["login_start", { provider: "claude" }],
-      ...extra.map(method => [method, { provider: "claude" }]), ["account_list", {}]]);
+      ...extra.map((method): [string, object] => [method, { provider: "claude" }]), ["account_list", {}]]);
     expect(h.popup.closed).toBe(!extra.length);
   } finally { h.login.stop(); }
 });
