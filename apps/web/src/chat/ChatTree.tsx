@@ -1,20 +1,22 @@
 import { useSyncExternalStore } from "react";
 import { Button } from "../layout/Button";
-import { chatDestination, type Destination } from "../layout/destinations";
+import { archivedChats, chatDestination, type Destination } from "../layout/destinations";
 import { RouteLink, type OpenDestination } from "../layout/RouteLink";
 import { useShowMore } from "../layout/focus";
+import { archivedCount } from "../pages/PageTree";
 import type { CatalogRow, ChatCatalogOwner, ChatList } from "./chatCatalogOwner";
 
 export const useChatCatalog = (owner: ChatCatalogOwner) => useSyncExternalStore(owner.subscribe, owner.getSnapshot);
 
 export const rowDestination = (row: CatalogRow) => chatDestination(row.sessionId, row.title);
 
-/** The Chats group's rows: live, paged, with other-project chats greyed and noted instead of opened. */
-export function ChatTree({ list, rows, active, open, more, reload, hidden }: {
-  list: ChatList; rows: CatalogRow[]; active: Destination; open: OpenDestination;
+/** The Chats group's rows: live, paged, with other-project chats greyed and noted instead of opened, then the way to archived chats. */
+export function ChatTree({ list, rows, archived, active, open, more, reload, hidden }: {
+  list: ChatList; rows: CatalogRow[]; archived: ChatList; active: Destination; open: OpenDestination;
   more: () => void; reload: () => void; hidden: boolean;
 }) {
   const showMore = useShowMore(rows.length, list.more, more);
+  const archivedLabel = archivedCount(archived.chats.length, archived.next);
   return <ul ref={showMore.list} id="sidebar-chat" hidden={hidden} aria-label="Chats" aria-busy={list.phase === "loading"}>
     {rows.map((row) => {
       const item = rowDestination(row);
@@ -44,6 +46,11 @@ export function ChatTree({ list, rows, active, open, more, reload, hidden }: {
       <Button className="row tree-more" onClick={showMore.more} aria-disabled={list.more === "loading"}>
         {list.more === "loading" ? "Loading more…" : list.more === "error" ? "Could not load more · Retry" : "Show more"}
       </Button>
+    </li>}
+    {archivedLabel && <li>
+      <RouteLink item={archivedChats} open={open} className="row tree-more" aria-current={active.path === archivedChats.path ? "page" : undefined}>
+        <span className="t">{archivedLabel}</span>
+      </RouteLink>
     </li>}
   </ul>;
 }

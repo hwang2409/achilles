@@ -4,7 +4,7 @@ import { createNotifier, focusApproval, type Note } from "./notify";
 
 const row = (state: ApiChat["last_state"], version: number, id = "s1"): ApiChat => ({
   session_id: id, purpose: "chat", page_id: "home", page_title: "home", title: "fixture chat", first_title: null,
-  updated_at: "2026-01-01", last_state: state, state_version: version,
+  updated_at: "2026-01-01", last_state: state, state_version: version, archived_at: null,
 });
 
 function tab(show = { on: true }) {

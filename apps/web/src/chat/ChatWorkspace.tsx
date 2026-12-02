@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Button } from "../layout/Button";
 import { ViewHeader } from "../layout/ViewHeader";
 import { chatDestination, chatIdOf, type Destination } from "../layout/destinations";
 import type { OpenDestination } from "../layout/RouteLink";
@@ -9,13 +10,16 @@ import { useComposerDelivery } from "../composer/useComposerDelivery";
 import type { ComposerAccess } from "../composer/composerOwner";
 import { newChatKey } from "../composer/chatCreation";
 import { BuildReceipt } from "../pages/BuildReceipt";
+import { useWrite } from "../pages/PagePanel";
+import { archivedOn } from "../pages/PageView";
 import type { BuiltPage } from "../pages/buildActivity";
 import { createApprovalDecider } from "../zeta/approvals";
 import type { Connection } from "../zeta/connection";
 import type { ActiveChatOwner, ActiveChatSnapshot } from "./activeChatOwner";
+import type { ApiChat } from "./chatCatalogOwner";
 import { ApprovalContext, type Approvals } from "./ApprovalActions";
 import { authErrorRow, AuthRecoveryContext, type AuthRecoveryTarget } from "./AuthRecovery";
-import { ChatMenu } from "./ChatMenu";
+import { archiveChat, ChatMenu } from "./ChatMenu";
 import { ChatTranscript } from "./ChatTranscript";
 import { useActiveChat } from "./useActiveChat";
 
@@ -43,26 +47,50 @@ function writeReason(view: ConnectionView, chat: ActiveChatSnapshot, ready: Read
   return "opening the chat";
 }
 
+/** An archived chat's tab: it still opens and sends (a send restores it); Restore puts it back in Chats at its old place. */
+function ArchivedNotice({ sessionId, at }: { sessionId: string; at: string }) {
+  const write = useWrite();
+  return <div className="notice"><p>{archivedOn(at)} · hidden from Chats. A new message restores it.{write.error && <><br /><span role="alert">{write.error}</span></>}</p>
+    <Button className="btn" aria-disabled={write.pending || undefined} onClick={() => void write.run(() => archiveChat(sessionId, false))}>{write.pending ? "Restoring…" : "Restore"}</Button>
+  </div>;
+}
+
+/** A chat zeta no longer has: nothing to read or send, so instead of a composer it offers to take the row out of Chats. */
+function GoneChat({ sessionId, archived }: { sessionId: string; archived: boolean }) {
+  const write = useWrite();
+  return <section className="empty"><div className="box">
+    <h1>This chat no longer exists</h1>
+    {!archived && <Button className="empty-action" aria-disabled={write.pending || undefined} onClick={() => void write.run(() => archiveChat(sessionId, true))}>{write.pending ? "Archiving…" : "Archive chat"}</Button>}
+    {write.error && <p role="alert">{write.error}</p>}
+  </div></section>;
+}
+
 /** A chat tab: the app's one active-chat owner follows the tab's session, so other tabs hold no session. A new-chat tab
- * becomes its chat's tab (`replace`) once its first send settles; its composer slot stays mounted until then. */
-export function ChatWorkspace({ item, close, replace, owner, connection, view, keys, build, writable }: {
+ * becomes its chat's tab (`replace`) once its first send settles; its composer slot stays mounted until then. `row`: the
+ * chat's catalog row (listed or archived), null while unknown. */
+export function ChatWorkspace({ item, close, replace, owner, connection, view, keys, build, writable, row }: {
   item: Destination; close: OpenDestination; writable: boolean; replace: (from: Destination, to: Destination) => void;
   owner: ActiveChatOwner; connection: Connection; view: ConnectionView; keys: ComposerKeys; build?: (page: BuiltPage) => void;
+  row: ApiChat | null;
 }) {
   const sessionId = chatIdOf(item);
-  const ready = shownChat(useActiveChat(owner), sessionId, NEW_CHAT_PAGE);
+  const chat = useActiveChat(owner);
+  const ready = shownChat(chat, sessionId, NEW_CHAT_PAGE);
+  const archivedAt = row?.archived_at ?? null;
+  const gone = writable && row && chat.phase === "missing" && chat.sessionId === sessionId && !chat.otherProject;
   // a named chat's page comes from its first open, and stays through reconnects so the slot (and its draft) stays mounted
   const pages = useRef(new Map<string, string>());
   if (sessionId && ready) pages.current.set(sessionId, ready.pageId);
   const pageId = sessionId === null ? NEW_CHAT_PAGE : pages.current.get(sessionId) ?? null;
   return <>
     <ViewHeader title={item.title}>
-      <ChatMenu id="chat-menu" item={item} close={close} writable={writable} />
+      <ChatMenu id="chat-menu" item={item} close={close} writable={writable} archived={!!archivedAt} />
     </ViewHeader>
     <ConnectionNotice connection={connection} view={view} />
-    <ChatPane owner={owner} connection={connection} view={view} keys={keys} pageId={pageId} sessionId={sessionId} build={build}
+    {sessionId && archivedAt && <ArchivedNotice sessionId={sessionId} at={archivedAt} />}
+    {gone ? <GoneChat sessionId={sessionId} archived={!!archivedAt} /> : <ChatPane owner={owner} connection={connection} view={view} keys={keys} pageId={pageId} sessionId={sessionId} build={build}
       autoFocus={sessionId === null && matchMedia("(pointer: fine)").matches}
-      adopt={(chat) => replace(item, chatDestination(chat.sessionId, chat.title))} />
+      adopt={(chat) => replace(item, chatDestination(chat.sessionId, chat.title))} />}
   </>;
 }
 

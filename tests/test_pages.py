@@ -233,6 +233,27 @@ def test_chats_from_before_from_pane_keep_their_page_panes(tmp_path):
     assert sorted(row["session_id"] for row in listed) == ["build", "notes-chat", "plain"]
 
 
+def test_existing_database_gains_chat_archived_at_and_keeps_its_chats(tmp_path):
+    root = tmp_path / "achilles"
+    store = PageStore(root)
+    store.register_chat("home", "first")
+    store.register_chat("home", "second", from_pane=True)
+    database = root / "achilles.sqlite3"
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE chat SET message_sent=1,title=session_id")
+        if "archived_at" in {row[1] for row in db.execute("PRAGMA table_info(chat)")}:
+            db.execute("ALTER TABLE chat DROP COLUMN archived_at")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+
+    PageStore(root)
+
+    with sqlite3.connect(database) as db:
+        assert "archived_at" in {row[1] for row in db.execute("PRAGMA table_info(chat)")}
+        rows = db.execute("SELECT session_id,title,archived_at FROM chat ORDER BY session_id")
+        assert rows.fetchall() == [("first", "first", None), ("second", "second", None)]
+        assert db.execute("PRAGMA user_version").fetchone()[0] == version
+
+
 def test_old_database_migrates_in_place_with_backup_and_non_page_data(tmp_path, capsys):
     database = tmp_path / "achilles.sqlite3"
     shutil.copy(Path(__file__).parent / "fixtures/old-block-achilles.sqlite3", database)
