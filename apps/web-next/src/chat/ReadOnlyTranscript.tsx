@@ -1,4 +1,5 @@
 import type { createRunStore } from "@fulcrum/core";
+import { storeToolView } from "@fulcrum/core/internal";
 import { Fallback, RunProvider, subAgentRow, Timeline, toolSummary, useItem, useItemSelector, useRunStatus, type Renderers, type TimelineViewport, type ToolItem } from "@fulcrum/react";
 import { createContext, useContext, useSyncExternalStore, type ComponentProps } from "react";
 import type { ComposerDelivery } from "../composer/composerDelivery";
@@ -21,7 +22,10 @@ function ReadApproval({ id }: { id: string }) {
     const decision = item.ended.type === "approval_end" && item.ended.decision ? DECISION[item.ended.decision] : "decided";
     return <p className="approval-line" data-part="approval" data-id={id} data-state="done">{name} {decision}</p>;
   }
-  const command = toolSummary({ tool_call, view } as ToolItem);
+  // the request holds zeta's wire view (a diff or file as a string); the summary reads stored text, as fulcrum's own Approval
+  let command: string | undefined;
+  try { command = toolSummary({ tool_call, view: storeToolView(view) } as ToolItem); }
+  catch { /* a summary that cannot be drawn never takes the answers with it */ }
   return <section className="approval" data-part="approval" data-id={id} data-state="pending" role="status" aria-label={`Waiting for approval to run ${name}`}>
     <header><span className="attention">approval needed</span><span>{name}</span></header>
     {command && <pre className="approval-command"><code>{command}</code></pre>}
