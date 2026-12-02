@@ -60,6 +60,7 @@ export function App({ catalog, pages, page, chat, connection }: {
   const shownChat = useChatRowSync({ catalog, chat, snapshot: chatState, chats: list.chats, connection, reloadPages: pages.reload });
   useChatNotifications(list.chats, (item) => navigateToContent(item), shownChat);
   const chatId = chatIdOf(active);
+  // shortcut: only loaded archived pages are searched, so an archived chat past them opens with no notice (a send still restores it); add a by-id read if that matters.
   const chatRow = list.chats.find((row) => row.session_id === chatId) ?? archived.chats.find((row) => row.session_id === chatId) ?? null;
   // another project's chat (a greyed row, or one zeta refused to open) is read-only here: its menu has no Rename
   const otherProject = rows.find((row) => row.sessionId === chatId)?.usable === false
