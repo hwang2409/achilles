@@ -52,7 +52,8 @@ kbd { font: var(--text-meta)/1 var(--font-ui); letter-spacing: .06em; color: var
 .tabs-label { display: none; font-size: inherit; }
 .row .t, .tab .t, .mobile-title, .pal .t, .vh h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .t, .pal .t { flex: 1; }
-.row .m { flex: 0 1 auto; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); }
+.row .m, .pal .m { flex: 0 1 auto; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .m { font-size: var(--text-meta); }
 .row .m:not(.attention) { color: var(--fg-3); }
 .row[aria-current] { background: var(--g-4); color: var(--fg-0); }
 .row[aria-disabled="true"] { color: var(--fg-3); cursor: default; }

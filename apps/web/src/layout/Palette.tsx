@@ -83,10 +83,11 @@ export function Palette({ close, open, catalog, pages, findPages, actions = [] }
           const { item, row, page, action } = option;
           const start = term ? item.title.toLowerCase().indexOf(term) : -1;
           return <li className="r" id={optionId(i)} role="option" aria-selected={i === index} aria-disabled={row && !row.usable ? true : undefined}
+            aria-label={row?.twin && row.twin !== row.meta ? `${row.title} ${row.meta} (${row.twin})` : undefined}
             key={item.path} onClick={() => choose(option)}>
             <Icon small name={item.kind === "page" ? "file" : item.kind === "chat" ? "chat" : "cmd"} />
             <span className="t">{start >= 0 ? <>{item.title.slice(0, start)}<strong>{item.title.slice(start, start + term.length)}</strong>{item.title.slice(start + term.length)}</> : item.title}</span>
-            <span className="m">{action?.meta ?? (row && (!row.usable || row.twin) ? row.meta : page?.meta ?? item.kind)}</span>
+            <span className="m">{action?.meta ?? row?.meta ?? page?.meta ?? item.kind}</span>
           </li>;
         })}
       </ul>
