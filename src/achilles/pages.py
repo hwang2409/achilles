@@ -510,12 +510,14 @@ def _add_page_packages(db: sqlite3.Connection, database: Path) -> None:
 
 
 PAGE_EVENT_LIMIT = 100
-# job names whose newest finished run failed; `p` is the page row
-FAILING_JOBS_SQL = (
-    "(SELECT COUNT(*) FROM (SELECT status, row_number() OVER "
+# each failing job's newest finished run (a failed one); format `page` with the page id SQL
+FAILING_RUNS_SQL = (
+    "SELECT id FROM (SELECT id, status, row_number() OVER "
     "(PARTITION BY name ORDER BY created_at DESC,id DESC) n FROM page_job "
-    "WHERE page_id=p.id AND status IN ('succeeded','failed')) WHERE n=1 AND status='failed')"
+    "WHERE page_id={page} AND status IN ('succeeded','failed')) WHERE n=1 AND status='failed'"
 )
+# the number of failing jobs; `p` is the page row
+FAILING_JOBS_SQL = f"(SELECT COUNT(*) FROM ({FAILING_RUNS_SQL.format(page='p.id')}))"
 PAGE_EVENT_DETAIL_CHARS = 4000
 TRUNCATED = "… [truncated]"
 

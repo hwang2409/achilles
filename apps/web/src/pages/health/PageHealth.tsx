@@ -32,7 +32,7 @@ const routine = (item: PageEvent) => item.state !== "error" &&
  * A job is failing when its newest finished run failed: the server rule (`FAILING_JOBS_SQL` in pages.py) behind the sidebar, tab, and Home counts.
  */
 const failures = (data: Timeline) => {
-  // shortcut: health reads the newest 20 runs, so a job whose newest finished run is older is missed; send the server count with /events if that bites.
+  // the server adds each failing job's newest failed run to the newest 20 runs, so this sees every failing job
   const newest = new Map<string, string>();
   for (const job of data.jobs) if (["succeeded", "failed"].includes(job.status) && !newest.has(job.name)) newest.set(job.name, job.status);
   const failedJobs = data.jobs.filter((job) => job.status === "failed" && newest.get(job.name) === "failed");

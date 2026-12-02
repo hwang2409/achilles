@@ -59,9 +59,10 @@ test("the first unretried failure opens by default, even when a newer failure wa
 });
 
 test("the failing count uses the server rule: a job fails when its newest finished run failed, not per failed run", async () => {
-  // job-a: newest three runs failed, the oldest succeeded; job-b: failed, then succeeded (newest first, as the server sends them)
+  // job-a: a queued retry, then three failed runs, the oldest succeeded; job-b: failed, then succeeded (newest first, as the server sends them)
+  // the queued run is not finished, so job-a still fails
   const run = (id: string, name: string, status: string, ago: number) => job(id, status, { name, created_at: now - ago, updated_at: now - ago + 1 });
-  const jobs = [run("b2", "job-b", "succeeded", 10), run("a4", "job-a", "failed", 20), run("a3", "job-a", "failed", 30),
+  const jobs = [run("a5", "job-a", "queued", 5), run("b2", "job-b", "succeeded", 10), run("a4", "job-a", "failed", 20), run("a3", "job-a", "failed", 30),
     run("b1", "job-b", "failed", 40), run("a2", "job-a", "failed", 50), run("a1", "job-a", "succeeded", 60)];
   serve((call) => route(call, () => Response.json(timeline({ jobs }))));
   const view = render(createElement(PageHealth, { pageId: "p1" }));
