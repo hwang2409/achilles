@@ -7,6 +7,7 @@ import { createRunStore, resolveToolView } from "@fulcrum/core";
 import { RunProvider, Timeline } from "@fulcrum/react";
 import { zetaTools } from "@fulcrum/zeta";
 import { CompactTool, ToolDisclosure } from "./CompactTool";
+import type { GroupCall } from "./toolGroups";
 
 afterEach(cleanup);
 
@@ -127,6 +128,21 @@ describe("toolGroupLabel", () => {
     const { toolGroupLabel } = await import("./toolGroups");
     expect(toolGroupLabel(names)).toBe(label);
   });
+});
+
+// a call that never ran is counted by how it ended, never by its verb (ideation-2 S2)
+describe("toolGroupLabel with calls that never ran", () => {
+  test.each([
+    [["read", "bash", "bash", { name: "edit", word: "denied" }], "Read 1 file, ran 2 commands, 1 denied"],
+    [["bash", { name: "bash", word: "denied" }], "Ran 1 command, 1 denied"],
+    [[{ name: "bash", word: "denied" }, { name: "edit", word: "denied" }], "2 denied"],
+    [["read", { name: "bash", word: "not answered" }, { name: "bash", word: "stopped" }], "Read 1 file, 1 not answered, 1 stopped"],
+    [["read", { name: "read", word: undefined }], "Read 2 files"],
+  ] as [GroupCall[], string][])("%j -> %s", async (calls: GroupCall[], label: string) => {
+    const { toolGroupLabel } = await import("./toolGroups");
+    expect(toolGroupLabel(calls)).toBe(label);
+  });
+
 });
 
 test("an assistant turn that shows nothing does not split calls; one with text, reasoning, or still streaming does", async () => {
