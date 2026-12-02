@@ -89,11 +89,14 @@ def _script_request(request) -> bool:
     return request.headers.get("sec-fetch-dest") in (None, "script")
 
 
-def _shell_authorized(request) -> bool:
-    # each refusal answers 403 "shell request required"; the browser then reads the new token
+def _require_shell(request) -> None:
+    # only a wrong token answers "shell request required": the browser reads a new one (shell.ts)
+    if not _same_origin(request):
+        raise HTTPException(403, "same-origin request required")
     supplied = request.headers.get("x-achilles-shell", "").encode()
     expected = request.app.state.shell_token.encode()
-    return _same_origin(request) and secrets.compare_digest(supplied, expected)
+    if not secrets.compare_digest(supplied, expected):
+        raise HTTPException(403, "shell request required")
 
 
 def _chat_cursor(updated_at: str, session_id: str) -> str:
@@ -171,8 +174,7 @@ def _discovery(request):
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise ValueError
         os.kill(int(document["pid"]), 0)
-        if not _shell_authorized(request):
-            raise HTTPException(403, "shell request required")
+        _require_shell(request)
         if origin not in document.get("origins", []):
             raise HTTPException(403, "origin is not allowed")
         return JSONResponse(
@@ -203,8 +205,7 @@ FAILED_CAP = 200
 
 async def _project_migration(request):
     """Back up and name the old page chats the browser moves into the pages zeta project."""
-    if not _shell_authorized(request):
-        raise HTTPException(403, "shell request required")
+    _require_shell(request)
     try:
         body = await request.json()
         project_id, reported = body.get("project_id"), body.get("failed", [])
@@ -239,8 +240,7 @@ async def _project_migration(request):
 async def _project_readme(request):
     """The first paragraph of a project folder's README, or null. The shell already holds zeta's
     controller token, which can run tools, so reading one README is no new power."""
-    if not _shell_authorized(request):
-        raise HTTPException(403, "shell request required")
+    _require_shell(request)
     path = request.query_params.get("path", "")
     if not normal_absolute(path):  # never echo the path
         raise HTTPException(400, "path must be an absolute, normalized folder path")
@@ -520,8 +520,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         )
 
     async def page_events(request):
-        if not _shell_authorized(request):
-            raise HTTPException(403, "shell request required")
+        _require_shell(request)
         revision = request.query_params.get("revision")
         if revision is not None and not re.fullmatch(r"[0-9]{1,18}", revision):
             raise HTTPException(400, "invalid revision")
@@ -541,8 +540,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         return JSONResponse(timeline, headers={"cache-control": "no-store"})
 
     async def configure_webhook(request):
-        if not _shell_authorized(request):
-            raise HTTPException(403, "shell request required")
+        _require_shell(request)
         params = request.path_params
         if params["action"] not in {"rotate", "revoke"}:
             raise HTTPException(404, "webhook action not found")
@@ -556,8 +554,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         return JSONResponse(result, headers={"cache-control": "no-store"})
 
     async def retry_job(request):
-        if not _shell_authorized(request):
-            raise HTTPException(403, "shell request required")
+        _require_shell(request)
         try:
             result = await asyncio.to_thread(
                 jobs.retry, request.path_params["id"], request.path_params["job"]
@@ -567,8 +564,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         return JSONResponse(result, headers={"cache-control": "no-store"})
 
     async def page_secrets(request):
-        if not _shell_authorized(request):
-            raise HTTPException(403, "shell request required")
+        _require_shell(request)
         page_id = request.path_params["id"]
         try:
             if request.method in ("GET", "HEAD"):
@@ -621,8 +617,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         return JSONResponse({"ok": True, "error": error})
 
     async def credential(request):
-        if not _shell_authorized(request):
-            raise HTTPException(403, "shell request required")
+        _require_shell(request)
         row = await anyio.to_thread.run_sync(store.page, request.path_params["id"])
         if row is None:
             raise HTTPException(404, "page not found")
