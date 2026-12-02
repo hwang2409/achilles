@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../layout/Button";
-import { shellHeaders } from "../../shell";
+import { shellFetch } from "../../shell";
 import { Confirm, healthApi, When } from "./bits";
 
 type Secret = { name: string; declared: boolean; status: "granted" | "missing" | "revoked"; last_used_at: string | null };
@@ -21,7 +21,7 @@ export function PageSecrets({ pageId }: { pageId: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch(url, { headers: shellHeaders(), cache: "no-store", signal: controller.signal })
+    void shellFetch(url, { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(String(response.status));
         const next = await response.json() as Secret[];
@@ -37,9 +37,8 @@ export function PageSecrets({ pageId }: { pageId: string }) {
     setBusy(true);
     setError("");
     try {
-      const headers = new Headers(shellHeaders());
-      if (body !== undefined) headers.set("Content-Type", "application/json");
-      const response = await fetch(`${url}/${encodeURIComponent(name)}`, { method: body === undefined ? "DELETE" : "PUT", headers, body });
+      const headers = body === undefined ? undefined : { "Content-Type": "application/json" };
+      const response = await shellFetch(`${url}/${encodeURIComponent(name)}`, { method: body === undefined ? "DELETE" : "PUT", headers, body });
       if (!response.ok) throw new Error(String(response.status));
       setEditing(null);
       setRevoking(null);

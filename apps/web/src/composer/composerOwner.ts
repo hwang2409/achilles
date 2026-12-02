@@ -1,6 +1,6 @@
 import type { ZetaClient } from "@fulcrum/zeta";
 import { cutTitle, type ActiveChatOwner, type ActiveChatSnapshot } from "../chat/activeChatOwner";
-import { shellHeaders } from "../shell";
+import { shellFetch } from "../shell";
 import { supportsFeature, supportsRequest, type Connection, type ConnectionState } from "../zeta/connection";
 import { deliverChatMessage, steerDropReason, TurnEndedUnreadError } from "../zeta/message";
 import { patchChat } from "../zeta/rowState";
@@ -116,7 +116,7 @@ export function mountComposer(
     const signal = lifetime.signal;
     const url = `/api/pages/${encodeURIComponent(pageId)}`;
     const read = async <T,>(path: string): Promise<T> => {
-      const response = await request(path, { headers: shellHeaders(), cache: "no-store", signal });
+      const response = await shellFetch(path, { cache: "no-store", signal }, request);
       if (!response.ok) throw new Error(`could not open the page (${response.status})`);
       return await response.json() as T;
     };

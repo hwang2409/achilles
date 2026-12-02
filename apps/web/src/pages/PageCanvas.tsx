@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ActiveChatSnapshot } from "../chat/activeChatOwner";
-import { shellHeaders } from "../shell";
+import { shellFetch } from "../shell";
 import type { PageDetail, PageDetailOwner } from "./pageDetailOwner";
 import { PageFrameState } from "./PageFrameState";
 
@@ -22,7 +22,7 @@ export function useCredential(pageId: string, attempt: number) {
   const key = `${pageId}:${attempt}`;
   useEffect(() => {
     const work = new AbortController();
-    fetch(`/api/pages/${encodeURIComponent(pageId)}/credential`, { headers: shellHeaders(), cache: "no-store", signal: work.signal })
+    shellFetch(`/api/pages/${encodeURIComponent(pageId)}/credential`, { cache: "no-store", signal: work.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`could not load page credential (${response.status})`);
         const { credential } = await response.json() as { credential?: unknown };

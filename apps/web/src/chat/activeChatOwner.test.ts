@@ -67,10 +67,7 @@ function server({ home = null, rows = [row("chat")], mode = "allow" }: { home?: 
     const url = String(input);
     urls.push(url);
     if (init?.method && init.method !== "GET") writes.push(`${init.method} ${url}`);
-    if (url.endsWith("/credential")) {
-      expect(new Headers(init?.headers).get("X-Achilles-Shell")).toBe("synthetic-shell");
-      return Response.json({ credential: "synthetic-page" });
-    }
+    if (url.endsWith("/credential")) return Response.json({ credential: "synthetic-page" });
     if (url.startsWith("/api/pages/")) return Response.json({ id: url.split("/").at(-1), zeta_session_id: url === "/api/pages/home" ? home : null, workspace: "/tmp", approval_mode: mode });
     if (url.startsWith("/api/chats?")) return Response.json({ chats: rows, next: null });
     if (url.startsWith("/api/chats/")) return new Response(null, { status: 204 });
@@ -83,7 +80,7 @@ function fixture(options: { rpc?: Parameters<typeof zeta>[0]; features?: string[
   const runtime = zeta(options.rpc, options.features);
   const live = connection(runtime.client, options.role);
   const api = options.server ?? server();
-  const owner = createActiveChatOwner(live.conn, { fetcher: api.fetcher, shellHeaders: () => ({ "X-Achilles-Shell": "synthetic-shell" }), clock: options.clock });
+  const owner = createActiveChatOwner(live.conn, { fetcher: api.fetcher, clock: options.clock });
   return { ...runtime, ...live, ...api, owner };
 }
 
@@ -443,7 +440,7 @@ test.each(turnEndRows)("a pending ask mode is applied when the turn ends: $name"
   if (row.name.startsWith("agent_end before the owner")) zeta.state.beforeJoin = () => { zeta.state.phase = "idle"; void zeta.frames("turn_end", "agent_end"); };
   const clock = new ManualClock();
   const live = connection(zeta.client as unknown as ZetaClient);
-  const owner = createActiveChatOwner(live.conn, { clock, fetcher: server({ mode: "ask" }).fetcher, shellHeaders: () => ({ "X-Achilles-Shell": "synthetic-shell" }) });
+  const owner = createActiveChatOwner(live.conn, { clock, fetcher: server({ mode: "ask" }).fetcher });
   try {
     await act(async () => { owner.select(explicit); await phase(owner, "ready"); });
     if (row.name.startsWith("disconnect")) {

@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type MouseEvent } from "react";
 import { Button } from "../../layout/Button";
-import { shellHeaders } from "../../shell";
+import { shellFetch } from "../../shell";
 import { Confirm, CopyButton, healthApi, When } from "./bits";
 
 /** A declared hook. `enabled` means it holds a bearer: hooks are on by default, but each takes deliveries only after its first bearer. */
@@ -29,7 +29,7 @@ export function WebhookRow({ pageId, hook, onChanged }: { pageId: string; hook: 
     setBusy(true);
     setError(false);
     try {
-      const response = await fetch(healthApi(pageId, `/webhooks/${encodeURIComponent(hook.name)}/${action}`), { method: "POST", headers: shellHeaders() });
+      const response = await shellFetch(healthApi(pageId, `/webhooks/${encodeURIComponent(hook.name)}/${action}`), { method: "POST" });
       if (!response.ok) throw new Error(String(response.status));
       const issued = (await response.json() as { bearer?: unknown }).bearer;
       setBearer(typeof issued === "string" ? issued : null);
