@@ -13,13 +13,13 @@ const FAILURES: Partial<Record<ConnectionState["phase"], [word: string, detail: 
   not_running: ["Zeta is not running", "Start zeta with the command below, and this page connects by itself."],
   unresponsive: ["Zeta is not responding", "This page tries again by itself."],
   incompatible: ["Zeta version mismatch", "This zeta version is not compatible with achilles."],
-  controller_taken: ["Zeta is full", "Too many tabs or apps are connected. close one, and this page reconnects by itself."],
+  controller_taken: ["Zeta is full", "Too many tabs or apps are connected. Close one, and this page reconnects by itself."],
 };
 
 export function connectionView(state: ConnectionState): ConnectionView {
   if (state.phase === "connected") {
     return state.authority === "controller" ? { word: "connected", problem: false, detail: null, action: null }
-      : { word: "Read-only · zeta is full", problem: true, detail: "This tab shows updates but cannot act. close another zeta tab, then take control.", action: "take" };
+      : { word: "Read-only · zeta is full", problem: true, detail: "This tab shows updates but cannot act. Close another zeta tab, then take control.", action: "take" };
   }
   if (state.phase === "connecting" && !state.lost) return { word: "connecting", problem: false, detail: null, action: null };
   const tries = state.attempt > 0 ? ` Tried ${state.attempt} time${state.attempt === 1 ? "" : "s"}.` : "";
@@ -27,7 +27,7 @@ export function connectionView(state: ConnectionState): ConnectionView {
     const detail = state.reason === "origin" ? `Restart zeta serve with --ws-origin ${location.origin}.` : "Zeta rejected this browser connection.";
     return { word: "Zeta refused this page", problem: true, detail: detail + tries, action: "retry" };
   }
-  const [word, detail] = FAILURES[state.phase] ?? ["Reconnecting", "The connection to zeta was lost. this page reconnects by itself."];
+  const [word, detail] = FAILURES[state.phase] ?? ["Reconnecting", "The connection to zeta was lost. This page reconnects by itself."];
   return { word: state.phase === "connecting" ? "Reconnecting" : word, problem: true, detail: detail + tries, action: "retry" };
 }
 
