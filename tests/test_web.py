@@ -1173,6 +1173,65 @@ def test_page_pane_lists_only_chats_made_from_the_pane(tmp_path: Path) -> None:
     assert client.post(path, json={"session_id": "x", "from_pane": "yes"}).status_code == 400
 
 
+def test_archive_hides_a_chat_from_chats_and_restore_puts_it_back(tmp_path: Path) -> None:
+    PageStore(tmp_path / "achilles")
+    client = chat_client()
+    for session_id, from_pane in (("oldest", False), ("middle", True), ("newest", False)):
+        body = {"session_id": session_id, "from_pane": from_pane}
+        assert client.post("/api/pages/home/chats", json=body).status_code == 200
+        sent = {"first_message": session_id, "message": True}
+        client.patch(f"/api/chats/{session_id}", json=sent)
+
+    def listed(query: str = "") -> list[str]:
+        response = client.get(f"/api/chats{query}")
+        assert response.status_code == 200, response.text
+        return [row["session_id"] for row in response.json()["chats"]]
+
+    order = listed()
+    assert order == ["newest", "middle", "oldest"]
+    sent_at = {row["session_id"]: row["updated_at"] for row in listed_rows(client)}["middle"]
+
+    archived = client.patch("/api/chats/middle", json={"archived": True})
+    assert archived.status_code == 200, archived.text
+    assert archived.json()["archived_at"] is not None
+    assert archived.json()["updated_at"] == sent_at
+    assert listed() == ["newest", "oldest"]
+    assert listed("?q=middle") == []
+    assert listed("?archived=1") == ["middle"]
+    # its open tab (include) and its pane still read it: archive hides it from Chats only
+    assert "middle" in listed("?include=middle")
+    assert listed("?page=home&pane=1") == ["middle"]
+
+    restored = client.patch("/api/chats/middle", json={"archived": False})
+    assert restored.status_code == 200
+    assert restored.json()["archived_at"] is None
+    assert listed() == order
+    assert listed("?archived=1") == []
+
+    for body in ({"archived": "true"}, {"archived": None}, {"archived": 1}):
+        assert client.patch("/api/chats/middle", json=body).status_code == 400
+    assert client.get("/api/chats?archived=yes").status_code == 400
+    assert client.patch("/api/chats/unknown", json={"archived": True}).status_code == 404
+
+
+def test_a_send_restores_an_archived_chat(tmp_path: Path) -> None:
+    # a tab opened before the archive can still send: the chat is in use again, so it comes back
+    PageStore(tmp_path / "achilles")
+    client = chat_client()
+    client.post("/api/pages/home/chats", json={"session_id": "kept"})
+    client.patch("/api/chats/kept", json={"first_message": "kept", "message": True})
+    assert client.patch("/api/chats/kept", json={"archived": True}).status_code == 200
+    assert client.patch("/api/chats/kept", json={"last_state": "idle"}).json()["archived_at"]
+
+    sent = client.patch("/api/chats/kept", json={"message": True})
+    assert sent.json()["archived_at"] is None
+    assert [row["session_id"] for row in listed_rows(client)] == ["kept"]
+
+
+def listed_rows(client: TestClient) -> list[dict]:
+    return client.get("/api/chats").json()["chats"]
+
+
 def test_register_page_build_chat(tmp_path: Path) -> None:
     store = PageStore(tmp_path / "achilles")
     client = chat_client()

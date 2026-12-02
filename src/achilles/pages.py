@@ -745,6 +745,8 @@ class PageStore:
         # the compare-and-set key of last_state: every state write adds 1 (updated_at moves only
         # on a user send, so it cannot tell two writes of the same state apart)
         ensure_column(db, "chat", "state_version", "INTEGER NOT NULL DEFAULT 0")
+        # archive hides a chat from the Chats list and search; the zeta session is not touched
+        ensure_column(db, "chat", "archived_at", "TEXT")
         ensure_column(
             db,
             "chat",
@@ -1654,10 +1656,17 @@ class PageStore:
         include: str | None = None,
         page: str | None = None,
         from_pane: bool = False,
+        archived: bool = False,
     ) -> list[dict[str, Any]]:
         # a chat with no message sent is listed only when the caller names it (the open chat)
         clauses: list[str] = ["(c.message_sent OR c.session_id IS ?)"]
         parameters: list[Any] = [include]
+        if archived:
+            clauses.append("c.archived_at IS NOT NULL")
+        elif not from_pane:
+            # archive hides a chat from Chats and search; its pane and its open tab still read it
+            clauses.append("(c.archived_at IS NULL OR c.session_id IS ?)")
+            parameters.append(include)
         with self._connect() as db:
             if page is not None:
                 clauses.append("c.page_id = ?")
@@ -1675,7 +1684,7 @@ class PageStore:
             rows = db.execute(
                 "SELECT c.session_id,c.page_id,p.route AS page_route,p.title AS page_title,"
                 "c.title,c.first_title,c.created_at,c.updated_at,c.last_state,c.titled_by_user,"
-                "c.message_sent,c.purpose,c.from_pane,c.state_version FROM chat c "
+                "c.message_sent,c.purpose,c.from_pane,c.state_version,c.archived_at FROM chat c "
                 f"JOIN page p ON p.id=c.page_id {where} "
                 "ORDER BY c.updated_at DESC,c.session_id DESC LIMIT ?",
                 (*parameters, limit + 1),
@@ -1743,7 +1752,7 @@ class PageStore:
         with self._connect() as db:
             row = db.execute(
                 "SELECT session_id,page_id,title,first_title,created_at,updated_at,last_state,"
-                "titled_by_user,message_sent,purpose,from_pane,state_version "
+                "titled_by_user,message_sent,purpose,from_pane,state_version,archived_at "
                 "FROM chat WHERE session_id=?",
                 (session_id,),
             ).fetchone()
@@ -1766,12 +1775,14 @@ class PageStore:
         """Writes `changes`. `expected` (last_state, state_version) makes it a compare-and-set:
         a tab that does not hold the chat corrects a stale state only if the holder wrote
         no state since it read the row (ChatChanged otherwise). `message` (a user send)
-        moves the chat to the top of the list."""
+        moves the chat to the top of the list and restores an archived chat. `archived` archives
+        or restores; it never moves the chat, so a restored chat is back at its old place."""
         # a title-only write is an automatic name; it never replaces a title the user chose
         changes = dict(changes)
         sent = "first_message" in changes
         first_title = changes.pop("first_message", None)
         message = changes.pop("message", False)
+        archived = changes.pop("archived", None)
         keep_user_title = "title" in changes and "titled_by_user" not in changes
         assignments = [
             "title=CASE WHEN titled_by_user THEN title ELSE ? END"
@@ -1792,6 +1803,11 @@ class PageStore:
         elif changes.get("last_state") in ("running", "approval", "failed"):
             # a turn ran, so the chat was sent even when the client never recorded its first message
             assignments.append("message_sent=1")
+        if message:
+            # a send from a tab opened before the archive: the chat is in use again, so it is back
+            archived = False
+        if archived is not None:
+            assignments.append("archived_at=CASE WHEN ? THEN COALESCE(archived_at, ?) END")
         with self.transaction() as db:
             updated = db.execute(
                 f"UPDATE chat SET {','.join(assignments)} WHERE session_id=?"
@@ -1800,6 +1816,7 @@ class PageStore:
                     *changes.values(),
                     now(),
                     *([first_title] if sent else []),
+                    *([archived, now()] if archived is not None else []),
                     session_id,
                     *(expected or ()),
                 ),
