@@ -4,6 +4,8 @@ this is a loopback-only lifecycle contract, not a deployment recipe. do not expo
 
 use one foreground command with an absolute bun path and an absolute release path. a launchd job would put the `run` arguments below into `ProgramArguments` and use the same environment for `status` and `stop`. release preparation and launchagent installation are operator responsibilities; the supervisor neither builds nor installs anything.
 
+before `run`, configure a valid provider and model in `settings.toml` in the isolated, persistent zeta home (`$ACHILLES_HOSTED_DATA/zeta`). this configuration is required for zeta to start and does not enroll an account. enroll accounts separately in `$ACHILLES_HOSTED_DATA/accounts` as needed to use the configured provider.
+
 ```sh
 "$bun" --no-env-file "$release/scripts/hosted.ts" run
 "$bun" --no-env-file "$release/scripts/hosted.ts" status
