@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { GenericBody, ToolResultBlocks, useItem, useItemSelector, useRunStore, type ToolBodyProps } from "@fulcrum/react";
 import { ToolSummaryBody, toolArgumentSummary, toolPrimaryArgument } from "./ToolSummary";
-import { toolRow, toolState } from "./toolRowState";
-import { createToolGroups, toolGroupLabel, type ToolGroupRow, type ToolGroups } from "./toolGroups";
+import { toolRow, toolState, unranWord } from "./toolRowState";
+import { createToolGroups, toolGroupLabel, type GroupCall, type ToolGroupRow, type ToolGroups } from "./toolGroups";
 
 const OpenTools = createContext<Set<string> | null>(null);
 const SessionCwd = createContext<string | null>(null);
@@ -87,18 +87,18 @@ function ToolGroupHead({ head, members, open, toggle }: { head: string; members:
     const stops = members.map((id) => store.subscribe(id, listener));
     return () => { for (const stop of stops) stop(); };
   }, [store, members]);
-  // one string, so a member's streaming output does not re-render the head
-  const names = useSyncExternalStore(subscribe, () => members.map((id) => {
+  // one string, so a member's streaming output does not re-render the head: a name, then how a call that never ran ended
+  const calls = useSyncExternalStore(subscribe, () => JSON.stringify(members.map((id): GroupCall => {
     const item = store.getItem(id);
-    return item?.type === "tool" ? item.tool_call.name : "";
-  }).join("\n"));
+    return item?.type === "tool" ? { name: item.tool_call.name, word: unranWord(item) } : "";
+  })));
   const running = useSyncExternalStore(subscribe, () => members.some((id) => {
     const item = store.getItem(id);
     return item?.type === "tool" && toolState(item) === "running";
   }));
   return <details ref={ref} className="compact-tool" open={open} data-part="tool" data-kind="tool-group" data-id={head} data-group="head" data-state={running ? "running" : "done"}>
     <summary data-part="tool-header" onClick={(event) => { event.preventDefault(); toggle(); }}>
-      <span data-part="tool-phrase">{toolGroupLabel(names.split("\n"), running)}</span>
+      <span data-part="tool-phrase">{toolGroupLabel(JSON.parse(calls) as GroupCall[], running)}</span>
       {running && <span data-part="tool-status" data-status="running" role="img" aria-label="Running" />}
     </summary>
   </details>;
@@ -130,7 +130,7 @@ function ToolLine({ id, grouped = false }: { id: string; grouped?: boolean }) {
         <span data-part="tool-phrase">{phrase.verb}{phrase.object && <> <span data-part="tool-object" data-code={phrase.code ? "" : undefined}>{phrase.object}</span></>}</span>
         {row.mark === "running" ? <span data-part="tool-status" data-status="running" role="img" aria-label="Running" />
           : row.mark === "failed" ? <span data-part="tool-status" data-status="failed" role="img" aria-label="Failed"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5.25" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M6 3.25v3.5M6 8.25v.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></span>
-          : row.word && <span data-part="tool-status" data-status={row.state}>{row.word}</span>}
+          : row.word && <span data-part="tool-status" data-status={row.state}>{row.word.charAt(0).toUpperCase() + row.word.slice(1)}</span>}
         {row.error && !open && <span className="compact-tool-error">{row.error}</span>}
       </summary>
       {opened && <div data-part="tool-body">

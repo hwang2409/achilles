@@ -1,6 +1,6 @@
 import type { OutlineItem, RunItem } from "@fulcrum/core";
 import { toolBaseName, verbForm, type Verb } from "./toolPhrase";
-import { showsNothing } from "./toolRowState";
+import { showsNothing, type Unran } from "./toolRowState";
 
 /** A tool row's place in a run of adjacent tool calls. Only the first row (the head) carries the member ids. */
 export type ToolGroupRow = { head: string; members?: readonly string[]; open: boolean };
@@ -39,11 +39,19 @@ const OTHER: Kind = { verb: "use", noun: "tool", plural: "tools" };
 const REST: Kind = { verb: "use", noun: "other tool", plural: "other tools" };
 const MOST_PARTS = 3;
 
+const UNRAN: readonly Unran[] = ["denied", "not answered", "stopped"];
+/** A group member: its tool name, with how it ended when it never ran. */
+export type GroupCall = string | { name: string; word?: Unran };
+
 /** "Read 4 files", "Ran 3 commands", "Read 2 files, edited 1, ran 1 command"; past three kinds the two largest stay,
- *  "Read 14 files, ran 4 commands, used 3 other tools". While a call runs the verbs say so: "Reading 4 files". */
-export function toolGroupLabel(names: readonly string[], running = false): string {
+ *  "Read 14 files, ran 4 commands, used 3 other tools". While a call runs the verbs say so: "Reading 4 files".
+ *  A call that never ran is counted by how it ended, never by its verb: "Read 1 file, ran 2 commands, 1 denied". */
+export function toolGroupLabel(calls: readonly GroupCall[], running = false): string {
   const counts = new Map<Kind, number>();
-  for (const name of names) {
+  const unran = new Map<Unran, number>();
+  for (const call of calls) {
+    const { name, word } = typeof call === "string" ? { name: call, word: undefined } : call;
+    if (word) { unran.set(word, (unran.get(word) ?? 0) + 1); continue; }
     const { server, tool } = toolBaseName(name);
     const kind = (server && server !== "achilles" ? undefined : KINDS[tool]) ?? OTHER;
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
@@ -58,7 +66,7 @@ export function toolGroupLabel(names: readonly string[], running = false): strin
   const text = parts.map(([kind, count], index) => {
     const same = index > 0 && parts[index - 1]![0].noun === kind.noun;
     return `${verbForm(kind.verb, running ? "running" : "done").toLowerCase()}${kind.rest ?? ""} ${count}${same ? "" : ` ${count === 1 ? kind.noun : kind.plural}`}`;
-  }).join(", ");
+  }).concat(UNRAN.flatMap((word) => unran.has(word) ? [`${unran.get(word)} ${word}`] : [])).join(", ");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
