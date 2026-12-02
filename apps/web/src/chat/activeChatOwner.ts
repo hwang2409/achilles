@@ -1,4 +1,5 @@
 import type { SessionLease, ZetaClient } from "@fulcrum/zeta";
+import { shellFetch } from "../shell";
 import { supportsFeature, type Connection } from "../zeta/connection";
 import { holdAttached, reclaimHeld, refreshParked } from "../zeta/parked";
 import { patchChat, writeRowState, type RowState } from "../zeta/rowState";
@@ -30,7 +31,6 @@ export type ActiveChatSnapshot =
   | Ready;
 
 type Options = {
-  shellHeaders: () => HeadersInit;
   fetcher?: typeof fetch;
   clock?: Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
 };
@@ -47,7 +47,7 @@ function firstUserText(store: SessionLease["store"]) {
 }
 
 /** One per tab/connection. The caller selects (or clears) a target and disposes the owner, not the shared connection. */
-export function createActiveChatOwner(connection: Connection, { shellHeaders, fetcher = fetch, clock = globalThis }: Options) {
+export function createActiveChatOwner(connection: Connection, { fetcher = fetch, clock = globalThis }: Options = {}) {
   let snapshot: ActiveChatSnapshot = { phase: "idle" };
   const listeners = new Set<() => void>();
   let wanted: Target | null = null;
@@ -80,7 +80,7 @@ export function createActiveChatOwner(connection: Connection, { shellHeaders, fe
     return await response.json() as Page;
   }
   async function credentialOf(page: Page, signal: AbortSignal) {
-    const response = await fetcher(`/api/pages/${encodeURIComponent(page.id)}/credential`, { headers: shellHeaders(), cache: "no-store", signal });
+    const response = await shellFetch(`/api/pages/${encodeURIComponent(page.id)}/credential`, { cache: "no-store", signal }, fetcher);
     if (!response.ok) throw new Error(`could not load page credential (${response.status})`);
     return ((await response.json()) as { credential: string }).credential;
   }

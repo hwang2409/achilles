@@ -1,5 +1,5 @@
 import type { ZetaClient } from "@fulcrum/zeta";
-import { shellHeaders } from "../shell";
+import { shellFetch } from "../shell";
 
 export const PROJECT_INIT_FEATURE = "project_init_v1";
 export const PAGES_PROJECT_NAME = "achilles pages";
@@ -57,9 +57,9 @@ type Prepared = { sessions?: unknown; refused?: unknown; done?: unknown; not_con
 /** Asks the achilles server to back up and name the old chats; it answers `done` once none is left. `failed` names
  * chats this run could not move, so the server tries them last. */
 async function prepareOnServer(projectId: string, failed?: string[]): Promise<Prepared> {
-  const response = await fetch("/api/zeta/project-migration", {
+  const response = await shellFetch("/api/zeta/project-migration", {
     method: "POST", cache: "no-store", body: JSON.stringify(failed ? { project_id: projectId, failed } : { project_id: projectId }),
-    headers: { ...shellHeaders(), "content-type": "application/json" },
+    headers: { "content-type": "application/json" },
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return await response.json() as Prepared;

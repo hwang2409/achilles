@@ -20,7 +20,7 @@ afterAll(() => { if (height) Object.defineProperty(HTMLElement.prototype, "clien
 afterEach(() => { sessionStorage.clear(); cleanup(); });
 
 /** `replies`: zeta's scripted answers per method, in order (an Error is thrown; a dropped status with `reason` also reaches the store) */
-function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false, existingMapping = false, opening = false, echo = false, replies = {} as Record<string, unknown[]> } = {}) {
+function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false, existingMapping = false, opening = false, echo = false, shellToken = "", replies = {} as Record<string, unknown[]> } = {}) {
   const id = `session-${pageId}`;
   const store = createRunStore((flush) => flush());
   const ready = (sessionId = id): ActiveChatSnapshot => ({ phase: "ready", pageId, sessionId, store, access: "controller", canWrite: true,
@@ -71,6 +71,12 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
   const request = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (init?.method && init.method !== "GET") writes.push(`${init.method} ${url}`);
+    // `shellToken`: a restarted server, which refuses any other shell token and serves its new one in the app shell
+    if (shellToken && url === "/") { writes.push("GET /"); return new Response(`<html><head><meta name="achilles-shell" content="${shellToken}"></head></html>`); }
+    if (shellToken && (url === `/api/pages/${pageId}` || url.endsWith("/credential")) && new Headers(init?.headers).get("X-Achilles-Shell") !== shellToken) {
+      writes.push(`refused ${url}`);
+      return new Response("shell request required", { status: 403 });
+    }
     if (url.endsWith("/create-mode")) { createMode = JSON.parse(String(init?.body)).enabled; return Response.json({ create_mode: createMode }); }
     if (url.endsWith("/credential")) return Response.json({ credential: "synthetic" });
     if (url.endsWith("/chats") && init?.method === "POST") {
@@ -130,6 +136,17 @@ test("first send: a blank draft creates nothing; a register failure retains the 
     expect(attached.delivery.getModel().queue).toEqual([]);
   } finally { slot.dispose(); attached?.dispose(); }
   expect([f.selections.size, f.sockets.size]).toEqual([0, 0]);
+});
+
+test("a new chat after a server restart reads the new shell token once and opens", async () => {
+  const f = fixture("composer-restart", { shellToken: "restarted-shell" });
+  const slot = f.mount();
+  try {
+    slot.delivery.edit("first prompt");
+    await slot.delivery.submit();
+    expect(slot.delivery.getModel().queue).toEqual([]);
+    expect(f.writes).toEqual(["refused /api/pages/composer-restart", "GET /", "new_session", "POST /api/pages/composer-restart/chats", "session_settings", "PUT /api/pages/composer-restart/session", "send", "PATCH /api/chats/session-composer-restart"]);
+  } finally { slot.dispose(); }
 });
 
 test("a competing mapping never receives the new-chat prompt", async () => {
