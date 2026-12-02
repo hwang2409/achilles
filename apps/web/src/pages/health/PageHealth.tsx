@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button } from "../../layout/Button";
 import { shellFetch } from "../../shell";
 import { CopyButton, healthApi, When } from "./bits";
@@ -8,7 +8,7 @@ import "./health.css";
 
 type PageEvent = { id: number; revision: number | null; created_at: string; kind: string; state: "ok" | "error" | "info"; summary: string; detail: string };
 type Job = {
-  id: string; name: string; status: string; attempt: number; max_attempts: number; trace_id: string;
+  id: string; name: string; status: string; pinned_revision: number; attempt: number; max_attempts: number; trace_id: string;
   error: string | null; message: string | null; logs: string; output_preview: string | null;
   created_at: number; updated_at: number; retried_by: { id: string; status: string } | null;
 };
@@ -41,6 +41,8 @@ const failures = (data: Timeline) => {
   const failing = [...newest.values()].filter((status) => status === "failed").length;
   return { failing, failedJobs, unretried: failedJobs.filter((job) => !job.retried_by), latest };
 };
+/** The page chat note for one failed run, from its fields only: the error goes in as the server gave it. */
+const fixNote = (job: Job) => `${job.name} failed on revision ${job.pinned_revision}${job.error ? `: ${job.error}` : ""}\ntrace ${job.trace_id}`;
 const span = (seconds: number) => seconds < 120 ? `${seconds} s` : seconds < 7200 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds / 3600)} h`;
 const every = (schedule: Schedule) => schedule.cron ?? (schedule.interval_seconds ? `every ${span(schedule.interval_seconds)}` : "");
 
@@ -72,7 +74,8 @@ function useTimeline(pageId: string) {
   return { ...(read.id === pageId ? read : unread(pageId)), refresh };
 }
 
-function JobRetry({ pageId, job, done }: { pageId: string; job: Job; done: () => void }) {
+/** `children`: more actions for the failed run, in the same row */
+function JobRetry({ pageId, job, done, children }: { pageId: string; job: Job; done: () => void; children?: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [queued, setQueued] = useState<{ id: string; status: string } | null>(null);
@@ -95,14 +98,19 @@ function JobRetry({ pageId, job, done }: { pageId: string; job: Job; done: () =>
       setBusy(false);
     }
   }
-  if (retry) return <p role="status">Retried with the same input as job <code>{retry.id}</code> · {retry.status}</p>;
+  if (retry) return <>
+    <p role="status">Retried with the same input as job <code>{retry.id}</code> · {retry.status}</p>
+    {children && <div className="health-actions">{children}</div>}
+  </>;
   return <div className="health-actions">
     <Button className="btn" disabled={busy} onClick={() => void run()}>{busy ? "Retrying…" : "Retry with same input"}</Button>
+    {children}
     {error && <p role="alert">Could not retry this job. Try again.</p>}
   </div>;
 }
 
-function JobItem({ pageId, job, open, done }: { pageId: string; job: Job; open?: boolean; done: () => void }) {
+/** `ask`: puts a note about a failed run into the page chat's draft (only while that draft is writable). */
+function JobItem({ pageId, job, open, done, ask }: { pageId: string; job: Job; open?: boolean; done: () => void; ask?: (note: string) => void }) {
   const failed = job.status === "failed";
   // open only on mount: a reread must not close what the reader opened
   const [initial] = useState(open);
@@ -121,7 +129,9 @@ function JobItem({ pageId, job, open, done }: { pageId: string; job: Job; open?:
       </dl>
       {job.error && <p className="health-error">{job.error}</p>}
       {job.message && <pre>{job.message}</pre>}
-      {failed && <JobRetry pageId={pageId} job={job} done={done} />}
+      {failed && <JobRetry pageId={pageId} job={job} done={done}>
+        {ask && <Button className="btn" onClick={() => ask(fixNote(job))}>Ask page chat to fix this</Button>}
+      </JobRetry>}
       {job.logs && <><h4>Logs</h4><pre tabIndex={0}>{job.logs}</pre></>}
       {job.output_preview !== null && <><h4>Output</h4><pre tabIndex={0}>{job.output_preview}</pre></>}
     </div>
@@ -149,7 +159,7 @@ function EventItem({ event, open }: { event: PageEvent; open?: boolean }) {
 }
 
 /** A page's runtime health: failures first, then recent activity, then schedules, webhooks, and secrets when the page declares them. */
-export function PageHealth({ pageId }: { pageId: string }) {
+export function PageHealth({ pageId, ask }: { pageId: string; ask?: (note: string) => void }) {
   const health = useTimeline(pageId);
   const { data, refresh } = health;
   if (health.missing) return <section className="health"><p role="alert">This page does not exist.</p></section>;
@@ -183,7 +193,7 @@ export function PageHealth({ pageId }: { pageId: string }) {
     {(failedJobs.length > 0 || latest) && <section aria-labelledby="health-failures">
       <h3 id="health-failures">Failures</h3>
       <ul className="health-list">
-        {failedJobs.map((job) => <JobItem key={job.id} pageId={pageId} job={job} open={job.id === unretried[0]?.id} done={refresh} />)}
+        {failedJobs.map((job) => <JobItem key={job.id} pageId={pageId} job={job} open={job.id === unretried[0]?.id} done={refresh} ask={ask} />)}
         {latest && <EventItem event={latest} open={!failedJobs.length} />}
       </ul>
     </section>}
