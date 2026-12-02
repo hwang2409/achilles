@@ -50,7 +50,7 @@ export function Home({ open, showPalette, waitingChats, failing, notice, reopen 
             <span className={row.attention ? "attention" : undefined}>{row.meta}</span><span className="t">{row.title}</span>{detail && <span className="m">{detail}</span>}
           </RouteLink></li>;
         })}
-        {failing.map((page) => <li key={page.id}><RouteLink className="wait" item={pageDestination(page.id, pageTitle(page))} open={open}>
+        {failing.map((page) => <li key={page.id}><RouteLink className="wait" item={{ ...pageDestination(page.id, pageTitle(page)), openHealth: true }} open={open}>
           <span>failed</span><span className="t">{pageTitle(page)}</span><span className="m">{page.failing_jobs} failing {page.failing_jobs === 1 ? "job" : "jobs"}</span>
         </RouteLink></li>)}
       </ul>

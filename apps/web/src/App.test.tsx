@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { App } from "./App";
 import { createActiveChatOwner } from "./chat/activeChatOwner";
@@ -73,6 +73,72 @@ test("an archived chat waiting on an approval is still counted on home and in th
   render(<App catalog={chats} {...owners()} />);
   expect((await screen.findByRole("heading", { name: /Waiting on you/ })).textContent).toBe("Waiting on you1");
   expect(screen.getByRole("contentinfo", { name: "Workspace status" }).textContent).toContain("1 approval");
+});
+
+test("Home opens the exact failing page's Health once without changing ordinary page links", async () => {
+  const failing = { id: "f1", route: "/stock", title: "Stock check", failing_jobs: 1 };
+  const healthy = { id: "a1", route: "/daily", title: "Daily check", failing_jobs: 0 };
+  const fetcher = async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname === "/api/pages") return Response.json({ pages: url.searchParams.get("archived") === "1" ? [] : [failing, healthy], next: null });
+    if (url.pathname === `/api/pages/${failing.id}/events`) {
+      return Response.json({ events: [{ id: 1, kind: "handler", state: "error", summary: "Synthetic stock failure" }] });
+    }
+    return Response.json([failing, healthy].find((page) => url.pathname === `/api/pages/${page.id}`) ?? { id: "home", route: "/", title: "Home" });
+  };
+  const mount = () => render(<App catalog={catalog()} {...owners()} pages={createPageCatalogOwner({ fetcher })} page={createPageDetailOwner({ fetcher })} />);
+  const fetch = globalThis.fetch;
+  const address = location.href;
+  const state = history.state;
+  globalThis.fetch = fetcher as typeof fetch;
+  history.replaceState(null, "", "/");
+  try {
+    const ui = mount();
+    const row = await screen.findByRole("link", { name: "failed Stock check 1 failing job" });
+    expect(row.getAttribute("href")).toBe("/pages/f1?panel=health");
+    expect(screen.queryByRole("link", { name: /failed Daily check/ })).toBeNull();
+    const length = history.length;
+    fireEvent.click(row);
+    const health = await screen.findByRole("dialog", { name: "Health" });
+    expect(await within(health).findByText("Synthetic stock failure")).toBeTruthy();
+    expect(location.pathname + location.search).toBe("/pages/f1");
+    expect(history.length).toBe(length + 1);
+    fireEvent.click(within(health).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Health" })).toBeNull();
+
+    act(() => history.back());
+    await screen.findByRole("heading", { name: /Waiting on you/ });
+    act(() => history.forward());
+    await screen.findByRole("heading", { name: "Stock check" });
+    expect(screen.queryByRole("dialog", { name: "Health" })).toBeNull();
+
+    ui.unmount();
+    const reloaded = mount(); // the router starts again from the current address, as on reload
+    await screen.findByRole("heading", { name: "Stock check" });
+    expect(screen.queryByRole("dialog", { name: "Health" })).toBeNull();
+
+    const sidebar = within(screen.getByRole("complementary", { name: "Workspace sidebar" }));
+    for (const page of [healthy, failing]) {
+      const link = sidebar.getByRole("link", { name: new RegExp(page.title) });
+      expect(link.getAttribute("href")).toBe(`/pages/${page.id}`);
+      fireEvent.click(link);
+      await waitFor(() => expect(screen.getByRole("region", { name: page.title })).toBeTruthy());
+      expect(screen.queryByRole("dialog", { name: "Health" })).toBeNull();
+    }
+
+    reloaded.unmount();
+    history.replaceState(null, "", `${row.getAttribute("href")}&source=fixture#details`);
+    mount(); // opening the row's native href (for example, in a new tab)
+    await screen.findByRole("dialog", { name: "Health" });
+    expect(location.pathname + location.search + location.hash).toBe("/pages/f1?source=fixture#details");
+  } finally {
+    cleanup();
+    createMode.select("unread");
+    sessionStorage.removeItem("achilles.open-tabs");
+    localStorage.removeItem("achilles.last-tabs");
+    history.replaceState(state, "", address);
+    globalThis.fetch = fetch;
+  }
 });
 
 test("Ctrl or Command+. does not change create mode behind an open dialog", async () => {

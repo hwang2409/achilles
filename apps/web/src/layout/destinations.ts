@@ -1,4 +1,4 @@
-export type Destination = { path: string; title: string; kind: "chat" | "page" | "command"; meta?: string };
+export type Destination = { path: string; title: string; kind: "chat" | "page" | "command"; meta?: string; openHealth?: true };
 export const settings: Destination = { path: "/settings", title: "Settings", kind: "command" };
 export const home: Destination = { path: "/", title: "New tab", kind: "command" };
 // one draft tab per kind: its first send turns it into the chat or page it created.
@@ -12,6 +12,7 @@ export const commands = [archivedChats, archivedPages, settings, home];
 // a chat's route is its zeta session id, and a page's its page id, so a tab and a URL name one thing whatever its title becomes.
 export const chatDestination = (sessionId: string, title: string): Destination => ({ path: `/chats/${encodeURIComponent(sessionId)}`, title, kind: "chat" });
 export const pageDestination = (id: string, title: string): Destination => ({ path: `/pages/${encodeURIComponent(id)}`, title, kind: "page" });
+export const destinationHref = (item: Destination) => item.openHealth ? `${item.path}?panel=health` : item.path;
 /** The page id a page tab shows, or null for any other tab. */
 export function pageIdOf(item: Destination) {
   const match = item.kind === "page" && item.path !== newPage.path ? /^\/pages\/([^/]+)$/.exec(item.path) : null;
