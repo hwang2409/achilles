@@ -8,7 +8,7 @@ export const newPage: Destination = { path: "/pages/new", title: "New page", kin
 export const archivedPages: Destination = { path: "/pages/archived", title: "Archived pages", kind: "command" };
 // zeta session ids are generated, never this word, so this path never names a chat.
 export const archivedChats: Destination = { path: "/chats/archived", title: "Archived chats", kind: "command" };
-export const commands = [newChat, newPage, archivedChats, archivedPages, settings, home];
+export const commands = [archivedChats, archivedPages, settings, home];
 // a chat's route is its zeta session id, and a page's its page id, so a tab and a URL name one thing whatever its title becomes.
 export const chatDestination = (sessionId: string, title: string): Destination => ({ path: `/chats/${encodeURIComponent(sessionId)}`, title, kind: "chat" });
 export const pageDestination = (id: string, title: string): Destination => ({ path: `/pages/${encodeURIComponent(id)}`, title, kind: "page" });
@@ -24,7 +24,7 @@ export function chatIdOf(item: Destination) {
 }
 export function destination(path: string, title?: string) {
   const trimmed = path.replace(/(.)\/$/, "$1");
-  const known = commands.find((item) => item.path === trimmed);
+  const known = [newChat, newPage, ...commands].find((item) => item.path === trimmed);
   if (known) return known;
   const match = /^\/(chats|pages)\/([^/]+)$/.exec(trimmed);
   if (!match) return home;

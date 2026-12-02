@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Button } from "./Button";
-import { chatDestination, newChat, newPage, pageDestination, type Destination } from "./destinations";
+import { chatDestination, pageDestination, type Destination } from "./destinations";
 import { RouteLink, type OpenDestination } from "./RouteLink";
 import type { LastTabs } from "./useWorkspace";
 import type { CatalogRow, ChatList } from "../chat/chatCatalogOwner";
@@ -29,7 +29,7 @@ export function reopenable(last: LastTabs | null, chats: { list: ChatList; rows:
   return { tabs: kept.map(({ item }) => item), active: (kept.find(({ active }) => active) ?? kept.at(-1)!).item };
 }
 
-/** Home: the three ways to start, then only what waits on you that achilles knows for sure (no guessed questions). */
+/** Home: navigation and tab recovery, then only what waits on you that achilles knows for sure (no guessed questions). */
 export function Home({ open, showPalette, approvals, failing, notice, reopen }: {
   open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void;
   approvals: readonly CatalogRow[]; failing: readonly ApiPage[]; notice: ReactNode;
@@ -38,8 +38,6 @@ export function Home({ open, showPalette, approvals, failing, notice, reopen }: 
   const count = approvals.length + failing.length;
   return <section className="empty"><div className="box">
     <h1>New tab</h1>
-    <RouteLink className="empty-action" item={newChat} open={open}>New chat</RouteLink>
-    <RouteLink className="empty-action" item={newPage} open={open}>New page</RouteLink>
     <Button className="empty-action" onClick={showPalette}>Go to chat, page, or command<kbd>⌘K</kbd></Button>
     {reopen && <Button className="empty-action" onClick={reopen.run}>Reopen {reopen.count} {reopen.count === 1 ? "tab" : "tabs"} from last time</Button>}
     {notice}
