@@ -80,7 +80,7 @@ export async function gateNotifications(browser: Browser, origin: string, waitFo
 
     // turning it on asks the browser once; off and on again does not ask again
     await a.goto(`${origin}/settings`);
-    const toggle = a.getByRole("switch", { name: "Notifications" });
+    const toggle = a.getByRole("switch", { name: "Show notifications" });
     if (await toggle.isChecked()) throw new Error("the notifications switch is not off by default");
     await toggle.click();
     await waitFor(() => toggle.isChecked(), "notifications switch turns on");

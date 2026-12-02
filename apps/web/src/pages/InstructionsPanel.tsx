@@ -82,7 +82,7 @@ export function InstructionsPanel({ pageId, close }: { pageId: string; close: ()
     onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save(); } }}>
     <p id={hintId} className="panel-hint">Zeta reads these from AGENTS.md in this page's workspace. Applies to new chats and to chats when you open them again.</p>
     {saved
-      ? <textarea ref={textRef} data-autofocus className="instructions-text" aria-label="Instructions" aria-describedby={hintId} rows={14} value={text} readOnly={reloading} spellCheck
+      ? <textarea ref={textRef} data-autofocus className="instructions-text" aria-label="Instructions" placeholder="How the agent should build and change this page" aria-describedby={hintId} rows={14} value={text} readOnly={reloading} spellCheck
         onChange={(event) => { setText(event.target.value); if (!changed) setNote(null); }} />
       : !note && <p className="panel-hint" role="status">Loading instructions…</p>}
     {kept !== null && <>

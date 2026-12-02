@@ -13,7 +13,7 @@ export function Home({ open, showPalette, approvals, failing, notice }: {
 }) {
   const count = approvals.length + failing.length;
   return <section className="empty"><div className="box">
-    <h1>No chat open</h1>
+    <h1>New tab</h1>
     <RouteLink className="empty-action" item={newChat} open={open}>New chat</RouteLink>
     <RouteLink className="empty-action" item={newPage} open={open}>New page</RouteLink>
     <Button className="empty-action" onClick={showPalette}>Go to chat, page, or command<kbd>⌘K</kbd></Button>

@@ -122,7 +122,7 @@ export function Composer({ slot, draft, reason, locked, meta, note, closeNote = 
       {keys.vim ? <VimField value={value} label={label} describedBy={`${id}-status`} readOnly={draftReadOnly} keys={keys} handle={vimBox}
         onEdit={edit} onSubmit={submit} onMode={(mode, note) => setVimMode({ mode, note })} />
       : draftReadOnly ? <textarea ref={field} rows={1} value={value} placeholder={why ? "" : label} aria-label={label} aria-describedby={`${id}-status`} readOnly />
-      : <textarea ref={field} rows={1} value={value} placeholder={label} aria-label={label} aria-describedby={`${id}-status`} aria-autocomplete="list"
+      : <textarea ref={field} rows={1} value={value} placeholder={keys.enterSends ? label : `${label} · ⌘/Ctrl+Enter sends`} aria-label={label} aria-describedby={`${id}-status`} aria-autocomplete="list"
         {...paths.field} {...slash.field}
         onChange={onChange} onKeyDown={onKeyDown}
         // a caret move by key or pointer may open a list; a focus from code does not

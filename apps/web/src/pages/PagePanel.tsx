@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { Button } from "../layout/Button";
 import { Icon } from "../layout/Icon";
 import "./panel.css";
@@ -33,4 +33,24 @@ export function PagePanel({ title, close, onEscape = close, wide, onKeyDown, chi
 /** A panel's status line: errors are alerts, the rest polite status. Empty text keeps the live region mounted. */
 export function PanelNote({ note, ref }: { note: { text: string; error: boolean } | null; ref?: Ref<HTMLParagraphElement> }) {
   return <p ref={ref} tabIndex={-1} className="panel-note" data-error={note?.error || undefined} role={note?.error ? "alert" : "status"}>{note?.text}</p>;
+}
+
+/** One write that keeps its panel open with the server's reason when it fails. */
+export function useWrite() {
+  const [state, setState] = useState<{ pending: boolean; error: string | null }>({ pending: false, error: null });
+  return {
+    ...state,
+    async run(write: () => Promise<unknown>) {
+      if (state.pending) return false;
+      setState({ pending: true, error: null });
+      try {
+        await write();
+        setState({ pending: false, error: null });
+        return true;
+      } catch (error) {
+        setState({ pending: false, error: error instanceof Error ? error.message : String(error) });
+        return false;
+      }
+    },
+  };
 }

@@ -54,7 +54,7 @@ export async function gateCapacity(gate: Gate, discovery: Discovery) {
     console.log(`capacity: ${fillers.length} session-holding controllers filled zeta next to the chat tab`);
     const tab = chatTab(reader);
     await reader.goto(`${gate.origin}/chats/${id}`);
-    await tab.status.getByRole("status").getByText("read-only · zeta is full", { exact: true }).waitFor();
+    await tab.status.getByRole("status").getByText("Read-only · zeta is full", { exact: true }).waitFor();
     await tab.text("reply: capacity chat").waitFor();
     if (await tab.composer.isEditable()) throw new Error("a tab past the controller cap could edit the composer");
     const take = reader.getByRole("button", { name: "Take control", exact: true });

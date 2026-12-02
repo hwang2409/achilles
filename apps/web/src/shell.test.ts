@@ -47,22 +47,29 @@ test("a shell refusal reads the new token from the app shell once and retries on
   expect(calls.find(({ url }) => url === "/")?.init).toMatchObject({ credentials: "same-origin", cache: "no-store" });
   expect(calls.filter(({ url }) => url !== "/").map(({ url, token }) => `${url} ${token}`).sort())
     .toEqual(["/api/a restarted-token", "/api/a startup-token", "/api/b restarted-token", "/api/b startup-token"]);
-  expect(shell.shellRestart.getSnapshot()).toBe(false);
+  expect(shell.shellRefusal.getSnapshot()).toBe(null);
 });
 
 test("a refused new token shows the restart notice and sends nothing more", async () => {
   const { shell, calls, fetcher } = await restartedShell("restart-refused", { token: "restarted-token", refuse: "shell request required" });
   let told = 0;
-  shell.shellRestart.subscribe(() => { told++; });
+  shell.shellRefusal.subscribe(() => { told++; });
   const response = await shell.shellFetch("/api/a", { method: "POST", body: "{}" }, fetcher);
   expect(response.status).toBe(403);
   expect(calls.map(({ url, token }) => `${url} ${token}`)).toEqual(["/api/a startup-token", "/ null", "/api/a restarted-token"]);
-  expect([shell.shellRestart.getSnapshot(), told]).toEqual([true, 1]);
+  expect([shell.shellRefusal.getSnapshot(), told]).toEqual(["restarted", 1]);
 });
 
 test("another 403 is returned as is, without a retry", async () => {
   const { shell, calls, fetcher } = await restartedShell("restart-other", { token: "startup-token", refuse: "origin is not allowed" });
   expect((await shell.shellFetch("/api/a", {}, fetcher)).status).toBe(403);
   expect(calls.map(({ url }) => url)).toEqual(["/api/a"]);
-  expect(shell.shellRestart.getSnapshot()).toBe(false);
+  expect(shell.shellRefusal.getSnapshot()).toBe(null);
+});
+
+test("a not-same-origin refusal shows the neutral notice, without a token read or a retry", async () => {
+  const { shell, calls, fetcher } = await restartedShell("refused-origin", { token: "restarted-token", refuse: "same-origin request required" });
+  expect((await shell.shellFetch("/api/a", {}, fetcher)).status).toBe(403);
+  expect(calls.map(({ url }) => url)).toEqual(["/api/a"]);
+  expect(shell.shellRefusal.getSnapshot()).toBe("refused");
 });

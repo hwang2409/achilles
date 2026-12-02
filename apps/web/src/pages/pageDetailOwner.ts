@@ -1,3 +1,4 @@
+import type { ServerReach } from "../layout/serverReach";
 import { pageTitle, type Fetcher } from "./pageCatalogOwner";
 
 /** `/api/pages/{id}`: what the page workspace, its actions, and health read about one page. */
@@ -13,8 +14,8 @@ export type PageDetail = {
   workspace: string | null;
   /** the active code revision; null for home or a page that was never built */
   code: { version: number; digest: string } | null;
-  /** set when the page holds an old format this app cannot show */
-  unsupported_format: string | null;
+  /** where the old block layout of a migrated page is saved; null when there is none */
+  old_layout_path: string | null;
 };
 export type PageDetailSnapshot = {
   id: string | null;
@@ -29,20 +30,26 @@ export function parseDetail(v: unknown): PageDetail | null {
   if (!isObject(v) || typeof v.id !== "string" || typeof v.route !== "string" || typeof v.title !== "string") return null;
   const code = isObject(v.code) && typeof v.code.version === "number" && typeof v.code.digest === "string" ? { version: v.code.version, digest: v.code.digest } : null;
   return {
-    id: v.id, route: v.route, title: pageTitle({ title: v.title }),
+    id: v.id, route: v.route, title: pageTitle({ id: v.id, title: v.title }),
     zeta_session_id: text(v.zeta_session_id), archived_at: text(v.archived_at), create_mode: v.create_mode === true,
     failing_jobs: typeof v.failing_jobs === "number" && v.failing_jobs > 0 ? Math.floor(v.failing_jobs) : 0,
-    approval_mode: text(v.approval_mode), workspace: text(v.workspace), code, unsupported_format: text(v.unsupported_format),
+    approval_mode: text(v.approval_mode), workspace: text(v.workspace), code, old_layout_path: text(v.old_layout_path),
   };
 }
 
-/** Owns the open page's detail: one id at a time, and a late answer for an earlier id is dropped. No DOM. */
-export function createPageDetailOwner({ fetcher = fetch }: { fetcher?: Fetcher } = {}) {
+/**
+ * Owns the open page's detail: one id at a time, and a late answer for an earlier id is dropped. A failed read
+ * reads again once when `reach` says the server answers again. No DOM.
+ */
+export function createPageDetailOwner({ fetcher = fetch, reach }: { fetcher?: Fetcher; reach?: ServerReach } = {}) {
   let snapshot: PageDetailSnapshot = { id: null, phase: "idle", page: null };
   let work: AbortController | null = null;
+  let unwatch: (() => void) | null = null;
   const listeners = new Set<() => void>();
   const publish = (next: PageDetailSnapshot) => {
     snapshot = next;
+    if (next.phase === "error" && reach) unwatch ??= reach.subscribe(() => { if (reach.getSnapshot() && snapshot.id) void load(snapshot.id); });
+    else { unwatch?.(); unwatch = null; }
     for (const listener of [...listeners]) listener();
   };
 
@@ -80,7 +87,11 @@ export function createPageDetailOwner({ fetcher = fetch }: { fetcher?: Fetcher }
     reload() {
       if (snapshot.id) void load(snapshot.id);
     },
-    stop() { work?.abort(); },
+    stop() {
+      work?.abort();
+      unwatch?.();
+      unwatch = null;
+    },
   };
 }
 export type PageDetailOwner = ReturnType<typeof createPageDetailOwner>;

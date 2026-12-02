@@ -24,6 +24,7 @@
 
 .page-frame > [role="status"] { position: absolute; inset: 0; align-items: start; }
 .page-frame-notice p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.page-frame-notice.quiet { color: var(--fg-2); overflow-wrap: anywhere; }
 .page-frame-notice button {
   flex-shrink: 0;
   min-height: var(--control);
