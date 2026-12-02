@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { TabMenu, ViewHeader } from "../layout/ViewHeader";
+import { ViewHeader } from "../layout/ViewHeader";
 import { chatDestination, chatIdOf, type Destination } from "../layout/destinations";
 import type { OpenDestination } from "../layout/RouteLink";
 import { ConnectionNotice, useConnection, type ConnectionView } from "../layout/Status";
@@ -15,6 +15,7 @@ import type { Connection } from "../zeta/connection";
 import type { ActiveChatOwner, ActiveChatSnapshot } from "./activeChatOwner";
 import { ApprovalContext, type Approvals } from "./ApprovalActions";
 import { authErrorRow, AuthRecoveryContext, type AuthRecoveryTarget } from "./AuthRecovery";
+import { ChatMenu } from "./ChatMenu";
 import { ChatTranscript } from "./ChatTranscript";
 import { useActiveChat } from "./useActiveChat";
 
@@ -44,8 +45,8 @@ function writeReason(view: ConnectionView, chat: ActiveChatSnapshot, ready: Read
 
 /** A chat tab: the app's one active-chat owner follows the tab's session, so other tabs hold no session. A new-chat tab
  * becomes its chat's tab (`replace`) once its first send settles; its composer slot stays mounted until then. */
-export function ChatWorkspace({ item, close, replace, owner, connection, view, keys, build }: {
-  item: Destination; close: OpenDestination; replace: (from: Destination, to: Destination) => void;
+export function ChatWorkspace({ item, close, replace, owner, connection, view, keys, build, writable }: {
+  item: Destination; close: OpenDestination; writable: boolean; replace: (from: Destination, to: Destination) => void;
   owner: ActiveChatOwner; connection: Connection; view: ConnectionView; keys: ComposerKeys; build?: (page: BuiltPage) => void;
 }) {
   const sessionId = chatIdOf(item);
@@ -56,7 +57,7 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
   const pageId = sessionId === null ? NEW_CHAT_PAGE : pages.current.get(sessionId) ?? null;
   return <>
     <ViewHeader title={item.title}>
-      <TabMenu id="chat-menu" item={item} close={close} />
+      <ChatMenu id="chat-menu" item={item} close={close} writable={writable} />
     </ViewHeader>
     <ConnectionNotice connection={connection} view={view} />
     <ChatPane owner={owner} connection={connection} view={view} keys={keys} pageId={pageId} sessionId={sessionId} build={build}
