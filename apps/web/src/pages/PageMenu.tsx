@@ -4,6 +4,7 @@ import { Button } from "../layout/Button";
 import type { Destination } from "../layout/destinations";
 import { focusFirstVisible } from "../layout/focus";
 import { TabMenu } from "../layout/ViewHeader";
+import { paneDraft } from "../composer/composerOwner";
 import type { OpenDestination } from "../layout/RouteLink";
 import { createMode } from "./createMode";
 import { PageHealth } from "./health/PageHealth";
@@ -47,6 +48,12 @@ export function PageMenu({ id, item, close, page, detail, catalog }: {
   // the app points the one create mode owner at the active page; the item shows once it has read this page's setting
   const mode = useSyncExternalStore(createMode.subscribe, createMode.getSnapshot);
   const on = mode.pageId === page.id ? mode.on : null;
+  // Health offers "Ask page chat" only while this page's chat pane takes typing here (mounted, not an observer)
+  const canAsk = useSyncExternalStore(paneDraft.subscribe, () => paneDraft.writable(page.id));
+  const ask = (note: string) => {
+    flushSync(() => setPanel(null));
+    if (!paneDraft.add(page.id, note)) shut();
+  };
   return <>
     <TabMenu id={id} item={item} close={close}>
       {on !== null && <Button className="row" aria-pressed={on} aria-disabled={mode.pending || undefined} title="Ctrl or Command+."
@@ -57,7 +64,7 @@ export function PageMenu({ id, item, close, page, detail, catalog }: {
     </TabMenu>
     {panel === "history" && <HistoryPanel page={page} close={shut} changed={detail.reload} />}
     {panel === "instructions" && <InstructionsPanel pageId={page.id} close={shut} />}
-    {panel === "health" && <PagePanel title="Health" close={shut} wide><PageHealth pageId={page.id} /></PagePanel>}
+    {panel === "health" && <PagePanel title="Health" close={shut} wide><PageHealth pageId={page.id} ask={canAsk ? ask : undefined} /></PagePanel>}
     {panel === "rename" && <RenamePanel noun="page" title={page.title} close={shut}
       save={async (title) => { await catalog.update(page.id, { title }); detail.reload(); }} />}
     {panel === "archive" && <ArchivePanel {...props} />}
