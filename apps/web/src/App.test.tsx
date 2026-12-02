@@ -14,7 +14,7 @@ const catalog = () => createChatCatalogOwner({ fetcher: async () => Response.jso
 const connection = { state: { phase: "connecting", attempt: 0, lost: false }, client: null, subscribe: () => () => {} } as unknown as Connection;
 const owners = () => ({
   pages: createPageCatalogOwner({ fetcher: async () => Response.json({ pages: [], next: null }) }), page: createPageDetailOwner(),
-  connection, chat: createActiveChatOwner(connection, { shellHeaders: () => ({}) }),
+  connection, chat: createActiveChatOwner(connection),
 });
 
 afterEach(cleanup);

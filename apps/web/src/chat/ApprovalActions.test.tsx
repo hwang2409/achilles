@@ -34,7 +34,7 @@ test("an expired request says why and offers no answer; another failure keeps th
   expect(button("approve")!.hasAttribute("aria-disabled")).toBe(false);
   failure = new ApprovalExpired();
   await act(async () => { fireEvent.click(button("deny")!); });
-  expect(ui.getByRole("alert").textContent).toBe("this approval expired while you were disconnected");
+  expect(ui.getByRole("alert").textContent).toBe("this approval is no longer open");
   expect(ui.container.querySelectorAll("button")).toHaveLength(0);
 });
 

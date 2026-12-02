@@ -90,6 +90,7 @@ def _script_request(request) -> bool:
 
 
 def _shell_authorized(request) -> bool:
+    # each refusal answers 403 "shell request required"; the browser then reads the new token
     supplied = request.headers.get("x-achilles-shell", "").encode()
     expected = request.app.state.shell_token.encode()
     return _same_origin(request) and secrets.compare_digest(supplied, expected)
@@ -170,7 +171,9 @@ def _discovery(request):
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise ValueError
         os.kill(int(document["pid"]), 0)
-        if not _shell_authorized(request) or origin not in document.get("origins", []):
+        if not _shell_authorized(request):
+            raise HTTPException(403, "shell request required")
+        if origin not in document.get("origins", []):
             raise HTTPException(403, "origin is not allowed")
         return JSONResponse(
             {
@@ -201,7 +204,7 @@ FAILED_CAP = 200
 async def _project_migration(request):
     """Back up and name the old page chats the browser moves into the pages zeta project."""
     if not _shell_authorized(request):
-        raise HTTPException(403, "same-origin request required")
+        raise HTTPException(403, "shell request required")
     try:
         body = await request.json()
         project_id, reported = body.get("project_id"), body.get("failed", [])

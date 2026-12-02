@@ -20,8 +20,8 @@ export function pendingApprovals(store: ApprovalStore): ApprovalItem[] {
   });
 }
 
-/** zeta no longer holds this request (it timed out or ended while this tab was away): no answer can reach it */
-export class ApprovalExpired extends Error { constructor() { super("this approval expired while you were disconnected"); } }
+/** zeta's `approval_unavailable`: the request is gone, answered, or closed (its controller left), so no answer can reach it */
+export class ApprovalExpired extends Error { constructor() { super("this approval is no longer open"); } }
 
 export function createApprovalDecider(client: ApprovalClient, store: WritableApprovalStore) {
   return async (method: ApprovalMethod, requestId: string, always = false) => {

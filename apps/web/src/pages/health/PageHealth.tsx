@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "../../layout/Button";
-import { shellHeaders } from "../../shell";
+import { shellFetch } from "../../shell";
 import { CopyButton, healthApi, When } from "./bits";
 import { PageSecrets } from "./PageSecrets";
 import { WebhookRow, type Webhook } from "./Webhooks";
@@ -51,7 +51,7 @@ function useTimeline(pageId: string) {
     const settle = (next: (last: Read) => Read) => {
       if (!controller.signal.aborted) setRead((last) => next(last.id === pageId ? last : unread(pageId)));
     };
-    void fetch(healthApi(pageId, "/events"), { headers: shellHeaders(), cache: "no-store", signal: controller.signal })
+    void shellFetch(healthApi(pageId, "/events"), { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (response.status === 404) return settle(() => ({ ...unread(pageId), missing: true }));
         if (!response.ok) throw new Error(String(response.status));
@@ -74,7 +74,7 @@ function JobRetry({ pageId, job, done }: { pageId: string; job: Job; done: () =>
     setBusy(true);
     setError(false);
     try {
-      const response = await fetch(healthApi(pageId, `/jobs/${encodeURIComponent(job.id)}/retry`), { method: "POST", headers: shellHeaders() });
+      const response = await shellFetch(healthApi(pageId, `/jobs/${encodeURIComponent(job.id)}/retry`), { method: "POST" });
       // 409: the job is no longer failed; the reread shows its current state
       if (!response.ok && response.status !== 409) throw new Error(String(response.status));
       if (response.ok) {

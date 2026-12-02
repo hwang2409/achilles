@@ -1668,9 +1668,13 @@ def test_forged_browser_headers_cannot_read_shell_secrets(monkeypatch, tmp_path:
     )
     discovery_response = client.get("/api/zeta/discovery")
     credential_response = client.get("/api/pages/home/credential")
+    migration_response = client.post("/api/zeta/project-migration", json={"project_id": "p"})
     assert discovery_response.status_code == 403
     assert credential_response.status_code == 403
     assert "secret" not in discovery_response.text + credential_response.text
+    # the browser reads a new shell token only on this exact refusal (shell.ts)
+    for refused in (discovery_response, credential_response, migration_response):
+        assert (refused.status_code, refused.text) == (403, "shell request required")
 
 
 def test_non_ascii_shell_secret_is_forbidden() -> None:
