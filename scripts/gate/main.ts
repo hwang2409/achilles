@@ -29,6 +29,7 @@ const open = new Set<Page>();
 let sockets = 0;
 // a page error, a console error, or an http error fails the journey, except the ones a journey provokes on purpose
 const allowed: { journey: string; status: number; path: RegExp; why: string }[] = [
+  { journey: "auth error -> account switch -> reply", status: 503, path: /^\/api\/zeta\/discovery$/, why: "the journey restarts zeta with the tab open; achilles answers 503 until the new zeta writes its discovery" },
   { journey: "legacy addresses open the same chat or page", status: 404, path: /^\/api\/pages\/no-such-page$/, why: "/no-such-page is looked up as a page id before it falls back to /" },
   { journey: "notifications", status: 503, path: /^\/api\/zeta\/discovery$/, why: "the journey routes discovery to 503: its fixture chats have no zeta" },
   { journey: "notifications", status: 403, path: /^\/api\/chats$/, why: "the writer tab navigates to /api/chats to be a same-origin document that is not the app; a navigation is not a same-origin request" },
