@@ -6,17 +6,10 @@ import type { ComposerDelivery } from "../composer/composerDelivery";
 import { ApprovalActions } from "./ApprovalActions";
 import { ToolDisclosure, useOneTabStop } from "./CompactTool";
 import { renderers } from "./renderers";
+import { approvalWord } from "./toolRowState";
 import "@fulcrum/react/styles.css";
 import "@fulcrum/highlight/styles.css";
 import "./transcript.css";
-
-/** How an ended approval reads: only a stopped turn is "stopped"; zeta closes the rest unanswered (its controller left,
- * a restart, a child's cleanup), and an end with no stored outcome was not answered either. */
-function endedWord(end: { decision?: "approve" | "deny" | "abort"; data?: Record<string, unknown> }) {
-  if (end.decision === "approve") return "allowed";
-  if (end.decision === "deny") return "denied";
-  return end.decision === "abort" && end.data?.reason === "turn_canceled" ? "stopped" : "not answered";
-}
 
 /** An approval: pending is the one ochre block in a transcript, with answers only under an ApprovalContext; a decided one is a quiet line. */
 function ReadApproval({ id }: { id: string }) {
@@ -25,8 +18,7 @@ function ReadApproval({ id }: { id: string }) {
   const { tool_call, view } = item.request;
   const name = tool_call.name.trim().slice(0, 260) || "a tool";
   if (item.ended) {
-    const decision = item.ended.type === "approval_end" ? endedWord(item.ended) : "not answered";
-    return <p className="approval-line" data-part="approval" data-id={id} data-state="done">{name} {decision}</p>;
+    return <p className="approval-line" data-part="approval" data-id={id} data-state="done">{name} {approvalWord(item.ended)}</p>;
   }
   // the request holds zeta's wire view (a diff or file as a string); the summary reads stored text, as fulcrum's own Approval
   let command: string | undefined;

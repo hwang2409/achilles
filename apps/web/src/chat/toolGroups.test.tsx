@@ -7,6 +7,7 @@ import { createRunStore, resolveToolView } from "@fulcrum/core";
 import { RunProvider, Timeline } from "@fulcrum/react";
 import { zetaTools } from "@fulcrum/zeta";
 import { CompactTool, ToolDisclosure } from "./CompactTool";
+import type { GroupCall } from "./toolGroups";
 
 afterEach(cleanup);
 
@@ -126,6 +127,31 @@ describe("toolGroupLabel", () => {
   ] as [string[], string][])("%j -> %s", async (names: string[], label: string) => {
     const { toolGroupLabel } = await import("./toolGroups");
     expect(toolGroupLabel(names)).toBe(label);
+  });
+});
+
+// a call that never ran is counted by how it ended, never by its verb (ideation-2 S2)
+describe("toolGroupLabel with calls that never ran", () => {
+  test.each([
+    [["read", "bash", "bash", { name: "edit", word: "denied" }], "Read 1 file, ran 2 commands, 1 denied"],
+    [["bash", { name: "bash", word: "denied" }], "Ran 1 command, 1 denied"],
+    [[{ name: "bash", word: "denied" }, { name: "edit", word: "denied" }], "2 denied"],
+    [["read", { name: "bash", word: "not answered" }, { name: "bash", word: "stopped" }], "Read 1 file, 1 not answered, 1 stopped"],
+    [["read", { name: "read", word: undefined }], "Read 2 files"],
+  ] as [GroupCall[], string][])("%j -> %s", async (calls: GroupCall[], label: string) => {
+    const { toolGroupLabel } = await import("./toolGroups");
+    expect(toolGroupLabel(calls)).toBe(label);
+  });
+
+  // zeta closes an approval whose controller left with abort and controller_disconnected: the row says what its line says
+  test.each([
+    ["controller_disconnected", "not answered"],
+    ["turn_canceled", "stopped"],
+  ])("a call whose approval was aborted with %s reads %s", async (reason, word) => {
+    const { unranWord } = await import("./toolRowState");
+    const item = { type: "tool", tool_call: { id: "c", name: "edit", arguments: {} }, active: false,
+      approval: { type: "approval_end", request_id: "q", decision: "abort", data: { reason } } } as unknown as Parameters<typeof unranWord>[0];
+    expect(unranWord(item)).toBe(word);
   });
 });
 
