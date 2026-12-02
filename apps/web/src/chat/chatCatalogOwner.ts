@@ -23,6 +23,9 @@ export const OTHER_PROJECT = "other project · open it in zeta";
 export type CatalogRow = {
   sessionId: string;
   title: string;
+  state: ApiChat["last_state"];
+  /** twin context or the last update, even when meta shows a state */
+  detail: string;
   /** the row's meta: a state, OTHER_PROJECT, what tells a twin apart, or when it last changed */
   meta: string;
   attention: boolean;
@@ -91,12 +94,16 @@ export function catalogRows(chats: readonly ApiChat[], scopes: ReadonlyMap<strin
   return unique.map((chat) => {
     const ok = usable(scopes.get(chat.session_id));
     const state = chat.last_state ? states[chat.last_state] : undefined;
+    const twin = twins.get(chat.session_id) ?? null;
+    const detail = twin ?? when(chat.updated_at, now, false);
     return {
       sessionId: chat.session_id,
       title: titleOf(chat),
-      meta: !ok ? OTHER_PROJECT : state ?? twins.get(chat.session_id) ?? when(chat.updated_at, now, false),
+      state: chat.last_state,
+      detail,
+      meta: !ok ? OTHER_PROJECT : state ?? detail,
       attention: ok && chat.last_state === "approval",
-      twin: twins.get(chat.session_id) ?? null,
+      twin,
       usable: ok,
     };
   });

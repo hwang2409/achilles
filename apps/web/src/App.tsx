@@ -74,7 +74,9 @@ export function App({ catalog, pages, page, chat, connection }: {
   const livePage = openPage && openPage.id === pageId && !openPage.archived_at ? pageId : null;
   useEffect(() => chat.select(chatId !== null ? { sessionId: chatId } : newChatOpen ? { pageKey: NEW_CHAT_PAGE, fresh: true } : livePage ? { pageKey: livePage } : null), [chat, chatId, newChatOpen, livePage]);
   // the status bar and Home count the same approvals: the watched chats waiting for approval
-  const approvals = [...rows, ...archivedRows].filter((row) => row.attention);
+  const chatRows = [...rows, ...archivedRows];
+  const approvals = chatRows.filter((row) => row.attention);
+  const failed = chatRows.filter((row) => row.usable && row.state === "failed");
   const failing = pageLists.active.pages.filter((item) => item.failing_jobs > 0);
   const lastTabs = useMemo(() => reopenable(workspace.lastTabs, { list, rows }, pageLists), [workspace.lastTabs, list, rows, pageLists]);
   // create mode follows the active page; a chat, New page, or any other tab shows home's
@@ -151,7 +153,7 @@ export function App({ catalog, pages, page, chat, connection }: {
     <main className="main" aria-label="achilles" ref={mainRef} tabIndex={-1}>
       {mode.error && <div className="notice" role="alert"><p>{mode.error}</p>
         <Button className="btn" aria-disabled={mode.pending || undefined} onClick={() => void createMode.toggle()}>{mode.pending ? "Retrying…" : "Retry"}</Button></div>}
-      {active === home ? <><ViewHeader /><Home open={navigate} showPalette={clickPalette} approvals={approvals} failing={failing}
+      {active === home ? <><ViewHeader /><Home open={navigate} showPalette={clickPalette} waitingChats={[...approvals, ...failed]} failing={failing}
         notice={<ConnectionNotice connection={connection} view={view} />}
         reopen={lastTabs && { count: lastTabs.tabs.length, run: () => workspace.reopen(lastTabs.tabs, lastTabs.active) }} /></>
         : active === settings ? <Settings open={navigate} />
