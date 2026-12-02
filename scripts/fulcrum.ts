@@ -36,7 +36,22 @@ async function buildVendor() {
 async function archiveDigest() {
   const hasher = new Bun.CryptoHasher("sha256");
   for (const name of packages) hasher.update(await Bun.file(resolve(vendor, `fulcrum-${name}.tgz`)).arrayBuffer());
+  // the lock too: a pull that changes the web app's dependencies installs again
+  hasher.update(await Bun.file(resolve(root, "apps/web/bun.lock")).arrayBuffer());
   return hasher.digest("hex");
+}
+
+/** Names each vendor archive whose sha512 is not the one apps/web/bun.lock pins. */
+async function lockMismatches() {
+  const lock = await readFile(resolve(root, "apps/web/bun.lock"), "utf8");
+  const mismatches = [];
+  for (const name of packages) {
+    const file = `fulcrum-${name}.tgz`;
+    const pinned = lock.match(new RegExp(`"@fulcrum/${name}@[^"]*${file}",.*"(sha512-[^"]+)"\\]`))?.[1];
+    const actual = `sha512-${new Bun.CryptoHasher("sha512").update(await Bun.file(resolve(vendor, file)).arrayBuffer()).digest("base64")}`;
+    if (pinned !== actual) mismatches.push(`${file}: lock ${pinned ?? "<none>"}, packed ${actual}`);
+  }
+  return mismatches;
 }
 
 export async function prepareWebDependencies(force = false) {
@@ -45,10 +60,19 @@ export async function prepareWebDependencies(force = false) {
   const marker = resolve(app, "node_modules/@fulcrum/.achilles-digest");
   if (!force && await Bun.file(marker).text().then(value => value.trim() === digest, () => false)) return;
 
-  // package.json lists the archives as file: dependencies and bun.lock pins their hashes; removing the installed copies
-  // makes bun extract the archives again
-  await rm(resolve(app, "node_modules/@fulcrum"), { recursive: true, force: true });
-  run(["bun", "install", "--frozen-lockfile", "--no-progress"], app);
+  const install = Bun.spawnSync(["bun", "install", "--frozen-lockfile", "--no-progress"], { cwd: app, stdout: "inherit", stderr: "inherit" });
+  if (install.exitCode !== 0) {
+    const mismatches = await lockMismatches();
+    if (mismatches.length) throw new Error(`vendor/fulcrum archives do not match apps/web/bun.lock (pack them with bun 1.3.13, this is bun ${Bun.version}; after a fulcrum.rev bump, refresh the lock hashes):\n${mismatches.join("\n")}`);
+    throw new Error("bun install --frozen-lockfile failed");
+  }
+  // bun reuses its cache for file: archives without checking the lock hash, so extract the vendor bytes over the install
+  for (const name of packages) {
+    const target = resolve(app, "node_modules/@fulcrum", name);
+    await rm(target, { recursive: true, force: true });
+    await mkdir(target, { recursive: true });
+    run(["tar", "-xzf", resolve(vendor, `fulcrum-${name}.tgz`), "--strip-components=1", "-C", target], app);
+  }
   await writeFile(marker, `${digest}\n`);
 }
 

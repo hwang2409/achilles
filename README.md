@@ -10,7 +10,7 @@ cd achilles
 make dev
 ```
 
-prerequisites: `make`, `uv`, `bun`, `git`, docker (page builds), and playwright chromium (`render_page`; install with `cd apps/web && bun node_modules/playwright/cli.js install chromium`), plus a provider and model in the zeta home. `make dev` prepares its pinned zeta checkout; set `ACHILLES_USE_PATH_ZETA=1` only when you want to use `zeta` on `PATH`. providers that use an account must be logged in; local ollama does not need credentials.
+prerequisites: `make`, `uv`, `bun` 1.3.13 (other versions pack fulcrum archives whose hashes do not match `apps/web/bun.lock`), `git`, docker (page builds), and playwright chromium (`render_page`; install with `cd apps/web && bun node_modules/playwright/cli.js install chromium`), plus a provider and model in the zeta home. `make dev` prepares its pinned zeta checkout; set `ACHILLES_USE_PATH_ZETA=1` only when you want to use `zeta` on `PATH`. providers that use an account must be logged in; local ollama does not need credentials.
 
 `make dev` installs dependencies, prepares pinned zeta in `.cache/zeta` with its own virtual environment, builds pinned fulcrum packages and the web app when needed, configures achilles in `$ZETA_HOME/mcp.json`, starts or reuses its own zeta serve under the achilles data directory, starts achilles in yolo mode, and opens the app. to use zeta from `PATH` instead, set `ACHILLES_USE_PATH_ZETA=1`; an older path zeta is rejected without changing it.
 
@@ -37,7 +37,7 @@ the window has one sidebar, a row of tabs, and a status bar.
 ### pages
 
 - **New page** opens a draft. describe the page and send: the build record shows the steps, then the page opens.
-- create mode lets ordinary chats create pages and tools. turn it on or off in the status bar or with Ctrl/Cmd+. ; it stays on until you turn it off. a page's own chat can edit that page without create mode.
+- create mode lets ordinary chats create pages and tools. turn it on or off in the status bar or with Ctrl/Cmd+. ; it stays on until you turn it off.
 - a page opens next to its chat. on a narrow screen the chat shows first, and a switch shows the page.
 - the page menu (**More page actions**) has history, instructions, health, rename, and archive. restoring an older version appends a new revision. archived pages are at `/pages/archived`.
 - page health shows failures first, then recent jobs and events, with retry. it also shows schedules, webhooks, and secrets when the page declares them (see below).
