@@ -5,7 +5,7 @@ import { Icon } from "./layout/Icon";
 import { Palette } from "./layout/Palette";
 import { RouteLink } from "./layout/RouteLink";
 import { Sidebar, Tabs } from "./layout/WorkspaceChrome";
-import { Home } from "./layout/Home";
+import { Home, reopenable } from "./layout/Home";
 import { TabMenu, ViewHeader } from "./layout/ViewHeader";
 import { ConnectionNotice, connectionView, Status, useConnection } from "./layout/Status";
 import { Settings } from "./settings/Settings";
@@ -70,6 +70,7 @@ export function App({ catalog, pages, page, chat, connection }: {
   // the status bar and Home count the same approvals: the catalog's chats waiting for approval
   const approvals = rows.filter((row) => row.attention);
   const failing = pageLists.active.pages.filter((item) => item.failing_jobs > 0);
+  const lastTabs = useMemo(() => reopenable(workspace.lastTabs, { list, rows }, pageLists), [workspace.lastTabs, list, rows, pageLists]);
   // create mode follows the active page; a chat, New page, or any other tab shows home's
   useEffect(() => createMode.select(pageId ?? NEW_CHAT_PAGE), [pageId]);
   const mode = useSyncExternalStore(createMode.subscribe, createMode.getSnapshot);
@@ -147,7 +148,8 @@ export function App({ catalog, pages, page, chat, connection }: {
       {mode.error && <div className="notice" role="alert"><p>{mode.error}</p>
         <Button className="btn" aria-disabled={mode.pending || undefined} onClick={() => void createMode.toggle()}>{mode.pending ? "Retrying…" : "Retry"}</Button></div>}
       {active === home ? <><ViewHeader /><Home open={navigate} showPalette={clickPalette} approvals={approvals} failing={failing}
-        notice={<ConnectionNotice connection={connection} view={view} />} /></>
+        notice={<ConnectionNotice connection={connection} view={view} />}
+        reopen={lastTabs && { count: lastTabs.tabs.length, run: () => workspace.reopen(lastTabs.tabs, lastTabs.active) }} /></>
         : active === settings ? <Settings open={navigate} />
         : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={replaceTab} owner={chat} connection={connection} view={view} keys={keys} build={build ? openBuilt : undefined} writable={!otherProject} />
         : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} replace={replaceTab}
