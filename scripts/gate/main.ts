@@ -27,9 +27,35 @@ let passed = false;
 let browser: Browser | undefined;
 const open = new Set<Page>();
 let sockets = 0;
+// a page error, a console error, or an http error fails the journey, except the ones a journey provokes on purpose
+const allowed: { journey: string; status: number; path: RegExp; why: string }[] = [
+  { journey: "legacy addresses open the same chat or page", status: 404, path: /^\/api\/pages\/no-such-page$/, why: "/no-such-page is looked up as a page id before it falls back to /" },
+  { journey: "notifications", status: 503, path: /^\/api\/zeta\/discovery$/, why: "the journey routes discovery to 503: its fixture chats have no zeta" },
+  { journey: "notifications", status: 403, path: /^\/api\/chats$/, why: "the writer tab navigates to /api/chats to be a same-origin document that is not the app; a navigation is not a same-origin request" },
+];
+let current = "";
+let browserErrors: string[] = [];
+const isAllowed = (status: number, url: string) => {
+  const path = URL.canParse(url) ? new URL(url).pathname : url;
+  return allowed.some((item) => item.journey === current && item.status === status && item.path.test(path));
+};
+const watch = (page: Page) => {
+  page.on("pageerror", (error) => browserErrors.push(`page error at ${page.url()}: ${error.message}`));
+  page.on("response", (response) => {
+    if (response.status() >= 400 && !isAllowed(response.status(), response.url()))
+      browserErrors.push(`http ${response.status()}: ${response.request().method()} ${response.url()}`);
+  });
+  page.on("console", (message) => {
+    if (message.type() !== "error") return;
+    // chromium logs each failed load as "the server responded with a status of <n>": allowed when its response is
+    const status = Number(message.text().match(/status of (\d+)/)?.[1]);
+    if (!isAllowed(status, message.location().url)) browserErrors.push(`console error at ${message.location().url}: ${message.text()}`);
+  });
+};
 const openTab = async () => {
   const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(20_000);
+  watch(page);
   // every zeta frame goes to frames.log, written (with tokens redacted) only when the gate fails
   page.on("websocket", (socket) => {
     const id = ++sockets;
@@ -44,7 +70,12 @@ const openTab = async () => {
 async function journey(name: string, run: () => Promise<void>) {
   const started = performance.now();
   console.log(`journey ${name}: start`);
-  try { await run(); }
+  current = name;
+  browserErrors = [];
+  try {
+    await run();
+    if (browserErrors.length) throw new Error(`browser errors:\n${browserErrors.join("\n")}`);
+  }
   catch (error) {
     // what each open tab showed when the journey failed: synthetic text only
     const shown = [];
@@ -158,7 +189,7 @@ try {
   await journey("no empty chat on load", () => gateNoEmptyChat(gate, empty.discovery, empty.home));
   await stop(empty.child);
   // last: its fixture chats have no zeta session behind them
-  await journey("notifications", () => gateNotifications(browser!, harness.origin, waitFor));
+  await journey("notifications", () => gateNotifications(browser!, harness.origin, waitFor, watch));
 
   const captured = [...logs.values()].join("\n");
   if (secrets.some((secret) => captured.includes(secret))) throw new Error("captured output contains a zeta token");

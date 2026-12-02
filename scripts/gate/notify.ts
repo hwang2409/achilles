@@ -6,6 +6,8 @@ declare global { interface Window { __notes: Shown[]; __asks: number; __visibili
 // The browser side of each tab: a Notification that records what it shows (the permission starts unanswered and the first
 // ask grants it), and a visibility the gate sets, because every headless page reports "visible".
 function fakeBrowser() {
+  // a new tab runs this first on about:blank, whose opaque origin has no storage
+  if (location.origin === "null") return;
   const notes: Shown[] = [];
   const objects: { onclick: ((event: Event) => void) | null }[] = [];
   let permission: NotificationPermission = localStorage.getItem("gate:permission") as NotificationPermission | null ?? "default";
@@ -34,8 +36,9 @@ const notes = (page: Page) => page.evaluate(() => window.__notes.map((note) => n
  * default, one permission ask, a hidden leader tab shows "<title> needs you" once, a visible tab shows nothing, list
  * reloads and a page reload repeat nothing, a closed leader hands over and says "finished", and a click opens the chat.
  */
-export async function gateNotifications(browser: Browser, origin: string, waitFor: (check: () => Promise<boolean>, label: string) => Promise<void>) {
+export async function gateNotifications(browser: Browser, origin: string, waitFor: (check: () => Promise<boolean>, label: string) => Promise<void>, watch: (page: Page) => void) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  context.on("page", watch);
   await context.addInitScript(fakeBrowser);
   // these tabs reach no zeta: a tab with zeta checks "running" and "approval" rows it does not hold with zeta on each
   // list load and stores zeta's answer, and these fixture chats have no zeta session. the chat list still loads
