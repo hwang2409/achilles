@@ -2,8 +2,9 @@ import "../test-dom";
 // @ts-expect-error Bun supplies this module at test time; the web project does not install Bun types.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { createRunStore } from "@fulcrum/core";
-import { fromZetaHistory } from "@fulcrum/zeta";
-const { act, cleanup, render } = await import("@testing-library/react");
+import { fromZetaEvent, fromZetaHistory } from "@fulcrum/zeta";
+import { ApprovalContext } from "./ApprovalActions";
+const { act, cleanup, fireEvent, render } = await import("@testing-library/react");
 const { ReadOnlyTranscript } = await import("./ReadOnlyTranscript");
 
 // happy-dom has no layout: give the virtual timeline's scroll box a viewport
@@ -34,6 +35,34 @@ test("a read-only transcript has no write controls: no branch from here, no appr
   expect(ui.container.querySelector("[data-part=approval-actions]")).toBeNull();
   expect(text.toLowerCase()).toContain("waiting for approval");
   store.dispose();
+});
+
+// a file edit's approval crashed its row (ux batch 6, blocker 1): its summary read a wire diff as stored text
+test.each([
+  ["edit", { path: "/w/tests/a.py", old_string: "    time.sleep(2)\n", new_string: "    wait()\n" }, "/w/tests/a.py +1 -1"],
+  ["write", { path: "/w/notes.md", content: "one\ntwo\n" }, "/w/notes.md +2"],
+  ["bash", { command: "git push origin fix" }, "$ git push origin fix"],
+  ["read", { path: "/w/a.py" }, "/w/a.py"],
+  ["fetch", { url: "https://example.com/a" }, "example.com/a"],
+])("a pending %s approval shows its summary and is answered with Allow and with Deny", async (name, args, summary) => {
+  for (const action of ["approve", "deny"] as const) {
+    const store = createRunStore((flush) => flush());
+    for (const event of fromZetaEvent({ event: "approval_request", session_id: "s-1", request_id: "q-1", tool_call: { id: "c-1", name, arguments: args }, delegated: false })) store.dispatch(event);
+    const answers: unknown[] = [];
+    try {
+      const ui = render(<ApprovalContext.Provider value={{ reason: null, decide: async (...answer) => { answers.push(answer); } }}>
+        <div style={{ height: "600px", display: "flex" }}><ReadOnlyTranscript store={store} sessionId="s-1" cwd="/w" /></div>
+      </ApprovalContext.Provider>);
+      await act(async () => {});
+      expect(ui.container.querySelector("[data-row-error]")?.textContent ?? null).toBeNull();
+      const card = ui.container.querySelector("[data-part=approval][data-state=pending]")!;
+      expect(card.querySelector(".approval-command")?.textContent).toBe(summary);
+      await act(async () => { fireEvent.click(card.querySelector(`[data-action="${action}"]`)!); });
+      expect(answers).toEqual([[action, "q-1", false]]);
+    } finally {
+      store.dispose();
+    }
+  }
 });
 
 // the app has no agents view yet: the row shows the child, never "details unavailable" or a control that goes nowhere

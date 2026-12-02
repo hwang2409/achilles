@@ -179,6 +179,22 @@ describe("loadSession", () => {
     expect(shown).not.toContain('"new"');
   });
 
+  // zeta 69a468ea keeps no link between a dropped steer and the composer's resend of it (message.ts UNREAD_DROPS)
+  const said = (id: string, text: string, delivery_id: string) => ({ id, role: "user", content: [{ type: "text", text }], tool_result: null, delivery_id });
+  const drop = (text: string, reason: string) => ({ id: `d-${reason}`, role: "system", event: "delivery_status", delivery_id: "steer-1", method: "steer", status: "dropped", content: [{ type: "text", text }], reason });
+  test.each([
+    // a steer zeta read only after the turn ended: dropped as "disconnect" with the browser still there, then resent
+    ["unread steer dropped as disconnect, then resent", [said("u1", "first", "a"), drop("steer", "disconnect"), said("u2", "steer", "b")], [["first", undefined], ["steer", undefined]]],
+    ["unread steer dropped at turn_end, then resent", [said("u1", "first", "a"), drop("steer", "turn_end"), said("u2", "steer", "b")], [["first", undefined], ["steer", undefined]]],
+    ["a lost connection with no resend stays not delivered", [said("u1", "first", "a"), drop("steer", "disconnect")], [["first", undefined], ["steer", "dropped"]]],
+    ["a stop is never resent: a later same text is a new message", [said("u1", "first", "a"), drop("steer", "abort"), said("u2", "steer", "b")], [["first", undefined], ["steer", "dropped"], ["steer", undefined]]],
+  ])("history delivery: %s", async (_name, rows, expected) => {
+    const { client, snapshots } = replayClient((method) => method === "status" ? stopped("completed") : joined("idle", rows));
+    await loadSession(client, "s");
+    const users = (snapshots.at(-1) as Array<{ type: string; text?: string; delivery_status?: string }>).filter((event) => event.type === "user_message");
+    expect(users.map((event) => [event.text, event.delivery_status])).toEqual(expected);
+  });
+
   test("joins again after a stale join", async () => {
     let joins = 0;
     const { client } = replayClient((method) => {

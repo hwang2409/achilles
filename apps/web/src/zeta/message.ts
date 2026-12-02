@@ -12,7 +12,7 @@ export const TURN_ENDED_UNREAD = "the turn ended before zeta read it.";
 export class TurnEndedUnreadError extends SendRefused {}
 // drops that mean "the turn ended before zeta read it": `turn_end`, and `disconnect` while this connection still answers
 // (zeta found no controller to start the next turn). A stop, a clear, a failed turn, or a restart is never resent.
-const UNREAD_DROPS = new Set(["turn_end", "disconnect"]);
+export const UNREAD_DROPS: ReadonlySet<unknown> = new Set(["turn_end", "disconnect"]);
 // the user's Stop dropped the steer: an expected end, not a failed send. The transcript shows it as "not delivered", so the
 // composer lets it go ("stopped") and the messages behind it send.
 const STOPPED = "abort";
