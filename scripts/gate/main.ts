@@ -106,6 +106,9 @@ try {
   await seedPages(start, waitForExit, env);
   // a project-less page chat from before the pages project: the first tab moves it in
   const oldChat = await seedOldChat(own, achillesHome, "gate-page-45");
+  // achilles knows it as an unsent chat of that page, so no chat list shows it
+  const oldRow = start("uv", ["run", "python", "-c", "import sys; from achilles.web import _database; db=_database(); db.execute(\"INSERT INTO chat(session_id,page_id,created_at,updated_at,message_sent) VALUES(?,'gate-page-45','2025-01-01','2025-01-01',0)\", (sys.argv[1],)); db.commit(); db.close()", oldChat], env);
+  if (!await waitForExit(oldRow, 15_000) || oldRow.exitCode !== 0) throw new Error("could not seed the old chat's row");
   let app = await startAchilles(env, "achilles");
   await awaitOldChatMoved(browser!, harness.origin, achillesHome);
   const gate: Gate = {
