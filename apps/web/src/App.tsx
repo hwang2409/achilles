@@ -10,10 +10,11 @@ import { TabMenu, ViewHeader } from "./layout/ViewHeader";
 import { ConnectionNotice, connectionView, Status, useConnection } from "./layout/Status";
 import { Settings } from "./settings/Settings";
 import { useSettings } from "./settings/settingsStore";
-import { chatIdOf, home, newChat, newPage, pageDestination, pageIdOf, settings, type Destination } from "./layout/destinations";
+import { archivedChats, chatIdOf, home, newChat, newPage, pageDestination, pageIdOf, settings, type Destination } from "./layout/destinations";
 import { useWorkspace } from "./layout/useWorkspace";
 import { focusFirstVisible } from "./layout/focus";
 import { catalogRows, type ChatCatalogOwner } from "./chat/chatCatalogOwner";
+import { ArchivedChats } from "./chat/ArchivedChats";
 import { rowDestination, useChatCatalog } from "./chat/ChatTree";
 import type { ActiveChatOwner } from "./chat/activeChatOwner";
 import { ChatMenu } from "./chat/ChatMenu";
@@ -37,13 +38,16 @@ export function App({ catalog, pages, page, chat, connection }: {
   catalog: ChatCatalogOwner; pages: PageCatalogOwner; page: PageDetailOwner; chat: ActiveChatOwner; connection: Connection;
 }) {
   const workspace = useWorkspace();
-  const { list, scopes } = useChatCatalog(catalog);
+  const { list, archived, scopes } = useChatCatalog(catalog);
   const rows = useMemo(() => catalogRows(list.chats, scopes), [list.chats, scopes]);
+  const archivedRows = useMemo(() => catalogRows(archived.chats, scopes), [archived.chats, scopes]);
+  // the attention set: archive only hides a chat from Chats, so an archived chat's approval is still counted, checked, notified, and marks its page
+  const watched = useMemo(() => [...list.chats, ...archived.chats], [list.chats, archived.chats]);
   useEffect(() => catalog.start(), [catalog]);
   const { active, retitle } = workspace;
-  const { lists: pageLists, rows: liveRows, titles: pageTitles, page: openPage } = usePages(pages, page, active, list.chats);
+  const { lists: pageLists, rows: liveRows, titles: pageTitles, page: openPage } = usePages(pages, page, active, watched);
   // open tabs follow renames: chat rows by path, and page rows and the open page's detail
-  useEffect(() => retitle(new Map([...rows.map((row) => [rowDestination(row).path, row.title] as const), ...pageTitles])), [rows, pageTitles]);
+  useEffect(() => retitle(new Map([...[...rows, ...archivedRows].map((row) => [rowDestination(row).path, row.title] as const), ...pageTitles])), [rows, archivedRows, pageTitles]);
   useEffect(() => { document.title = active === home ? "achilles" : `${active.title} · achilles`; }, [active]);
   const [sidebar, setSidebar] = useState(true);
   const [menu, setMenu] = useState(false);
@@ -55,9 +59,11 @@ export function App({ catalog, pages, page, chat, connection }: {
   const { enterSends, vim } = useSettings();
   const keys = { enterSends, vim };
   const chatState = useActiveChat(chat);
-  const shownChat = useChatRowSync({ catalog, chat, snapshot: chatState, chats: list.chats, connection, reloadPages: pages.reload });
-  useChatNotifications(list.chats, (item) => navigateToContent(item), shownChat);
+  const shownChat = useChatRowSync({ catalog, chat, snapshot: chatState, chats: watched, connection, reloadPages: pages.reload });
+  useChatNotifications(watched, (item) => navigateToContent(item), shownChat);
   const chatId = chatIdOf(active);
+  // shortcut: only loaded archived pages are searched, so an archived chat past them opens with no notice (a send still restores it); add a by-id read if that matters.
+  const chatRow = list.chats.find((row) => row.session_id === chatId) ?? archived.chats.find((row) => row.session_id === chatId) ?? null;
   // another project's chat (a greyed row, or one zeta refused to open) is read-only here: its menu has no Rename
   const otherProject = rows.find((row) => row.sessionId === chatId)?.usable === false
     || (chatState.phase === "missing" && chatState.sessionId === chatId && !!chatState.otherProject);
@@ -67,8 +73,8 @@ export function App({ catalog, pages, page, chat, connection }: {
   const pageId = pageIdOf(active);
   const livePage = openPage && openPage.id === pageId && !openPage.archived_at ? pageId : null;
   useEffect(() => chat.select(chatId !== null ? { sessionId: chatId } : newChatOpen ? { pageKey: NEW_CHAT_PAGE, fresh: true } : livePage ? { pageKey: livePage } : null), [chat, chatId, newChatOpen, livePage]);
-  // the status bar and Home count the same approvals: the catalog's chats waiting for approval
-  const approvals = rows.filter((row) => row.attention);
+  // the status bar and Home count the same approvals: the watched chats waiting for approval
+  const approvals = [...rows, ...archivedRows].filter((row) => row.attention);
   const failing = pageLists.active.pages.filter((item) => item.failing_jobs > 0);
   const lastTabs = useMemo(() => reopenable(workspace.lastTabs, { list, rows }, pageLists), [workspace.lastTabs, list, rows, pageLists]);
   // create mode follows the active page; a chat, New page, or any other tab shows home's
@@ -130,7 +136,7 @@ export function App({ catalog, pages, page, chat, connection }: {
       <div className="mobile-title">{active.title}</div>
       <Button ref={paletteTriggers[0]} aria-label="Open command palette" onClick={clickPalette}><Icon name="search" /></Button>
       {livePage && openPage ? <PageMenu id="tab-menu-narrow" item={active} close={workspace.close} page={openPage} detail={page} catalog={pages} />
-        : isChat ? <ChatMenu id="tab-menu-narrow" item={active} close={workspace.close} writable={!otherProject} />
+        : isChat ? <ChatMenu id="tab-menu-narrow" item={active} close={workspace.close} writable={!otherProject} archived={!!chatRow?.archived_at} />
         : pageId && <TabMenu id="tab-menu-narrow" item={active} close={workspace.close} />}
     </header>
     <nav className="ribbon" aria-label="Workspace shortcuts">
@@ -139,7 +145,7 @@ export function App({ catalog, pages, page, chat, connection }: {
       <span className="grow" />
       <RouteLink className="rb" item={settings} open={navigate} title="Settings" aria-label="Settings" aria-current={active === settings ? "page" : undefined}><Icon name="sliders" /></RouteLink>
     </nav>
-    <Sidebar active={active} open={menu ? navigateToContent : navigate} showPalette={clickPalette} chats={{ list, rows, more: catalog.more, reload: catalog.reload }}
+    <Sidebar active={active} open={menu ? navigateToContent : navigate} showPalette={clickPalette} chats={{ list, rows, archived, more: () => catalog.more("list"), reload: catalog.reload }}
       pages={{ list: pageLists.active, rows: liveRows, archived: pageLists.archived, more: () => pages.more("active"), reload: pages.reload }} />
     <Tabs active={active} tabs={workspace.tabs} open={menu ? navigateToContent : navigate} close={workspace.close} add={() => navigate(home)} />
     <main className="main" aria-label="achilles" ref={mainRef} tabIndex={-1}>
@@ -149,7 +155,8 @@ export function App({ catalog, pages, page, chat, connection }: {
         notice={<ConnectionNotice connection={connection} view={view} />}
         reopen={lastTabs && { count: lastTabs.tabs.length, run: () => workspace.reopen(lastTabs.tabs, lastTabs.active) }} /></>
         : active === settings ? <Settings open={navigate} />
-        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={replaceTab} owner={chat} connection={connection} view={view} keys={keys} build={build ? openBuilt : undefined} writable={!otherProject} />
+        : active === archivedChats ? <ArchivedChats catalog={catalog} open={navigate} />
+        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={replaceTab} owner={chat} connection={connection} view={view} keys={keys} build={build ? openBuilt : undefined} writable={!otherProject} row={chatRow} />
         : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} replace={replaceTab}
           openBuilt={openBuilt} chat={{ owner: chat, connection, view, keys }} />}
     </main>

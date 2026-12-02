@@ -6,7 +6,9 @@ export const newChat: Destination = { path: "/chats/new", title: "New chat", kin
 export const newPage: Destination = { path: "/pages/new", title: "New page", kind: "page" };
 // page ids are hex (or "home"), so this path never names a page.
 export const archivedPages: Destination = { path: "/pages/archived", title: "Archived pages", kind: "command" };
-export const commands = [newChat, newPage, archivedPages, settings, home];
+// zeta session ids are generated, never this word, so this path never names a chat.
+export const archivedChats: Destination = { path: "/chats/archived", title: "Archived chats", kind: "command" };
+export const commands = [newChat, newPage, archivedChats, archivedPages, settings, home];
 // a chat's route is its zeta session id, and a page's its page id, so a tab and a URL name one thing whatever its title becomes.
 export const chatDestination = (sessionId: string, title: string): Destination => ({ path: `/chats/${encodeURIComponent(sessionId)}`, title, kind: "chat" });
 export const pageDestination = (id: string, title: string): Destination => ({ path: `/pages/${encodeURIComponent(id)}`, title, kind: "page" });

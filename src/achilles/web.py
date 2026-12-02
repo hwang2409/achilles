@@ -741,6 +741,9 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             raise HTTPException(400, "limit must be an integer") from exc
         if not 1 <= limit <= 200:
             raise HTTPException(400, "limit must be between 1 and 200")
+        archived = request.query_params.get("archived", "0")
+        if archived not in ("0", "1"):
+            raise HTTPException(400, "archived must be 0 or 1")
         try:
             rows = await anyio.to_thread.run_sync(
                 store.chats,
@@ -750,6 +753,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
                 request.query_params.get("include"),
                 request.query_params.get("page"),
                 request.query_params.get("pane") == "1",
+                archived == "1",
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1284,6 +1288,7 @@ CHAT_FIELDS = {
     "titled_by_user",
     "first_message",
     "message",
+    "archived",
     "expected_last_state",
     "expected_state_version",
 }
@@ -1293,7 +1298,7 @@ def _validated_chat_changes(body: Any) -> dict[str, Any]:
     if not isinstance(body, dict) or not body or not set(body) <= CHAT_FIELDS:
         raise HTTPException(
             400,
-            "provide only title, last_state, titled_by_user, first_message, message,"
+            "provide only title, last_state, titled_by_user, first_message, message, archived,"
             " or expected_last_state and expected_state_version",
         )
     # expected_*: a compare-and-set of last_state, both together with last_state
@@ -1329,6 +1334,8 @@ def _validated_chat_changes(body: Any) -> dict[str, Any]:
         raise HTTPException(400, "invalid last_state")
     if "titled_by_user" in body and not isinstance(body["titled_by_user"], bool):
         raise HTTPException(400, "titled_by_user must be a boolean")
+    if "archived" in body and not isinstance(body["archived"], bool):
+        raise HTTPException(400, "archived must be a boolean")
     if body.get("titled_by_user") is True and not (isinstance(title, str) and title.strip()):
         raise HTTPException(400, "a user title must not be blank")
     return body

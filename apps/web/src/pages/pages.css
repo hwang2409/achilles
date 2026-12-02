@@ -5,7 +5,8 @@
 .archive-row a { flex: 1; min-width: 0; min-height: var(--control); display: flex; flex-direction: column; justify-content: center; padding-inline: var(--s-8); margin-inline-start: calc(var(--s-8) * -1); border-radius: var(--radius-control); }
 .archive-row .t, .archive-row .m { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .archive-row .t { color: var(--fg-0); }
-.archive-row .m { color: var(--fg-3); font-size: var(--text-meta); }
+.archive-row .m { font-size: var(--text-meta); }
+.archive-row .m:not(.attention) { color: var(--fg-3); }
 .archive-row p { flex-basis: 100%; color: var(--fg-1); font-size: var(--text-meta); }
 .archive .btn[aria-disabled="true"] { color: var(--fg-3); cursor: default; }
 @media (max-width: 53rem) {

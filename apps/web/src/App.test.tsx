@@ -52,7 +52,7 @@ test("closing the palette returns focus to its opener at once", () => {
 
 test("a chat write reloads the chat list, so home and the status bar show its approval at once", async () => {
   let state: string | null = null;
-  const chats = createChatCatalogOwner({ fetcher: async () => Response.json({ chats: [{
+  const chats = createChatCatalogOwner({ fetcher: async (input) => Response.json({ chats: String(input).includes("archived=1") ? [] : [{
     session_id: "s1", page_id: "home", page_title: "Home", purpose: "chat", title: "deploy check", first_title: null,
     updated_at: "2026-01-01T00:00:00Z", last_state: state, state_version: 1,
   }], next: null }) });
@@ -61,6 +61,16 @@ test("a chat write reloads the chat list, so home and the status bar show its ap
   expect(screen.queryByText("Waiting on you")).toBeNull();
   state = "approval";
   await act(() => patchChat("s1", { last_state: "approval" }, async () => new Response(null, { status: 200 })));
+  expect((await screen.findByRole("heading", { name: /Waiting on you/ })).textContent).toBe("Waiting on you1");
+  expect(screen.getByRole("contentinfo", { name: "Workspace status" }).textContent).toContain("1 approval");
+});
+
+test("an archived chat waiting on an approval is still counted on home and in the status bar", async () => {
+  const chats = createChatCatalogOwner({ fetcher: async (input) => Response.json({ chats: String(input).includes("archived=1") ? [{
+    session_id: "s2", page_id: "home", page_title: "Home", purpose: "chat", title: "old deploy", first_title: null,
+    updated_at: "2026-01-01T00:00:00Z", last_state: "approval", state_version: 1, archived_at: "2026-01-02T00:00:00Z",
+  }] : [], next: null }) });
+  render(<App catalog={chats} {...owners()} />);
   expect((await screen.findByRole("heading", { name: /Waiting on you/ })).textContent).toBe("Waiting on you1");
   expect(screen.getByRole("contentinfo", { name: "Workspace status" }).textContent).toContain("1 approval");
 });
