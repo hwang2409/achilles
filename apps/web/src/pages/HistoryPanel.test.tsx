@@ -8,7 +8,7 @@ const realFetch = globalThis.fetch;
 afterEach(() => { cleanup(); document.body.replaceChildren(); globalThis.fetch = realFetch; });
 
 const page = (createMode = false): PageDetail => ({ id: "p1", route: "/p1", title: "Reading list", zeta_session_id: null, archived_at: null, create_mode: createMode,
-  failing_jobs: 0, approval_mode: null, workspace: null, code: { version: 2, digest: "d" }, unsupported_format: null });
+  failing_jobs: 0, approval_mode: null, workspace: null, code: { version: 2, digest: "d" }, old_layout_path: null });
 type Call = { url: string; method: string; body: unknown; auth: string | null };
 
 /**

@@ -21,7 +21,7 @@ afterEach(cleanup);
 
 test("renders the achilles main landmark", () => {
   render(<App catalog={catalog()} {...owners()} />);
-  expect(screen.getByRole("main", { name: "achilles" }).textContent).toContain("No chat open");
+  expect(screen.getByRole("main", { name: "achilles" }).textContent).toContain("New tab");
 });
 
 // Escape fires cancel on the dialog; a caller may read focus in the same task, so no frame is awaited.

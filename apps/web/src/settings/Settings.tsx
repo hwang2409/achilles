@@ -132,8 +132,8 @@ function Notifications({ on }: { on: boolean }) {
     setAsked(true);
     try { if (await allowNotifications()) updateSettings({ notify: true }); } finally { setAsked(false); }
   };
-  return <Field label="Notifications" description={explanation}>
-    <input type="checkbox" role="switch" className="switch" aria-label="Notifications" checked={showing} disabled={!supported} onChange={(event) => void change(event.target.checked)} /></Field>;
+  return <Field label="Show notifications" description={explanation}>
+    <input type="checkbox" role="switch" className="switch" aria-label="Show notifications" checked={showing} disabled={!supported} onChange={(event) => void change(event.target.checked)} /></Field>;
 }
 
 type Defaults = { model: string | null; provider: string | null; approval: "allow" | "ask" | null; depth: number; effectiveModel: string | null };

@@ -59,10 +59,12 @@ export function PageCanvas({ page, detail }: { page: PageDetail; detail: PageDet
   const [attempt, setAttempt] = useState(0);
   const credential = useCredential(page.id, attempt);
   const reload = () => { setAttempt((value) => value + 1); detail.reload(); };
-  const frame = page.unsupported_format ? null
-    : !page.code ? { status: "missing" as const, onReload: reload }
+  const frame = !page.code ? { status: "missing" as const, onReload: reload }
     : credential === "loading" ? { status: "loading" as const }
     : credential === "error" ? { status: "error" as const, onReload: reload }
     : { status: "ready" as const, onReload: reload, frame: { pageId: page.id, credential, revision: page.code.version } };
-  return frame ? <PageFrameState key={attempt} {...frame} /> : <p className="page-frame-notice" role="status">{page.unsupported_format}</p>;
+  return <>
+    <PageFrameState key={attempt} {...frame} />
+    {!page.code && page.old_layout_path && <p className="page-frame-notice quiet">The old layout of this page is saved in {page.old_layout_path}.</p>}
+  </>;
 }

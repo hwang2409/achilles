@@ -38,6 +38,8 @@ small { display: block; color: var(--fg-3); margin-top: var(--s-2); }
 .pg { flex: 1; overflow: auto; padding: var(--s-28) var(--s-48); }
 .pg h2 { color: var(--fg-0); font-size: var(--text-title); letter-spacing: -.015em; font-weight: 600; }
 .pg > p { color: var(--fg-2); margin-top: var(--s-4); }
+/* a touch screen has no ⌘K */
+@media (pointer: coarse) { .empty-action kbd { display: none; } }
 @media (max-width: 53rem) {
   .empty { padding-top: var(--s-48); }
   .empty-action { min-height: var(--touch); }

@@ -47,9 +47,7 @@ from .validation import ValidationError, error_document
 log = logging.getLogger(__name__)
 
 MAX_JSON_BODY = 1024 * 1024  # page bridge writes and shell requests are small JSON objects
-EMPTY_PAGE = (
-    "this page has no compiled revision. ask the agent in page chat to build it with write_page."
-)
+EMPTY_PAGE = "this page has no compiled revision. ask the agent in page chat to build it."
 
 
 def _home() -> Path:
@@ -339,8 +337,13 @@ def create_app(bind_host: str | None = None) -> Starlette:
         failing = await anyio.to_thread.run_sync(store.failing_jobs, row["id"])
         # create_page always builds code: only home or a migrated block page lacks it
         unsupported = EMPTY_PAGE if not code and row["id"] != "home" else None
-        if unsupported and store.block_model_backup.exists():
-            unsupported += f" the old layout of this page is saved in {store.block_model_backup}"
+        old_layout = (
+            str(store.block_model_backup)
+            if unsupported and store.block_model_backup.exists()
+            else None
+        )
+        if old_layout:
+            unsupported += f" the old layout of this page is saved in {old_layout}"
         return JSONResponse(
             {
                 key: row[key]
@@ -361,6 +364,7 @@ def create_app(bind_host: str | None = None) -> Starlette:
                 "create_mode": bool(row["create_mode"]),
                 "code": code,
                 "unsupported_format": unsupported,
+                "old_layout_path": old_layout,
             }
         )
 
