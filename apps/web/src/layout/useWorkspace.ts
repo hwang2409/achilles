@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { chatIdOf, destination, home, pageIdOf, type Destination } from "./destinations";
+import { useCallback, useEffect, useState } from "react";
+import { chatIdOf, destination, destinationHref, home, pageIdOf, type Destination } from "./destinations";
 
 const MAX_TABS = 8;
 const tabKey = "achilles.open-tabs";
@@ -49,16 +49,24 @@ function restoreTabs(active: Destination) {
   return [active];
 }
 
+// The URL requests Health only on a real page route. Tabs always keep the plain destination.
+function fromLocation(item: Destination): Destination {
+  return pageIdOf(item) && new URLSearchParams(location.search).get("panel") === "health"
+    ? { ...item, openHealth: true } : item;
+}
+
 export function useWorkspace() {
-  const [active, setActive] = useState(() => destination(location.pathname));
-  const [tabs, setTabs] = useState(() => restoreTabs(active));
+  const [active, setActive] = useState(() => fromLocation(destination(location.pathname)));
+  const [tabs, setTabs] = useState(() => restoreTabs(destination(location.pathname)));
   // a window that starts with only the home tab may offer the tabs another window last had; read before this window writes
   const [lastTabs, setLastTabs] = useState(() => tabs.length === 1 && tabs[0] === home ? readLastTabs() : null);
   useEffect(() => {
     const sync = () => {
+      const routed = destination(location.pathname);
+      const { openHealth } = fromLocation(routed);
       setTabs((open) => {
-        const next = open.find((tab) => same(tab, destination(location.pathname))) ?? destination(location.pathname);
-        setActive(next);
+        const next = open.find((tab) => same(tab, routed)) ?? routed;
+        setActive(openHealth ? { ...next, openHealth } : next);
         return include(open, next);
       });
     };
@@ -75,12 +83,27 @@ export function useWorkspace() {
     if (last.tabs.length) try { localStorage.setItem(lastKey, JSON.stringify(last)); } catch { /* storage is optional */ }
   }, [tabs, active]);
 
-  function open(next: Destination, replace = false) {
-    if (location.pathname !== next.path) {
-      if (replace) history.replaceState(null, "", next.path);
-      else history.pushState(null, "", next.path);
-    }
-    setActive(next);
+  const consumeHealth = useCallback((requested: Destination) => {
+    const url = new URL(location.href);
+    if (destination(url.pathname).path !== requested.path || url.searchParams.get("panel") !== "health") return;
+    url.searchParams.delete("panel");
+    history.replaceState(history.state, "", url);
+    setActive((item) => {
+      if (!same(item, requested) || !item.openHealth) return item;
+      const { openHealth, ...plain } = item;
+      return plain;
+    });
+  }, []);
+
+  function open(item: Destination, replace = false) {
+    const { openHealth, ...plain } = item;
+    const next = openHealth ? plain : item;
+    const href = destinationHref(item);
+    if (location.pathname !== next.path || openHealth) {
+      if (replace) history.replaceState(null, "", href);
+      else history.pushState(null, "", href);
+    } else if (active.openHealth) consumeHealth(active);
+    setActive(item);
     // leaving the home tab turns it into the destination, so it does not stay open beside it.
     if (active === home && next !== home) {
       setTabs((current) => include(current.some((tab) => same(tab, next)) ? current.filter((tab) => tab !== home) : current.map((tab) => tab === home ? next : tab), next));
@@ -118,5 +141,5 @@ export function useWorkspace() {
     setTabs(next);
   }
 
-  return { active, tabs, open, close, replace, retitle, lastTabs, reopen };
+  return { active, tabs, open, close, replace, retitle, lastTabs, reopen, consumeHealth };
 }

@@ -1,5 +1,5 @@
-import { useState, useSyncExternalStore } from "react";
-import { flushSync } from "react-dom";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { Button } from "../layout/Button";
 import type { Destination } from "../layout/destinations";
 import { focusFirstVisible } from "../layout/focus";
@@ -36,13 +36,19 @@ function ArchivePanel({ page, catalog, detail, close }: { page: PageDetail; cata
  * A live page's tab menu: its own actions, then the actions every tab has. Each action opens one modal panel; closing
  * it returns focus to the menu button. Rendered once per place the tab menu shows (header, narrow bar), so ids differ.
  */
-export function PageMenu({ id, item, close, page, detail, catalog }: {
-  id: string; item: Destination; close: OpenDestination; page: PageDetail; detail: PageDetailOwner; catalog: PageCatalogOwner;
+export function PageMenu({ id, item, close, page, detail, catalog, openHealth }: {
+  id: string; item: Destination; close: OpenDestination; page: PageDetail; detail: PageDetailOwner; catalog: PageCatalogOwner; openHealth?: OpenDestination;
 }) {
   const [panel, setPanel] = useState<Panel | null>(null);
+  useLayoutEffect(() => {
+    if (!openHealth) return;
+    setPanel("health");
+    // Consume on opening, so Back then Forward cannot replay a panel the operator already saw.
+    openHealth(item);
+  }, [item, openHealth]);
   const shut = () => {
     flushSync(() => setPanel(null));
-    focusFirstVisible([document.querySelector(`[popovertarget="${CSS.escape(id)}"]`)]);
+    focusFirstVisible([document.querySelector(`[popovertarget="${CSS.escape(id)}"]`), document.querySelector('[popovertarget="page-menu"]')]);
   };
   const props = { page, catalog, detail, close: shut };
   // the app points the one create mode owner at the active page; the item shows once it has read this page's setting
@@ -64,7 +70,10 @@ export function PageMenu({ id, item, close, page, detail, catalog }: {
     </TabMenu>
     {panel === "history" && <HistoryPanel page={page} close={shut} changed={detail.reload} />}
     {panel === "instructions" && <InstructionsPanel pageId={page.id} close={shut} />}
-    {panel === "health" && <PagePanel title="Health" close={shut} wide><PageHealth pageId={page.id} ask={canAsk ? ask : undefined} /></PagePanel>}
+    {/* The intent uses the narrow menu even on desktop, where the menu's header is hidden. */}
+    {panel === "health" && createPortal(<PagePanel title="Health" close={shut} wide>
+      <PageHealth pageId={page.id} ask={canAsk ? ask : undefined} />
+    </PagePanel>, document.body)}
     {panel === "rename" && <RenamePanel noun="page" title={page.title} close={shut}
       save={async (title) => { await catalog.update(page.id, { title }); detail.reload(); }} />}
     {panel === "archive" && <ArchivePanel {...props} />}

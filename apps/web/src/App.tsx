@@ -137,7 +137,7 @@ export function App({ catalog, pages, page, chat, connection }: {
       <Button aria-label="Toggle workspace navigation" aria-expanded={menu} aria-controls="workspace-sidebar" onClick={() => setMenu(!menu)}><Icon name="menu" /></Button>
       <div className="mobile-title">{active.title}</div>
       <Button ref={paletteTriggers[0]} aria-label="Open command palette" onClick={clickPalette}><Icon name="search" /></Button>
-      {livePage && openPage ? <PageMenu id="tab-menu-narrow" item={active} close={workspace.close} page={openPage} detail={page} catalog={pages} />
+      {livePage && openPage ? <PageMenu key={livePage} id="tab-menu-narrow" openHealth={active.openHealth ? workspace.consumeHealth : undefined} item={active} close={workspace.close} page={openPage} detail={page} catalog={pages} />
         : isChat ? <ChatMenu id="tab-menu-narrow" item={active} close={workspace.close} writable={!otherProject} archived={!!chatRow?.archived_at} />
         : pageId && <TabMenu id="tab-menu-narrow" item={active} close={workspace.close} />}
     </header>
