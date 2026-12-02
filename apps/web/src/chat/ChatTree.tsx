@@ -24,14 +24,15 @@ export function ChatTree({ list, rows, archived, active, open, more, reload, hid
       const label = row.twin ? `${row.title} (${row.twin})` : row.title;
       if (row.usable) {
         return <li key={row.sessionId}>
-          <RouteLink item={item} open={open} className="row" title={label} aria-current={item.path === active.path ? "page" : undefined}>
+          <RouteLink item={item} open={open} className="row" title={label}
+            aria-label={row.twin && row.twin !== row.meta ? `${row.title} ${row.meta} (${row.twin})` : undefined} aria-current={item.path === active.path ? "page" : undefined}>
             <span className="t">{row.title}</span>{meta}
           </RouteLink>
         </li>;
       }
       const note = `chat-note-${row.sessionId}`;
       return <li key={row.sessionId}>
-        <Button className="row" aria-disabled="true" aria-describedby={note} title={label}>
+        <Button className="row" aria-disabled="true" aria-describedby={note} title={label} aria-label={row.twin ? label : undefined}>
           <span className="t">{row.title}</span>
         </Button>
         <p className="row-note" id={note}>{row.meta}</p>

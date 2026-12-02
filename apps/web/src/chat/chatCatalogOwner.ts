@@ -26,7 +26,7 @@ export type CatalogRow = {
   state: ApiChat["last_state"];
   /** twin context or the last update, even when meta shows a state */
   detail: string;
-  /** the row's meta: a state, OTHER_PROJECT, what tells a twin apart, or when it last changed */
+  /** the row's meta: a state, OTHER_PROJECT, what tells a twin apart, page/build context, or when it last changed */
   meta: string;
   attention: boolean;
   /** set only for chats that share a title in one list: what tells them apart */
@@ -96,12 +96,13 @@ export function catalogRows(chats: readonly ApiChat[], scopes: ReadonlyMap<strin
     const state = chat.last_state ? states[chat.last_state] : undefined;
     const twin = twins.get(chat.session_id) ?? null;
     const detail = twin ?? when(chat.updated_at, now, false);
+    const context = chat.purpose === "page_build" ? "page build" : chat.page_id !== "home" ? chat.page_title : undefined;
     return {
       sessionId: chat.session_id,
       title: titleOf(chat),
       state: chat.last_state,
       detail,
-      meta: !ok ? OTHER_PROJECT : state ?? detail,
+      meta: !ok ? OTHER_PROJECT : state ?? twin ?? context ?? detail,
       attention: ok && chat.last_state === "approval",
       twin,
       usable: ok,
