@@ -15,6 +15,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .page_subprocesses import PageSubprocessCleanupError, _build_labels, _remove_builds
+
 _BUILD_IMAGE = "oven/bun@sha256:87416c977a612a204eb54ab9f3927023c2a3c971f4f345a01da08ea6262ae30e"
 # A registry range or dist-tag: no "/", ":", "#" or "@", so no url, git, github, path or alias.
 # A leading "." or a tarball suffix makes npm-style resolvers read it as a local path.
@@ -26,7 +28,6 @@ _REGISTRY_SPEC = re.compile(rf"npm:{_NAME.pattern}(?:@{_RANGE})?|{_RANGE}", re.A
 _MAX_RESULT_BYTES = 16 * 1024 * 1024
 _MAX_DIAGNOSTIC_BYTES = 16 * 1024
 _STEP_TIMEOUT_SECONDS = 180
-_BUILD_LABEL = "achilles.page-build"
 _MAX_CACHE_ENTRIES = 100
 
 
@@ -43,6 +44,7 @@ def _run_container(
     cache: Path | None,
     command: list[str],
     *,
+    root: Path,
     network: str,
     step: str,
     stdout_limit: int | None = None,
@@ -51,7 +53,9 @@ def _run_container(
 ):
     stdout_limit = _MAX_RESULT_BYTES if stdout_limit is None else stdout_limit
     timeout = _STEP_TIMEOUT_SECONDS if timeout is None else timeout
-    container = f"page-build-{uuid.uuid4().hex}"
+    owner = uuid.uuid4().hex
+    labels = _build_labels(root, owner)
+    container = f"page-build-{owner}"
     stdout = bytearray()
     stderr = bytearray()
     overflow = threading.Event()
@@ -91,8 +95,7 @@ def _run_container(
                 "--rm",
                 "--name",
                 container,
-                "--label",
-                f"{_BUILD_LABEL}={container}",
+                *(arg for key, value in labels.items() for arg in ("--label", f"{key}={value}")),
                 f"--network={network}",
                 "--add-host",
                 "host.docker.internal:127.0.0.1",
@@ -130,24 +133,17 @@ def _run_container(
                 process.kill()
                 process.wait()
             try:
-                subprocess.run(
-                    [docker, "rm", "-f", container],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=10,
-                    check=False,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-            for reader in readers:
-                if reader.ident is not None:
-                    reader.join()
+                _remove_builds(docker, labels)
+            finally:
+                for reader in readers:
+                    if reader.ident is not None:
+                        reader.join()
         if overflow.is_set():
             raise PageBuildError(f"{step} output exceeds {stdout_limit} bytes")
         return subprocess.CompletedProcess(
             [], returncode, stdout.decode(errors="replace"), stderr.decode(errors="replace")
         )
-    except OSError as exc:
+    except (OSError, PageSubprocessCleanupError) as exc:
         raise PageBuildError(
             f"page build isolation is unavailable during {step}: {exc}", "build_unavailable"
         ) from exc
@@ -188,7 +184,7 @@ def _warnings(*outputs: str) -> list[str]:
 
 
 def _install(
-    docker: str, workspace: Path, cache: Path, dependencies: list[str], frozen: bool
+    docker: str, root: Path, workspace: Path, cache: Path, dependencies: list[str], frozen: bool
 ) -> dict[str, Any]:
     install = "bun install --ignore-scripts" + (" --frozen-lockfile" if frozen else "")
     result = _run_container(
@@ -202,6 +198,7 @@ def _install(
             _INSTALL_REPORT,
             json.dumps(dependencies),
         ],
+        root=root,
         network="bridge",
         step="package install",
     )
@@ -231,7 +228,7 @@ def _install(
     }
 
 
-def _bundle(docker: str, workspace: Path, client: str) -> list[str]:
+def _bundle(docker: str, root: Path, workspace: Path, client: str) -> list[str]:
     result = _run_container(
         docker,
         workspace,
@@ -243,6 +240,7 @@ def _bundle(docker: str, workspace: Path, client: str) -> list[str]:
             "echo \"$trust\" | grep -q '0 scripts ran' || exit 1; }; "
             f"bun build {client} --outfile page.js --target=browser --format=esm --minify",
         ],
+        root=root,
         network="none",
         step="page bundle",
     )
@@ -250,13 +248,14 @@ def _bundle(docker: str, workspace: Path, client: str) -> list[str]:
     return _warnings(result.stdout, result.stderr)
 
 
-def _bundle_server(docker: str, workspace: Path, manifest: dict) -> list[str]:
+def _bundle_server(docker: str, root: Path, workspace: Path, manifest: dict) -> list[str]:
     entry = manifest["server"]
     result = _run_container(
         docker,
         workspace,
         None,
         ["bun", "build", entry, "--outfile", "server.mjs", "--target=bun", "--format=esm"],
+        root=root,
         network="none",
         step="server bundle",
     )
@@ -278,6 +277,7 @@ def _bundle_server(docker: str, workspace: Path, manifest: dict) -> list[str]:
         workspace,
         None,
         ["bun", "-e", verifier, json.dumps(exports)],
+        root=root,
         network="none",
         step="server export verification",
         timeout=10,
@@ -293,7 +293,7 @@ def _bundle_server(docker: str, workspace: Path, manifest: dict) -> list[str]:
     return _warnings(result.stdout, result.stderr)
 
 
-def _collect(docker: str, workspace: Path, server: bool) -> dict[str, bytes]:
+def _collect(docker: str, root: Path, workspace: Path, server: bool) -> dict[str, bytes]:
     script = (
         "const read=name=>require('node:fs').readFileSync(name).toString('base64');"
         "console.log(JSON.stringify({artifact:read('page.js')"
@@ -305,6 +305,7 @@ def _collect(docker: str, workspace: Path, server: bool) -> dict[str, bytes]:
         workspace,
         None,
         ["bun", "-e", script],
+        root=root,
         network="none",
         step="page result collector",
     )
@@ -455,15 +456,16 @@ def _build(
             (workspace / "bun.lock").write_text(lockfile, encoding="utf-8")
         installed = _install(
             docker,
+            root,
             workspace,
             package_cache.resolve(),
             list(package["dependencies"]),
             frozen=lockfile is not None,
         )
-        warnings = installed.pop("warnings") + _bundle(docker, workspace, manifest["client"])
+        warnings = installed.pop("warnings") + _bundle(docker, root, workspace, manifest["client"])
         if "server" in manifest:
-            warnings += _bundle_server(docker, workspace, manifest)
-        outputs = _collect(docker, workspace, "server" in manifest)
+            warnings += _bundle_server(docker, root, workspace, manifest)
+        outputs = _collect(docker, root, workspace, "server" in manifest)
         artifact = outputs["artifact"]
         server = outputs.get("server")
         server_digest = hashlib.sha256(server).hexdigest() if server is not None else None

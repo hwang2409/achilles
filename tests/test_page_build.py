@@ -98,7 +98,11 @@ def _fake_containers(monkeypatch, outputs: list[tuple[bytes, bytes]], exit_codes
         return process
 
     monkeypatch.setattr(page_build.subprocess, "Popen", popen)
-    monkeypatch.setattr(page_build.subprocess, "run", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        page_build.subprocess,
+        "run",
+        lambda args, **_: subprocess.CompletedProcess(args, 0, b"", b""),
+    )
     return calls, processes
 
 
@@ -208,6 +212,29 @@ def test_build_uses_network_only_for_scriptless_install(monkeypatch, tmp_path: P
     assert not any("docker.sock" in mount for mount in mounts)
 
 
+def test_build_containers_have_exact_operation_labels(monkeypatch, tmp_path: Path) -> None:
+    calls, _ = _fake_containers(monkeypatch, _build_outputs())
+    monkeypatch.setattr(page_build.shutil, "which", lambda _name: "/usr/bin/docker")
+    build_page(tmp_path, "home", "export default 1", {})
+
+    home = hashlib.sha256(os.fsencode(tmp_path.resolve())).hexdigest()
+    release = hashlib.sha256(
+        os.fsencode(Path(page_build.__file__).resolve().parents[2])
+    ).hexdigest()
+    owners = set()
+    for command in calls:
+        labels = dict(
+            command[i + 1].split("=", 1) for i, option in enumerate(command) if option == "--label"
+        )
+        owner = labels.get("achilles.page-build", "")
+        assert labels.get("achilles.page-home") == home, "build must label its exact home"
+        assert labels.get("achilles.page-release") == release, "build must label its exact release"
+        assert re.fullmatch(r"[a-f0-9]{32}", owner)
+        assert command[command.index("--name") + 1] == f"page-build-{owner}"
+        owners.add(owner)
+    assert len(owners) == 3
+
+
 def test_build_containers_are_locked_down(monkeypatch, tmp_path: Path) -> None:
     calls, _ = _fake_containers(monkeypatch, _build_outputs())
     monkeypatch.setattr(page_build.shutil, "which", lambda _name: "/usr/bin/docker")
@@ -246,15 +273,40 @@ def test_each_build_installs_with_its_own_package_cache(monkeypatch, tmp_path: P
     assert not (tmp_path / "package-cache").exists()
 
 
+_CONTAINER_ID = "a" * 64
+
+
+def _fake_live_cleanup(monkeypatch, process, on_remove):
+    container = {}
+
+    def popen(command, **_kwargs):
+        name = command[command.index("--name") + 1]
+        labels = dict(
+            command[i + 1].split("=", 1) for i, arg in enumerate(command) if arg == "--label"
+        )
+        container.update(Id=_CONTAINER_ID, Name=f"/{name}", Config={"Labels": labels})
+        return process
+
+    def docker(command, **_kwargs):
+        if command[2] == "ls":
+            output = _CONTAINER_ID.encode() + b"\n"
+        elif command[2] == "inspect":
+            assert command[3:] == [_CONTAINER_ID]
+            output = json.dumps([container]).encode()
+        else:
+            assert command[2:] == ["rm", "--force", _CONTAINER_ID]
+            on_remove(command[-1])
+            output = b""
+        return subprocess.CompletedProcess(command, 0, output, b"")
+
+    monkeypatch.setattr(page_build.subprocess, "Popen", popen)
+    monkeypatch.setattr(page_build.subprocess, "run", docker)
+
+
 def test_oversized_output_is_bounded_and_removes_container(monkeypatch, tmp_path: Path) -> None:
     removed: list[str] = []
     process = _Process(b"x" * 1024)
-    monkeypatch.setattr(page_build.subprocess, "Popen", lambda *_args, **_kwargs: process)
-    monkeypatch.setattr(
-        page_build.subprocess,
-        "run",
-        lambda command, **_kwargs: removed.append(command[-1]),
-    )
+    _fake_live_cleanup(monkeypatch, process, removed.append)
 
     with pytest.raises(PageBuildError, match="collector output exceeds 32 bytes"):
         page_build._run_container(
@@ -262,6 +314,7 @@ def test_oversized_output_is_bounded_and_removes_container(monkeypatch, tmp_path
             tmp_path,
             None,
             ["collect"],
+            root=tmp_path,
             network="none",
             step="collector",
             stdout_limit=32,
@@ -270,7 +323,7 @@ def test_oversized_output_is_bounded_and_removes_container(monkeypatch, tmp_path
 
     assert process.stdout.tell() == 33
     assert process.killed
-    assert len(removed) == 1 and removed[0].startswith("page-build-")
+    assert removed == [_CONTAINER_ID]
 
 
 def test_cleanup_runs_before_waiting_for_open_pipes(monkeypatch, tmp_path: Path) -> None:
@@ -300,18 +353,17 @@ def test_cleanup_runs_before_waiting_for_open_pipes(monkeypatch, tmp_path: Path)
             return self.returncode
 
     process = _ProcessWithOpenPipes()
-    monkeypatch.setattr(page_build.subprocess, "Popen", lambda *_args, **_kwargs: process)
 
-    def remove_container(*_args, **_kwargs):
+    def remove_container(_cid):
         removed.set()
         released.set()
 
-    monkeypatch.setattr(page_build.subprocess, "run", remove_container)
+    _fake_live_cleanup(monkeypatch, process, remove_container)
     finished = threading.Event()
 
     def run_container() -> None:
         page_build._run_container(
-            "docker", tmp_path, None, ["bundle"], network="none", step="bundle"
+            "docker", tmp_path, None, ["bundle"], root=tmp_path, network="none", step="bundle"
         )
         finished.set()
 
@@ -328,12 +380,7 @@ def test_cleanup_runs_before_waiting_for_open_pipes(monkeypatch, tmp_path: Path)
 def test_timed_out_step_removes_container(monkeypatch, tmp_path: Path) -> None:
     removed: list[str] = []
     process = _Process(times_out=True)
-    monkeypatch.setattr(page_build.subprocess, "Popen", lambda *_args, **_kwargs: process)
-    monkeypatch.setattr(
-        page_build.subprocess,
-        "run",
-        lambda command, **_kwargs: removed.append(command[-1]),
-    )
+    _fake_live_cleanup(monkeypatch, process, removed.append)
 
     with pytest.raises(PageBuildError, match="bundle exceeded the 0.01 second limit"):
         page_build._run_container(
@@ -341,13 +388,14 @@ def test_timed_out_step_removes_container(monkeypatch, tmp_path: Path) -> None:
             tmp_path,
             None,
             ["bundle"],
+            root=tmp_path,
             network="none",
             step="bundle",
             timeout=0.01,
         )
 
     assert process.killed
-    assert len(removed) == 1 and removed[0].startswith("page-build-")
+    assert removed == [_CONTAINER_ID]
 
 
 def test_host_never_reads_symlinked_build_outputs(monkeypatch, tmp_path: Path) -> None:
@@ -577,9 +625,9 @@ def probe_root(monkeypatch):
     root = Path(tempfile.mkdtemp(prefix="test-build-", dir=cache))
     original = page_build._install
 
-    def install(docker, workspace, *args, **kwargs):
+    def install(docker, root_path, workspace, *args, **kwargs):
         shutil.copytree(root / "probe", workspace / "probe")
-        return original(docker, workspace, *args, **kwargs)
+        return original(docker, root_path, workspace, *args, **kwargs)
 
     monkeypatch.setattr(page_build, "_REGISTRY_SPEC", re.compile(r".*"))
     monkeypatch.setattr(page_build, "effective_dependencies", dict)
