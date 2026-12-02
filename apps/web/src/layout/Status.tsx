@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "./Button";
 import type { Connection, ConnectionState } from "../zeta/connection";
 import { serverReach } from "./serverReach";
-import { shellRestart } from "../shell";
+import { shellRefusal } from "../shell";
 
 export const useConnection = (connection: Connection) => useSyncExternalStore(connection.subscribe, () => connection.state);
 
@@ -69,9 +69,10 @@ export function Status({ view, readOnly, approvals, mode }: { view: ConnectionVi
   const said = useModeAnnouncement(mode);
   // zeta can be connected while the Achilles server is down: pages, the chat list, and page actions then fail
   const server = useSyncExternalStore(serverReach.subscribe, serverReach.getSnapshot);
-  // the server restarted and refused even its new shell token: only a reload helps
-  const restarted = useSyncExternalStore(shellRestart.subscribe, shellRestart.getSnapshot);
-  const word = restarted ? "Achilles restarted" : server ? view.word : "Achilles server is not reachable";
+  // the server refused a request: after a restart even its new shell token ("restarted"), or for another reason
+  const refusal = useSyncExternalStore(shellRefusal.subscribe, shellRefusal.getSnapshot);
+  const word = refusal === "restarted" ? "Achilles restarted" : refusal ? "Achilles refused this request"
+    : server ? view.word : "Achilles server is not reachable";
   return <footer className="status" aria-label="Workspace status">
     {server && !view.problem && view.word === "connected" && readOnly && <span>read-only</span>}
     <span className="grow" />
@@ -81,7 +82,7 @@ export function Status({ view, readOnly, approvals, mode }: { view: ConnectionVi
       {mode.on ? `create mode on · ${mode.title}` : "create mode off"}</Button>}
     <span className="sr-only" role="status">{said}</span>
     {approvals > 0 && <span className="attention">{approvals} {approvals === 1 ? "approval" : "approvals"}</span>}
-    <span className={view.problem || !server || restarted ? "attention" : undefined} role="status">{word}</span>
-    {restarted && <Button className="mode" onClick={() => location.reload()}>Reload</Button>}
+    <span className={view.problem || !server || refusal ? "attention" : undefined} role="status">{word}</span>
+    {refusal && <Button className="mode" onClick={() => location.reload()}>Reload</Button>}
   </footer>;
 }

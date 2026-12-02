@@ -39,7 +39,7 @@
 .comp-queue .q-label { flex: none; width: var(--wait-label); color: var(--fg-3); font-size: var(--text-meta); }
 .comp-queue [data-failed] .q-label { color: var(--fg-0); }
 .comp-queue .q-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-1); }
-.comp-queue .q-why { flex-basis: 100%; padding-inline-start: calc(var(--wait-label) + var(--s-8)); color: var(--fg-2); font-size: var(--text-meta); }
+.comp-queue .q-why { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; padding-inline-start: calc(var(--wait-label) + var(--s-8)); color: var(--fg-2); font-size: var(--text-meta); }
 /* a command's output: a bounded block above the box, so the box keeps its place at the bottom */
 .comp-note { display: flex; align-items: flex-start; gap: var(--s-8); width: min(var(--reading), calc(100% - var(--s-48))); margin: 0 auto var(--s-8); padding: var(--s-6) var(--s-6) var(--s-6) var(--s-14); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); background: var(--g-1); }
 .comp-note pre { flex: 1; min-width: 0; max-height: 24dvh; overflow: auto; margin: 0; padding-block: var(--s-4); color: var(--fg-2); font: var(--text-meta)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }

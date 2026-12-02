@@ -1,3 +1,4 @@
+import type { ServerReach } from "../layout/serverReach";
 import { pageTitle, type Fetcher } from "./pageCatalogOwner";
 
 /** `/api/pages/{id}`: what the page workspace, its actions, and health read about one page. */
@@ -36,13 +37,19 @@ export function parseDetail(v: unknown): PageDetail | null {
   };
 }
 
-/** Owns the open page's detail: one id at a time, and a late answer for an earlier id is dropped. No DOM. */
-export function createPageDetailOwner({ fetcher = fetch }: { fetcher?: Fetcher } = {}) {
+/**
+ * Owns the open page's detail: one id at a time, and a late answer for an earlier id is dropped. A failed read
+ * reads again once when `reach` says the server answers again. No DOM.
+ */
+export function createPageDetailOwner({ fetcher = fetch, reach }: { fetcher?: Fetcher; reach?: ServerReach } = {}) {
   let snapshot: PageDetailSnapshot = { id: null, phase: "idle", page: null };
   let work: AbortController | null = null;
+  let unwatch: (() => void) | null = null;
   const listeners = new Set<() => void>();
   const publish = (next: PageDetailSnapshot) => {
     snapshot = next;
+    if (next.phase === "error" && reach) unwatch ??= reach.subscribe(() => { if (reach.getSnapshot() && snapshot.id) void load(snapshot.id); });
+    else { unwatch?.(); unwatch = null; }
     for (const listener of [...listeners]) listener();
   };
 
@@ -80,7 +87,11 @@ export function createPageDetailOwner({ fetcher = fetch }: { fetcher?: Fetcher }
     reload() {
       if (snapshot.id) void load(snapshot.id);
     },
-    stop() { work?.abort(); },
+    stop() {
+      work?.abort();
+      unwatch?.();
+      unwatch = null;
+    },
   };
 }
 export type PageDetailOwner = ReturnType<typeof createPageDetailOwner>;
