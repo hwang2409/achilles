@@ -255,6 +255,7 @@ def chat_row(row) -> dict[str, Any]:
         **dict(row),
         "titled_by_user": bool(row["titled_by_user"]),
         "message_sent": bool(row["message_sent"]),
+        "from_pane": bool(row["from_pane"]),
     }
 
 
@@ -730,6 +731,15 @@ class PageStore:
         ensure_column(db, "chat", "purpose", "TEXT NOT NULL DEFAULT 'chat'")
         ensure_column(db, "chat", "titled_by_user", "INTEGER NOT NULL DEFAULT 0")
         ensure_column(db, "chat", "message_sent", "INTEGER NOT NULL DEFAULT 1")
+        # a chat made by a page's own pane: the pane shows only these. Before this column only home
+        # took plain chats (New chat), so every other page's chat came from its pane.
+        ensure_column(
+            db,
+            "chat",
+            "from_pane",
+            "INTEGER NOT NULL DEFAULT 0",
+            "UPDATE chat SET from_pane=1 WHERE page_id<>'home' AND purpose='chat'",
+        )
         # the compare-and-set key of last_state: every state write adds 1 (updated_at moves only
         # on a user send, so it cannot tell two writes of the same state apart)
         ensure_column(db, "chat", "state_version", "INTEGER NOT NULL DEFAULT 0")
@@ -749,7 +759,7 @@ class PageStore:
             (stamp, stamp),
         )
         db.execute(
-            "INSERT OR IGNORE INTO chat(session_id,page_id,created_at,updated_at) SELECT zeta_session_id,id,created_at,updated_at FROM page WHERE zeta_session_id IS NOT NULL"  # noqa: E501
+            "INSERT OR IGNORE INTO chat(session_id,page_id,created_at,updated_at,from_pane) SELECT zeta_session_id,id,created_at,updated_at,id<>'home' FROM page WHERE zeta_session_id IS NOT NULL"  # noqa: E501
         )
         if version < 10:
             db.execute("PRAGMA user_version = 10")
@@ -1641,6 +1651,7 @@ class PageStore:
         query: str | None = None,
         include: str | None = None,
         page: str | None = None,
+        from_pane: bool = False,
     ) -> list[dict[str, Any]]:
         # a chat with no message sent is listed only when the caller names it (the open chat)
         clauses: list[str] = ["(c.message_sent OR c.session_id IS ?)"]
@@ -1649,6 +1660,8 @@ class PageStore:
             if page is not None:
                 clauses.append("c.page_id = ?")
                 parameters.append(page)
+            if from_pane:
+                clauses.append("c.from_pane")
             if before is not None:
                 updated_at, session_id = before
                 clauses.append("(c.updated_at < ? OR (c.updated_at = ? AND c.session_id < ?))")
@@ -1660,7 +1673,7 @@ class PageStore:
             rows = db.execute(
                 "SELECT c.session_id,c.page_id,p.route AS page_route,p.title AS page_title,"
                 "c.title,c.first_title,c.created_at,c.updated_at,c.last_state,c.titled_by_user,"
-                "c.message_sent,c.purpose,c.state_version FROM chat c "
+                "c.message_sent,c.purpose,c.from_pane,c.state_version FROM chat c "
                 f"JOIN page p ON p.id=c.page_id {where} "
                 "ORDER BY c.updated_at DESC,c.session_id DESC LIMIT ?",
                 (*parameters, limit + 1),
@@ -1696,33 +1709,40 @@ class PageStore:
                 ).fetchone()[0]
             )
 
-    def register_chat(self, page_id: str, session_id: str, purpose: str = "chat") -> dict[str, Any]:
+    def register_chat(
+        self, page_id: str, session_id: str, purpose: str = "chat", from_pane: bool = False
+    ) -> dict[str, Any]:
         if purpose not in CHAT_PURPOSES:
             raise ValueError("purpose must be chat or page_build")
+        if from_pane and purpose != "chat":
+            raise ValueError("only a chat can come from a page's pane")
         with self.transaction() as db:
             if db.execute("SELECT 1 FROM page WHERE id=?", (page_id,)).fetchone() is None:
                 raise KeyError(page_id)
             stamp = now()
             db.execute(
                 "INSERT OR IGNORE INTO chat"
-                "(session_id,page_id,created_at,updated_at,message_sent,purpose) "
-                "VALUES(?,?,?,?,0,?)",
-                (session_id, page_id, stamp, stamp, purpose),
+                "(session_id,page_id,created_at,updated_at,message_sent,purpose,from_pane) "
+                "VALUES(?,?,?,?,0,?,?)",
+                (session_id, page_id, stamp, stamp, purpose, from_pane),
             )
             row = db.execute(
-                "SELECT page_id,purpose FROM chat WHERE session_id=?", (session_id,)
+                "SELECT page_id,purpose,from_pane FROM chat WHERE session_id=?", (session_id,)
             ).fetchone()
             if row["page_id"] != page_id:
                 raise ValueError("session belongs to another page")
             if row["purpose"] != purpose:
                 raise ValueError("session already registered with a different purpose")
+            if bool(row["from_pane"]) != from_pane:
+                raise ValueError("session already registered from a different place")
         return self.chat(session_id)
 
     def chat(self, session_id: str) -> dict[str, Any]:
         with self._connect() as db:
             row = db.execute(
                 "SELECT session_id,page_id,title,first_title,created_at,updated_at,last_state,"
-                "titled_by_user,message_sent,purpose,state_version FROM chat WHERE session_id=?",
+                "titled_by_user,message_sent,purpose,from_pane,state_version "
+                "FROM chat WHERE session_id=?",
                 (session_id,),
             ).fetchone()
         if row is None:

@@ -4,7 +4,9 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import homes
 import pytest
+from starlette.testclient import TestClient
 
 import achilles.pages as pages
 from achilles.pages import PageStore
@@ -195,6 +197,40 @@ def built(monkeypatch):
         }
 
     monkeypatch.setattr(pages, "build_page", build)
+
+
+def test_chats_from_before_from_pane_keep_their_page_panes(tmp_path):
+    root = tmp_path / "achilles"
+    store = PageStore(root)
+    with store.transaction() as db:
+        db.execute(
+            "INSERT INTO page(id,route,title,created_at,updated_at) "
+            "VALUES('notes','/notes','notes','t','t')"
+        )
+    store.register_chat("home", "plain")
+    store.register_chat("home", "build", "page_build")
+    store.register_chat("notes", "notes-chat")
+    with sqlite3.connect(root / "achilles.sqlite3") as db:
+        db.execute("UPDATE chat SET message_sent=1")
+        if "from_pane" in {row[1] for row in db.execute("PRAGMA table_info(chat)")}:
+            db.execute("ALTER TABLE chat DROP COLUMN from_pane")
+
+    PageStore(root)
+    client = TestClient(
+        homes.app(),
+        client=("127.0.0.1", 1234),
+        headers={"host": "127.0.0.1:5190", "origin": "http://127.0.0.1:5190"},
+    )
+
+    def pane(page: str) -> list[str]:
+        listed = client.get(f"/api/chats?page={page}&pane=1").json()["chats"]
+        return [row["session_id"] for row in listed]
+
+    # every other page's chat came from its pane; home's chats were plain chats and builds
+    assert pane("home") == []
+    assert pane("notes") == ["notes-chat"]
+    listed = client.get("/api/chats").json()["chats"]
+    assert sorted(row["session_id"] for row in listed) == ["build", "notes-chat", "plain"]
 
 
 def test_old_database_migrates_in_place_with_backup_and_non_page_data(tmp_path, capsys):

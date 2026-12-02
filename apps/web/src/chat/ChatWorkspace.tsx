@@ -68,10 +68,10 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
 /** One chat's transcript, approvals, and composer. `pageId` null: the chat's page is not known yet, so no composer slot.
  * With `sessionId` null the first send creates the page's chat (a page build chat with `purpose`); `adopt` gets that chat
  * once the send settles. `build`: the chat is a page build, so it shows its receipt; the receipt opens built pages with it. */
-export function ChatPane({ owner, connection, view, keys, pageId, sessionId, adopt, label, purpose, build, empty, autoFocus }: {
+export function ChatPane({ owner, connection, view, keys, pageId, sessionId, adopt, label, purpose, fromPane, build, empty, autoFocus }: {
   owner: ActiveChatOwner; connection: Connection; view: ConnectionView; keys: ComposerKeys;
   pageId: string | null; sessionId: string | null; adopt: (chat: Ready) => void; label?: string;
-  purpose?: "page_build"; build?: (page: BuiltPage) => void;
+  purpose?: "page_build"; fromPane?: true; build?: (page: BuiltPage) => void;
   /** the line an empty chat shows; `autoFocus`: the box takes focus once it takes typing */
   empty?: string; autoFocus?: boolean;
 }) {
@@ -82,7 +82,7 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
   const commandRun = useRef(0);
   useEffect(() => { commandRun.current++; setNote(null); }, [sessionId]);
 
-  const slot = useComposerDelivery(owner, connection, pageId === null ? null : { pageId, sessionId, purpose }, ({ name, arg }, draft) => {
+  const slot = useComposerDelivery(owner, connection, pageId === null ? null : { pageId, sessionId, purpose, fromPane }, ({ name, arg }, draft) => {
     const run = ++commandRun.current;
     const text = `/${name}${arg ? ` ${arg}` : ""}`;
     const show = (next: typeof note) => { if (run === commandRun.current) setNote(next); };

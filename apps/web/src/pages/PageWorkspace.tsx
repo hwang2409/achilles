@@ -54,7 +54,7 @@ export function PageWorkspace({ item, page, phase, detail, catalog, chat, close,
       <aside className="pchat" aria-label="Page chat">
         <h2>Page chat</h2>
         <ConnectionNotice connection={chat.connection} view={chat.view} />
-        <ChatPane owner={chat.owner} connection={chat.connection} view={chat.view} keys={chat.keys} label="Change this page"
+        <ChatPane owner={chat.owner} connection={chat.connection} view={chat.view} keys={chat.keys} label="Change this page" fromPane
           pageId={sessionId === undefined ? null : page.id} sessionId={sessionId ?? null} adopt={(opened) => hold(opened.sessionId)} />
       </aside>
     </div>

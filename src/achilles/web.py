@@ -751,6 +751,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
                 request.query_params.get("q"),
                 request.query_params.get("include"),
                 request.query_params.get("page"),
+                request.query_params.get("pane") == "1",
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -782,9 +783,12 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         purpose = body.get("purpose", "chat")
         if purpose not in CHAT_PURPOSES:
             raise HTTPException(400, "purpose must be chat or page_build")
+        from_pane = body.get("from_pane", False)
+        if not isinstance(from_pane, bool):
+            raise HTTPException(400, "from_pane must be a boolean")
         try:
             row = await anyio.to_thread.run_sync(
-                store.register_chat, request.path_params["id"], session_id, purpose
+                store.register_chat, request.path_params["id"], session_id, purpose, from_pane
             )
         except KeyError as exc:
             raise HTTPException(404, "page not found") from exc
