@@ -94,7 +94,10 @@ export function VimField({ value, label, describedBy, readOnly, keys, onEdit, on
   // a send, an edit of a failed row, or another tab changed the draft: the editor follows it
   useLayoutEffect(() => {
     const editor = view.current;
-    if (editor && editor.state.doc.toString() !== value) editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value } });
+    if (!editor) return;
+    const draft = editor.state.toText(value);
+    if (draft.eq(editor.state.doc)) return;
+    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: draft }, selection: { anchor: draft.length } });
   }, [value]);
   useLayoutEffect(() => {
     const editor = view.current;
