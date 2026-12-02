@@ -1154,6 +1154,25 @@ def test_register_chat_is_idempotent_and_rejects_another_page(tmp_path: Path) ->
     )
 
 
+def test_page_pane_lists_only_chats_made_from_the_pane(tmp_path: Path) -> None:
+    # plain chats (New chat) belong to page home too, but the home pane must not show them
+    PageStore(tmp_path / "achilles")
+    client = chat_client()
+    path = "/api/pages/home/chats"
+    assert client.post(path, json={"session_id": "plain"}).status_code == 200
+    assert client.post(path, json={"session_id": "pane", "from_pane": True}).status_code == 200
+    for session_id in ("plain", "pane"):
+        client.patch(f"/api/chats/{session_id}", json={"first_message": session_id})
+
+    pane = client.get("/api/chats?page=home&pane=1&include=plain").json()["chats"]
+    assert [row["session_id"] for row in pane] == ["pane"]
+    listed = client.get("/api/chats").json()["chats"]
+    assert sorted(row["session_id"] for row in listed) == ["pane", "plain"]
+    assert [row["from_pane"] for row in listed if row["session_id"] == "plain"] == [False]
+    assert client.post(path, json={"session_id": "plain", "from_pane": True}).status_code == 409
+    assert client.post(path, json={"session_id": "x", "from_pane": "yes"}).status_code == 400
+
+
 def test_register_page_build_chat(tmp_path: Path) -> None:
     store = PageStore(tmp_path / "achilles")
     client = chat_client()
