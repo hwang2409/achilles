@@ -30,12 +30,12 @@ export function reopenable(last: LastTabs | null, chats: { list: ChatList; rows:
 }
 
 /** Home: navigation and tab recovery, then only what waits on you that achilles knows for sure (no guessed questions). */
-export function Home({ open, showPalette, approvals, failing, notice, reopen }: {
+export function Home({ open, showPalette, waitingChats, failing, notice, reopen }: {
   open: OpenDestination; showPalette: (event: { currentTarget: Element }) => void;
-  approvals: readonly CatalogRow[]; failing: readonly ApiPage[]; notice: ReactNode;
+  waitingChats: readonly CatalogRow[]; failing: readonly ApiPage[]; notice: ReactNode;
   reopen: { count: number; run: () => void } | null;
 }) {
-  const count = approvals.length + failing.length;
+  const count = waitingChats.length + failing.length;
   return <section className="empty"><div className="box">
     <h1>New tab</h1>
     <Button className="empty-action" onClick={showPalette}>Go to chat, page, or command<kbd>⌘K</kbd></Button>
@@ -44,9 +44,12 @@ export function Home({ open, showPalette, approvals, failing, notice, reopen }: 
     {count > 0 && <section className="waiting" aria-labelledby="waiting-title">
       <h2 id="waiting-title">Waiting on you<span className="n">{count}</span></h2>
       <ul>
-        {approvals.map((row) => <li key={row.sessionId}><RouteLink className="wait" item={rowDestination(row)} open={open}>
-          <span className="attention">approval</span><span className="t">{row.title}</span>{row.twin && <span className="m">{row.twin}</span>}
-        </RouteLink></li>)}
+        {waitingChats.map((row) => {
+          const detail = row.attention ? row.twin : row.detail;
+          return <li key={row.sessionId}><RouteLink className="wait" item={rowDestination(row)} open={open}>
+            <span className={row.attention ? "attention" : undefined}>{row.meta}</span><span className="t">{row.title}</span>{detail && <span className="m">{detail}</span>}
+          </RouteLink></li>;
+        })}
         {failing.map((page) => <li key={page.id}><RouteLink className="wait" item={pageDestination(page.id, pageTitle(page))} open={open}>
           <span>failed</span><span className="t">{pageTitle(page)}</span><span className="m">{page.failing_jobs} failing {page.failing_jobs === 1 ? "job" : "jobs"}</span>
         </RouteLink></li>)}
