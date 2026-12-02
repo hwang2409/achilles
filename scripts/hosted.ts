@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Server } from "node:net";
 import { userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -118,14 +118,17 @@ async function privateDir(path: string, uid: number) {
   if (!meta.isDirectory() || meta.uid !== uid || (meta.mode & 0o077)) throw badConfig();
 }
 
-async function publish(c: Config, path: string, text: string) {
+async function publish(path: string, text: string) {
   // Readers never see partial state; rename also avoids following an old log symlink.
-  const next = join(c.run, "next");
+  const next = join(dirname(path), `next-${randomBytes(8).toString("hex")}`);
   await writeFile(next, text, { mode: 0o600, flag: "wx" });
-  await rename(next, path);
+  try { await rename(next, path); } catch (error) {
+    await unlink(next).catch(() => {});
+    throw error;
+  }
 }
 
-const event = (c: Config, value: string) => publish(c, c.log, `${value}\n`);
+const event = (c: Config, value: string) => publish(c.log, `${value}\n`);
 
 // The group leader stays alive after the server exits so a failed server's group is still verifiable.
 async function groupLeader(data: string, args: string[]) {
@@ -202,6 +205,7 @@ async function supervise(c: Config) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw badState();
     throw error;
   }
+  const runtime = await lstat(c.run);
   let finish!: (reason: "stop" | "child-exit") => void;
   const done = new Promise<"stop" | "child-exit">(ok => { finish = ok; });
   const stop = () => finish("stop");
@@ -233,7 +237,7 @@ async function supervise(c: Config) {
     });
     await listen(control, socketPath(c, state));
     await event(c, "running (processes only)");
-    await publish(c, c.state, JSON.stringify(state));
+    await publish(c.state, JSON.stringify(state));
     const outcome = await done;
     reason = outcome === "stop" ? "stopped" : "hosted child exited";
     if (outcome !== "stop") throw new HostedError(reason);
@@ -244,9 +248,27 @@ async function supervise(c: Config) {
         await event(c, "shutdown incomplete; state retained");
         throw new HostedError("hosted shutdown incomplete; state retained");
       }
+      try {
+        const dir = await lstat(c.run);
+        if (!dir.isDirectory() || dir.dev !== runtime.dev || dir.ino !== runtime.ino ||
+            dir.uid !== c.uid || (dir.mode & 0o077)) throw badState();
+        // Zeta unlocks and closes this file without removing it.
+        const lock = `${c.discovery}.lock`;
+        const meta = await lstat(lock).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+        if (meta) {
+          if (!meta.isFile() || meta.uid !== c.uid || meta.nlink !== 1) throw badState();
+          await unlink(lock);
+        }
+        for (const path of [c.discovery, socketPath(c, state), c.state]) await rm(path, { force: true });
+        await rmdir(c.run);
+      } catch {
+        const failure = "hosted runtime cleanup failed";
+        await event(c, failure).catch(() => {});
+        throw new HostedError(failure);
+      }
       await event(c, reason);
-      for (const path of [c.state, c.discovery, socketPath(c, state)]) await rm(path, { force: true });
-      await rmdir(c.run);
     } finally {
       for (const child of children) child.release();
       process.off("SIGTERM", stop);

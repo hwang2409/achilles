@@ -15,6 +15,7 @@ const childScript = `
 import { basename, join } from 'node:path';
 const name = basename(process.argv[1]);
 const path = join(process.env.ACHILLES_HOME, name);
+if (name === 'zeta') await Bun.write(process.argv[process.argv.indexOf('--ws-discovery') + 1] + '.lock', '');
 process.on('SIGTERM', () => { require('node:fs').writeFileSync(path + '.term', 'term'); process.exit(0); });
 process.on('SIGUSR1', () => process.exit(7));
 console.error(${JSON.stringify(raw)} + '!'.repeat(100_000));
@@ -155,6 +156,29 @@ test("hosted allowlists child env and keeps state and logs bounded; dev and host
       if (runner.exitCode === null) runner.kill("SIGTERM");
       if (dev.exitCode === null) dev.kill();
       await Promise.all([runner.exited, dev.exited]);
+    }
+  });
+}, 20_000);
+
+test("hosted shutdown retains evidence when the discovery lock is a directory", async () => {
+  await fixture(async f => {
+    const runner = f.spawn("run");
+    try {
+      await running(f);
+      const lock = join(f.data, "run/zeta-ws.json.lock");
+      await rm(lock);
+      await mkdir(lock);
+      const evidence = join(lock, "evidence");
+      await writeFile(evidence, "retained");
+      expect(await result(f.spawn("stop"))).toEqual({ exit: 0, out: "stopping\n", err: "" });
+      expect(await result(runner)).toEqual({ exit: 1, out: "", err: "hosted runtime cleanup failed\n" });
+      expect(await readFile(evidence, "utf8")).toBe("retained");
+      expect(await Bun.file(f.state).exists()).toBe(true);
+      expect(await readFile(f.log, "utf8")).toBe("hosted runtime cleanup failed\n");
+      expect((await result(f.spawn("status"))).exit).toBe(1);
+    } finally {
+      if (runner.exitCode === null) runner.kill("SIGTERM");
+      await runner.exited;
     }
   });
 }, 20_000);
