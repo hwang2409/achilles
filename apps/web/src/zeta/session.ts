@@ -198,9 +198,7 @@ export async function loadSession(client: ZetaClient, id: string, current: () =>
         status = { ...status, session: read.session, last_turn_outcome: read.last_turn_outcome };
       }
       const rows = [...(cursor === null ? [] : older!.rows), ...(joined.messages ?? [])];
-      // Historical turn_start is wake metadata, not a transcript row or a live turn signal.
-      const transcript = rows.filter((row) => (row as Row)?.event !== "turn_start");
-      return [...fromZetaHistory(transcript), ...statusEvents(id, status), ...terminal(id, status)];
+      return [...fromZetaHistory(rows), ...statusEvents(id, status), ...terminal(id, status)];
     };
     for (;;) {
       try {

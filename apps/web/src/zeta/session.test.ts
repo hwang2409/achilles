@@ -201,6 +201,7 @@ describe("loadSession", () => {
     const { client, snapshots } = replayClient((method) => method === "status" ? stopped("completed") : joined("idle", [wake, reply]));
     await loadSession(client, "s");
     expect(snapshots[0]).not.toContainEqual(expect.objectContaining({ type: "error" }));
+    expect(snapshots[0]).toContainEqual({ type: "turn_recorded", data: wake.data });
     expect(JSON.stringify(snapshots[0])).toContain("wake reply");
     expect(snapshots[0]?.at(-1)).toEqual({ type: "run_end" });
   });
