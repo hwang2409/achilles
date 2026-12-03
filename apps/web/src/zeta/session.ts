@@ -1,7 +1,6 @@
 import { fromZetaEvent, fromZetaHistory, statusTurnOutcome, type SessionLease, type ZetaClient } from "@fulcrum/zeta";
 import type { RunEvent } from "@fulcrum/core";
 import { supportsFeature } from "./connection";
-import { UNREAD_DROPS } from "./message";
 
 type Status = { session?: { session_id: string } | null; state: "idle" | "running" | "tool"; pending_approvals?: Array<{ request_id: string; tool_call: unknown; delegated: boolean; resolution_pending?: string }>; last_turn_outcome?: { turn_id?: unknown; reason?: unknown } | null };
 
@@ -139,32 +138,6 @@ const terminal = (id: string, status: Status): RunEvent[] => {
   return [{ type: "run_end", ...(outcome === "cancelled" || outcome === "disconnected" ? { outcome } : {}) }];
 };
 
-type Row = { event?: unknown; role?: unknown; status?: unknown; reason?: unknown; tool_result?: unknown; content?: unknown } | null;
-const rowText = (row: Row) => Array.isArray(row?.content) ? row.content.map((block: { type?: unknown; text?: unknown } | null) => block?.type === "text" && typeof block.text === "string" ? block.text : "").join("") : "";
-
-/**
- * The composer resends a steer zeta dropped unread (UNREAD_DROPS) as a new message, and live that resend takes over
- * the steer's row. Zeta's history has no link between the drop and the resend, so a drop whose text the next user row
- * repeats was delivered by that row and is not shown. fulcrum folds only `turn_end` drops this way; zeta also drops an
- * unread steer as `disconnect` when it starts no next turn, with the browser still connected.
- * shortcut: within one load's rows, as fulcrum's own fold.
- */
-function withoutResentDrops(rows: unknown[]): unknown[] {
-  const resent = new Set<unknown>();
-  let pending: { row: unknown; text: string }[] = [];
-  for (const value of rows) {
-    const row = value as Row;
-    if (row?.event === "delivery_status" && row.status === "dropped" && UNREAD_DROPS.has(row.reason)) pending.push({ row, text: rowText(row) });
-    else if (row?.event === undefined && row?.role === "user" && row.tool_result == null) {
-      const text = rowText(row);
-      const matched = pending.filter((drop) => drop.text === text);
-      for (const drop of matched) resent.add(drop.row);
-      pending = matched.length ? pending.filter((drop) => drop.text !== text) : [];
-    }
-  }
-  return resent.size ? rows.filter((row) => !resent.has(row)) : rows;
-}
-
 type Joined = { messages?: unknown[]; next_before: number | null; history_validator: { repair_generation?: string | null }; status: Status };
 
 // each older-rows read and each stale join (-32009) is one restart; a chat that keeps changing this often fails clearly
@@ -225,9 +198,7 @@ export async function loadSession(client: ZetaClient, id: string, current: () =>
         status = { ...status, session: read.session, last_turn_outcome: read.last_turn_outcome };
       }
       const rows = [...(cursor === null ? [] : older!.rows), ...(joined.messages ?? [])];
-      // Historical turn_start is wake metadata, not a transcript row or a live turn signal.
-      const transcript = rows.filter((row) => (row as Row)?.event !== "turn_start");
-      return [...fromZetaHistory(withoutResentDrops(transcript)), ...statusEvents(id, status), ...terminal(id, status)];
+      return [...fromZetaHistory(rows), ...statusEvents(id, status), ...terminal(id, status)];
     };
     for (;;) {
       try {

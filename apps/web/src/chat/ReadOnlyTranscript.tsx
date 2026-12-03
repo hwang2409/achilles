@@ -1,6 +1,6 @@
 import type { createRunStore } from "@fulcrum/core";
 import { storeToolView } from "@fulcrum/core/internal";
-import { Fallback, RunProvider, subAgentRow, Timeline, toolSummary, useItem, useItemSelector, useRunStatus, type Renderers, type TimelineViewport, type ToolItem } from "@fulcrum/react";
+import { Fallback, RunProvider, subAgentRow, Timeline, toolSummary, useItem, useItemSelector, useRunStatus, type Renderers, type TimelineProps, type TimelineViewport, type ToolItem } from "@fulcrum/react";
 import { createContext, useContext, useSyncExternalStore, type ComponentProps } from "react";
 import type { ComposerDelivery } from "../composer/composerDelivery";
 import { ApprovalActions } from "./ApprovalActions";
@@ -66,18 +66,37 @@ function TurnActivity() {
 // fulcrum's default user row (Fallback) has no "branch from here"
 const readRenderers: Renderers = { ...renderers, user: UserRow, approval: ReadApproval, sub_agent: SubAgentRow };
 
+type TimelineTurnProps = Parameters<NonNullable<TimelineProps["renderTurn"]>>[0];
+
+// Zeta stores local project IDs and authenticated relay addresses in the same field.
+const relayAddress = /^(?=[a-z0-9-]{1,32}\/)[a-z0-9]+(?:-[a-z0-9]+)*\/(?!\.{1,2}\/)[A-Za-z0-9_.-]{1,128}\/[A-Za-z0-9_-]{1,32}$/;
+
+function renderRelayTurn({ cause }: TimelineTurnProps) {
+  if (!Array.isArray(cause)) return null;
+  const senders = new Set<string>();
+  for (const input of cause) {
+    if (input?.kind !== "project_inbox" || !Array.isArray(input.messages)) continue;
+    for (const message of input.messages) {
+      const project: unknown = message?.sender?.project;
+      if (typeof project === "string" && relayAddress.test(project)) senders.add(project);
+    }
+  }
+  return senders.size ? <p className="relay-senders">Started by {[...senders].join(", ")}</p> : null;
+}
+
 /** The chat's transcript: no composer or branch; approval answers only through an ApprovalContext. Its parent must give it a definite height. */
-export function ReadOnlyTranscript({ store, loadMedia, sessionId, cwd, initialViewport, delivery }: {
+export function ReadOnlyTranscript({ store, loadMedia, sessionId, cwd, initialViewport, delivery, showRelaySenders }: {
   store: ReturnType<typeof createRunStore>; loadMedia?: ComponentProps<typeof RunProvider>["loadMedia"]; sessionId: string; cwd: string | null;
   /** this chat's composer owner: the steer it shows in flight is not drawn twice */
   delivery?: Pick<ComposerDelivery, "subscribe" | "inFlightId"> | null;
   /** where a new store opens; without it, at the newest message */
   initialViewport?: TimelineViewport;
+  showRelaySenders?: boolean;
 }) {
   const inFlight = useSyncExternalStore(delivery?.subscribe ?? noSubscribe, delivery?.inFlightId ?? none);
   return <div className="transcript">
     <RunProvider store={store} loadMedia={loadMedia}><ToolDisclosure sessionId={sessionId} cwd={cwd}><InFlightContext.Provider value={inFlight}>
-      <Timeline renderers={readRenderers} virtual initialViewport={initialViewport} aria-label="transcript" />
+      <Timeline renderers={readRenderers} renderTurn={showRelaySenders ? renderRelayTurn : undefined} virtual initialViewport={initialViewport} aria-label="transcript" />
       <TurnActivity />
     </InFlightContext.Provider></ToolDisclosure></RunProvider>
   </div>;

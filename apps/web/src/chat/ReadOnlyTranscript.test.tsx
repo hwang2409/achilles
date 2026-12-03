@@ -37,6 +37,49 @@ test("a read-only transcript has no write controls: no branch from here, no appr
   store.dispose();
 });
 
+test("only the fixed hosted transcript labels the stored relay turn, live and on replay", async () => {
+  const store = createRunStore((flush) => flush());
+  const replay = createRunStore((flush) => flush());
+  const sender = (project: string) => ({ sender: { project } });
+  const first = "test-relay/test-project/test-a";
+  const second = "test-relay/test-project/test-b";
+  const cause = [null, { kind: "project_inbox", messages: null }, {
+    kind: "project_inbox", messages: [sender(first), null, sender("local-project"), sender(second), sender(first), sender("https://example.invalid")],
+  }];
+  const start = { event: "turn_start", data: { turn: 1, turn_id: "relay-turn", cause } };
+  const reply = { role: "assistant", content: [{ type: "text", text: "synthetic relay reply" }] };
+  const browserStart = { event: "turn_start", data: { turn: 1, turn_id: "browser-turn", cause: null } };
+  const browserReply = { role: "assistant", content: [{ type: "text", text: "synthetic browser reply" }] };
+  const end = { event: "turn_end", data: start.data };
+  const fixed = { showRelaySenders: true };
+  const transcript = (view: typeof store, hosted = fixed) => <div style={{ height: "600px", display: "flex" }}>
+    <ReadOnlyTranscript store={view} sessionId="s-1" cwd={null} {...hosted} />
+  </div>;
+  const ui = render(transcript(store));
+  try {
+    await act(async () => {
+      for (const wire of [start, { event: "assistant_message", message: reply }, end, browserStart, { event: "assistant_message", message: browserReply }]) {
+        for (const event of fromZetaEvent(wire)) store.dispatch(event);
+      }
+    });
+    const labels = () => [...ui.container.querySelectorAll('[data-part="turn-presentation"]')].map((label) => [label.getAttribute("data-turn-id"), label.textContent]);
+    const expected = [["relay-turn", `Started by ${first}, ${second}`]];
+    expect(labels()).toEqual(expected);
+
+    for (const event of fromZetaHistory([start, { id: "reply", ...reply }, browserStart, { id: "browser-reply", ...browserReply }])) replay.dispatch(event);
+    ui.rerender(transcript(replay));
+    await act(async () => {});
+    expect(labels()).toEqual(expected);
+
+    ui.rerender(transcript(replay, { showRelaySenders: false }));
+    expect(labels()).toEqual([]);
+  } finally {
+    ui.unmount();
+    store.dispose();
+    replay.dispose();
+  }
+});
+
 // a file edit's approval crashed its row (ux batch 6, blocker 1): its summary read a wire diff as stored text
 test.each([
   ["edit", { path: "/w/tests/a.py", old_string: "    time.sleep(2)\n", new_string: "    wait()\n" }, "/w/tests/a.py +1 -1"],

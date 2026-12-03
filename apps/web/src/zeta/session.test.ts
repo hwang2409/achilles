@@ -179,7 +179,6 @@ describe("loadSession", () => {
     expect(shown).not.toContain('"new"');
   });
 
-  // zeta 69a468ea keeps no link between a dropped steer and the composer's resend of it (message.ts UNREAD_DROPS)
   const said = (id: string, text: string, delivery_id: string) => ({ id, role: "user", content: [{ type: "text", text }], tool_result: null, delivery_id });
   const drop = (text: string, reason: string) => ({ id: `d-${reason}`, role: "system", event: "delivery_status", delivery_id: "steer-1", method: "steer", status: "dropped", content: [{ type: "text", text }], reason });
   test.each([
@@ -188,7 +187,7 @@ describe("loadSession", () => {
     ["unread steer dropped at turn_end, then resent", [said("u1", "first", "a"), drop("steer", "turn_end"), said("u2", "steer", "b")], [["first", undefined], ["steer", undefined]]],
     ["a disconnect drop followed by a different message stays not delivered", [said("u1", "first", "a"), drop("steer", "disconnect"), said("u2", "other", "b")], [["first", undefined], ["steer", "dropped"], ["other", undefined]]],
     ["a lost connection with no resend stays not delivered", [said("u1", "first", "a"), drop("steer", "disconnect")], [["first", undefined], ["steer", "dropped"]]],
-    ["a stop is never resent: a later same text is a new message", [said("u1", "first", "a"), drop("steer", "abort"), said("u2", "steer", "b")], [["first", undefined], ["steer", "dropped"], ["steer", undefined]]],
+    ["an abort drop followed by the same text folds on replay", [said("u1", "first", "a"), drop("steer", "abort"), said("u2", "steer", "b")], [["first", undefined], ["steer", undefined]]],
   ])("history delivery: %s", async (_name, rows, expected) => {
     const { client, snapshots } = replayClient((method) => method === "status" ? stopped("completed") : joined("idle", rows));
     await loadSession(client, "s");
@@ -202,6 +201,7 @@ describe("loadSession", () => {
     const { client, snapshots } = replayClient((method) => method === "status" ? stopped("completed") : joined("idle", [wake, reply]));
     await loadSession(client, "s");
     expect(snapshots[0]).not.toContainEqual(expect.objectContaining({ type: "error" }));
+    expect(snapshots[0]).toContainEqual({ type: "turn_recorded", data: wake.data });
     expect(JSON.stringify(snapshots[0])).toContain("wake reply");
     expect(snapshots[0]?.at(-1)).toEqual({ type: "run_end" });
   });
