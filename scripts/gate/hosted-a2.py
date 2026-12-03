@@ -6,11 +6,13 @@ import json
 import logging
 import os
 import socket
+from base64 import urlsafe_b64encode
 from contextlib import asynccontextmanager, redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import uvicorn
@@ -18,8 +20,13 @@ import zeta
 from tests.support.fake_backend import FakeBackend, ScriptedTurn
 from tests.support.fake_relay import ORIGIN, FakeRelay
 from websockets.asyncio.client import connect
+from zeta.accounts import AccountId
+from zeta.accounts.usage import AccountUsage
+from zeta.oauth import OAuthTokens
 from zeta.project_registry import ProjectRegistry
-from zeta.protocol.types import TextContent, ToolCall
+from zeta.protocol.types import ErrorInfo, StreamEvent, StreamEventType, TextContent, ToolCall
+from zeta.providers.completion import owned_completion
+from zeta.providers.factory import credential_store
 from zeta.relay.bridge import RelayBridge
 from zeta.relay.client import RelayClient, exchange_enrollment
 from zeta.relay.credential import save_credential
@@ -36,6 +43,14 @@ BODY = "synthetic-private-relay-body"
 ACCOUNT = "synthetic-private-account-path"
 RAW = "synthetic-private-upstream-error"
 FEATURES = ["multi_controller", "session_cwd", "delivery_id", "served_turn_end", "projects"]
+
+
+class AuthFailureBackend(FakeBackend):
+    model = "gpt-5.6-luna"
+
+    @owned_completion
+    async def complete(self, messages, tool_schemas):
+        yield StreamEvent(StreamEventType.ERROR, error=ErrorInfo("auth_error", RAW, 401, True))
 
 
 class Client:
@@ -144,6 +159,7 @@ async def scenario(captured, secrets):
         ACHILLES_HOSTED_LOGIN=LOGIN,
         ACHILLES_HOSTED_ZETA_ORIGIN="http://127.0.0.1:5190",
         ACHILLES_ZETA_DISCOVERY=str(discovery),
+        ZETA_TEST_SCRIPTED_PROVIDER="1",
     )
 
     def create_project():
@@ -409,20 +425,61 @@ async def scenario(captured, secrets):
                                 }
                             )
                         )
-                        process = await asyncio.create_subprocess_exec(
-                            "bun",
-                            "scripts/gate/hosted-a3.ts",
-                            origin,
-                            fixed,
-                            stdout=asyncio.subprocess.PIPE,
-                            stderr=asyncio.subprocess.PIPE,
+                        from zeta.server import login as login_module
+
+                        build_provider = login_module.build_login_provider
+                        claim = {
+                            "https://api.openai.com/auth": {
+                                "chatgpt_account_id": "synthetic-account"
+                            }
+                        }
+                        payload = urlsafe_b64encode(json.dumps(claim).encode()).decode().rstrip("=")
+                        tokens = OAuthTokens(
+                            f"e30.{payload}.synthetic", "synthetic-refresh", 4_000_000_000
                         )
-                        try:
-                            output, errors = await asyncio.wait_for(process.communicate(), 70)
-                        finally:
-                            if process.returncode is None:
-                                process.kill()
-                                await process.wait()
+                        secrets.extend((tokens.access_token, tokens.refresh_token))
+
+                        def fake_provider(provider, home, account):
+                            async def exchange(*_args):
+                                nonlocal current
+                                # The first account becomes the default for the recovery chat.
+                                failed = credential_store(
+                                    "codex", home=home, account=AccountId("codex", "failed")
+                                )
+                                await asyncio.to_thread(failed.save, tokens)
+                                current = AuthFailureBackend([])
+                                return tokens
+
+                            return replace(
+                                build_provider(provider, home, account),
+                                callback_port=0,
+                                build_authorization_url=lambda state, _challenge, redirect: str(
+                                    httpx.URL(
+                                        "https://signin.invalid/",
+                                        params={"redirect": redirect, "state": state},
+                                    )
+                                ),
+                                exchange_authorization_code=exchange,
+                            )
+
+                        with (
+                            patch.object(login_module, "build_login_provider", fake_provider),
+                            patch.object(AccountUsage, "refresh_stale", AsyncMock(return_value={})),
+                        ):
+                            process = await asyncio.create_subprocess_exec(
+                                "bun",
+                                "scripts/gate/hosted-a3.ts",
+                                origin,
+                                fixed,
+                                stdout=asyncio.subprocess.PIPE,
+                                stderr=asyncio.subprocess.PIPE,
+                            )
+                            try:
+                                output, errors = await asyncio.wait_for(process.communicate(), 70)
+                            finally:
+                                if process.returncode is None:
+                                    process.kill()
+                                    await process.wait()
                         if process.returncode:
                             raise AssertionError(
                                 next(
@@ -508,7 +565,7 @@ def main():
     if os.environ.get("HOSTED_A3"):
         print(
             "hosted a3a: headless participant, approval, stop, "
-            "ordinary chat, reload and containment passed"
+            "ordinary and page chats, account read/login/switch, reload and containment passed"
         )
     print(
         "hosted a2: pinned imports, wake/restarts, independent transports, "
