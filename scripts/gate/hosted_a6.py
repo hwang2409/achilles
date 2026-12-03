@@ -10,6 +10,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tomllib
 from contextlib import AsyncExitStack, asynccontextmanager, redirect_stderr, redirect_stdout
 from datetime import UTC, datetime
 from functools import partial
@@ -29,6 +30,7 @@ from tests.support.fake_backend import FakeBackend, ScriptedTurn
 from tests.support.fake_relay import ORIGIN, FakeRelay
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
+from zeta.core.approval import ApprovalDecision, ApprovalPolicy
 from zeta.core.session import SessionManager
 from zeta.project_registry import ProjectRegistry
 from zeta.protocol.types import TextContent, ToolCall
@@ -37,6 +39,9 @@ from zeta.relay.client import RelayClient, exchange_enrollment
 from zeta.relay.credential import save_credential
 from zeta.server import ZetaServer
 from zeta.server.handlers.history import history as session_history
+from zeta.skills import SkillCatalog
+from zeta.tools.registry import ToolRegistry
+from zeta.tools.relay import register_relay
 
 import achilles
 
@@ -585,6 +590,41 @@ def relay_history(home, fixed, sender):
     return wakes, ends
 
 
+async def check_policy_metadata(release, cwd):
+    table = tomllib.loads((release / "config/hosted-settings.toml").read_text())["approval"]
+    policy = ApprovalPolicy(
+        always_allow=table["allow"], always_ask=table["ask"], always_deny=table["deny"]
+    )
+    registry = ToolRegistry(cwd, skill_catalog=SkillCatalog(()), project_id="p_" + "0" * 32)
+    try:
+        register_relay(registry, lambda: None)
+        registry.set_approval_policy(policy)
+        assert not policy.notices
+        for rules in table.values():
+            for text in rules:
+                assert str(registry.resolve_approval_rule(text)) == text
+        for text in table["deny"]:
+            rule = registry.resolve_approval_rule(text)
+            command = rule.subject_pattern.replace("*", "fixture").strip()
+            capability = registry.resolve_call(rule.tool, {"command": command})
+            assert policy.decide(capability) == ApprovalDecision.DENY
+        allowed = {
+            "read": {"path": str(cwd / "fixture.txt")},
+            "websearch": {"query": "synthetic"},
+            "task_output": {"task_id": "synthetic"},
+        }
+        for text in table["allow"]:
+            rule = registry.resolve_approval_rule(text)
+            args = {"action": rule.action} if rule.action else allowed[rule.tool]
+            assert policy.decide(registry.resolve_call(rule.tool, args)) == ApprovalDecision.ALLOW
+        assert (
+            policy.decide(registry.resolve_call("fetch", {"url": "https://example.test"}))
+            == ApprovalDecision.ASK
+        )
+    finally:
+        await registry.close()
+
+
 async def scenario(captured, secrets):
     from achilles.pages import PageStore
 
@@ -624,6 +664,7 @@ async def scenario(captured, secrets):
         public = f"https://{front_address}"
         host = HostedFixture(temp, free_port(), public, f"http://{relay_address}")
         await host.reject_invalid_policy()
+        await check_policy_metadata(host.release, host.data)
         secrets.append(str(host.discovery))
         project, fixed, bearer = await seed(host, relay)
         secrets.append(bearer)
