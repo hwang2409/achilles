@@ -1,0 +1,400 @@
+"""Headless hosted transport gate; only the relay and provider are synthetic."""
+
+import asyncio
+import io
+import json
+import logging
+import os
+import socket
+from contextlib import asynccontextmanager, redirect_stderr, redirect_stdout
+from datetime import UTC, datetime
+from functools import partial
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+import uvicorn
+import zeta
+from tests.support.fake_backend import FakeBackend, ScriptedTurn
+from tests.support.fake_relay import ORIGIN, FakeRelay
+from websockets.asyncio.client import connect
+from zeta.project_registry import ProjectRegistry
+from zeta.protocol.types import TextContent, ToolCall
+from zeta.relay.bridge import RelayBridge
+from zeta.relay.client import RelayClient, exchange_enrollment
+from zeta.relay.credential import save_credential
+from zeta.server import ZetaServer
+
+import achilles
+from achilles.hosted_identity import HostedIdentityGate
+from achilles.web import create_app
+
+PUBLIC = "https://hosted.example.test"
+LOGIN = "operator@example.test"
+MESSAGE_ID = "1" * 32
+BODY = "synthetic-private-relay-body"
+ACCOUNT = "synthetic-private-account-path"
+RAW = "synthetic-private-upstream-error"
+FEATURES = ["multi_controller", "session_cwd", "delivery_id", "served_turn_end", "projects"]
+
+
+class Client:
+    def __init__(self, wire, captured=None):
+        self.wire = wire
+        self.captured = captured
+        self.events = []
+        self.sequence = 0
+
+    async def read(self):
+        raw = await asyncio.wait_for(self.wire.recv(), 10)
+        if self.captured is not None:
+            self.captured.append(raw)
+        return json.loads(raw)
+
+    async def requests(self, *calls):
+        ids = []
+        for method, params in calls:
+            self.sequence += 1
+            ids.append(self.sequence)
+            await self.wire.send(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": self.sequence,
+                        "method": method,
+                        "params": params,
+                    }
+                )
+            )
+        replies = {}
+        while len(replies) != len(ids):
+            frame = await self.read()
+            if frame.get("id") in ids:
+                replies[frame["id"]] = frame
+            elif frame.get("method") == "event":
+                self.events.append(frame["params"])
+        return [replies[ident] for ident in ids]
+
+    async def rpc(self, method, **params):
+        [reply] = await self.requests((method, params))
+        assert "result" in reply, f"real Zeta refused {method}"
+        return reply["result"]
+
+    async def event(self, name):
+        while True:
+            for index, event in enumerate(self.events):
+                if event.get("event") == name:
+                    return self.events.pop(index)
+            frame = await self.read()
+            if frame.get("method") == "event":
+                self.events.append(frame["params"])
+
+
+async def eventually(predicate):
+    async with asyncio.timeout(12):
+        while not predicate():
+            await asyncio.sleep(0.02)
+
+
+@asynccontextmanager
+async def achilles_app():
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        app = create_app(bind_host="127.0.0.1")
+        gateway = app.app.state.hosted_zeta
+        # Exercise the real route behind the identity seam; shipping this wiring is a4b.
+        server = uvicorn.Server(
+            uvicorn.Config(
+                HostedIdentityGate(
+                    app,
+                    public_origin=PUBLIC,
+                    login=LOGIN,
+                    proxy_peer="127.0.0.1",
+                    backend_origin=origin,
+                ),
+                log_config=None,
+                proxy_headers=False,
+                lifespan="on",
+            )
+        )
+        task = asyncio.create_task(server.serve(sockets=[listener]))
+        try:
+            await eventually(lambda: server.started or task.done())
+            assert server.started, "Achilles lifespan refused startup"
+            yield gateway, origin
+        finally:
+            server.should_exit = True
+            await asyncio.wait_for(task, 10)
+
+
+async def scenario(captured, secrets):
+    home, achilles_home = (Path(os.environ[key]) for key in ("ZETA_HOME", "ACHILLES_HOME"))
+    cwd = achilles_home / "pages"
+    achilles_home.mkdir(mode=0o700)
+    cwd.mkdir(mode=0o700)
+    pointer = achilles_home / "hosted/fixed-session.json"
+    pointer.parent.mkdir(mode=0o700)
+    discovery = Path(os.environ["HOME"]) / "discovery.json"
+    os.environ.update(
+        ACHILLES_HOSTED_ORIGIN=PUBLIC,
+        ACHILLES_HOSTED_LOGIN=LOGIN,
+        ACHILLES_HOSTED_ZETA_ORIGIN="http://127.0.0.1:5190",
+        ACHILLES_ZETA_DISCOVERY=str(discovery),
+    )
+
+    def create_project():
+        registry = ProjectRegistry(home / "projects")
+        try:
+            return registry.create_project("fixture", "synthetic", cwd)
+        finally:
+            registry._storage_lease.close()
+
+    project = await asyncio.to_thread(create_project)
+    relay = FakeRelay(
+        lambda: (datetime.now(UTC) - datetime(2026, 1, 1, tzinfo=UTC)).total_seconds()
+    )
+    receiver = await exchange_enrollment(
+        ORIGIN, "receiver", relay.issue_token(), transport=relay.transport
+    )
+    sender = await exchange_enrollment(
+        ORIGIN, "sender", relay.issue_token(), transport=relay.transport
+    )
+    await asyncio.to_thread(save_credential, home, receiver)
+    address = f"receiver/{project.project_id}/runner"
+    secrets.extend((str(discovery), receiver.bearer, sender.bearer))
+    backend = FakeBackend(
+        [
+            ScriptedTurn(
+                tool_calls=[
+                    ToolCall("synthetic-join", "relay", {"action": "join", "name": "runner"})
+                ]
+            ),
+            ScriptedTurn(content=[TextContent("joined")]),
+        ]
+    )
+    ordinary = FakeBackend(
+        [
+            ScriptedTurn(tool_calls=[ToolCall("synthetic-approval", "bash", {"command": "true"})]),
+            ScriptedTurn(content=[TextContent("decision handled")]),
+        ]
+    )
+
+    current = backend
+
+    @asynccontextmanager
+    async def start_zeta():
+        server = await asyncio.to_thread(
+            ZetaServer,
+            home=home,
+            cwd=cwd,
+            port=0,
+            ws_port=0,
+            ws_discovery=discovery,
+            ws_origins=(os.environ["ACHILLES_HOSTED_ZETA_ORIGIN"],),
+            provider="codex",
+            model="offline",
+            cli_yolo=False,
+            auto_memory=False,
+            backend_factory=lambda *_: (current, "offline"),
+        )
+        try:
+            # Like the supervisor's child boundary, discard the upstream startup banner.
+            with redirect_stderr(io.StringIO()):
+                await server.start()
+            doc = json.loads(discovery.read_text())
+            secrets.extend(
+                (doc["controller_token"], doc["observer_token"], f"127.0.0.1:{doc['port']}")
+            )
+            server._account_warnings = (ACCOUNT,)
+            yield server, doc
+        finally:
+            await server.close()
+
+    async def hello(client):
+        hello = await client.rpc("hello", protocol_version="1.2", features=FEATURES)
+        assert set(FEATURES) <= set(hello["capabilities"]["features"])
+        return hello
+
+    def same_resident(server, fixed):
+        record = server.controllers.resident(fixed)
+        assert record is not None and server.controllers.owner_of(record) is not None
+        assert record.runtime.loop.relay_authority == "trusted_assignment"
+        assert record.runtime.loop.relay_status()["state"] == "live"
+        assert json.loads(pointer.read_text()) == {"version": 1, "session_id": fixed}
+        return record
+
+    header = {"Tailscale-User-Login": LOGIN}
+
+    def downstream(origin):
+        return connect(
+            origin.replace("http:", "ws:") + "/api/zeta/socket",
+            origin=PUBLIC,
+            additional_headers=header,
+            proxy=None,
+        )
+
+    with patch(
+        "zeta.runtime.loop.relay.RelayBridge", partial(RelayBridge, transport=relay.transport)
+    ):
+        async with start_zeta() as (server, direct):
+            # Test setup only: an upstream operator approves the real tool before ownership.
+            url = f"ws://127.0.0.1:{direct['port']}"
+            async with connect(
+                url,
+                origin=os.environ["ACHILLES_HOSTED_ZETA_ORIGIN"],
+                proxy=None,
+                subprotocols=["zeta.v1", f"zeta.bearer.{direct['controller_token']}"],
+            ) as wire:
+                client = Client(wire)
+                await hello(client)
+                fixed = (await client.rpc("new_session", cwd=str(cwd)))["session"]["session_id"]
+                await client.rpc("send", session_id=fixed, text="join the synthetic relay")
+                approval = await client.event("approval_request")
+                assert approval["tool_call"]["name"] == "relay"
+                await client.rpc("approve", request_id=approval["request_id"], scope="once")
+                await client.event("turn_end")
+                assert (await client.rpc("status"))["relay"]["state"] == "live"
+            pointer.write_text(json.dumps({"version": 1, "session_id": fixed}))
+            pointer.chmod(0o600)
+            wake_start = len(backend.calls)
+            backend.turns[wake_start:] = [ScriptedTurn(content=[TextContent("wake handled")])]
+            async with achilles_app() as (gateway, _):
+                await eventually(lambda: gateway.status().ready)
+                same_resident(server, fixed)
+                async with RelayClient(sender, transport=relay.transport) as client:
+                    source = await client.join(project.project_id, "d" * 32, "peer")
+                    await client.send(source, MESSAGE_ID, address, "info", "one delivery", BODY)
+                    try:
+                        await eventually(lambda: len(backend.calls) > wake_start)
+                    except TimeoutError:
+                        raise AssertionError("missing zero-tab relay wake turn") from None
+                    await eventually(
+                        lambda: same_resident(server, fixed).control.pair_state() == "idle"
+                    )
+                    original = relay._active_streams(address)[0]
+                    relay.close_stream(address=address)
+                    await eventually(
+                        lambda: any(
+                            stream is not original for stream in relay._active_streams(address)
+                        )
+                    )
+                    assert len(backend.calls) == wake_start + 1
+            async with achilles_app() as (gateway, origin):
+                await eventually(lambda: gateway.status().ready)
+                same_resident(server, fixed)
+                assert len(backend.calls) == wake_start + 1
+                # Keep Achilles running while Zeta rotates its websocket listener/credentials.
+                await server.close()
+                await eventually(lambda: not gateway.status().connected)
+                async with start_zeta() as (restarted, _):
+                    await eventually(lambda: gateway.status().ready)
+                    resident = same_resident(restarted, fixed)
+                    assert len(backend.calls) == wake_start + 1
+                    async with httpx.AsyncClient(trust_env=False) as http:
+                        refusal = await http.get(origin + "/api/zeta/discovery", headers=header)
+                        assert (
+                            refusal.status_code == 404
+                            and refusal.headers["cache-control"] == "no-store"
+                        )
+                        assert refusal.json() == {"error": "not found"}
+                        captured.append(refusal.text)
+                    async with downstream(origin) as first, downstream(origin) as second:
+                        assert first.subprotocol is second.subprotocol is None
+                        a, b = Client(first, captured), Client(second, captured)
+                        assert "notices" not in await hello(a)
+                        await hello(b)
+                        current = ordinary
+                        one = (await a.rpc("new_session", cwd=str(cwd)))["session"]["session_id"]
+                        two = (await b.rpc("new_session", cwd=str(cwd)))["session"]["session_id"]
+                        assert len({one, two, fixed}) == 3
+                        history = await b.rpc("session_history", session_id=fixed)
+
+                        assert (
+                            sum(
+                                row.get("notification", {}).get("message_ids") == [MESSAGE_ID]
+                                for row in history["messages"]
+                            )
+                            >= 1
+                        ), "missing durable relay wake record"
+                        assert (
+                            sum(
+                                row.get("event") == "served_turn_end" for row in history["messages"]
+                            )
+                            == 2
+                        )
+                        inbox = await b.rpc("project_inbox", project_id=project.project_id)
+                        assert MESSAGE_ID in json.dumps(inbox) and source.address in json.dumps(
+                            inbox
+                        )
+                        # Legitimate application content is not a diagnostic.
+                        for sid, text in (
+                            (fixed, "/relay-authority off"),
+                            (one, "/\trelay-authority on"),
+                        ):
+                            [denied] = await a.requests(
+                                ("slash_run", {"session_id": sid, "text": text})
+                            )
+                            assert denied["error"] == {
+                                "code": -32602,
+                                "message": "Operation unavailable in hosted mode",
+                            }
+                        [failure] = await a.requests((RAW, {}))
+                        assert failure["error"]["message"] == "Zeta request failed"
+                        params = {
+                            "session_id": one,
+                            "text": "ordinary synthetic delivery",
+                            "delivery_id": "2" * 32,
+                        }
+                        await a.rpc("send", **params)
+                        approval = await a.event("approval_request")
+                        await a.rpc("send", **params)
+                        answers = await a.requests(
+                            *[("deny", {"request_id": approval["request_id"]})] * 2
+                        )
+                        assert sum("result" in reply for reply in answers) == 1
+                        assert [
+                            reply["error"]["code"] for reply in answers if "error" in reply
+                        ] == [-32006]
+                        await a.event("turn_end")
+                        history = await a.rpc("session_history", session_id=one)
+                        assert sum(row.get("role") == "user" for row in history["messages"]) == 1
+                        await first.close()
+                        assert (await b.rpc("status"))["session"]["session_id"] == two
+                    assert same_resident(restarted, fixed) is resident
+                    assert gateway.status().ready and len(backend.calls) == wake_start + 1
+    # No browser adapter in a2. Model its only persisted data as session ids, not token/discovery.
+    captured.append(json.dumps({"open_sessions": [fixed, one, two]}))
+
+
+def main():
+    assert Path(achilles.__file__).resolve().is_relative_to(Path.cwd() / "src")
+    assert (
+        Path(zeta.__file__).resolve().is_relative_to(Path(os.environ["HOSTED_A2_ZETA"]).resolve())
+    )
+    captured, secrets = [], [BODY, ACCOUNT, RAW, "zeta.bearer."]
+    stdout, stderr, logs = io.StringIO(), io.StringIO(), io.StringIO()
+    handler = logging.StreamHandler(logs)
+    # The production supervisor discards upstream child output. Capture Achilles, not
+    # the fixture's in-process Zeta logger (which logs its own listener addresses).
+    handler.addFilter(lambda record: not record.name.startswith("zeta"))
+    logging.getLogger().addHandler(handler)
+    try:
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            asyncio.run(asyncio.wait_for(scenario(captured, secrets), 90))
+    finally:
+        logging.getLogger().removeHandler(handler)
+    diagnostics = stdout.getvalue() + stderr.getvalue() + logs.getvalue()
+    assert not any(secret in diagnostics for secret in secrets), "sensitive value in diagnostics"
+    assert not any(secret in frame for secret in secrets[1:] for frame in captured), (
+        "sensitive value in downstream capture"
+    )
+    print(
+        "hosted a2: pinned imports, wake/restarts, independent transports, "
+        "approval/delivery and containment passed"
+    )
+
+
+if __name__ == "__main__":
+    main()

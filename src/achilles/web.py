@@ -21,7 +21,7 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import ClientDisconnect
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from starlette.routing import Mount, Route
+from starlette.routing import Mount, Route, WebSocketRoute
 
 from .mcp_server import build_mcp
 from .page_build import PageBuildError
@@ -325,6 +325,20 @@ def create_app(bind_host: str | None = None) -> Starlette:
     jobs = PageJobs(runtime)
     webhooks = PageWebhooks(jobs)
     shell_token = secrets.token_urlsafe(32)
+    gateway = None
+    if "ACHILLES_HOSTED_ORIGIN" in os.environ or "ACHILLES_HOSTED_LOGIN" in os.environ:
+        from .hosted_zeta import HostedZetaGateway
+
+        discovery = os.environ.get("ACHILLES_ZETA_DISCOVERY", "")
+        origin = os.environ.get("ACHILLES_HOSTED_ZETA_ORIGIN", "")
+        if not Path(discovery).is_absolute() or not origin:
+            raise RuntimeError("hosted Zeta configuration invalid")
+        gateway = HostedZetaGateway(Path(discovery), store.root, store.root / "pages", origin)
+
+    async def hosted_discovery(request):
+        return JSONResponse(
+            {"error": "not found"}, status_code=404, headers={"cache-control": "no-store"}
+        )
 
     async def page(request):
         key = request.path_params["route"]
@@ -1188,9 +1202,13 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             async with mcp_lifespan(app):
                 jobs.start()
                 try:
+                    if gateway is not None:
+                        await gateway.start()
                     yield
                 finally:
                     try:
+                        if gateway is not None:
+                            await gateway.close()
                         await jobs.aclose()
                     finally:
                         await runtime.aclose()
@@ -1198,7 +1216,8 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
     app = Starlette(
         lifespan=lifespan,
         routes=[
-            Route("/api/zeta/discovery", _discovery),
+            Route("/api/zeta/discovery", _discovery if gateway is None else hosted_discovery),
+            *([WebSocketRoute("/api/zeta/socket", gateway.websocket)] if gateway else []),
             Route("/api/zeta/project-migration", _project_migration, methods=["POST"]),
             Route("/api/project-readme", _project_readme),
             Route("/api/pages", pages),
@@ -1245,6 +1264,8 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
             Route("/{path:path}", _app),
         ],
     )
+    if gateway is not None:
+        app.state.hosted_zeta = gateway
     app.state.shell_token = shell_token
     app.state.store = store
     app.state.page_runtime = runtime

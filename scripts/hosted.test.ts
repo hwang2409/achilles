@@ -15,6 +15,7 @@ const childScript = `
 import { basename, join } from 'node:path';
 const name = basename(process.argv[1]);
 const path = join(process.env.ACHILLES_HOME, name);
+if (name === 'zeta' && process.argv[2] === 'project') process.exit(0);
 if (name === 'zeta') await Bun.write(process.argv[process.argv.indexOf('--ws-discovery') + 1] + '.lock', '');
 process.on('SIGTERM', () => { require('node:fs').writeFileSync(path + '.term', 'term'); process.exit(0); });
 process.on('SIGUSR1', () => process.exit(7));
@@ -113,7 +114,7 @@ test("hosted allowlists child env and keeps state and logs bounded; dev and host
         const child = await childFixture(f, bin);
         const discovery = join(f.data, "run/zeta-ws.json");
         expect(child.env).toEqual(bin === "zeta" ? common : {
-          ...common, ACHILLES_ZETA_DISCOVERY: discovery,
+          ...common, ACHILLES_ZETA_DISCOVERY: discovery, ACHILLES_HOSTED_ZETA_ORIGIN: `http://127.0.0.1:${f.env.ACHILLES_HOSTED_APP_PORT}`,
           ACHILLES_HOSTED_ORIGIN: f.env.ACHILLES_HOSTED_ORIGIN, ACHILLES_HOSTED_LOGIN: f.env.ACHILLES_HOSTED_LOGIN,
         });
         expect(child.argv).toEqual(bin === "zeta" ? ["serve", "--port", f.env.ACHILLES_HOSTED_ZETA_PORT, "--ws", f.env.ACHILLES_HOSTED_ZETA_WS_PORT,

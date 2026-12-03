@@ -231,9 +231,17 @@ async function supervise(c: Config) {
     const owner = await processIdentity(process.pid, "hosted");
     if (!owner) throw badState();
     state.processes.push(snapshot(owner));
+    // Zeta freezes its launch project at serve startup, before the resident attaches.
+    const project = Bun.spawn([...c.zetaArgs.slice(0, 2), "project", "init", c.pages,
+      "--name", "achilles pages", "--scope", "directory"], {
+      cwd: c.pages, env: zetaEnv(c.childEnv, { hostedRoot: c.data }),
+      stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 10_000,
+    });
+    if (await project.exited !== 0) throw new HostedError("hosted pages project unavailable");
     await launch(c.zetaArgs, c.pages, c.childEnv);
     await launch(c.appArgs, c.release, {
       ...c.childEnv, ACHILLES_ZETA_DISCOVERY: c.discovery, ACHILLES_HOSTED_ORIGIN: c.origin, ACHILLES_HOSTED_LOGIN: c.login,
+      ACHILLES_HOSTED_ZETA_ORIGIN: `http://${loopback}:${c.ports[0]}`,
     });
     await listen(control, socketPath(c, state));
     await event(c, "running (processes only)");
