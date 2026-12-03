@@ -53,6 +53,20 @@ def _origin(value: str, *, scheme: str) -> tuple[bytes, tuple[str, int]]:
     return authority.encode("ascii"), (host, port or (443 if scheme == "https" else 80))
 
 
+def _is_fresh_navigation(
+    scope: Scope, headers: list[tuple[bytes, bytes]], sites: list[bytes], origins: list[bytes]
+) -> bool:
+    # An address-bar or bookmark navigation has no initiator.
+    return (
+        scope["type"] == "http"
+        and scope["method"] in {"GET", "HEAD"}
+        and not origins
+        and sites == [b"none"]
+        and [value for name, value in headers if name == b"sec-fetch-mode"] == [b"navigate"]
+        and [value for name, value in headers if name == b"sec-fetch-dest"] == [b"document"]
+    )
+
+
 async def _empty_http(send: Send, status: int) -> None:
     await send({"type": "http.response.start", "status": status, "headers": []})
     await send({"type": "http.response.body", "body": b""})
@@ -134,15 +148,7 @@ class HostedIdentityGate:
         sites = [value for name, value in headers if name == b"sec-fetch-site"]
         origins = [value for name, value in headers if name == b"origin"]
         if sites not in ([], [b"same-origin"]):
-            # A fresh top-level navigation (address bar or bookmark) has no initiator.
-            return (
-                scope["type"] == "http"
-                and scope["method"] in {"GET", "HEAD"}
-                and not origins
-                and sites == [b"none"]
-                and [value for name, value in headers if name == b"sec-fetch-mode"] == [b"navigate"]
-                and [value for name, value in headers if name == b"sec-fetch-dest"] == [b"document"]
-            )
+            return _is_fresh_navigation(scope, headers, sites, origins)
         if origins:
             return origins == [self._public_origin]
         return scope["type"] == "http" and (

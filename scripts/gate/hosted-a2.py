@@ -147,7 +147,8 @@ async def achilles_app(*, browser=False):
             key, cert = (
                 Path(os.environ["HOME"]) / name for name in ("test-key.pem", "test-cert.pem")
             )
-            subprocess.run(
+            await asyncio.to_thread(
+                subprocess.run,
                 [
                     "openssl",
                     "req",
