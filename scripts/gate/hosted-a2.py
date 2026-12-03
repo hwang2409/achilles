@@ -493,7 +493,12 @@ async def scenario(captured, secrets):
                                     "hosted browser gate failed",
                                 )
                             )
-                        captured.extend(json.loads(output))
+                        # Preserve literal controls in browser text for the containment scan.
+                        browser_captures = json.loads(output, strict=False)
+                        assert isinstance(browser_captures, list) and all(
+                            isinstance(frame, str) for frame in browser_captures
+                        ), "invalid hosted browser capture shape"
+                        captured.extend(browser_captures)
                         assert gateway.fixed_session_id == fixed
                         same_resident(restarted, fixed)
                         backend.turns[len(backend.calls) :] = [
