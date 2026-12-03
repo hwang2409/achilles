@@ -1,5 +1,6 @@
 // adapted from gamma@6cd69671 src/connection.ts
-import { createClient, webSocketTransport, ZetaError, type ZetaClient, type ZetaDiscovery, type ZetaRole } from "@fulcrum/zeta";
+import { createClient, webSocketTransport, ZetaError, type Transport, type ZetaClient, type ZetaDiscovery, type ZetaRole } from "@fulcrum/zeta";
+import type { HostedTransport } from "./hostedTransport";
 import { shellFetch } from "../shell";
 import { teeRunEnds } from "./turnEnd";
 import { joinPagesProject, MIGRATION_FEATURES, moveOldChats, PROJECT_INIT_FEATURE } from "./project";
@@ -70,6 +71,7 @@ export const TAKEOVER_FAILED = "could not take control. try again.";
 export type ConnectionDeps = {
   /** The page origin the server's `--ws-origin` allowlist must contain. */
   origin: string;
+  hosted?: HostedTransport;
   /** `{ start }` when zeta is not running and the server names the command that starts it. */
   discover?: () => Promise<ZetaDiscovery | { start: string } | null>;
   connect?: (discovery: ZetaDiscovery, role: ZetaRole, opened?: (close: () => void) => void, features?: readonly string[]) => Promise<ZetaClient>;
@@ -87,6 +89,8 @@ export type Connection = {
   readonly state: ConnectionState;
   /** The live client while `state.phase` is `connected`, else `null`. */
   readonly client: ZetaClient | null;
+  readonly fixedSessionId: string | null;
+  selectInteraction(active: boolean): void;
   /** The shell command that starts zeta for this achilles: the server's own hint (`make dev`, or the attached discovery
    * file), else `zeta serve` on the last port found (8765, zeta's documented port, before any). */
   readonly startCommand: string;
@@ -127,9 +131,13 @@ export const supportsRequest = (client: ZetaClient, request: string) => negotiat
 async function connectRole(discovery: ZetaDiscovery, role: ZetaRole, opened?: (close: () => void) => void, features: readonly string[] = FEATURES) {
   const url = new URL(discovery.url);
   for (const key of [...url.searchParams.keys()]) if (key.toLowerCase() === "token") url.searchParams.delete(key);
-  let transport;
   const token = role === "controller" ? discovery.controller_token : discovery.observer_token;
-  try { transport = await webSocketTransport(url.toString(), ["zeta.v1", `zeta.bearer.${token}`]); }
+  return connectTransport(webSocketTransport(url.toString(), ["zeta.v1", `zeta.bearer.${token}`]), role, opened, features);
+}
+
+async function connectTransport(open: Promise<Transport>, role: ZetaRole, opened: ((close: () => void) => void) | undefined, features: readonly string[]) {
+  let transport: Transport;
+  try { transport = await open; }
   catch { throw new ZetaError("connect_failed"); }
   opened?.(() => transport.close());
   const client: ZetaClient = createClient(teeRunEnds(transport, () => client), undefined, (handshaken, code) => new ZetaError(handshaken ? "closed" : "connect_failed", code));
@@ -149,6 +157,7 @@ async function connectRole(discovery: ZetaDiscovery, role: ZetaRole, opened?: (c
  */
 export function createConnection({
   origin,
+  hosted,
   discover = async () => {
     const response = await shellFetch("/api/zeta/discovery", { cache: "no-store" });
     if (response.ok) return await response.json();
@@ -175,6 +184,7 @@ export function createConnection({
   let moveTimer: unknown = null;
   let movesDone = false;
   let takingControl = false;
+  let interaction = false;
   const listeners = new Set<() => void>();
   const send = (event: ConnectionEvent) => {
     if (event.type !== "connected" && event.type !== "closed" && event.type !== "attempt") retainedObserver = false;
@@ -189,13 +199,14 @@ export function createConnection({
     timer = setTimer(() => { timer = null; void attempt(); }, Math.max(0, ms));
   };
   type OpenResult = { kind: "connected"; client: ZetaClient } | { kind: "busy" } | { kind: "unresponsive" } | { kind: "version_mismatch" } | { kind: "rejected" };
-  const openRole = async (discovery: ZetaDiscovery, role: ZetaRole): Promise<OpenResult> => {
+  const openRole = async (discovery: ZetaDiscovery | null, role: ZetaRole): Promise<OpenResult> => {
     let timedOut = false;
     let closePending = () => {};
     let connectTimeout: unknown = null;
+    const pending = (close: () => void) => { closePending = close; };
     try {
       const opened = await Promise.race([
-        connect(discovery, role, (close) => { closePending = close; }).then((value) => { if (timedOut) value.close(); return value; }),
+        (hosted ? connectTransport(hosted.open(), role, pending, [...FEATURES, "shared_session_interaction"]) : connect(discovery!, role, pending)).then((value) => { if (timedOut) value.close(); return value; }),
         new Promise<never>((_, reject) => { connectTimeout = setTimer(() => { timedOut = true; closePending(); reject(new Error("hello timeout")); }, helloTimeoutMs); }),
       ]);
       return { kind: "connected", client: opened };
@@ -207,9 +218,9 @@ export function createConnection({
   };
   // every attempt tries controller first, so a tab that fell back to observer is a controller again once a slot is free.
   // the observer fallback is only a safety net for a full zeta.
-  const negotiateRole = async (discovery: ZetaDiscovery, current: () => boolean): Promise<{ opened: OpenResult; authority: ZetaRole }> => {
+  const negotiateRole = async (discovery: ZetaDiscovery | null, current: () => boolean): Promise<{ opened: OpenResult; authority: ZetaRole }> => {
     const opened = await openRole(discovery, "controller");
-    if (opened.kind !== "busy" || !current()) return { opened, authority: "controller" };
+    if (hosted || opened.kind !== "busy" || !current()) return { opened, authority: "controller" };
     return { opened: await openRole(discovery, "observer"), authority: "observer" };
   };
   // before "connected", so the first new_session already joins the pages project. fulcrum tells only the close listeners
@@ -229,7 +240,7 @@ export function createConnection({
     }, MOVE_DELAY_MS);
     return !dropped;
   };
-  const adopt = (next: ZetaClient, discovery: ZetaDiscovery, authority: ZetaRole) => {
+  const adopt = (next: ZetaClient, discovery: ZetaDiscovery | null, authority: ZetaRole) => {
     const previous = client;
     client = next;
     liveDiscovery = discovery;
@@ -248,20 +259,21 @@ export function createConnection({
     const mine = ++generation;
     send({ type: "attempt" });
     const current = () => mine === generation && !stopped;
-    let discovery: ZetaDiscovery | { start: string } | null;
-    try {
-      discovery = await discover();
-    } catch {
-      discovery = null; // the dev server itself is unreachable: same remedy as a stopped zeta
+    let discovery: ZetaDiscovery | null = null;
+    if (hosted) {
+      if (!hosted.fixedSessionId) return send({ type: "incompatible", now: now() });
+    } else {
+      const result = await discover().catch(() => null);
+      if (!current()) return;
+      if (result && !("url" in result)) start = result.start;
+      if (!result || !("url" in result)) return send({ type: "not_running", now: now() });
+      discovery = result;
+      try { port = Number(new URL(discovery.url).port) || port; }
+      catch { return send({ type: "auth_failed", reason: "rejected", origins: [], now: now() }); }
+      // An origin the allowlist lacks fails at the upgrade with no detail, so name it before trying.
+      if (discovery.origins.length && !discovery.origins.includes(origin))
+        return send({ type: "auth_failed", reason: "origin", origins: discovery.origins, now: now() });
     }
-    if (!current()) return;
-    if (discovery && !("url" in discovery)) start = discovery.start;
-    if (!discovery || !("url" in discovery)) return send({ type: "not_running", now: now() });
-    try { port = Number(new URL(discovery.url).port) || port; }
-    catch { return send({ type: "auth_failed", reason: "rejected", origins: [], now: now() }); }
-    // An origin the allowlist lacks fails at the upgrade with no detail, so name it before trying.
-    if (discovery.origins.length && !discovery.origins.includes(origin))
-      return send({ type: "auth_failed", reason: "origin", origins: discovery.origins, now: now() });
     const { opened, authority } = await negotiateRole(discovery, current);
     if (!current()) return opened.kind === "connected" ? opened.client.close() : undefined;
     // both the controller and the observer hello were refused: zeta has no free slot of either kind
@@ -269,9 +281,10 @@ export function createConnection({
     if (opened.kind === "unresponsive") return send({ type: "unresponsive", now: now() });
     // -32002 "protocol_mismatch": the only case that is a real version mismatch.
     if (opened.kind === "version_mismatch") return send({ type: "incompatible", now: now() });
+    if (opened.kind === "rejected" && hosted) return send({ type: "unresponsive", now: now() });
     // The process runs and the origin is allowed, so a refused upgrade means the token was refused.
-    if (opened.kind === "rejected") return send({ type: "auth_failed", reason: "rejected", origins: discovery.origins, now: now() });
-    const open = authority !== "controller" || await joinProject(opened.client, discovery);
+    if (opened.kind === "rejected") return send({ type: "auth_failed", reason: "rejected", origins: discovery?.origins ?? [], now: now() });
+    const open = !discovery || authority !== "controller" || await joinProject(opened.client, discovery);
     if (!current()) return opened.client.close();
     if (!open) return send({ type: "closed", now: now() });
     adopt(opened.client, discovery, authority);
@@ -280,6 +293,18 @@ export function createConnection({
   const connection: Connection = {
     get state() { return state; },
     get client() { return client; },
+    fixedSessionId: hosted?.fixedSessionId ?? null,
+    selectInteraction(active) {
+      if (!hosted || stopped || active === interaction) return;
+      interaction = active;
+      // An interaction join needs an unattached controller; leaving must revoke the participant lease.
+      const previous = client;
+      client = null;
+      previous?.close();
+      if (timer !== null) { clearTimer(timer); timer = null; }
+      state = initialConnection;
+      void attempt();
+    },
     get startCommand() { return start ?? `zeta serve --ws ${port} --ws-origin ${origin}`; },
     get observerPresentation() { return retainedObserver; },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },

@@ -87,6 +87,7 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
 
   async function open(socket: ZetaClient, target: Target, writer: boolean, retries: number, signal: AbortSignal) {
     let sessionId = target.sessionId ?? undefined;
+    const fixed = !!sessionId && sessionId === connection.fixedSessionId;
     const pending: { lease?: SessionLease } = {};
     const current = () => !signal.aborted;
     const liveSocket = socketLifetime.signal;
@@ -104,8 +105,8 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
       const pane = target.sessionId || target.fresh ? [] : await paneChatRows(fetcher, page, signal);
       const ids = target.sessionId ? [target.sessionId] : pane.map((row) => row.session_id);
       const serverMode = page.approval_mode ?? null;
-      const auth = writer && [...ids].some(Boolean) ? await credentialOf(page, signal) : null;
-      if (writer) {
+      const auth = writer && !fixed && [...ids].some(Boolean) ? await credentialOf(page, signal) : null;
+      if (writer && !fixed) {
         signal.throwIfAborted();
         await reclaimHeld(socket, target.sessionId ?? null, async (id) => {
           const row = await findChatRow(fetcher, { sessionId: id }, liveSocket);
@@ -142,7 +143,7 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         // Resume (when allowed) must precede Fulcrum's history-and-subscribe join.
         release();
         let lease: SessionLease;
-        try { lease = await loadSession(socket, id, current); }
+        try { lease = await loadSession(socket, id, current, fixed); }
         catch (error) {
           signal.throwIfAborted();
           const code = (error as { data?: { code?: string } } | null)?.data?.code;
@@ -153,7 +154,7 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         }
         pending.lease = lease;
         signal.throwIfAborted();
-        let settingsUnknown = access === "controlled_elsewhere";
+        let settingsUnknown = fixed || access === "controlled_elsewhere";
         if (access === "observer") {
           const observed = await socket.request("session_settings", { session_id: id }).catch(() => null) as { model?: string; approval_mode?: string | null } | null;
           signal.throwIfAborted();
@@ -175,7 +176,7 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         stale = null;
         delete pending.lease;
         pinned = id;
-        if (controlled) {
+        if (controlled && !fixed) {
           if (historyTitle) void patchChat(id, { first_message: historyTitle }, fetcher).catch(() => {});
           if (!userTitled && session.name?.trim() && session.name.trim() !== row?.title?.trim()) void patchChat(id, { title }, fetcher).catch(() => {});
           holdAttached(id);
@@ -208,7 +209,8 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
       if (!pageKey) { finish({ phase: "missing", sessionId: target.sessionId! }); return; }
       const page = await readPage(pageKey, signal);
       signal.throwIfAborted();
-      if (writer && !supportsFeature(socket, "session_mcp_bindings")) throw new Error("this zeta does not support page tools");
+      if (fixed && !writer) throw new Error("this zeta cannot open the hosted chat for interaction.");
+      if (writer && !fixed && !supportsFeature(socket, "session_mcp_bindings")) throw new Error("this zeta does not support page tools");
       const prior = attaching.get(socket);
       // Retrying the same named chat does not swap sessions, so it can bypass its slow answer.
       const key = JSON.stringify([pageKey, target.sessionId]);
@@ -264,6 +266,7 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
       wanted = target && { ...target };
       pinned = null;
       stale = null;
+      if (connection.fixedSessionId) connection.selectInteraction(target?.sessionId === connection.fixedSessionId);
       start(initial ? CONTROLLED_RETRIES : 0);
     },
     retry() { if (!disposed && wanted) start(0); },
@@ -276,6 +279,7 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
     dispose() {
       if (disposed) return;
       disposed = true; unsubscribe(); socketLifetime.abort(); cancel(); release(); listeners.clear(); snapshot = { phase: "idle" };
+      if (connection.fixedSessionId && wanted?.sessionId === connection.fixedSessionId) connection.selectInteraction(false);
     },
   };
 }

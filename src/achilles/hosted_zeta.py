@@ -22,6 +22,7 @@ _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _RELAY_STATES = {"off", "joining", "live", "reconnecting", "degraded", "closed"}
 _FEATURES = [
     "multi_controller",
+    "session_replay_seq",
     "session_cwd",
     "resume_attach",
     "approval_reconnect",
@@ -165,15 +166,13 @@ def _denied(request, fixed):
     target = params.get("session_id")
     if not isinstance(target, str) or not target:
         return False
-    # hello can claim an exact id; resume resolves prefixes >= 4, delete resolves any prefix.
+    # Resume and delete resolve prefixes; neither may acquire or remove the fixed chat.
+    if method == "resume":
+        return len(target) >= 4 and fixed.startswith(target)
+    if method in {"delete_session", "rename_session", "repair_transcript"}:
+        return fixed.startswith(target)
     return (
-        method == "hello"
-        and target == fixed
-        or method == "resume"
-        and len(target) >= 4
-        and fixed.startswith(target)
-        or method == "delete_session"
-        and fixed.startswith(target)
+        method in {"hello", "set_settings", "session_park", "session_reclaim"} and target == fixed
     )
 
 
@@ -188,39 +187,44 @@ def _error(request, code, message, data=None):
     return {"jsonrpc": "2.0", "id": _request_id(request.get("id")), "error": error}
 
 
+def _bounded_error(frame):
+    upstream = frame["error"]
+    code = upstream.get("code") if isinstance(upstream, dict) else None
+    data = upstream.get("data") if isinstance(upstream, dict) else None
+    safe = {}
+    if isinstance(data, dict):
+        # Keep the discriminants clients use to recover, not upstream free text.
+        for key, values in (
+            (
+                "code",
+                (
+                    "session_controlled",
+                    "session_not_found",
+                    "session_out_of_scope",
+                    "stale_history_snapshot",
+                    "stale_event_sequence",
+                    "host_binding_required",
+                    "content_not_found",
+                    "child_run_not_found",
+                ),
+            ),
+            ("reason", ("resident_limit", "parked_limit", "session_interaction_active")),
+            ("outcome", ("accepted", "dropped", "refused", "applied")),
+        ):
+            if data.get(key) in values:
+                safe[key] = data[key]
+        if _valid_id(data.get("session_id")):
+            safe["session_id"] = data["session_id"]
+    return _error(frame, code if type(code) is int else -32000, "Zeta request failed", safe)
+
+
 def _downstream_frame(raw, private):
     frame = _object(raw)
-    if any(marker in raw or marker in json.dumps(frame, ensure_ascii=False) for marker in private):
+    decoded = json.dumps(frame, ensure_ascii=False)
+    if any(marker in raw or marker in decoded for marker in private):
         raise _Invalid
     if "error" in frame:
-        upstream = frame["error"]
-        code = upstream.get("code") if isinstance(upstream, dict) else None
-        data = upstream.get("data") if isinstance(upstream, dict) else None
-        safe = {}
-        if isinstance(data, dict):
-            # Keep the discriminants clients use to recover, not upstream free text.
-            for key, values in (
-                (
-                    "code",
-                    (
-                        "session_controlled",
-                        "session_out_of_scope",
-                        "stale_history_snapshot",
-                        "stale_event_sequence",
-                        "host_binding_required",
-                        "content_not_found",
-                        "child_run_not_found",
-                    ),
-                ),
-                ("reason", ("resident_limit", "parked_limit")),
-                ("outcome", ("accepted", "dropped", "refused", "applied")),
-            ):
-                if data.get(key) in values:
-                    safe[key] = data[key]
-            if _valid_id(data.get("session_id")):
-                safe["session_id"] = data["session_id"]
-        frame = _error(frame, code if type(code) is int else -32000, "Zeta request failed", safe)
-        return json.dumps(frame)
+        return json.dumps(_bounded_error(frame))
     params = frame.get("params")
     if frame.get("method") == "event" and isinstance(params, dict):
         if params.get("event") == "error":
@@ -298,12 +302,13 @@ class _Resident:
 
 
 class HostedZetaGateway:
-    def __init__(self, discovery: Path, home: Path, cwd: Path, origin: str):
+    def __init__(self, discovery: Path, home: Path, cwd: Path, origin: str, register_fixed=None):
         self._discovery = discovery
         self._home = home
         self._cwd = cwd
         self._origin = origin
         self._fixed = None
+        self._register_fixed = register_fixed
         self._health = HostedZetaStatus()
         self._resident = None
         self._bridges = set()
@@ -372,24 +377,7 @@ class HostedZetaGateway:
                 try:
                     async with self._connect() as (socket, _):
                         resident = _Resident(socket)
-                        hello = await resident.request(
-                            "hello", protocol_version="1.2", features=_FEATURES
-                        )
-                        if not set(_FEATURES) <= set(
-                            hello.get("capabilities", {}).get("features", ())
-                        ):
-                            raise _Invalid
-                        with _pointer_dir(self._home, self._fixed) as (fd, fixed):
-                            if fixed is None:
-                                result = await resident.request("new_session", cwd=str(self._cwd))
-                                fixed = _project_session_id(result)
-                                _save_pointer(fd, fixed)
-                            else:
-                                result = await resident.request("resume", session_id=fixed)
-                                if _project_session_id(result) != fixed:
-                                    raise _Invalid
-                            self._fixed = fixed
-                        await self._authority(resident)
+                        fixed = await self._attach_resident(resident)
                         while True:
                             status = await resident.request("status", session_id=fixed)
                             state = status.get("relay", {}).get("state")
@@ -416,8 +404,31 @@ class HostedZetaGateway:
             if not started.done():
                 started.set_result(False)
 
-    async def _authority(self, resident):
-        params = {"session_id": self._fixed}
+    @property
+    def fixed_session_id(self) -> str | None:
+        return self._fixed
+
+    async def _attach_resident(self, resident):
+        hello = await resident.request("hello", protocol_version="1.2", features=_FEATURES)
+        if not set(_FEATURES) <= set(hello.get("capabilities", {}).get("features", ())):
+            raise _Invalid
+        with _pointer_dir(self._home, self._fixed) as (fd, fixed):
+            if fixed is None:
+                result = await resident.request("new_session", cwd=str(self._cwd))
+                fixed = _project_session_id(result)
+                _save_pointer(fd, fixed)
+            else:
+                result = await resident.request("resume", session_id=fixed)
+                if _project_session_id(result) != fixed:
+                    raise _Invalid
+        await self._authority(resident, fixed)
+        if self._register_fixed is not None:
+            await asyncio.to_thread(self._register_fixed, fixed)
+        self._fixed = fixed
+        return fixed
+
+    async def _authority(self, resident, fixed):
+        params = {"session_id": fixed}
         async with asyncio.timeout(15):
             while True:
                 try:

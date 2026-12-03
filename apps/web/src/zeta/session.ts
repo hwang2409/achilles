@@ -1,6 +1,6 @@
 import { fromZetaEvent, fromZetaHistory, statusTurnOutcome, type SessionLease, type ZetaClient } from "@fulcrum/zeta";
 import type { RunEvent } from "@fulcrum/core";
-import { supportsFeature } from "./connection";
+import { supportsFeature, supportsRequest } from "./connection";
 import { UNREAD_DROPS } from "./message";
 
 type Status = { session?: { session_id: string } | null; state: "idle" | "running" | "tool"; pending_approvals?: Array<{ request_id: string; tool_call: unknown; delegated: boolean; resolution_pending?: string }>; last_turn_outcome?: { turn_id?: unknown; reason?: unknown } | null };
@@ -181,8 +181,11 @@ const aborted = () => Object.assign(new Error("request aborted"), { name: "Abort
  * (they never change while the cursor and repair generation stay), and the join that finds them already read is used.
  * `current` is false once the page no longer wants this chat (a chat switch or unmount): the load then stops.
  */
-export async function loadSession(client: ZetaClient, id: string, current: () => boolean = () => true): Promise<SessionLease> {
+export async function loadSession(client: ZetaClient, id: string, current: () => boolean = () => true, interaction = false): Promise<SessionLease> {
   if (!supportsFeature(client, "session_replay_seq")) throw new Error("this zeta is too old to open chats. update zeta, then restart zeta serve.");
+  if (interaction && (!supportsFeature(client, "multi_controller") || !supportsFeature(client, "shared_session_interaction") || !supportsRequest(client, "session_interaction_join"))) {
+    throw new Error("this zeta cannot open the hosted chat for interaction.");
+  }
   const load = async (signal?: AbortSignal): Promise<RunEvent[]> => {
     let older: { cursor: number; repair: string | null; rows: unknown[] } | null = null;
     const request = async (method: string, params: Record<string, unknown>) => {
@@ -208,7 +211,10 @@ export async function loadSession(client: ZetaClient, id: string, current: () =>
     const restart = () => { if (++restarts > RESTART_LIMIT) throw new Error("this chat kept changing while it loaded. reload the page to try again."); };
     // one join; null when it must join again because events of this join were dropped
     const attempt = async (): Promise<RunEvent[] | null> => {
-      const joined = await request("session_history_and_subscribe", { session_id: id }) as Joined;
+      const joined = await request(interaction ? "session_interaction_join" : "session_history_and_subscribe", { session_id: id }) as Joined & { interaction?: { session_id?: unknown; role?: unknown } };
+      if (interaction && (joined?.interaction?.session_id !== id || joined.interaction.role !== "participant")) {
+        throw new Error("this zeta did not grant interaction for the hosted chat.");
+      }
       const revision = client.replayRevision(id);
       const cursor = joined.next_before;
       const repair = cursor === null ? null : joined.history_validator.repair_generation ?? null;
@@ -218,7 +224,7 @@ export async function loadSession(client: ZetaClient, id: string, current: () =>
         return null;
       }
       let status = joined.status;
-      if (status.state === "idle" && statusReads < STATUS_READ_LIMIT) {
+      if (!interaction && status.state === "idle" && statusReads < STATUS_READ_LIMIT) {
         statusReads += 1;
         const read = await idleOutcome(revision);
         if (!read) return null;

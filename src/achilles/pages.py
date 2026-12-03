@@ -1748,6 +1748,21 @@ class PageStore:
                 raise ValueError("session already registered from a different place")
         return self.chat(session_id)
 
+    def ensure_hosted_chat(self, session_id: str) -> None:
+        with self.transaction() as db:
+            stamp = now()
+            db.execute(
+                "INSERT OR IGNORE INTO chat"
+                "(session_id,page_id,title,created_at,updated_at,last_state,message_sent) "
+                "VALUES(?,'home','Hosted agent',?,?,'idle',1)",
+                (session_id, stamp, stamp),
+            )
+            row = db.execute(
+                "SELECT page_id,purpose,from_pane FROM chat WHERE session_id=?", (session_id,)
+            ).fetchone()
+            if (row["page_id"], row["purpose"], row["from_pane"]) != ("home", "chat", 0):
+                raise ValueError("hosted session already registered as a different chat")
+
     def chat(self, session_id: str) -> dict[str, Any]:
         with self._connect() as db:
             row = db.execute(

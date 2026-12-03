@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { root, zeta, zetaRef } from "./harness";
 
@@ -21,6 +21,8 @@ try {
       PYTHONPATH: `${zeta}:${join(zeta, "src")}`,
       PYTHONDONTWRITEBYTECODE: "1",
       HOSTED_A2_ZETA: zeta,
+      HOSTED_A3: process.env.HOSTED_A3,
+      PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright"),
     },
     stdout: "inherit", stderr: "inherit",
   });

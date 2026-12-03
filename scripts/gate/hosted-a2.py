@@ -97,7 +97,7 @@ async def eventually(predicate):
 
 
 @asynccontextmanager
-async def achilles_app():
+async def achilles_app(*, browser=False):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -107,7 +107,9 @@ async def achilles_app():
         # Exercise the real route behind the identity seam; shipping this wiring is a4b.
         server = uvicorn.Server(
             uvicorn.Config(
-                HostedIdentityGate(
+                app
+                if browser
+                else HostedIdentityGate(
                     app,
                     public_origin=PUBLIC,
                     login=LOGIN,
@@ -194,10 +196,10 @@ async def scenario(captured, secrets):
             ws_discovery=discovery,
             ws_origins=(os.environ["ACHILLES_HOSTED_ZETA_ORIGIN"],),
             provider="codex",
-            model="offline",
+            model="gpt-5.6-luna",
             cli_yolo=False,
             auto_memory=False,
-            backend_factory=lambda *_: (current, "offline"),
+            backend_factory=lambda *_: (current, "gpt-5.6-luna"),
         )
         try:
             # Like the supervisor's child boundary, discard the upstream startup banner.
@@ -281,7 +283,7 @@ async def scenario(captured, secrets):
                         )
                     )
                     assert len(backend.calls) == wake_start + 1
-            async with achilles_app() as (gateway, origin):
+            async with achilles_app(browser=bool(os.environ.get("HOSTED_A3"))) as (gateway, origin):
                 await eventually(lambda: gateway.status().ready)
                 same_resident(server, fixed)
                 assert len(backend.calls) == wake_start + 1
@@ -364,7 +366,79 @@ async def scenario(captured, secrets):
                         assert (await b.rpc("status"))["session"]["session_id"] == two
                     assert same_resident(restarted, fixed) is resident
                     assert gateway.status().ready and len(backend.calls) == wake_start + 1
-    # No browser adapter in a2. Model its only persisted data as session ids, not token/discovery.
+                    if os.environ.get("HOSTED_A3"):
+                        backend.turns[len(backend.calls) :] = [
+                            ScriptedTurn(
+                                tool_calls=[
+                                    ToolCall("browser-approve", "bash", {"command": "true"})
+                                ]
+                            ),
+                            ScriptedTurn(content=[TextContent("approved synthetic turn")]),
+                            ScriptedTurn(
+                                tool_calls=[ToolCall("browser-deny", "bash", {"command": "true"})]
+                            ),
+                            ScriptedTurn(content=[TextContent("denied synthetic turn")]),
+                            ScriptedTurn(delay=20),
+                        ]
+                        current = FakeBackend(
+                            [
+                                ScriptedTurn(content=[TextContent("ordinary synthetic reply")]),
+                                ScriptedTurn(content=[TextContent("page synthetic reply")]),
+                            ]
+                        )
+                        from achilles.pages import PageStore
+
+                        store = PageStore(achilles_home)
+                        with store.transaction() as db:
+                            db.execute(
+                                "INSERT INTO page(id,route,title,created_at,updated_at) "
+                                "VALUES('synthetic-page','/synthetic-page','Synthetic page',"
+                                "datetime('now'),datetime('now'))"
+                            )
+                        (cwd / "synthetic-page" / "workspace").mkdir(parents=True)
+
+                        (home / "mcp.json").write_text(
+                            json.dumps(
+                                {
+                                    "servers": {
+                                        "achilles": {
+                                            "transport": "streamable-http",
+                                            "url": origin + "/mcp/",
+                                        }
+                                    }
+                                }
+                            )
+                        )
+                        process = await asyncio.create_subprocess_exec(
+                            "bun",
+                            "scripts/gate/hosted-a3.ts",
+                            origin,
+                            fixed,
+                            stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.PIPE,
+                        )
+                        try:
+                            output, errors = await asyncio.wait_for(process.communicate(), 70)
+                        finally:
+                            if process.returncode is None:
+                                process.kill()
+                                await process.wait()
+                        if process.returncode:
+                            raise AssertionError(
+                                next(
+                                    (
+                                        line
+                                        for line in errors.decode().splitlines()
+                                        if line.startswith(
+                                            "error: hosted browser journey failed at "
+                                        )
+                                    ),
+                                    "hosted browser gate failed",
+                                )
+                            )
+                        captured.extend(json.loads(output))
+                        assert gateway.fixed_session_id == fixed
+                        same_resident(restarted, fixed)
     captured.append(json.dumps({"open_sessions": [fixed, one, two]}))
 
 
@@ -382,7 +456,7 @@ def main():
     logging.getLogger().addHandler(handler)
     try:
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            asyncio.run(asyncio.wait_for(scenario(captured, secrets), 90))
+            asyncio.run(asyncio.wait_for(scenario(captured, secrets), 120))
     finally:
         logging.getLogger().removeHandler(handler)
     diagnostics = stdout.getvalue() + stderr.getvalue() + logs.getvalue()
@@ -390,6 +464,11 @@ def main():
     assert not any(secret in frame for secret in secrets[1:] for frame in captured), (
         "sensitive value in downstream capture"
     )
+    if os.environ.get("HOSTED_A3"):
+        print(
+            "hosted a3a: headless participant, approval, stop, "
+            "ordinary chat, reload and containment passed"
+        )
     print(
         "hosted a2: pinned imports, wake/restarts, independent transports, "
         "approval/delivery and containment passed"

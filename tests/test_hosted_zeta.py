@@ -286,6 +286,8 @@ def test_independent_pumps_policy_and_containment(paths, caplog):
                     ("hello", {"session_id": FIXED}),
                     ("resume", {"session_id": FIXED[:4]}),
                     ("delete_session", {"session_id": FIXED[:1]}),
+                    ("rename_session", {"session_id": FIXED}),
+                    ("set_settings", {"session_id": FIXED}),
                 ]:
                     assert (await first.call(method, **params))["error"] == {
                         "code": -32602,
@@ -299,7 +301,13 @@ def test_independent_pumps_policy_and_containment(paths, caplog):
                     ("delete_session", {"session_id": OTHER}),
                     *(
                         (m, {"session_id": FIXED})
-                        for m in ("session_history", "approve", "deny", "abort")
+                        for m in (
+                            "session_interaction_join",
+                            "session_history",
+                            "approve",
+                            "deny",
+                            "abort",
+                        )
                     ),
                     (
                         "project_inbox",
@@ -407,3 +415,44 @@ def test_hosted_discovery_is_generic_before_lifespan(monkeypatch, paths):
     assert response.status_code == 404
     assert response.headers["cache-control"] == "no-store"
     assert response.json() == {"error": "not found"}
+
+
+def test_bootstrap_and_catalog_are_bounded(monkeypatch, paths, tmp_path):
+    import re
+    from html import unescape
+
+    import achilles.web as web
+
+    discovery, _, _ = paths
+    (tmp_path / "index.html").write_text("<head></head>")
+    monkeypatch.setattr(web, "_static_root", lambda: tmp_path)
+    direct = TestClient(homes.app(), base_url=ORIGIN).get("/")
+    assert direct.status_code == 200 and "achilles-zeta" not in direct.text
+    monkeypatch.setenv("ACHILLES_HOSTED_ORIGIN", ORIGIN)
+    monkeypatch.setenv("ACHILLES_HOSTED_ZETA_ORIGIN", ORIGIN)
+    monkeypatch.setenv("ACHILLES_ZETA_DISCOVERY", str(discovery))
+    app = homes.app()
+    client = TestClient(app, base_url=ORIGIN)
+    assert client.get("/").status_code == 503
+    app.app.state.hosted_zeta._fixed = FIXED
+    response = client.get("/")
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    content = re.search(r'<meta name="achilles-zeta" content="([^"]+)">', response.text)
+    assert content and json.loads(unescape(content[1])) == {
+        "transport": "hosted",
+        "fixed_session_id": FIXED,
+    }
+    assert str(discovery) not in response.text
+    store = app.app.state.store
+    store.ensure_hosted_chat(FIXED)
+    with store.transaction() as db:
+        db.execute(
+            "UPDATE chat SET title='Fixture title',archived_at='2026-01-01' WHERE session_id=?",
+            (FIXED,),
+        )
+    store.ensure_hosted_chat(FIXED)
+    with store.transaction() as db:
+        rows = db.execute(
+            "SELECT title,archived_at,message_sent FROM chat WHERE session_id=?", (FIXED,)
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [("Fixture title", "2026-01-01", 1)]
