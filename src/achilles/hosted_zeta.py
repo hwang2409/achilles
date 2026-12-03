@@ -447,7 +447,6 @@ class HostedZetaGateway:
             raise _Invalid
 
     async def websocket(self, websocket: WebSocket) -> None:
-        # a4 owns the outer identity/origin gate. Until then this is loopback-only.
         if self._closing or self._fixed is None or not self._health.connected:
             await websocket.close(code=1013)
             return

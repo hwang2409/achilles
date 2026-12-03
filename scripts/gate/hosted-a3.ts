@@ -11,7 +11,7 @@ const browser = await chromium.launch({ headless: true });
 try {
   const errors: string[] = [];
   const watch = async () => {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ ignoreHTTPSErrors: true });
     page.setDefaultTimeout(8_000);
     const sockets: Array<{ sent: any[]; received: any[] }> = [];
     page.on("request", (request) => {

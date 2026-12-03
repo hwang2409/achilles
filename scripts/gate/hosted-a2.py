@@ -6,8 +6,9 @@ import json
 import logging
 import os
 import socket
+import subprocess
 from base64 import urlsafe_b64encode
-from contextlib import asynccontextmanager, redirect_stderr, redirect_stdout
+from contextlib import AsyncExitStack, asynccontextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -34,7 +35,6 @@ from zeta.relay.credential import save_credential
 from zeta.server import ZetaServer
 
 import achilles
-from achilles.hosted_identity import HostedIdentityGate
 from achilles.web import create_app
 
 PUBLIC = "https://hosted.example.test"
@@ -112,39 +112,76 @@ async def eventually(predicate):
             await asyncio.sleep(0.02)
 
 
+def bind(stack):
+    listener = stack.enter_context(socket.socket())
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    return listener, f"127.0.0.1:{listener.getsockname()[1]}"
+
+
+@asynccontextmanager
+async def serve(app, listener, **kwargs):
+    server = uvicorn.Server(uvicorn.Config(app, log_config=None, proxy_headers=False, **kwargs))
+    task = asyncio.create_task(server.serve(sockets=[listener]))
+    try:
+        await eventually(lambda: server.started or task.done())
+        assert server.started, "Achilles refused startup"
+        yield
+    finally:
+        server.should_exit = True
+        await asyncio.wait_for(task, 10)
+
+
 @asynccontextmanager
 async def achilles_app(*, browser=False):
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        listener.listen()
-        origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
-        app = create_app(bind_host="127.0.0.1")
-        gateway = app.app.state.hosted_zeta
-        # Exercise the real route behind the identity seam; shipping this wiring is a4b.
-        server = uvicorn.Server(
-            uvicorn.Config(
-                app
-                if browser
-                else HostedIdentityGate(
-                    app,
-                    public_origin=PUBLIC,
-                    login=LOGIN,
-                    proxy_peer="127.0.0.1",
-                    backend_origin=origin,
-                ),
-                log_config=None,
-                proxy_headers=False,
-                lifespan="on",
+    async with AsyncExitStack() as stack:
+        listener, address = bind(stack)
+        public = PUBLIC
+        if browser:
+            front, front_address = bind(stack)
+            public = f"https://{front_address}"
+        with patch.dict(os.environ, ACHILLES_HOSTED_ORIGIN=public):
+            app = create_app(bind_host="127.0.0.1")
+        await stack.enter_async_context(serve(app, listener, lifespan="on"))
+        if browser:
+            key, cert = (
+                Path(os.environ["HOME"]) / name for name in ("test-key.pem", "test-cert.pem")
             )
-        )
-        task = asyncio.create_task(server.serve(sockets=[listener]))
-        try:
-            await eventually(lambda: server.started or task.done())
-            assert server.started, "Achilles lifespan refused startup"
-            yield gateway, origin
-        finally:
-            server.should_exit = True
-            await asyncio.wait_for(task, 10)
+            await asyncio.to_thread(
+                subprocess.run,
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-days",
+                    "1",
+                    "-subj",
+                    "/CN=127.0.0.1",
+                    "-keyout",
+                    str(key),
+                    "-out",
+                    str(cert),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=10,
+            )
+
+            async def authenticated_proxy(scope, receive, send):
+                # Synthetic Serve seam: replace incoming identity, preserve browser Origin.
+                headers = [(k, v) for k, v in scope["headers"] if k != b"tailscale-user-login"]
+                headers.append((b"tailscale-user-login", LOGIN.encode()))
+                await app(dict(scope, headers=headers), receive, send)
+
+            await stack.enter_async_context(
+                serve(
+                    authenticated_proxy, front, lifespan="off", ssl_keyfile=key, ssl_certfile=cert
+                )
+            )
+        yield app.app.state.hosted_zeta, f"http://{address}", public
 
 
 async def capture_browser(origin, fixed):
@@ -298,10 +335,10 @@ async def scenario(captured, secrets):
 
     header = {"Tailscale-User-Login": LOGIN}
 
-    def downstream(origin):
+    def downstream(origin, public):
         return connect(
             origin.replace("http:", "ws:") + "/api/zeta/socket",
-            origin=PUBLIC,
+            origin=public,
             additional_headers=header,
             proxy=None,
         )
@@ -331,7 +368,7 @@ async def scenario(captured, secrets):
             pointer.chmod(0o600)
             wake_start = len(backend.calls)
             backend.turns[wake_start:] = [ScriptedTurn(content=[TextContent("wake handled")])]
-            async with achilles_app() as (gateway, _):
+            async with achilles_app() as (gateway, _, _):
                 await eventually(lambda: gateway.status().ready)
                 same_resident(server, fixed)
                 async with RelayClient(sender, transport=relay.transport) as client:
@@ -352,7 +389,11 @@ async def scenario(captured, secrets):
                         )
                     )
                     assert len(backend.calls) == wake_start + 1
-            async with achilles_app(browser=bool(os.environ.get("HOSTED_A3"))) as (gateway, origin):
+            async with achilles_app(browser=bool(os.environ.get("HOSTED_A3"))) as (
+                gateway,
+                origin,
+                public,
+            ):
                 await eventually(lambda: gateway.status().ready)
                 same_resident(server, fixed)
                 assert len(backend.calls) == wake_start + 1
@@ -364,6 +405,10 @@ async def scenario(captured, secrets):
                     resident = same_resident(restarted, fixed)
                     assert len(backend.calls) == wake_start + 1
                     async with httpx.AsyncClient(trust_env=False) as http:
+                        assert (await http.get(origin + "/ready")).status_code == 403
+                        assert (
+                            await http.get(origin + "/ready", headers=header)
+                        ).status_code == 204
                         refusal = await http.get(origin + "/api/zeta/discovery", headers=header)
                         assert (
                             refusal.status_code == 404
@@ -371,7 +416,10 @@ async def scenario(captured, secrets):
                         )
                         assert refusal.json() == {"error": "not found"}
                         captured.append(refusal.text)
-                    async with downstream(origin) as first, downstream(origin) as second:
+                    async with (
+                        downstream(origin, public) as first,
+                        downstream(origin, public) as second,
+                    ):
                         assert first.subprotocol is second.subprotocol is None
                         a, b = Client(first, captured), Client(second, captured)
                         assert "notices" not in await hello(a)
@@ -473,6 +521,7 @@ async def scenario(captured, secrets):
                                         "achilles": {
                                             "transport": "streamable-http",
                                             "url": origin + "/mcp/",
+                                            "headers": header,
                                         }
                                     }
                                 }
@@ -519,7 +568,7 @@ async def scenario(captured, secrets):
                             patch.object(login_module, "build_login_provider", fake_provider),
                             patch.object(AccountUsage, "refresh_stale", AsyncMock(return_value={})),
                         ):
-                            captured.extend(await capture_browser(origin, fixed))
+                            captured.extend(await capture_browser(public, fixed))
                         assert gateway.fixed_session_id == fixed
                         same_resident(restarted, fixed)
                         backend.turns[len(backend.calls) :] = [
@@ -528,7 +577,10 @@ async def scenario(captured, secrets):
                             ),
                             ScriptedTurn(content=[TextContent("synthetic decision recorded")]),
                         ]
-                        async with downstream(origin) as first, downstream(origin) as second:
+                        async with (
+                            downstream(origin, public) as first,
+                            downstream(origin, public) as second,
+                        ):
                             left, right = Client(first, captured), Client(second, captured)
                             for peer in (left, right):
                                 await peer.rpc(

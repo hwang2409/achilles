@@ -1,7 +1,12 @@
 import asyncio
+import re
+from contextlib import closing
 from copy import deepcopy
 
+import homes
 import pytest
+from httpx import Headers
+from starlette.testclient import TestClient
 
 from achilles.hosted_identity import HostedIdentityGate
 
@@ -88,7 +93,19 @@ def _assert_http_forbidden(result):
     [
         *(
             ("login", value)
-            for value in ("", " ", " x", "x ", "x y", "x,y", "x\n", "x\x7f", "\ud800")
+            for value in (
+                "",
+                " ",
+                " x",
+                "x ",
+                "x y",
+                "x,y",
+                "x\n",
+                "x\x7f",
+                "\ud800",
+                "tag:synthetic@example.test",
+                "a@@example.test",
+            )
         ),
         *(
             ("public_origin", value)
@@ -218,6 +235,7 @@ def test_live_is_not_a_prefix_or_method_exemption(run, method, path):
         [(_IDENTITY[0], _IDENTITY[1] + b"\t")],
         [(_IDENTITY[0], _IDENTITY[1] + b"\x00")],
         [(_IDENTITY[0], b"other@example.test")],
+        [(_IDENTITY[0], b"tag:synthetic")],
         [(_IDENTITY[0], _IDENTITY[1].upper())],
         [(b"Tailscale-User-Name", _IDENTITY[1])],
     ],
@@ -404,3 +422,166 @@ def test_other_scope_types_pass_through_untouched(run, kind):
     assert entered[0] is scope
     assert not reads
     assert not messages
+
+
+@pytest.fixture
+def hosted_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("ACHILLES_HOSTED_LOGIN", _LOGIN)
+    monkeypatch.setenv("ACHILLES_HOSTED_ORIGIN", _PUBLIC)
+    monkeypatch.setenv("ACHILLES_HOSTED_ZETA_ORIGIN", _BACKEND)
+    monkeypatch.setenv("ACHILLES_ZETA_DISCOVERY", str(tmp_path / "discovery.json"))
+
+
+def test_hosted_app_rejects_before_chat_registration(hosted_env):
+    app = homes.app(bind_host=_PEER)
+    store = app.app.state.store
+    payload = {"session_id": "a" * 32}
+    path = "/api/pages/home/chats"
+    with closing(TestClient(app, base_url=_BACKEND, client=(_PEER, 43210))) as client:
+        response = client.post(path, json=payload)
+        assert response.status_code == 403 and response.content == b""
+        identity = {"tailscale-user-login": _LOGIN, "sec-fetch-site": "same-origin"}
+        for headers in (identity, identity | {"origin": "https://wrong.example.test"}):
+            response = client.post(path, json=payload, headers=headers)
+            assert response.status_code == 403 and response.content == b""
+        with store.transaction() as db:
+            assert not db.execute("SELECT 1 FROM chat WHERE session_id=?", ("a" * 32,)).fetchone()
+        response = client.post(path, json=payload, headers=identity | {"origin": _PUBLIC})
+        assert response.status_code == 200
+
+
+@pytest.fixture
+def hosted_client(hosted_env):
+    with closing(
+        TestClient(homes.app(bind_host=_PEER), base_url=_BACKEND, client=(_PEER, 43210))
+    ) as client:
+        yield client
+
+
+def test_all_hosted_http_routes_and_webhook_stop_before_page_auth(hosted_client, monkeypatch):
+    from starlette.routing import Mount, Route, WebSocketRoute
+
+    from achilles.web import PageAuthMiddleware
+
+    async def unexpected_dispatch(*args):
+        pytest.fail("unauthenticated request reached PageAuthMiddleware")
+
+    monkeypatch.setattr(PageAuthMiddleware, "dispatch", unexpected_dispatch)
+    matrix = {("POST", "/api/hooks/synthetic"), ("GET", "/mcp")}
+    for route in hosted_client.app.app.routes:
+        if isinstance(route, WebSocketRoute):
+            continue
+        path = re.sub(r"\{[^}]+\}", "synthetic", route.path)
+        if isinstance(route, Mount):
+            matrix.update((method, path + "/") for method in ("GET", "POST", "DELETE"))
+        else:
+            assert isinstance(route, Route)
+            matrix.update((method, path) for method in route.methods)
+    for method, path in sorted(matrix):
+        response = hosted_client.request(method, path, follow_redirects=False)
+        assert (response.status_code, response.content) == (403, b""), (method, path)
+
+
+def test_hosted_probe_and_inner_auth(hosted_client):
+    identity = {"tailscale-user-login": _LOGIN}
+    for method in ("GET", "HEAD"):
+        for headers in ({}, identity | {"origin": "https://wrong.example.test"}):
+            live = hosted_client.request(method, "/live", headers=headers)
+            assert (live.status_code, live.content, dict(live.headers)) == (204, b"", {})
+    assert hosted_client.get("/ready").status_code == 403
+    assert hosted_client.get("/ready", headers=identity).status_code == 503
+    assert hosted_client.post("/mcp/", headers=identity).status_code == 401
+    assert (
+        hosted_client.get("/api/project-readme", headers=identity).text == "shell request required"
+    )
+    webhook = hosted_client.post("/api/hooks/synthetic", headers=identity)
+    assert webhook.status_code == 401
+
+
+def test_hosted_websocket_rejects_before_upstream_or_accept(hosted_env, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    from achilles.hosted_zeta import HostedZetaGateway
+
+    entered = []
+
+    async def accept(gateway, websocket):
+        entered.append(True)
+        await websocket.accept()
+        await websocket.close()
+
+    monkeypatch.setattr(HostedZetaGateway, "websocket", accept)
+    app = homes.app(bind_host=_PEER)
+    path = "/api/zeta/socket"
+    login = ("tailscale-user-login", _LOGIN)
+    origin = ("origin", _PUBLIC)
+    fetch_site = ("sec-fetch-site", "same-origin")
+    valid = [login, origin, fetch_site]
+    with closing(TestClient(app, base_url=_PUBLIC, client=(_PEER, 43210))) as client:
+        for headers in (
+            [origin],
+            [login],
+            [login, login, origin],
+            [login, ("origin", "https://wrong.example.test")],
+            [login, origin, ("sec-fetch-site", "cross-site")],
+        ):
+            with (
+                pytest.raises(WebSocketDisconnect) as exc,
+                client.websocket_connect(path, headers=Headers(headers)),
+            ):
+                pytest.fail("rejected upgrade accepted")
+            assert exc.value.code == 1008
+            assert not entered
+        with client.websocket_connect(path, headers=Headers(valid)) as socket:
+            assert socket.receive()["type"] == "websocket.close"
+        assert entered == [True]
+    with (
+        closing(TestClient(app, base_url=_PUBLIC, client=("127.0.0.2", 43210))) as client,
+        pytest.raises(WebSocketDisconnect) as exc,
+        client.websocket_connect(path, headers=Headers([*valid, ("x-forwarded-for", _PEER)])),
+    ):
+        pytest.fail("non-proxy peer accepted")
+    assert exc.value.code == 1008
+    assert entered == [True]
+
+
+def test_direct_keeps_loopback_origin_and_no_hosted_gate():
+    with closing(
+        TestClient(homes.app(bind_host=_PEER), base_url=_BACKEND, client=(_PEER, 43210))
+    ) as client:
+        payload = {"session_id": "b" * 32}
+        path = "/api/pages/home/chats"
+        assert client.post(path, json=payload, headers={"origin": _PUBLIC}).status_code == 403
+        assert client.post(path, json=payload).status_code == 200
+
+
+def test_hosted_cli_leaves_transport_peer_unmodified(hosted_env, monkeypatch):
+    from achilles import cli
+
+    def run(app, **kwargs):
+        assert kwargs["proxy_headers"] is False
+        assert kwargs["host"] == _PEER
+        with closing(TestClient(app, base_url=_BACKEND, client=(_PEER, 43210))) as client:
+            assert client.get("/ready").status_code == 403
+
+    monkeypatch.setattr("uvicorn.run", run)
+    monkeypatch.setattr("sys.argv", ["achilles", "serve"])
+    cli.main()
+
+
+def test_only_safe_top_level_navigation_may_have_no_initiator(run):
+    headers = [
+        _IDENTITY,
+        (b"sec-fetch-site", b"none"),
+        (b"sec-fetch-mode", b"navigate"),
+        (b"sec-fetch-dest", b"document"),
+    ]
+    _, _, messages = run(_scope(method="GET", headers=headers))
+    assert messages == _http_response(202)
+    _assert_http_forbidden(run(_scope(method="POST", headers=headers)))
+    _assert_http_forbidden(run(_scope(method="GET", headers=headers[:-1])))
+    assert run(_scope(type="websocket", headers=headers)) == (
+        [],
+        [],
+        [{"type": "websocket.close", "code": 1008}],
+    )
