@@ -143,7 +143,7 @@
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.25.12", "", { "os": "win32", "cpu": "x64" }, "sha512-alJC0uCZpTFrSL0CCDjcgleBXPnCrEAhTBILpeAp7M/OFgoqtAetfBzX0xM00MUsVVPpVjlPuMbREqnZCXaTnA=="],
 
-    "@fulcrum/core": ["@fulcrum/core@../../vendor/fulcrum/fulcrum-core.tgz", {}, "sha512-mqISgJt2hzZp6Mjxmt8oz69rnc6cOPcCiOOPVsvkcSU2lFWBpq45QNoSDZGgE9RKLZVr74YmmzeHep/O67UzPg=="],
+    "@fulcrum/core": ["@fulcrum/core@../../vendor/fulcrum/fulcrum-core.tgz", {}, "sha512-Zszz06oXMGhYI1dOhtNz2ivPKG6LlQ/jZZ2QZW4FtjfTBw37ZVzCQtoBFsZkC+tkcrp8CfyPu5eOT1brmZP/PA=="],
 
     "@fulcrum/highlight": ["@fulcrum/highlight@../../vendor/fulcrum/fulcrum-highlight.tgz", {}, "sha512-y3IUXey9BtJcb5wTQ7Tn85tqvNzBjK4+pQ575kPi5PcMN5lA0hThNva1IgzIGNjoeJR5iI6g4eKNR8oy3GJ6yg=="],
 
@@ -153,7 +153,7 @@
 
     "@fulcrum/virtual": ["@fulcrum/virtual@../../vendor/fulcrum/fulcrum-virtual.tgz", {}, "sha512-guu6zv3W9eeSbttEv11RIv0IXkyRSHefWV86Wzq7LjdHXVJUhzUgH/Y3CE+okdaR14RLRBsU/7tEEapBdZ+apw=="],
 
-    "@fulcrum/zeta": ["@fulcrum/zeta@../../vendor/fulcrum/fulcrum-zeta.tgz", { "dependencies": { "@fulcrum/core": "0.0.0" } }, "sha512-xaDnzMPJvS7buEyyCCPzqg7YjkKm9zQnDXMZhFyoaMxPGmIF/W+YI+01NSQSMcsynIxXfmjZW9gyO6cospZNYg=="],
+    "@fulcrum/zeta": ["@fulcrum/zeta@../../vendor/fulcrum/fulcrum-zeta.tgz", { "dependencies": { "@fulcrum/core": "0.0.0" } }, "sha512-WU574oMBlF6ds4kxPJlmIiY4xBMpGh1cMaF6SwWHABFOuUwEk0qOU45l1ubA/3cjjre1NnyetsFejCB7QFgo4A=="],
 
     "@happy-dom/global-registrator": ["@happy-dom/global-registrator@21.0.4", "", { "dependencies": { "@types/node": ">=20.0.0", "happy-dom": "^21.0.4" } }, "sha512-Bbr0hW9hhDhBf3Jp0EyDlkCbFgbr0z2jd3BMKYOYW+fOkPM4Nx195GMXyCtRCGEgoNn6i09FabXrSkNFm2ONzg=="],
 
