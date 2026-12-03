@@ -71,6 +71,7 @@ async def fake_zeta(discovery, *, token=CONTROLLER, known=True):
                 elif method == "status":
                     result = {
                         "session_id": attachment,
+                        "session": {"session_id": attachment, "project_id": "synthetic-project"},
                         "relay": {"state": "live" if known else "off", "last_error": RAW_ERROR},
                     }
                 elif method in {"fail", "resume"}:
@@ -290,6 +291,10 @@ def test_independent_pumps_policy_and_containment(paths, caplog):
                     ("delete_session", {"session_id": FIXED[:1]}),
                     ("rename_session", {"session_id": FIXED}),
                     ("set_settings", {"session_id": FIXED}),
+                    ("set_settings", {"session_id": OTHER}),
+                    ("home_settings_update", {}),
+                    ("new_session", {"approval_mode": "allow"}),
+                    ("approve", {"scope": "always_tool"}),
                 ]:
                     assert (await first.call(method, **params))["error"] == {
                         "code": -32602,

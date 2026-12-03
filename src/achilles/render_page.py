@@ -20,6 +20,12 @@ RENDER_PAGE_SCHEMA = {
 }
 
 
+def render_dependencies_present() -> bool:
+    # A passive check cannot establish that Chromium will launch.
+    playwright = _RUNNER.parent.parent / "apps/web/node_modules/playwright/index.mjs"
+    return shutil.which("bun") is not None and _RUNNER.is_file() and playwright.is_file()
+
+
 class RenderError(RuntimeError):
     pass
 

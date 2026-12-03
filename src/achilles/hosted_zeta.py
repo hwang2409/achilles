@@ -27,6 +27,7 @@ _FEATURES = [
     "resume_attach",
     "approval_reconnect",
     "turn_reconnect",
+    "shared_session_interaction",
 ]
 _TRANSPORT_FAILURE = (OSError, WebSocketException, TimeoutError)
 
@@ -153,8 +154,14 @@ def _save_pointer(fd, session_id):
 
 def _denied(request, fixed):
     method, params = request.get("method"), request.get("params")
+    if method in {"home_settings_update", "set_settings"}:
+        return True
     if not isinstance(params, dict):
         return False
+    if method == "new_session" and "approval_mode" in params:
+        return True
+    if method == "approve" and params.get("scope") == "always_tool":
+        return True
     text = params.get("text")
     if method == "slash_run" and isinstance(text, str):
         first = text.partition("\n")[0]
@@ -171,9 +178,7 @@ def _denied(request, fixed):
         return len(target) >= 4 and fixed.startswith(target)
     if method in {"delete_session", "rename_session", "repair_transcript"}:
         return fixed.startswith(target)
-    return (
-        method in {"hello", "set_settings", "session_park", "session_reclaim"} and target == fixed
-    )
+    return method in {"hello", "session_park", "session_reclaim"} and target == fixed
 
 
 def _request_id(value):
@@ -261,10 +266,12 @@ def _downstream_frame(raw, private):
 class HostedZetaStatus:
     connected: bool = False
     relay: str = "off"
+    attached: bool = False
+    interaction: bool = False
 
     @property
     def ready(self) -> bool:
-        return self.connected and self.relay == "live"
+        return self.connected and self.attached and self.interaction and self.relay == "live"
 
 
 class _Resident:
@@ -377,12 +384,20 @@ class HostedZetaGateway:
                 try:
                     async with self._connect() as (socket, _):
                         resident = _Resident(socket)
+                        self._health = HostedZetaStatus(connected=True)
                         fixed = await self._attach_resident(resident)
                         while True:
                             status = await resident.request("status", session_id=fixed)
                             state = status.get("relay", {}).get("state")
+                            if _project_session_id(status) != fixed:
+                                raise _Invalid
                             self._health = HostedZetaStatus(
-                                True, state if state in _RELAY_STATES else "off"
+                                connected=True,
+                                relay=state
+                                if isinstance(state, str) and state in _RELAY_STATES
+                                else "off",
+                                attached=True,
+                                interaction=True,
                             )
                             if not started.done():
                                 started.set_result(True)
@@ -412,11 +427,14 @@ class HostedZetaGateway:
         hello = await resident.request("hello", protocol_version="1.2", features=_FEATURES)
         if not set(_FEATURES) <= set(hello.get("capabilities", {}).get("features", ())):
             raise _Invalid
+        self._health = HostedZetaStatus(connected=True, interaction=True)
         with _pointer_dir(self._home, self._fixed) as (fd, fixed):
             if fixed is None:
                 result = await resident.request("new_session", cwd=str(self._cwd))
                 fixed = _project_session_id(result)
                 _save_pointer(fd, fixed)
+                if _read_pointer(fd) != fixed:
+                    raise _Invalid
             else:
                 result = await resident.request("resume", session_id=fixed)
                 if _project_session_id(result) != fixed:
@@ -447,7 +465,7 @@ class HostedZetaGateway:
             raise _Invalid
 
     async def websocket(self, websocket: WebSocket) -> None:
-        if self._closing or self._fixed is None or not self._health.connected:
+        if self._closing or self._fixed is None or not self._health.attached:
             await websocket.close(code=1013)
             return
         task = asyncio.current_task()

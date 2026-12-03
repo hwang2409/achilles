@@ -585,3 +585,36 @@ def test_only_safe_top_level_navigation_may_have_no_initiator(run):
         [],
         [{"type": "websocket.close", "code": 1008}],
     )
+
+
+def test_hosted_readiness_requires_verified_attachment_and_interaction(hosted_client, monkeypatch):
+    from achilles.hosted_zeta import HostedZetaGateway, HostedZetaStatus
+
+    monkeypatch.setattr(HostedZetaGateway, "fixed_session_id", "a" * 32)
+    monkeypatch.setattr(HostedZetaGateway, "status", lambda self: HostedZetaStatus(True, "live"))
+    response = hosted_client.get("/ready", headers={"tailscale-user-login": _LOGIN})
+    assert response.status_code == 503, "connected/live alone must not imply hosted readiness"
+    assert response.json()["interaction"] == "unavailable"
+    assert response.json()["fixed_session"] == "unavailable"
+
+
+def test_hosted_lifespan_recovers_builds_before_gateway(hosted_env, monkeypatch):
+    from achilles import page_subprocesses, web
+    from achilles.hosted_zeta import HostedZetaGateway
+
+    calls = []
+
+    def recover(root):
+        calls.append(root)
+        return page_subprocesses.PageSubprocessRecovery(0, False)
+
+    async def start(gateway):
+        assert calls == [gateway._home], "gateway started before hosted page-build recovery"
+
+    monkeypatch.setattr(page_subprocesses, "recover_page_subprocesses", recover)
+    monkeypatch.setattr(web, "recover_page_subprocesses", recover, raising=False)
+    monkeypatch.setattr(HostedZetaGateway, "start", start)
+    app = homes.app(bind_host=_PEER)
+    with TestClient(app, base_url=_BACKEND, client=(_PEER, 43210)) as client:
+        response = client.get("/ready", headers={"tailscale-user-login": _LOGIN})
+        assert response.json()["page_build_cleanup"] == "degraded"
