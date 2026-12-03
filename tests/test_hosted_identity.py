@@ -5,6 +5,7 @@ from copy import deepcopy
 
 import homes
 import pytest
+from httpx import Headers
 from starlette.testclient import TestClient
 
 from achilles.hosted_identity import HostedIdentityGate
@@ -526,18 +527,18 @@ def test_hosted_websocket_rejects_before_upstream_or_accept(hosted_env, monkeypa
         ):
             with (
                 pytest.raises(WebSocketDisconnect) as exc,
-                client.websocket_connect(path, headers=headers),
+                client.websocket_connect(path, headers=Headers(headers)),
             ):
                 pytest.fail("rejected upgrade accepted")
             assert exc.value.code == 1008
             assert not entered
-        with client.websocket_connect(path, headers=valid) as socket:
+        with client.websocket_connect(path, headers=Headers(valid)) as socket:
             assert socket.receive()["type"] == "websocket.close"
         assert entered == [True]
     with (
         closing(TestClient(app, base_url=_PUBLIC, client=("127.0.0.2", 43210))) as client,
         pytest.raises(WebSocketDisconnect) as exc,
-        client.websocket_connect(path, headers=[*valid, ("x-forwarded-for", _PEER)]),
+        client.websocket_connect(path, headers=Headers([*valid, ("x-forwarded-for", _PEER)])),
     ):
         pytest.fail("non-proxy peer accepted")
     assert exc.value.code == 1008
