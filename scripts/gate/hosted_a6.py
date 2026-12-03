@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -27,6 +28,7 @@ from starlette.routing import Route, WebSocketRoute
 from tests.support.fake_backend import FakeBackend, ScriptedTurn
 from tests.support.fake_relay import ORIGIN, FakeRelay
 from websockets.asyncio.client import connect
+from websockets.exceptions import InvalidStatus
 from zeta.core.session import SessionManager
 from zeta.project_registry import ProjectRegistry
 from zeta.protocol.types import TextContent, ToolCall
@@ -372,7 +374,7 @@ class HostedFixture:
                 await asyncio.wait_for(proc.communicate(), 20)
 
     @asynccontextmanager
-    async def run(self, captured, secrets):
+    async def run(self, captured, secrets, *, exit_child=None):
         proc = await asyncio.create_subprocess_exec(
             *self.command,
             "run",
@@ -439,8 +441,23 @@ class HostedFixture:
             secrets.extend(
                 (doc["controller_token"], doc["observer_token"], f"127.0.0.1:{doc['port']}")
             )
-            captured.append(state.read_text())
+            snapshot = state.read_text()
+            captured.append(snapshot)
+            leaders = [row["pid"] for row in json.loads(snapshot)["processes"][1:]]
+            assert len(leaders) == 2
             yield
+            if exit_child is not None:
+                leader = leaders[exit_child]
+                children = subprocess.check_output(
+                    ["/bin/ps", "-ax", "-o", "pid=", "-o", "ppid=", "-o", "pgid="], text=True
+                )
+                [child] = [
+                    int(pid)
+                    for pid, parent, group in map(str.split, children.splitlines())
+                    if int(parent) == int(group) == leader
+                ]
+                os.kill(child, signal.SIGTERM)
+                await asyncio.wait_for(proc.wait(), 20)
         finally:
             if proc.returncode is None:
                 proc.terminate()
@@ -454,7 +471,9 @@ class HostedFixture:
                     else "",
                 )
             )
-        assert proc.returncode == 0
+        assert proc.returncode == (1 if exit_child is not None else 0)
+        if exit_child is not None:
+            assert err.decode().strip() == "hosted child exited"
         assert not self.discovery.parent.exists(), "supervisor left runtime files"
         for port in self.ports:
             with socket.socket() as sock:
@@ -642,12 +661,10 @@ async def scenario(captured, secrets):
         restarts = 3
         prior_wakes = []
         exact, foreign = await stack.enter_async_context(host.builds_to_recover())
-        for cycle in range(restarts + 1):
-            if cycle:
-                # A clean restart must not merely outpace the old 10-second wake lease.
-                await asyncio.sleep(11)
+        # Clean supervisor stop, Achilles child exit, Zeta child exit, final clean stop.
+        for cycle, exit_child in enumerate((None, 1, 0, None)):
             host.turns({"text": "wake handled"})
-            async with host.run(captured, secrets):
+            async with host.run(captured, secrets, exit_child=exit_child):
                 assert json.loads(host.pointer.read_text())["session_id"] == fixed
                 assert (await host.docker("container", "inspect", exact)).returncode != 0
                 assert (await host.docker("container", "inspect", foreign)).returncode == 0
@@ -660,6 +677,21 @@ async def scenario(captured, secrets):
                     assert (
                         await http.get(host.origin + "/api/zeta/discovery", headers=HEADER)
                     ).status_code == 404
+                if cycle == 0:
+                    for origin, headers in ((public, {}), ("https://wrong.test", HEADER)):
+                        try:
+                            async with connect(
+                                host.origin.replace("http:", "ws:") + "/api/zeta/socket",
+                                origin=origin,
+                                additional_headers=headers,
+                                proxy=None,
+                            ):
+                                raise AssertionError("hosted identity allowed an invalid handshake")
+                        except InvalidStatus as refusal:
+                            assert refusal.response.status_code == 403
+                    async with httpx.AsyncClient(trust_env=False) as http:
+                        response = await http.post(host.origin + "/api/chats", json={"id": fixed})
+                        assert response.status_code == 403
                 ident = f"{cycle + 1:032x}"
                 replay, _ = await asyncio.to_thread(relay_history, host.home, fixed, source.address)
                 assert replay == prior_wakes, (

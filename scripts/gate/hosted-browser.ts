@@ -81,6 +81,12 @@ try {
   stage = "steer and stop";
   await a.tab.send("synthetic hold");
   await a.page.getByRole("button", { name: "Steer the running turn" }).waitFor();
+  const held = await a.page.evaluate(async () => {
+    const response = await fetch("/ready");
+    return { status: response.status, body: await response.json() };
+  });
+  assert.equal(held.status, 200);
+  assert.equal(held.body.fixed_session, "attached");
   await a.tab.send("synthetic steer");
   await a.tab.stop.click();
   await a.tab.stop.waitFor({ state: "detached" });
