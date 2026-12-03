@@ -56,6 +56,7 @@ export function ChatTranscript({ owner, connection, sessionId, empty = "No messa
       <p>{notice.text}</p>
       {notice.retry && <Button className="btn" onClick={owner.retry}>Try again</Button>}
     </div>}
-    {shown && <ReadOnlyTranscript key={shown.sessionId} store={shown.store} loadMedia={loadMedia} sessionId={shown.sessionId} cwd={shown.cwd} delivery={delivery} />}
+    {shown && <ReadOnlyTranscript key={shown.sessionId} store={shown.store} loadMedia={loadMedia} sessionId={shown.sessionId} cwd={shown.cwd} delivery={delivery}
+      showRelaySenders={shown.sessionId === connection.fixedSessionId} />}
   </>;
 }
