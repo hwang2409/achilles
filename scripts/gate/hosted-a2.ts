@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { root, zeta, zetaRef } from "./harness";
 
@@ -9,7 +9,8 @@ if (pinned.exitCode || pinned.stdout.toString().trim() !== zetaRef || clean.exit
   throw new Error("hosted a2 requires a clean pinned zeta checkout");
 const temp = await mkdtemp(join(tmpdir(), "ach-a2-"));
 try {
-  const child = Bun.spawn(["uv", "run", "--with", zeta, "python", "scripts/gate/hosted-a2.py"], {
+  const argv = ["uv", "run", "--with", zeta, "--with", "pytest>=8", "python", "scripts/gate/hosted-a2.py"];
+  const child = Bun.spawn(argv, {
     cwd: root,
     env: {
       PATH: process.env.PATH,
@@ -21,6 +22,8 @@ try {
       PYTHONPATH: `${zeta}:${join(zeta, "src")}`,
       PYTHONDONTWRITEBYTECODE: "1",
       HOSTED_A2_ZETA: zeta,
+      HOSTED_A3: process.env.HOSTED_A3,
+      PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright"),
     },
     stdout: "inherit", stderr: "inherit",
   });

@@ -66,7 +66,9 @@ jobs:
       - uses: ./.github/actions/setup-browser-checks
       - run: bun node_modules/playwright/cli.js install chromium-headless-shell
         working-directory: apps/web
-      - run: bun scripts/gate/main.ts
+      - run: |
+          bun scripts/gate/main.ts
+          HOSTED_A3=1 bun scripts/gate/hosted-a2.ts
         env:
           ZETA_CHECKOUT: ${{ github.workspace }}/.cache/zeta
       - name: upload real-zeta gate logs

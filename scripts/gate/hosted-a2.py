@@ -6,11 +6,14 @@ import json
 import logging
 import os
 import socket
+from base64 import urlsafe_b64encode
 from contextlib import asynccontextmanager, redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from unittest.mock import patch
+from tempfile import TemporaryFile
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import uvicorn
@@ -18,8 +21,13 @@ import zeta
 from tests.support.fake_backend import FakeBackend, ScriptedTurn
 from tests.support.fake_relay import ORIGIN, FakeRelay
 from websockets.asyncio.client import connect
+from zeta.accounts import AccountId
+from zeta.accounts.usage import AccountUsage
+from zeta.oauth import OAuthTokens
 from zeta.project_registry import ProjectRegistry
-from zeta.protocol.types import TextContent, ToolCall
+from zeta.protocol.types import ErrorInfo, StreamEvent, StreamEventType, TextContent, ToolCall
+from zeta.providers.completion import owned_completion
+from zeta.providers.factory import credential_store
 from zeta.relay.bridge import RelayBridge
 from zeta.relay.client import RelayClient, exchange_enrollment
 from zeta.relay.credential import save_credential
@@ -36,6 +44,14 @@ BODY = "synthetic-private-relay-body"
 ACCOUNT = "synthetic-private-account-path"
 RAW = "synthetic-private-upstream-error"
 FEATURES = ["multi_controller", "session_cwd", "delivery_id", "served_turn_end", "projects"]
+
+
+class AuthFailureBackend(FakeBackend):
+    model = "gpt-5.6-luna"
+
+    @owned_completion
+    async def complete(self, messages, tool_schemas):
+        yield StreamEvent(StreamEventType.ERROR, error=ErrorInfo("auth_error", RAW, 401, True))
 
 
 class Client:
@@ -97,7 +113,7 @@ async def eventually(predicate):
 
 
 @asynccontextmanager
-async def achilles_app():
+async def achilles_app(*, browser=False):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -107,7 +123,9 @@ async def achilles_app():
         # Exercise the real route behind the identity seam; shipping this wiring is a4b.
         server = uvicorn.Server(
             uvicorn.Config(
-                HostedIdentityGate(
+                app
+                if browser
+                else HostedIdentityGate(
                     app,
                     public_origin=PUBLIC,
                     login=LOGIN,
@@ -129,6 +147,58 @@ async def achilles_app():
             await asyncio.wait_for(task, 10)
 
 
+async def capture_browser(origin, fixed):
+    limit = 16 * 1024 * 1024
+    # Give Bun only the handle to an anonymous file, never a path to open.
+    # Console stdout has corrupted captures over 1 MiB on CI.
+    with TemporaryFile() as capture:
+        process = await asyncio.create_subprocess_exec(
+            "bun",
+            "scripts/gate/hosted-a3.ts",
+            origin,
+            fixed,
+            str(limit),
+            stdin=capture,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        errors = bytearray()
+        try:
+            async with asyncio.timeout(70):
+                while chunk := await process.stderr.read(4096):
+                    errors.extend(chunk[: 4096 - len(errors)])
+                await process.wait()
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.communicate()
+        if process.returncode:
+            raise AssertionError(
+                next(
+                    (
+                        line
+                        for line in errors.decode(errors="replace").splitlines()
+                        if line.startswith("error: hosted browser journey failed at ")
+                    ),
+                    "hosted browser gate failed",
+                )
+            )
+        capture.seek(0)
+        data = capture.read(limit + 1)
+        assert 0 < len(data) <= limit, "missing or oversized hosted browser capture"
+        try:
+            frames = json.loads(data.decode("utf-8"))
+        except (ValueError, RecursionError):
+            raise AssertionError("invalid hosted browser capture JSON") from None
+        assert isinstance(frames, list) and all(isinstance(frame, str) for frame in frames), (
+            "invalid hosted browser capture shape"
+        )
+        assert "synthetic console capture" in frames, "missing normal browser capture"
+        probe = "".join(map(chr, range(32))) + "\U0001f642" + "x" * (1024 * 1024) + "end"
+        assert probe in frames, "large hosted browser capture changed in transit"
+        return frames
+
+
 async def scenario(captured, secrets):
     home, achilles_home = (Path(os.environ[key]) for key in ("ZETA_HOME", "ACHILLES_HOME"))
     cwd = achilles_home / "pages"
@@ -142,6 +212,7 @@ async def scenario(captured, secrets):
         ACHILLES_HOSTED_LOGIN=LOGIN,
         ACHILLES_HOSTED_ZETA_ORIGIN="http://127.0.0.1:5190",
         ACHILLES_ZETA_DISCOVERY=str(discovery),
+        ZETA_TEST_SCRIPTED_PROVIDER="1",
     )
 
     def create_project():
@@ -194,10 +265,10 @@ async def scenario(captured, secrets):
             ws_discovery=discovery,
             ws_origins=(os.environ["ACHILLES_HOSTED_ZETA_ORIGIN"],),
             provider="codex",
-            model="offline",
+            model="gpt-5.6-luna",
             cli_yolo=False,
             auto_memory=False,
-            backend_factory=lambda *_: (current, "offline"),
+            backend_factory=lambda *_: (current, "gpt-5.6-luna"),
         )
         try:
             # Like the supervisor's child boundary, discard the upstream startup banner.
@@ -281,7 +352,7 @@ async def scenario(captured, secrets):
                         )
                     )
                     assert len(backend.calls) == wake_start + 1
-            async with achilles_app() as (gateway, origin):
+            async with achilles_app(browser=bool(os.environ.get("HOSTED_A3"))) as (gateway, origin):
                 await eventually(lambda: gateway.status().ready)
                 same_resident(server, fixed)
                 assert len(backend.calls) == wake_start + 1
@@ -364,7 +435,134 @@ async def scenario(captured, secrets):
                         assert (await b.rpc("status"))["session"]["session_id"] == two
                     assert same_resident(restarted, fixed) is resident
                     assert gateway.status().ready and len(backend.calls) == wake_start + 1
-    # No browser adapter in a2. Model its only persisted data as session ids, not token/discovery.
+                    if os.environ.get("HOSTED_A3"):
+                        backend.turns[len(backend.calls) :] = [
+                            ScriptedTurn(
+                                tool_calls=[
+                                    ToolCall("browser-approve", "bash", {"command": "true"})
+                                ]
+                            ),
+                            ScriptedTurn(content=[TextContent("approved synthetic turn")]),
+                            ScriptedTurn(
+                                tool_calls=[ToolCall("browser-deny", "bash", {"command": "true"})]
+                            ),
+                            ScriptedTurn(content=[TextContent("denied synthetic turn")]),
+                            ScriptedTurn(delay=20),
+                        ]
+                        current = FakeBackend(
+                            [
+                                ScriptedTurn(content=[TextContent("ordinary synthetic reply")]),
+                                ScriptedTurn(content=[TextContent("page synthetic reply")]),
+                            ]
+                        )
+                        from achilles.pages import PageStore
+
+                        store = PageStore(achilles_home)
+                        with store.transaction() as db:
+                            db.execute(
+                                "INSERT INTO page(id,route,title,created_at,updated_at) "
+                                "VALUES('synthetic-page','/synthetic-page','Synthetic page',"
+                                "datetime('now'),datetime('now'))"
+                            )
+                        (cwd / "synthetic-page" / "workspace").mkdir(parents=True)
+
+                        (home / "mcp.json").write_text(
+                            json.dumps(
+                                {
+                                    "servers": {
+                                        "achilles": {
+                                            "transport": "streamable-http",
+                                            "url": origin + "/mcp/",
+                                        }
+                                    }
+                                }
+                            )
+                        )
+                        from zeta.server import login as login_module
+
+                        build_provider = login_module.build_login_provider
+                        claim = {
+                            "https://api.openai.com/auth": {
+                                "chatgpt_account_id": "synthetic-account"
+                            }
+                        }
+                        payload = urlsafe_b64encode(json.dumps(claim).encode()).decode().rstrip("=")
+                        tokens = OAuthTokens(
+                            f"e30.{payload}.synthetic", "synthetic-refresh", 4_000_000_000
+                        )
+                        secrets.extend((tokens.access_token, tokens.refresh_token))
+
+                        def fake_provider(provider, home, account):
+                            async def exchange(*_args):
+                                nonlocal current
+                                # The first account becomes the default for the recovery chat.
+                                failed = credential_store(
+                                    "codex", home=home, account=AccountId("codex", "failed")
+                                )
+                                await asyncio.to_thread(failed.save, tokens)
+                                current = AuthFailureBackend([])
+                                return tokens
+
+                            return replace(
+                                build_provider(provider, home, account),
+                                callback_port=0,
+                                build_authorization_url=lambda state, _challenge, redirect: str(
+                                    httpx.URL(
+                                        "https://signin.invalid/",
+                                        params={"redirect": redirect, "state": state},
+                                    )
+                                ),
+                                exchange_authorization_code=exchange,
+                            )
+
+                        with (
+                            patch.object(login_module, "build_login_provider", fake_provider),
+                            patch.object(AccountUsage, "refresh_stale", AsyncMock(return_value={})),
+                        ):
+                            captured.extend(await capture_browser(origin, fixed))
+                        assert gateway.fixed_session_id == fixed
+                        same_resident(restarted, fixed)
+                        backend.turns[len(backend.calls) :] = [
+                            ScriptedTurn(
+                                tool_calls=[ToolCall("fixture-race", "bash", {"command": "true"})]
+                            ),
+                            ScriptedTurn(content=[TextContent("synthetic decision recorded")]),
+                        ]
+                        async with downstream(origin) as first, downstream(origin) as second:
+                            left, right = Client(first, captured), Client(second, captured)
+                            for peer in (left, right):
+                                await peer.rpc(
+                                    "hello",
+                                    protocol_version="1.2",
+                                    features=[
+                                        *FEATURES,
+                                        "session_replay_seq",
+                                        "shared_session_interaction",
+                                    ],
+                                )
+                                joined = await peer.rpc(
+                                    "session_interaction_join", session_id=fixed
+                                )
+                                assert joined["interaction"] == {
+                                    "session_id": fixed,
+                                    "role": "participant",
+                                }
+                            await left.rpc(
+                                "send", session_id=fixed, text="synthetic competing decisions"
+                            )
+                            approval = await right.event("approval_request")
+                            params = {"request_id": approval["request_id"], "session_id": fixed}
+                            answers = await asyncio.gather(
+                                left.requests(("approve", {**params, "scope": "once"})),
+                                right.requests(("deny", params)),
+                            )
+                            assert sum("result" in reply for [reply] in answers) == 1
+                            assert [
+                                reply["error"]["code"] for [reply] in answers if "error" in reply
+                            ] == [-32006]
+                            await first.close()
+                            await right.event("turn_end")
+                            assert same_resident(restarted, fixed) is resident
     captured.append(json.dumps({"open_sessions": [fixed, one, two]}))
 
 
@@ -382,7 +580,7 @@ def main():
     logging.getLogger().addHandler(handler)
     try:
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            asyncio.run(asyncio.wait_for(scenario(captured, secrets), 90))
+            asyncio.run(asyncio.wait_for(scenario(captured, secrets), 120))
     finally:
         logging.getLogger().removeHandler(handler)
     diagnostics = stdout.getvalue() + stderr.getvalue() + logs.getvalue()
@@ -390,6 +588,11 @@ def main():
     assert not any(secret in frame for secret in secrets[1:] for frame in captured), (
         "sensitive value in downstream capture"
     )
+    if os.environ.get("HOSTED_A3"):
+        print(
+            "hosted a3a: headless participant, approval, stop, "
+            "ordinary and page chats, account read/login/switch, reload and containment passed"
+        )
     print(
         "hosted a2: pinned imports, wake/restarts, independent transports, "
         "approval/delivery and containment passed"

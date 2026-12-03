@@ -11,6 +11,7 @@ import re
 import secrets
 import shlex
 from contextlib import asynccontextmanager
+from html import escape
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -333,7 +334,9 @@ def create_app(bind_host: str | None = None) -> Starlette:
         origin = os.environ.get("ACHILLES_HOSTED_ZETA_ORIGIN", "")
         if not Path(discovery).is_absolute() or not origin:
             raise RuntimeError("hosted Zeta configuration invalid")
-        gateway = HostedZetaGateway(Path(discovery), store.root, store.root / "pages", origin)
+        gateway = HostedZetaGateway(
+            Path(discovery), store.root, store.root / "pages", origin, store.ensure_hosted_chat
+        )
 
     async def hosted_discovery(request):
         return JSONResponse(
@@ -796,6 +799,8 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         session_id = body.get("session_id")
         if not isinstance(session_id, str) or not session_id:
             raise HTTPException(400, "session_id must be a non-empty string")
+        if gateway is not None and session_id == gateway.fixed_session_id:
+            raise HTTPException(409, "hosted chat is already registered")
         purpose = body.get("purpose", "chat")
         if purpose not in CHAT_PURPOSES:
             raise HTTPException(400, "purpose must be chat or page_build")
@@ -1291,11 +1296,21 @@ def _asset(request):
 def _app(request):
     html = _static_file(_static_root(), "index.html").read_text()
     marker = '<meta name="achilles-shell" content="' + request.app.state.shell_token + '">'
+    gateway = getattr(request.app.state, "hosted_zeta", None)
+    headers = None
+    if gateway is not None:
+        if gateway.fixed_session_id is None:
+            raise HTTPException(
+                503, "hosted chat unavailable", headers={"cache-control": "no-store"}
+            )
+        hosted = json.dumps({"transport": "hosted", "fixed_session_id": gateway.fixed_session_id})
+        marker += f'<meta name="achilles-zeta" content="{escape(hosted, quote=True)}">'
+        headers = {"cache-control": "no-store"}
     if "<head>" in html:
         html = html.replace("<head>", "<head>" + marker, 1)
     else:
         html = marker + html
-    return HTMLResponse(html)
+    return HTMLResponse(html, headers=headers)
 
 
 def _text(value: str) -> str:

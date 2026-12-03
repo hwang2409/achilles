@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { chromium, type Page } from "../../apps/web/node_modules/playwright";
+import { chatTab } from "./chat";
+
+const [origin, fixed, maxCaptureBytes] = process.argv.slice(2);
+const url = `${origin}/chats/${fixed}`;
+const captures: string[] = [];
+let stage = "launch";
+const browser = await chromium.launch({ headless: true });
+try {
+  const errors: string[] = [];
+  const watch = async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8_000);
+    const sockets: Array<{ sent: any[]; received: any[] }> = [];
+    page.on("request", (request) => {
+      captures.push(request.url(), request.postData() ?? "");
+      const target = new URL(request.url());
+      if (target.origin !== origin || target.pathname === "/api/zeta/discovery") errors.push("unexpected browser request");
+    });
+    page.on("console", (message) => captures.push(message.text()));
+    page.on("pageerror", (error) => { captures.push(error.message); errors.push("page error"); });
+    page.on("websocket", (socket) => {
+      const wire = { sent: [] as any[], received: [] as any[] };
+      sockets.push(wire);
+      captures.push(socket.url());
+      if (socket.url() !== origin.replace(/^http/, "ws") + "/api/zeta/socket") errors.push("unexpected websocket URL");
+      for (const [name, frames] of [["framesent", wire.sent], ["framereceived", wire.received]] as const)
+        socket.on(name, ({ payload }) => { captures.push(String(payload)); frames.push(JSON.parse(String(payload))); });
+    });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Network.enable");
+    cdp.on("Network.webSocketWillSendHandshakeRequest", ({ request }) => {
+      captures.push(JSON.stringify(request.headers));
+      if (Object.keys(request.headers).some((key) => key.toLowerCase() === "sec-websocket-protocol")) errors.push("websocket subprotocol");
+    });
+    return { page, tab: chatTab(page), sockets };
+  };
+  const snapshot = async (page: Page) => {
+    assert.equal(await page.locator('meta[name="achilles-zeta"]').count(), 0);
+    captures.push(await page.content(), await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])));
+  };
+  const checkFixed = ({ sent, received }: Awaited<ReturnType<typeof watch>>["sockets"][number]) => {
+    const hello = sent.find((frame) => frame.method === "hello");
+    assert(!hello.params.session_id);
+    for (const feature of ["multi_controller", "session_replay_seq", "shared_session_interaction"])
+      assert(hello.params.features.includes(feature));
+    const joined = sent.filter((frame) => frame.method === "session_interaction_join");
+    assert(joined.length && joined.every((frame) => frame.params.session_id === fixed));
+    assert.deepEqual(received.find((frame) => frame.id === joined[0].id)?.result?.interaction, { session_id: fixed, role: "participant" });
+    assert(!sent.some((frame) => ["resume", "new_session", "session_history_and_subscribe", "set_settings"].includes(frame.method)));
+  };
+  const a = await watch();
+  const b = await watch();
+  stage = "two participants";
+  await Promise.all([a, b].map(async ({ page, tab, sockets }) => {
+    await page.goto(url);
+    await tab.composer.waitFor();
+    await page.getByRole("link", { name: "Hosted agent", exact: true }).first().waitFor();
+    await page.waitForFunction(() => document.querySelector('textarea[aria-label="Message zeta"]:not([readonly])') !== null);
+    checkFixed(sockets.at(-1)!);
+    await snapshot(page);
+  }));
+  stage = "approval";
+  await a.tab.send("synthetic approval");
+  const pending = (page: Page) => page.getByRole("status", { name: "Waiting for approval to run bash" });
+  await pending(b.page).waitFor();
+  await pending(a.page).getByRole("button", { name: "Allow once", exact: true }).click();
+  await b.tab.text("approved synthetic turn").waitFor();
+  stage = "deny";
+  await a.tab.send("synthetic denial");
+  await pending(b.page).getByRole("button", { name: "Deny", exact: true }).click();
+  await a.tab.text("denied synthetic turn").waitFor();
+  await b.page.close();
+  stage = "steer and stop";
+  await a.tab.send("synthetic hold");
+  await a.page.getByRole("button", { name: "Steer the running turn" }).waitFor();
+  await a.tab.send("synthetic steer");
+  await a.tab.stop.click();
+  await a.tab.stop.waitFor({ state: "detached" });
+  const wire = a.sockets.at(-1)!;
+  for (const method of ["send", "approve", "steer", "abort"])
+    assert(wire.sent.some((frame) => frame.method === method));
+  stage = "ordinary chat and return";
+  const ordinary = await a.tab.create("synthetic ordinary", "ordinary synthetic reply");
+  assert.notEqual(ordinary, fixed);
+  const ordinaryWire = a.sockets.at(-1)!;
+  assert.notEqual(ordinaryWire, wire);
+  assert(ordinaryWire.sent.some((frame) => frame.method === "new_session" && frame.params.mcp_bindings?.[0]?.headers?.Authorization));
+  stage = "page chat";
+  const pageChat = await watch();
+  await pageChat.page.goto(`${origin}/pages/synthetic-page`);
+  const pane = pageChat.page.getByRole("complementary", { name: "Page chat" });
+  const pageComposer = pane.getByRole("textbox", { name: "Change this page", exact: true });
+  await pageComposer.fill("synthetic page message");
+  await pageComposer.press("Enter");
+  await pane.getByText("page synthetic reply", { exact: true }).waitFor();
+  const pageWire = pageChat.sockets.at(-1)!;
+  const binding = (socket: typeof wire) => socket.sent.find((frame) => frame.method === "new_session" && frame.params.mcp_bindings)?.params.mcp_bindings[0]?.headers?.Authorization;
+  assert(binding(pageWire) && binding(pageWire) !== binding(ordinaryWire));
+  assert(!pageWire.sent.some((frame) => frame.method === "session_interaction_join"));
+  await snapshot(pageChat.page);
+  await pageChat.page.close();
+  await a.page.getByRole("link", { name: "Hosted agent", exact: true }).first().click();
+  await a.tab.text("approved synthetic turn").waitFor();
+  checkFixed(a.sockets.at(-1)!);
+  stage = "reload";
+  await a.page.reload();
+  await a.tab.text("denied synthetic turn").waitFor();
+  checkFixed(a.sockets.at(-1)!);
+  await snapshot(a.page);
+  stage = "account catalog";
+  await a.page.goto(`${origin}/settings#accounts`);
+  await a.page.waitForFunction(() => document.querySelector("#accounts-title") !== null);
+  await a.page.getByText(/No model accounts yet/).first().waitFor();
+  const accepted = (method: string) => a.sockets.some(({ sent, received }) => sent.some((frame) => frame.method === method && received.some((reply) => reply.id === frame.id && "result" in reply)));
+  assert(accepted("account_list"));
+  stage = "account sign-in";
+  await a.page.context().route("https://signin.invalid/**", async (route) => {
+    const url = new URL(route.request().url());
+    const callback = new URL(url.searchParams.get("redirect")!);
+    captures.push(url.href);
+    assert(callback.protocol === "http:" && ["127.0.0.1", "localhost"].includes(callback.hostname) && callback.pathname === "/auth/callback");
+    callback.searchParams.set("code", "synthetic-code");
+    callback.searchParams.set("state", url.searchParams.get("state")!);
+    const result = await fetch(callback, { redirect: "error" });
+    assert(result.ok);
+    await route.fulfill({ body: "synthetic sign-in complete" });
+  });
+  await a.page.getByRole("button", { name: "Sign in to Codex", exact: true }).click();
+  await a.page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await a.page.getByText(/^Signed in at/).waitFor();
+  assert(accepted("login_start") && accepted("login_status"));
+  await snapshot(a.page);
+  stage = "account switch";
+  await a.page.goto(origin);
+  const recoverySession = await a.tab.create("synthetic sign-in failure", "");
+  const recovery = a.page.getByRole("region", { name: "This chat can't reach its account" });
+  await recovery.getByRole("button", { name: "Switch this chat to codex:default", exact: true }).click();
+  await recovery.getByRole("group", { name: "Review the account switch" }).getByRole("button", { name: "Switch to codex:default", exact: true }).click();
+  await recovery.getByText(/^Switched this chat to codex:default/).waitFor();
+  const accountWire = a.sockets.at(-1)!;
+  const switched = accountWire.sent.find((frame) => frame.method === "account_switch");
+  assert.deepEqual(switched?.params, { session_id: recoverySession, account: "codex:default" });
+  assert.equal(accountWire.received.find((frame) => frame.id === switched.id)?.result?.account, "codex:default");
+  await a.tab.send("synthetic reply after switch");
+  await a.tab.text("you said: synthetic reply after switch").waitFor();
+  await recovery.waitFor({ state: "detached" });
+  await snapshot(a.page);
+  assert.equal(errors.length, 0);
+  stage = "capture transport probe";
+  await a.page.evaluate(() => {
+    console.log("synthetic console capture");
+    console.log(String.fromCharCode(...Array.from({ length: 32 }, (_, i) => i)) + "\u{1f642}" + "x".repeat(1024 * 1024) + "end");
+  });
+} catch {
+  throw new Error(`hosted browser journey failed at ${stage}`);
+} finally {
+  await browser.close();
+}
+
+const data = Buffer.from(JSON.stringify(captures), "utf8");
+if (!(data.length <= Number(maxCaptureBytes))) throw new Error("hosted browser journey failed at capture size check");
+// fd 0 is the Python parent's private capture file, not a pathname from the browser.
+writeFileSync(0, data);

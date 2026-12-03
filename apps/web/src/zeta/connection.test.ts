@@ -422,3 +422,32 @@ test("keeps discovery bearers in websocket subprotocols across rejection and ret
     logs.forEach((log) => log.mockRestore());
   }
 });
+
+test("hosted controller refusal never opens an observer or reads discovery", async () => {
+  let opens = 0;
+  let discoveries = 0;
+  const roles: string[] = [];
+  const connection = createConnection({
+    origin: "http://localhost", discover: async () => { discoveries++; return discovery; },
+    hosted: { fixedSessionId: "a".repeat(32), async open() {
+      opens++;
+      let receive = (_text: string) => {};
+      return {
+        onMessage(callback) { receive = callback; }, close() {},
+        send(raw) {
+          const { id, params } = JSON.parse(raw);
+          roles.push(params.role ?? "controller");
+          expect(params.features).toContain("shared_session_interaction");
+          queueMicrotask(() => receive(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32001, message: "full" } })));
+        },
+      };
+    } },
+  });
+  try {
+    await flush();
+    expect(connection.state.phase).toBe("controller_taken");
+    expect(roles).toEqual(["controller"]);
+    expect(opens).toBe(1);
+    expect(discoveries).toBe(0);
+  } finally { connection.stop(); }
+});
