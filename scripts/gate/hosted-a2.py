@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from tempfile import TemporaryFile
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -144,6 +145,58 @@ async def achilles_app(*, browser=False):
         finally:
             server.should_exit = True
             await asyncio.wait_for(task, 10)
+
+
+async def capture_browser(origin, fixed):
+    limit = 16 * 1024 * 1024
+    # Give Bun only the handle to an anonymous file, never a path to open.
+    # Console stdout has corrupted captures over 1 MiB on CI.
+    with TemporaryFile() as capture:
+        process = await asyncio.create_subprocess_exec(
+            "bun",
+            "scripts/gate/hosted-a3.ts",
+            origin,
+            fixed,
+            str(limit),
+            stdin=capture,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        errors = bytearray()
+        try:
+            async with asyncio.timeout(70):
+                while chunk := await process.stderr.read(4096):
+                    errors.extend(chunk[: 4096 - len(errors)])
+                await process.wait()
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.communicate()
+        if process.returncode:
+            raise AssertionError(
+                next(
+                    (
+                        line
+                        for line in errors.decode(errors="replace").splitlines()
+                        if line.startswith("error: hosted browser journey failed at ")
+                    ),
+                    "hosted browser gate failed",
+                )
+            )
+        capture.seek(0)
+        data = capture.read(limit + 1)
+        assert 0 < len(data) <= limit, "missing or oversized hosted browser capture"
+        try:
+            frames = json.loads(data.decode("utf-8"))
+        except (ValueError, RecursionError):
+            raise AssertionError("invalid hosted browser capture JSON") from None
+        assert isinstance(frames, list) and all(isinstance(frame, str) for frame in frames), (
+            "invalid hosted browser capture shape"
+        )
+        assert "synthetic console capture" in frames, "missing normal browser capture"
+        probe = "".join(map(chr, range(32))) + "\U0001f642" + "x" * (1024 * 1024) + "end"
+        assert probe in frames, "large hosted browser capture changed in transit"
+        return frames
 
 
 async def scenario(captured, secrets):
@@ -466,39 +519,7 @@ async def scenario(captured, secrets):
                             patch.object(login_module, "build_login_provider", fake_provider),
                             patch.object(AccountUsage, "refresh_stale", AsyncMock(return_value={})),
                         ):
-                            process = await asyncio.create_subprocess_exec(
-                                "bun",
-                                "scripts/gate/hosted-a3.ts",
-                                origin,
-                                fixed,
-                                stdout=asyncio.subprocess.PIPE,
-                                stderr=asyncio.subprocess.PIPE,
-                            )
-                            try:
-                                output, errors = await asyncio.wait_for(process.communicate(), 70)
-                            finally:
-                                if process.returncode is None:
-                                    process.kill()
-                                    await process.wait()
-                        if process.returncode:
-                            raise AssertionError(
-                                next(
-                                    (
-                                        line
-                                        for line in errors.decode().splitlines()
-                                        if line.startswith(
-                                            "error: hosted browser journey failed at "
-                                        )
-                                    ),
-                                    "hosted browser gate failed",
-                                )
-                            )
-                        # Preserve literal controls in browser text for the containment scan.
-                        browser_captures = json.loads(output, strict=False)
-                        assert isinstance(browser_captures, list) and all(
-                            isinstance(frame, str) for frame in browser_captures
-                        ), "invalid hosted browser capture shape"
-                        captured.extend(browser_captures)
+                            captured.extend(await capture_browser(origin, fixed))
                         assert gateway.fixed_session_id == fixed
                         same_resident(restarted, fixed)
                         backend.turns[len(backend.calls) :] = [

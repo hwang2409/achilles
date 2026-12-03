@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { chromium, type Page } from "../../apps/web/node_modules/playwright";
 import { chatTab } from "./chat";
 
-const [origin, fixed] = process.argv.slice(2);
+const [origin, fixed, maxCaptureBytes] = process.argv.slice(2);
 const url = `${origin}/chats/${fixed}`;
 const captures: string[] = [];
 let stage = "launch";
 const browser = await chromium.launch({ headless: true });
-const diagnostics: Array<() => unknown> = [];
 try {
   const errors: string[] = [];
   const watch = async () => {
@@ -35,7 +35,6 @@ try {
       captures.push(JSON.stringify(request.headers));
       if (Object.keys(request.headers).some((key) => key.toLowerCase() === "sec-websocket-protocol")) errors.push("websocket subprotocol");
     });
-    diagnostics.push(() => sockets.map(({ sent, received }) => sent.map(({ method, id }) => [method, received.find((frame) => frame.id === id)?.error?.code ?? null])));
     return { page, tab: chatTab(page), sockets };
   };
   const snapshot = async (page: Page) => {
@@ -150,10 +149,18 @@ try {
   await recovery.waitFor({ state: "detached" });
   await snapshot(a.page);
   assert.equal(errors.length, 0);
-  console.log(JSON.stringify(captures));
-} catch (error) {
-  const detail = error instanceof Error ? (error.message.match(/waiting for (?:locator|getByRole)\([^\n]+/)?.[0] ?? error.name) : "unknown";
-  throw new Error(`hosted browser journey failed at ${stage}: ${detail}; RPC ${JSON.stringify(diagnostics.map((read) => read()))}`);
+  stage = "capture transport probe";
+  await a.page.evaluate(() => {
+    console.log("synthetic console capture");
+    console.log(String.fromCharCode(...Array.from({ length: 32 }, (_, i) => i)) + "\u{1f642}" + "x".repeat(1024 * 1024) + "end");
+  });
+} catch {
+  throw new Error(`hosted browser journey failed at ${stage}`);
 } finally {
   await browser.close();
 }
+
+const data = Buffer.from(JSON.stringify(captures), "utf8");
+if (!(data.length <= Number(maxCaptureBytes))) throw new Error("hosted browser journey failed at capture size check");
+// fd 0 is the Python parent's private capture file, not a pathname from the browser.
+writeFileSync(0, data);
