@@ -16,6 +16,8 @@ from achilles.hosted_zeta import HostedZetaGateway
 FIXED = "a" * 32
 OTHER = "b" * 32
 ORIGIN = "http://127.0.0.1:5190"
+PUBLIC = "https://hosted.example.test"
+IDENTITY = {"tailscale-user-login": "synthetic@example.test"}
 CONTROLLER = "synthetic-controller-marker"
 OBSERVER = "synthetic-observer-marker"
 BODY = "synthetic-private-message"
@@ -408,10 +410,13 @@ def test_bridge_settles_both_directions(paths, event, code):
 
 def test_hosted_discovery_is_generic_before_lifespan(monkeypatch, paths):
     discovery, _, _ = paths
-    monkeypatch.setenv("ACHILLES_HOSTED_ORIGIN", "https://hosted.example.test")
+    monkeypatch.setenv("ACHILLES_HOSTED_ORIGIN", PUBLIC)
+    monkeypatch.setenv("ACHILLES_HOSTED_LOGIN", IDENTITY["tailscale-user-login"])
     monkeypatch.setenv("ACHILLES_HOSTED_ZETA_ORIGIN", ORIGIN)
     monkeypatch.setenv("ACHILLES_ZETA_DISCOVERY", str(discovery))
-    response = TestClient(homes.app(), base_url=ORIGIN).get("/api/zeta/discovery")
+    response = TestClient(
+        homes.app(), base_url=ORIGIN, client=("127.0.0.1", 43210), headers=IDENTITY
+    ).get("/api/zeta/discovery")
     assert response.status_code == 404
     assert response.headers["cache-control"] == "no-store"
     assert response.json() == {"error": "not found"}
@@ -428,11 +433,12 @@ def test_bootstrap_and_catalog_are_bounded(monkeypatch, paths, tmp_path):
     monkeypatch.setattr(web, "_static_root", lambda: tmp_path)
     direct = TestClient(homes.app(), base_url=ORIGIN).get("/")
     assert direct.status_code == 200 and "achilles-zeta" not in direct.text
-    monkeypatch.setenv("ACHILLES_HOSTED_ORIGIN", ORIGIN)
+    monkeypatch.setenv("ACHILLES_HOSTED_ORIGIN", PUBLIC)
+    monkeypatch.setenv("ACHILLES_HOSTED_LOGIN", IDENTITY["tailscale-user-login"])
     monkeypatch.setenv("ACHILLES_HOSTED_ZETA_ORIGIN", ORIGIN)
     monkeypatch.setenv("ACHILLES_ZETA_DISCOVERY", str(discovery))
     app = homes.app()
-    client = TestClient(app, base_url=ORIGIN)
+    client = TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 43210), headers=IDENTITY)
     assert client.get("/").status_code == 503
     app.app.state.hosted_zeta._fixed = FIXED
     response = client.get("/")

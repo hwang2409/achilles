@@ -24,6 +24,7 @@ from starlette.requests import ClientDisconnect
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route, WebSocketRoute
 
+from .hosted_identity import HostedIdentityGate
 from .mcp_server import build_mcp
 from .page_build import PageBuildError
 from .page_jobs import PageJobs
@@ -320,18 +321,22 @@ class PageAuthMiddleware(BaseHTTPMiddleware):
         )
 
 
-def create_app(bind_host: str | None = None) -> Starlette:
+def create_app(bind_host: str | None = None) -> PageAuthMiddleware | HostedIdentityGate:
     store = PageStore(_home())
     runtime = PageRuntime(store, bind_host)
     jobs = PageJobs(runtime)
     webhooks = PageWebhooks(jobs)
     shell_token = secrets.token_urlsafe(32)
     gateway = None
-    if "ACHILLES_HOSTED_ORIGIN" in os.environ or "ACHILLES_HOSTED_LOGIN" in os.environ:
+    public_origin = os.environ.get("ACHILLES_HOSTED_ORIGIN")
+    login = os.environ.get("ACHILLES_HOSTED_LOGIN")
+    if public_origin is not None or login is not None:
         from .hosted_zeta import HostedZetaGateway
 
         discovery = os.environ.get("ACHILLES_ZETA_DISCOVERY", "")
         origin = os.environ.get("ACHILLES_HOSTED_ZETA_ORIGIN", "")
+        if bind_host not in (None, "127.0.0.1"):
+            raise RuntimeError("hosted app must bind to 127.0.0.1")
         if not Path(discovery).is_absolute() or not origin:
             raise RuntimeError("hosted Zeta configuration invalid")
         gateway = HostedZetaGateway(
@@ -342,6 +347,10 @@ def create_app(bind_host: str | None = None) -> Starlette:
         return JSONResponse(
             {"error": "not found"}, status_code=404, headers={"cache-control": "no-store"}
         )
+
+    async def ready(request):
+        ready = gateway.fixed_session_id is not None and gateway.status().ready
+        return Response(status_code=204 if ready else 503, headers={"cache-control": "no-store"})
 
     async def page(request):
         key = request.path_params["route"]
@@ -1222,7 +1231,11 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
         lifespan=lifespan,
         routes=[
             Route("/api/zeta/discovery", _discovery if gateway is None else hosted_discovery),
-            *([WebSocketRoute("/api/zeta/socket", gateway.websocket)] if gateway else []),
+            *(
+                [Route("/ready", ready), WebSocketRoute("/api/zeta/socket", gateway.websocket)]
+                if gateway is not None
+                else []
+            ),
             Route("/api/zeta/project-migration", _project_migration, methods=["POST"]),
             Route("/api/project-readme", _project_readme),
             Route("/api/pages", pages),
@@ -1275,7 +1288,16 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
     app.state.store = store
     app.state.page_runtime = runtime
     app.state.migration_failed = {}
-    return PageAuthMiddleware(app, store, webhooks)
+    if gateway is None:
+        return PageAuthMiddleware(app, store, webhooks)
+    app.add_middleware(PageAuthMiddleware, store=store, webhooks=webhooks)
+    return HostedIdentityGate(
+        app,
+        login=login or "",
+        public_origin=public_origin or "",
+        proxy_peer="127.0.0.1",
+        backend_origin=origin,
+    )
 
 
 def _static_root() -> Path:

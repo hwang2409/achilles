@@ -13,6 +13,7 @@ _STRIP = {
     b"host",
     b"origin",
 }
+_LOGIN = re.compile(r"[^\s,@]+@[^\s,@]+")
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
@@ -75,9 +76,10 @@ class HostedIdentityGate:
     ) -> None:
         if (
             not isinstance(login, str)
-            or not login
+            or len(login) > 254
             or not login.isprintable()
-            or any(char.isspace() or char == "," for char in login)
+            or login.startswith("tag:")
+            or not _LOGIN.fullmatch(login)
         ):
             raise ValueError("invalid hosted login")
         if not isinstance(proxy_peer, str) or "%" in proxy_peer:
@@ -94,12 +96,12 @@ class HostedIdentityGate:
         self._public_origin = public_origin.encode("ascii")
         self._login = login.encode("utf-8")
         self._proxy_peer = proxy_peer
-        self._app = app
+        self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
         if kind not in {"http", "websocket"}:
-            await self._app(scope, receive, send)
+            await self.app(scope, receive, send)
             return
 
         peer = scope.get("client")
@@ -117,7 +119,7 @@ class HostedIdentityGate:
                 ]
                 inner_headers += [(b"host", self._host), (b"origin", self._backend_origin)]
                 inner = dict(scope, headers=inner_headers, scheme="http", server=self._server)
-                await self._app(inner, receive, send)
+                await self.app(inner, receive, send)
                 return
 
         if kind == "http":
@@ -130,9 +132,17 @@ class HostedIdentityGate:
         if [value for name, value in headers if name == _IDENTITY] != [self._login]:
             return False
         sites = [value for name, value in headers if name == b"sec-fetch-site"]
-        if sites not in ([], [b"same-origin"]):
-            return False
         origins = [value for name, value in headers if name == b"origin"]
+        if sites not in ([], [b"same-origin"]):
+            # A fresh top-level navigation (address bar or bookmark) has no initiator.
+            return (
+                scope["type"] == "http"
+                and scope["method"] in {"GET", "HEAD"}
+                and not origins
+                and sites == [b"none"]
+                and [value for name, value in headers if name == b"sec-fetch-mode"] == [b"navigate"]
+                and [value for name, value in headers if name == b"sec-fetch-dest"] == [b"document"]
+            )
         if origins:
             return origins == [self._public_origin]
         return scope["type"] == "http" and (

@@ -14,6 +14,7 @@ def main() -> None:
     serve.add_argument("--port", default=5190, type=int)
     args = parser.parse_args()
     if args.command == "serve":
+        from .hosted_identity import HostedIdentityGate
         from .web import approval_mode, create_app
 
         approval_mode()
@@ -23,8 +24,12 @@ def main() -> None:
         app = create_app(bind_host=host)
         # the lifespan holds this lock; checking first turns the traceback into one line
         try:
-            with app.store.serve_lock():
+            with app.app.state.store.serve_lock():
                 pass
         except RuntimeError as error:
             raise SystemExit(f"achilles: {error}") from None
-        uvicorn.run(app, host=host, port=args.port)
+        if isinstance(app, HostedIdentityGate):
+            # The gate needs the actual TCP peer, never Uvicorn's forwarded client.
+            uvicorn.run(app, host=host, port=args.port, proxy_headers=False, server_header=False)
+        else:
+            uvicorn.run(app, host=host, port=args.port)
