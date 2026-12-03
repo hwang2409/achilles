@@ -46,3 +46,10 @@ test("a tab that cannot answer shows the answers disabled with the reason, and a
   await act(async () => { fireEvent.click(approve); });
   expect(ui.queryByRole("alert")).toBeNull();
 });
+
+test("hosted approvals disclose host execution and offer no persistent grant", () => {
+  const { ui, button } = mount({ hosted: true, reason: null, decide: async () => {} });
+  expect(button("approve-always")).toBeNull();
+  expect(button("approve")).not.toBeNull();
+  expect(ui.getByText(/without an OS sandbox/)).toBeTruthy();
+});

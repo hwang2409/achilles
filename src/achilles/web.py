@@ -398,7 +398,7 @@ def create_app(bind_host: str | None = None) -> PageAuthMiddleware | HostedIdent
                 )
             }
             | {
-                "approval_mode": approval_mode(),
+                "approval_mode": "ask" if gateway is not None else approval_mode(),
                 "failing_jobs": failing,
             }
             | {

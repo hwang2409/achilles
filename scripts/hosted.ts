@@ -1,11 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { request } from "node:http";
 import { createConnection, createServer, type Server } from "node:net";
 import { userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ownedProcessMatches, processIdentity, type ProcessIdentity } from "./processOwnership";
+import { installHostedSettings } from "./hostedPolicy";
 import { zetaEnv } from "./zetaEnv";
 
 class HostedError extends Error {}
@@ -20,6 +22,9 @@ async function config() {
   const origin = env.ACHILLES_HOSTED_ORIGIN ?? "";
   const login = env.ACHILLES_HOSTED_LOGIN ?? "";
   const url = URL.parse(origin);
+  const provider = env.ACHILLES_HOSTED_PROVIDER ?? "";
+  const model = env.ACHILLES_HOSTED_MODEL ?? "";
+  if (![provider, model].every(value => /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(value))) throw badConfig();
   if (!isAbsolute(path) || !url || url.protocol !== "https:" || url.origin !== origin ||
       !/^[^\s,@]+@[^\s,@]+$/.test(login) || login.length > 254) throw badConfig();
   const ports = [env.ACHILLES_HOSTED_APP_PORT, env.ACHILLES_HOSTED_ZETA_PORT, env.ACHILLES_HOSTED_ZETA_WS_PORT].map(value => {
@@ -54,10 +59,10 @@ async function config() {
   const zetaBin = join(release, ".cache/zeta/.venv/bin");
   const appArgs = [join(appBin, "python"), join(appBin, "achilles"), "serve", "--host", loopback, "--port", String(app)];
   const zetaArgs = [join(zetaBin, "python"), join(zetaBin, "zeta"), "serve", "--port", String(control), "--ws", String(ws),
-    "--ws-discovery", discovery, "--ws-origin", `http://${loopback}:${app}`];
+    "--ws-discovery", discovery, "--ws-origin", `http://${loopback}:${app}`, "--provider", provider, "--model", model, "--no-yolo"];
   return {
     data, release, run, discovery, achillesHome, pages, childEnv, ports, appArgs, zetaArgs, origin, login, uid,
-    key: digest(JSON.stringify([release, data, ports, origin, login])),
+    key: digest(JSON.stringify([release, data, ports, origin, login, provider, model])),
     state: join(run, "state.json"), log: join(data, "last-event"),
   };
 }
@@ -199,6 +204,48 @@ async function stopChildren(children: ReturnType<typeof ownChild>[]) {
   return !groups.size;
 }
 
+async function waitReady(c: Config, signal: AbortSignal) {
+  const deadline = performance.now() + 30_000;
+  const unavailable = () => new HostedError("hosted readiness failed");
+  while (!signal.aborted && performance.now() < deadline) {
+    const status = await new Promise<boolean | undefined>((ok, fail) => {
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(1_000)]);
+      const probe = request({ host: loopback, port: c.ports[0], path: "/ready", signal: timeout,
+        headers: { "tailscale-user-login": c.login, origin: c.origin } }, async response => {
+        try {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          for await (const chunk of response) {
+            size += chunk.length;
+            if (size > 1024) throw unavailable();
+            chunks.push(chunk);
+          }
+          const body = JSON.parse(Buffer.concat(chunks).toString());
+          const ready = body.ready;
+          if (typeof ready !== "boolean" || response.statusCode !== (ready ? 200 : 503) ||
+              !["connected", "unavailable"].includes(body.zeta) ||
+              !["attached", "unavailable"].includes(body.fixed_session) ||
+              !["supported", "unavailable"].includes(body.interaction) ||
+              !["off", "joining", "live", "reconnecting", "degraded", "closed"].includes(body.relay) ||
+              body.identity !== "configured" || !["available", "degraded"].includes(body.page_build_cleanup) ||
+              !["available", "degraded"].includes(body.pages) ||
+              ready !== (body.zeta === "connected" && body.fixed_session === "attached" &&
+                body.interaction === "supported" && body.relay === "live")) throw unavailable();
+          ok(ready);
+        } catch { fail(unavailable()); }
+      });
+      probe.on("error", (error: NodeJS.ErrnoException) => {
+        if (error.code === "ECONNREFUSED" || timeout.aborted) ok(undefined);
+        else fail(unavailable());
+      });
+      probe.end();
+    });
+    if (status) return;
+    await Bun.sleep(100);
+  }
+  throw unavailable();
+}
+
 async function supervise(c: Config) {
   process.umask(0o077);
   try { await mkdir(c.run, { mode: 0o700 }); } catch (error) {
@@ -208,6 +255,7 @@ async function supervise(c: Config) {
   const runtime = await lstat(c.run);
   let finish!: (reason: "stop" | "child-exit") => void;
   const done = new Promise<"stop" | "child-exit">(ok => { finish = ok; });
+  const readiness = new AbortController();
   const stop = () => finish("stop");
   const control = createServer(socket => { stop(); socket.end("stopping\n"); });
   const state: State = { key: c.key, socket: randomBytes(8).toString("hex"), processes: [] };
@@ -221,6 +269,8 @@ async function supervise(c: Config) {
     state.processes.push(snapshot(await group.started()));
   }
   try {
+    try { await installHostedSettings(c.release, c.childEnv.ZETA_HOME, c.uid); }
+    catch { throw new HostedError("hosted policy unavailable or invalid"); }
     for (const port of c.ports) {
       const server = createServer(socket => socket.destroy());
       try { await listen(server, port); } catch { throw new HostedError("hosted loopback port is unavailable"); }
@@ -243,13 +293,17 @@ async function supervise(c: Config) {
       ...c.childEnv, ACHILLES_ZETA_DISCOVERY: c.discovery, ACHILLES_HOSTED_ORIGIN: c.origin, ACHILLES_HOSTED_LOGIN: c.login,
       ACHILLES_HOSTED_ZETA_ORIGIN: `http://${loopback}:${c.ports[0]}`,
     });
-    await listen(control, socketPath(c, state));
-    await event(c, "running (processes only)");
-    await publish(c.state, JSON.stringify(state));
+    const startup = await Promise.race([waitReady(c, readiness.signal).then(() => "ready" as const), done]);
+    if (startup === "ready") {
+      await listen(control, socketPath(c, state));
+      await publish(c.state, JSON.stringify(state));
+      await event(c, "running");
+    }
     const outcome = await done;
     reason = outcome === "stop" ? "stopped" : "hosted child exited";
     if (outcome !== "stop") throw new HostedError(reason);
   } finally {
+    readiness.abort();
     control.close();
     try {
       if (!await stopChildren(children)) {
@@ -303,7 +357,7 @@ async function main() {
   if (action === "run") return await supervise(c);
   const state = await readState(c);
   if (action === "stop" && state) await requestStop(socketPath(c, state));
-  console.log(!state ? "stopped" : action === "stop" ? "stopping" : "running (processes only)");
+  console.log(!state ? "stopped" : action === "stop" ? "stopping" : "running");
 }
 
 if (import.meta.main) {
