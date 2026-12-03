@@ -103,4 +103,18 @@ def recover_page_subprocesses(root: Path) -> PageSubprocessRecovery:
     docker = shutil.which("docker")
     if docker is None:
         return PageSubprocessRecovery(0, False)
+    # Probe capability before listing candidates. Once listing starts, any
+    # error makes it unsafe to assume there are no orphaned builds.
+    try:
+        probe = subprocess.run(
+            [docker, "info", "--format", "{{.ServerVersion}}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return PageSubprocessRecovery(0, False)
+    if probe.returncode:
+        return PageSubprocessRecovery(0, False)
     return PageSubprocessRecovery(_remove_builds(docker, _build_labels(root)), True)

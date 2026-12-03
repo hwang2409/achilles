@@ -37,6 +37,8 @@ def test_docker_refuses_entire_set_before_removing_any(defect, monkeypatch, tmp_
     calls = []
 
     def docker(args, **_):
+        if args[1] == "info":
+            return _docker_reply(args)
         calls.append(args)
         if args[2] == "ls":
             assert set(args[7::2]) == {
@@ -77,6 +79,8 @@ def test_concurrent_docker_removal_accepts_only_exact_missing_id(monkeypatch, tm
     removed = []
 
     def docker(args, **_):
+        if args[1] == "info":
+            return _docker_reply(args)
         if args[2] == "ls":
             return _docker_reply(args, cid.encode())
         if args[2] == "inspect":
@@ -104,6 +108,27 @@ def test_concurrent_docker_removal_accepts_only_exact_missing_id(monkeypatch, tm
 def test_missing_docker_reports_only_build_cleanup_unavailable(monkeypatch, tmp_path):
     monkeypatch.setattr(owned.shutil, "which", lambda _: None)
     assert owned.recover_page_subprocesses(tmp_path) == owned.PageSubprocessRecovery(0, False)
+
+
+@pytest.mark.parametrize("available", [False, True])
+def test_docker_availability_is_degraded_but_listing_failure_is_fatal(
+    available, monkeypatch, tmp_path
+):
+    calls = []
+
+    def docker(args, **_):
+        calls.append(args[1:3])
+        return _docker_reply(args, code=0 if available and args[1] == "info" else 1)
+
+    monkeypatch.setattr(owned.shutil, "which", lambda _: "/synthetic/docker")
+    monkeypatch.setattr(owned.subprocess, "run", docker)
+    if available:
+        with pytest.raises(owned.PageSubprocessCleanupError, match="page_build_cleanup_failed"):
+            owned.recover_page_subprocesses(tmp_path)
+        assert calls == [["info", "--format"], ["container", "ls"]]
+    else:
+        assert owned.recover_page_subprocesses(tmp_path) == owned.PageSubprocessRecovery(0, False)
+        assert calls == [["info", "--format"]]
 
 
 def test_restart_removes_only_its_hard_killed_page_build(monkeypatch, tmp_path):
