@@ -6,6 +6,7 @@
 .transcript [data-part="timeline"] { padding-block: var(--s-24) var(--s-16); background: var(--g-2); font: var(--text-reading) / var(--leading-reading) var(--font-ui); font-variant-ligatures: normal; }
 /* virtual rows are absolutely placed and ignore the timeline padding, so each row takes the reading column itself */
 .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: min(var(--reading), calc(100% - var(--s-48))); margin-inline: auto; }
+.transcript .relay-senders { margin: 0 0 var(--s-4); color: var(--fg-2); font: var(--text-small) / var(--leading-ui) var(--font-ui); overflow-wrap: anywhere; }
 .transcript [data-part="timeline-frame"] :focus-visible { outline: var(--rule) solid var(--focus); outline-offset: var(--s-2); }
 .transcript ::selection { background: var(--g-4); color: var(--fg-0); }
 
