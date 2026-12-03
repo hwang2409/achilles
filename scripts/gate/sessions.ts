@@ -28,8 +28,8 @@ const within = <T>(work: Promise<T>, label: string) =>
 const routeTo = (page: Page, discovery: Discovery) =>
   page.route("**/api/zeta/discovery", async (route) => route.fulfill({ json: { ...await (await route.fetch()).json(), ...discovery } }));
 
-/** Zeta admits 16 session-holding controllers. A tab past the cap reads the chat with a reason and Take control; once a
- * controller leaves, Take control makes it write without a reload. */
+/** Zeta admits 16 controller connections, even if they hold no session. A tab past the cap reads the chat with a
+ * reason and Take control; once a controller leaves, Take control makes it write without a reload. */
 export async function gateCapacity(gate: Gate, discovery: Discovery) {
   const holder = await gate.tab();
   const reader = await gate.tab();
@@ -38,20 +38,12 @@ export async function gateCapacity(gate: Gate, discovery: Discovery) {
     for (const page of [holder, reader]) await routeTo(page, discovery);
     await holder.goto(gate.origin);
     const id = await chatTab(holder).create("capacity chat");
-    for (;;) {
-      if (fillers.length >= 16) throw new Error("zeta admitted more than sixteen session-holding controllers");
+    for (let i = 0; i < 15; i++) {
       const filler = createClient(await within(webSocketTransport(discovery.url, ["zeta.v1", `zeta.bearer.${discovery.controller_token}`]), "filler connect"));
-      try { await within(filler.hello(["multi_controller"], "controller"), "filler hello"); }
-      catch (error) {
-        filler.close();
-        if ((error as { code?: unknown }).code === -32001) break;
-        throw error;
-      }
       fillers.push(filler);
-      await within(filler.request("new_session", {}), "filler new_session");
+      await within(filler.hello(["multi_controller"], "controller"), "filler hello");
     }
-    if (!fillers.length) throw new Error("no controller slot was left for the fillers");
-    console.log(`capacity: ${fillers.length} session-holding controllers filled zeta next to the chat tab`);
+    console.log(`capacity: ${fillers.length} sessionless controllers filled zeta next to the chat tab`);
     const tab = chatTab(reader);
     await reader.goto(`${gate.origin}/chats/${id}`);
     await tab.status.getByRole("status").getByText("Read-only · zeta is full", { exact: true }).waitFor();

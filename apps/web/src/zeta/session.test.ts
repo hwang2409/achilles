@@ -196,6 +196,16 @@ describe("loadSession", () => {
     expect(users.map((event) => [event.text, event.delivery_status])).toEqual(expected);
   });
 
+  test("loads a wake-started chat without treating its turn metadata as a transcript row", async () => {
+    const wake = { id: "wake", role: "system", event: "turn_start", data: { turn: 1, turn_id: "wake", cause: [{ kind: "pending_prompt", prompt_id: "prompt" }] } };
+    const reply = { id: "reply", role: "assistant", content: [{ type: "text", text: "wake reply" }] };
+    const { client, snapshots } = replayClient((method) => method === "status" ? stopped("completed") : joined("idle", [wake, reply]));
+    await loadSession(client, "s");
+    expect(snapshots[0]).not.toContainEqual(expect.objectContaining({ type: "error" }));
+    expect(JSON.stringify(snapshots[0])).toContain("wake reply");
+    expect(snapshots[0]?.at(-1)).toEqual({ type: "run_end" });
+  });
+
   test("joins again after a stale join", async () => {
     let joins = 0;
     const { client } = replayClient((method) => {
