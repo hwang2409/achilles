@@ -46,6 +46,22 @@ function firstUserText(store: SessionLease["store"]) {
   return "";
 }
 
+async function openFixedInteraction(socket: ZetaClient, id: string, signal: AbortSignal) {
+  if (!["multi_controller", "session_replay_seq", "shared_session_interaction"].every((feature) => supportsFeature(socket, feature)) ||
+      !supportsRequest(socket, "session_interaction_join")) {
+    throw new Error("this zeta cannot open the hosted chat for interaction.");
+  }
+  const lease = await socket.openSessionReplay(id, { interaction: true, signal });
+  if (lease.state.replay.phase === "joined") return lease;
+  lease.release();
+  throw new Error("this zeta did not grant interaction for the hosted chat.");
+}
+
+type SessionSettings = { name: string | null; approvalMode?: string | null; model: string | null; pending: boolean; rebind: boolean; cwd: string | null };
+const rowSettings = (row: ChatRow | null, mode: string | null): SessionSettings => ({
+  name: row?.title ?? row?.first_title ?? null, approvalMode: mode, model: null, pending: false, rebind: false, cwd: null,
+});
+
 /** One per tab/connection. The caller selects (or clears) a target and disposes the owner, not the shared connection. */
 export function createActiveChatOwner(connection: Connection, { fetcher = fetch, clock = globalThis }: Options = {}) {
   let snapshot: ActiveChatSnapshot = { phase: "idle" };
@@ -87,7 +103,7 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
 
   async function open(socket: ZetaClient, target: Target, writer: boolean, retries: number, signal: AbortSignal) {
     let sessionId = target.sessionId ?? undefined;
-    const fixed = !!sessionId && sessionId === connection.fixedSessionId;
+    const fixedId = sessionId === connection.fixedSessionId ? sessionId : undefined;
     const pending: { lease?: SessionLease } = {};
     const current = () => !signal.aborted;
     const liveSocket = socketLifetime.signal;
@@ -95,6 +111,36 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
     const slow = clock.setTimeout(() => { if (current()) publish({ phase: "loading", slow: true, previous: previous() }); }, ATTACH_SLOW_MS);
     signal.addEventListener("abort", () => clock.clearTimeout(slow), { once: true });
     let known: ChatRow | null = null;
+    const openLease = async (page: Page, id: string, acquire: () => Promise<SessionLease>) => {
+      release();
+      try { pending.lease = await acquire(); }
+      catch (error) {
+        signal.throwIfAborted();
+        const code = (error as { data?: { code?: string } } | null)?.data?.code;
+        if (code !== "session_not_found" && code !== "session_out_of_scope") throw error;
+        if (target.sessionId) finish({ phase: "missing", pageId: page.id, sessionId: id, ...(code === "session_out_of_scope" && { otherProject: true }) });
+        return null;
+      }
+      return pending.lease;
+    };
+    const retain = (page: Page, id: string, lease: SessionLease, row: ChatRow | null, access: Ready["access"], session: SessionSettings, settingsUnknown: boolean) => {
+      const userTitled = Boolean(row?.titled_by_user);
+      const historyTitle = row && !userTitled && !(row.message_sent && (row.title || row.first_title)) ? cutTitle(firstUserText(lease.store)) : "";
+      const autoTitle = session.name?.trim() || (userTitled ? "" : row?.title?.trim()) || row?.first_title?.trim() || historyTitle || "new chat";
+      const title = userTitled ? row?.title?.trim() || autoTitle : autoTitle;
+      const controlled = access === "controller";
+      const ready: Ready = {
+        phase: "ready", pageId: page.id, sessionId: id, store: lease.store, access, title, autoTitle,
+        sent: row?.message_sent ?? false, cwd: session.cwd, model: session.model, settingsUnknown,
+        rebind: session.rebind, approvalMode: session.approvalMode, pendingApprovalMode: session.pending ? "ask" : null,
+        canWrite: controlled && !session.rebind && !session.pending,
+      };
+      const opened = retained = { lease, ready, lastState: row?.last_state };
+      stale = null;
+      delete pending.lease;
+      pinned = id;
+      return { opened, userTitled, historyTitle };
+    };
     const attach = async (page: Page) => {
       signal.throwIfAborted();
       const selected = target.sessionId ? known ?? await findChatRow(fetcher, { sessionId: target.sessionId }, signal) : null;
@@ -102,11 +148,20 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         finish({ phase: "missing", pageId: page.id, sessionId: target.sessionId });
         return;
       }
+      const serverMode = page.approval_mode ?? null;
+      if (fixedId) {
+        signal.throwIfAborted();
+        const id = fixedId;
+        const lease = await openLease(page, id, () => openFixedInteraction(socket, id, signal));
+        if (!lease) return;
+        signal.throwIfAborted();
+        publish(retain(page, id, lease, selected, "controller", rowSettings(selected, serverMode), true).opened.ready);
+        return;
+      }
       const pane = target.sessionId || target.fresh ? [] : await paneChatRows(fetcher, page, signal);
       const ids = target.sessionId ? [target.sessionId] : pane.map((row) => row.session_id);
-      const serverMode = page.approval_mode ?? null;
-      const auth = writer && !fixed && [...ids].some(Boolean) ? await credentialOf(page, signal) : null;
-      if (writer && !fixed) {
+      const auth = writer && ids.some(Boolean) ? await credentialOf(page, signal) : null;
+      if (writer) {
         signal.throwIfAborted();
         await reclaimHeld(socket, target.sessionId ?? null, async (id) => {
           const row = await findChatRow(fetcher, { sessionId: id }, liveSocket);
@@ -123,9 +178,7 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         const row = selected ?? pane.find((chat) => chat.session_id === id) ?? null;
         signal.throwIfAborted();
         let access: Ready["access"] = writer ? "controller" : "observer";
-        let session: { name: string | null; approvalMode?: string | null; model: string | null; pending: boolean; rebind: boolean; cwd: string | null } = {
-          name: row?.title ?? row?.first_title ?? null, approvalMode: serverMode, model: null, pending: false, rebind: false, cwd: null,
-        };
+        let session = rowSettings(row, serverMode);
         if (auth !== null) {
           try { session = await openHomeSession(socket, id, auth, page.workspace, serverMode, current, target.sessionId ? retries : 0); }
           catch (error) {
@@ -141,57 +194,24 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         }
         signal.throwIfAborted();
         // Resume (when allowed) must precede Fulcrum's history-and-subscribe join.
-        release();
-        let lease: SessionLease;
-        try {
-          if (fixed) {
-            if (!supportsFeature(socket, "multi_controller") || !supportsFeature(socket, "session_replay_seq") ||
-                !supportsFeature(socket, "shared_session_interaction") || !supportsRequest(socket, "session_interaction_join")) {
-              throw new Error("this zeta cannot open the hosted chat for interaction.");
-            }
-            const interaction = await socket.openSessionReplay(id, { interaction: true, signal });
-            if (interaction.state.replay.phase !== "joined") {
-              interaction.release();
-              throw new Error("this zeta did not grant interaction for the hosted chat.");
-            }
-            lease = interaction;
-          } else lease = await loadSession(socket, id, current);
+        const lease = await openLease(page, id, () => loadSession(socket, id, current));
+        if (!lease) {
+          if (target.sessionId) return;
+          continue;
         }
-        catch (error) {
-          signal.throwIfAborted();
-          const code = (error as { data?: { code?: string } } | null)?.data?.code;
-          if (code !== "session_not_found" && code !== "session_out_of_scope") throw error;
-          if (!target.sessionId) continue;
-          finish({ phase: "missing", pageId: page.id, sessionId: id, ...(code === "session_out_of_scope" && { otherProject: true }) });
-          return;
-        }
-        pending.lease = lease;
         signal.throwIfAborted();
-        let settingsUnknown = fixed || access === "controlled_elsewhere";
+        let settingsUnknown = access === "controlled_elsewhere";
         if (access === "observer") {
           const observed = await socket.request("session_settings", { session_id: id }).catch(() => null) as { model?: string; approval_mode?: string | null } | null;
           signal.throwIfAborted();
           settingsUnknown = observed === null;
           session = { ...session, approvalMode: serverMode === "ask" ? "ask" : observed?.approval_mode ?? serverMode, model: observed?.model ?? null };
         }
-        const userTitled = Boolean(row?.titled_by_user);
-        const historyTitle = row && !userTitled && !(row.message_sent && (row.title || row.first_title)) ? cutTitle(firstUserText(lease.store)) : "";
-        const autoTitle = session.name?.trim() || (userTitled ? "" : row?.title?.trim()) || row?.first_title?.trim() || historyTitle || "new chat";
-        const title = userTitled ? row?.title?.trim() || autoTitle : autoTitle;
-        const controlled = access === "controller";
-        const ready: Ready = {
-          phase: "ready", pageId: page.id, sessionId: id, store: lease.store, access, title, autoTitle,
-          sent: row?.message_sent ?? false, cwd: session.cwd, model: session.model, settingsUnknown,
-          rebind: session.rebind, approvalMode: session.approvalMode, pendingApprovalMode: session.pending ? "ask" : null,
-          canWrite: controlled && !session.rebind && !session.pending,
-        };
-        const opened = retained = { lease, ready, lastState: row?.last_state };
-        stale = null;
-        delete pending.lease;
-        pinned = id;
-        if (controlled && !fixed) {
+        const { opened, userTitled, historyTitle } = retain(page, id, lease, row, access, session, settingsUnknown);
+        const { ready } = opened;
+        if (access === "controller") {
           if (historyTitle) void patchChat(id, { first_message: historyTitle }, fetcher).catch(() => {});
-          if (!userTitled && session.name?.trim() && session.name.trim() !== row?.title?.trim()) void patchChat(id, { title }, fetcher).catch(() => {});
+          if (!userTitled && session.name?.trim() && session.name.trim() !== row?.title?.trim()) void patchChat(id, { title: ready.title }, fetcher).catch(() => {});
           holdAttached(id);
           void refreshParked(socket).catch(() => {});
           if (auth !== null && (ready.rebind || ready.pendingApprovalMode)) {
@@ -222,8 +242,8 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
       if (!pageKey) { finish({ phase: "missing", sessionId: target.sessionId! }); return; }
       const page = await readPage(pageKey, signal);
       signal.throwIfAborted();
-      if (fixed && !writer) throw new Error("this zeta cannot open the hosted chat for interaction.");
-      if (writer && !fixed && !supportsFeature(socket, "session_mcp_bindings")) throw new Error("this zeta does not support page tools");
+      if (fixedId && !writer) throw new Error("this zeta cannot open the hosted chat for interaction.");
+      if (writer && !fixedId && !supportsFeature(socket, "session_mcp_bindings")) throw new Error("this zeta does not support page tools");
       const prior = attaching.get(socket);
       // Retrying the same named chat does not swap sessions, so it can bypass its slow answer.
       const key = JSON.stringify([pageKey, target.sessionId]);

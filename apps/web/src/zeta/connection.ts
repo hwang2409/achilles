@@ -17,12 +17,14 @@ export type ConnectionState =
   | { phase: "dropped"; attempt: number; retryAt: number; lost: true }
   | { phase: "unresponsive" | "incompatible" | "controller_taken"; attempt: number; retryAt: number; lost: boolean };
 
+type AttemptFailure =
+  | { type: "auth_failed"; reason: "origin" | "rejected"; origins: string[] }
+  | { type: "not_running" | "unresponsive" | "incompatible" | "controller_taken" };
+
 export type ConnectionEvent =
   | { type: "attempt" }
   | { type: "connected"; authority: ZetaRole }
-  | { type: "not_running"; now: number }
-  | { type: "auth_failed"; reason: "origin" | "rejected"; origins: string[]; now: number }
-  | { type: "unresponsive" | "incompatible" | "controller_taken"; now: number }
+  | (AttemptFailure & { now: number })
   | { type: "closed"; now: number };
 
 /** The command that starts a server this page may connect to. The origin is exact: localhost and 127.0.0.1 differ. */
@@ -150,6 +152,23 @@ async function connectTransport(open: Promise<Transport>, role: ZetaRole, opened
   return client;
 }
 
+type OpenClient = (pending: (close: () => void) => void) => Promise<ZetaClient>;
+type OpenResult = { kind: "connected"; client: ZetaClient } | { kind: "busy" | "unresponsive" | "version_mismatch" | "rejected" };
+type PreparedTransport = {
+  openController: OpenClient;
+  openObserver?: OpenClient;
+  rejection: AttemptFailure;
+  joinProject?: (client: ZetaClient) => Promise<boolean>;
+};
+
+function prepareHosted(hosted: HostedTransport): PreparedTransport | AttemptFailure {
+  if (!hosted.fixedSessionId) return { type: "incompatible" };
+  return {
+    openController: (pending) => connectTransport(hosted.open(), "controller", pending, [...FEATURES, "shared_session_interaction"]),
+    rejection: { type: "unresponsive" },
+  };
+}
+
 /**
  * Finds the server through the dev-server handoff, connects, and reconnects with backoff after any failure or drop.
  * A fresh client per connection means a fresh store per session, so a reconnect rebuilds history instead of
@@ -180,7 +199,7 @@ export function createConnection({
   let generation = 0;
   let stopped = false;
   let retainedObserver = false;
-  let liveDiscovery: ZetaDiscovery | null = null;
+  let liveTransport: PreparedTransport | null = null;
   let moveTimer: unknown = null;
   let movesDone = false;
   let takingControl = false;
@@ -198,15 +217,14 @@ export function createConnection({
     if (timer !== null) clearTimer(timer);
     timer = setTimer(() => { timer = null; void attempt(); }, Math.max(0, ms));
   };
-  type OpenResult = { kind: "connected"; client: ZetaClient } | { kind: "busy" } | { kind: "unresponsive" } | { kind: "version_mismatch" } | { kind: "rejected" };
-  const openRole = async (discovery: ZetaDiscovery | null, role: ZetaRole): Promise<OpenResult> => {
+  const openRole = async (open: OpenClient): Promise<OpenResult> => {
     let timedOut = false;
     let closePending = () => {};
     let connectTimeout: unknown = null;
     const pending = (close: () => void) => { closePending = close; };
     try {
       const opened = await Promise.race([
-        (hosted ? connectTransport(hosted.open(), role, pending, [...FEATURES, "shared_session_interaction"]) : connect(discovery!, role, pending)).then((value) => { if (timedOut) value.close(); return value; }),
+        open(pending).then((value) => { if (timedOut) value.close(); return value; }),
         new Promise<never>((_, reject) => { connectTimeout = setTimer(() => { timedOut = true; closePending(); reject(new Error("hello timeout")); }, helloTimeoutMs); }),
       ]);
       return { kind: "connected", client: opened };
@@ -215,13 +233,6 @@ export function createConnection({
       const kind = error instanceof ZetaError ? error.kind : "connect_failed";
       return { kind: kind === "busy" || kind === "version_mismatch" ? kind : "rejected" };
     } finally { if (connectTimeout !== null) clearTimer(connectTimeout); }
-  };
-  // every attempt tries controller first, so a tab that fell back to observer is a controller again once a slot is free.
-  // the observer fallback is only a safety net for a full zeta.
-  const negotiateRole = async (discovery: ZetaDiscovery | null, current: () => boolean): Promise<{ opened: OpenResult; authority: ZetaRole }> => {
-    const opened = await openRole(discovery, "controller");
-    if (hosted || opened.kind !== "busy" || !current()) return { opened, authority: "controller" };
-    return { opened: await openRole(discovery, "observer"), authority: "observer" };
   };
   // before "connected", so the first new_session already joins the pages project. fulcrum tells only the close listeners
   // present at close time, so listen before the await: `false` means the socket closed during the call.
@@ -240,10 +251,39 @@ export function createConnection({
     }, MOVE_DELAY_MS);
     return !dropped;
   };
-  const adopt = (next: ZetaClient, discovery: ZetaDiscovery | null, authority: ZetaRole) => {
+  const prepareDirect = async (current: () => boolean): Promise<PreparedTransport | AttemptFailure | null> => {
+    const discovery = await discover().catch(() => null);
+    if (!current()) return null;
+    if (!discovery) return { type: "not_running" };
+    if (!("url" in discovery)) {
+      start = discovery.start;
+      return { type: "not_running" };
+    }
+    const rejected = { type: "auth_failed", reason: "rejected" } as const;
+    try { port = Number(new URL(discovery.url).port) || port; }
+    catch { return { ...rejected, origins: [] }; }
+    // An origin the allowlist lacks fails at the upgrade with no detail, so name it before trying.
+    if (discovery.origins.length && !discovery.origins.includes(origin))
+      return { type: "auth_failed", reason: "origin", origins: discovery.origins };
+    return {
+      openController: (pending) => connect(discovery, "controller", pending),
+      openObserver: (pending) => connect(discovery, "observer", pending),
+      rejection: { ...rejected, origins: discovery.origins },
+      joinProject: (next) => joinProject(next, discovery),
+    };
+  };
+  const prepare = hosted ? () => prepareHosted(hosted) : prepareDirect;
+  const negotiateRole = async (transport: PreparedTransport, current: () => boolean) => {
+    const opened = await openRole(transport.openController);
+    // Only the direct adapter can fall back to observer when all controller slots are full.
+    if (transport.openObserver && opened.kind === "busy" && current())
+      return { opened: await openRole(transport.openObserver), authority: "observer" as const };
+    return { opened, authority: "controller" as const };
+  };
+  const adopt = (next: ZetaClient, transport: PreparedTransport, authority: ZetaRole) => {
     const previous = client;
     client = next;
-    liveDiscovery = discovery;
+    liveTransport = transport;
     previous?.close();
     (next as ZetaClient & { authority?: ZetaRole }).authority = authority;
     next.onClose(() => {
@@ -259,35 +299,21 @@ export function createConnection({
     const mine = ++generation;
     send({ type: "attempt" });
     const current = () => mine === generation && !stopped;
-    let discovery: ZetaDiscovery | null = null;
-    if (hosted) {
-      if (!hosted.fixedSessionId) return send({ type: "incompatible", now: now() });
-    } else {
-      const result = await discover().catch(() => null);
-      if (!current()) return;
-      if (result && !("url" in result)) start = result.start;
-      if (!result || !("url" in result)) return send({ type: "not_running", now: now() });
-      discovery = result;
-      try { port = Number(new URL(discovery.url).port) || port; }
-      catch { return send({ type: "auth_failed", reason: "rejected", origins: [], now: now() }); }
-      // An origin the allowlist lacks fails at the upgrade with no detail, so name it before trying.
-      if (discovery.origins.length && !discovery.origins.includes(origin))
-        return send({ type: "auth_failed", reason: "origin", origins: discovery.origins, now: now() });
-    }
-    const { opened, authority } = await negotiateRole(discovery, current);
+    const transport = await prepare(current);
+    if (!current() || !transport) return;
+    if ("type" in transport) return send({ ...transport, now: now() });
+    const { opened, authority } = await negotiateRole(transport, current);
     if (!current()) return opened.kind === "connected" ? opened.client.close() : undefined;
     // both the controller and the observer hello were refused: zeta has no free slot of either kind
     if (opened.kind === "busy") return send({ type: "controller_taken", now: now() });
     if (opened.kind === "unresponsive") return send({ type: "unresponsive", now: now() });
     // -32002 "protocol_mismatch": the only case that is a real version mismatch.
     if (opened.kind === "version_mismatch") return send({ type: "incompatible", now: now() });
-    if (opened.kind === "rejected" && hosted) return send({ type: "unresponsive", now: now() });
-    // The process runs and the origin is allowed, so a refused upgrade means the token was refused.
-    if (opened.kind === "rejected") return send({ type: "auth_failed", reason: "rejected", origins: discovery?.origins ?? [], now: now() });
-    const open = !discovery || authority !== "controller" || await joinProject(opened.client, discovery);
+    if (opened.kind !== "connected") return send({ ...transport.rejection, now: now() });
+    const open = authority !== "controller" || !transport.joinProject || await transport.joinProject(opened.client);
     if (!current()) return opened.client.close();
     if (!open) return send({ type: "closed", now: now() });
-    adopt(opened.client, discovery, authority);
+    adopt(opened.client, transport, authority);
   };
   void attempt();
   const connection: Connection = {
@@ -295,7 +321,7 @@ export function createConnection({
     get client() { return client; },
     fixedSessionId: hosted?.fixedSessionId ?? null,
     selectInteraction(active) {
-      if (!hosted || stopped || active === interaction) return;
+      if (!connection.fixedSessionId || stopped || active === interaction) return;
       interaction = active;
       // An interaction join needs an unattached controller; leaving must revoke the participant lease.
       const previous = client;
@@ -325,13 +351,13 @@ export function createConnection({
       if (stopped || takingControl) return null;
       if (state.phase === "connected" && state.authority === "controller") return null;
       // the banner can show while the observer socket reconnects: a click then says so instead of doing nothing
-      if (state.phase !== "connected" || !client || !liveDiscovery) return TAKEOVER_FAILED;
+      if (state.phase !== "connected" || !client || !liveTransport) return TAKEOVER_FAILED;
       const observer = client;
-      const discovery = liveDiscovery;
+      const transport = liveTransport;
       takingControl = true;
       // Keep the live observer until a controller handshake actually succeeds.
-      const opened = await openRole(discovery, "controller");
-      const open = opened.kind !== "connected" || await joinProject(opened.client, discovery);
+      const opened = await openRole(transport.openController);
+      const open = opened.kind !== "connected" || !transport.joinProject || await transport.joinProject(opened.client);
       takingControl = false;
       if (stopped || client !== observer) {
         if (opened.kind === "connected") opened.client.close();
@@ -341,7 +367,7 @@ export function createConnection({
       if (opened.kind !== "connected") return opened.kind === "busy" ? refusedReason(now()) : TAKEOVER_FAILED;
       // the controller socket closed during project_init: keep the working observer
       if (!open) return TAKEOVER_FAILED;
-      adopt(opened.client, discovery, "controller");
+      adopt(opened.client, transport, "controller");
       return null;
     },
     stop() {
