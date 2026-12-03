@@ -129,8 +129,8 @@ test("hosted allowlists child env and keeps state and logs bounded; dev and host
           ...common, ACHILLES_ZETA_DISCOVERY: discovery, ACHILLES_HOSTED_ZETA_ORIGIN: `http://127.0.0.1:${f.env.ACHILLES_HOSTED_APP_PORT}`,
           ACHILLES_HOSTED_ORIGIN: f.env.ACHILLES_HOSTED_ORIGIN, ACHILLES_HOSTED_LOGIN: f.env.ACHILLES_HOSTED_LOGIN,
         });
-        expect(child.argv).toEqual(bin === "zeta" ? ["serve", "--port", f.env.ACHILLES_HOSTED_ZETA_PORT, "--ws", f.env.ACHILLES_HOSTED_ZETA_WS_PORT,
-          "--ws-discovery", discovery, "--ws-origin", `http://127.0.0.1:${f.env.ACHILLES_HOSTED_APP_PORT}`, "--provider", "codex", "--model", "synthetic-model", "--no-yolo"] :
+        expect(child.argv).toEqual(bin === "zeta" ? ["--no-yolo", "serve", "--port", f.env.ACHILLES_HOSTED_ZETA_PORT, "--ws", f.env.ACHILLES_HOSTED_ZETA_WS_PORT,
+          "--ws-discovery", discovery, "--ws-origin", `http://127.0.0.1:${f.env.ACHILLES_HOSTED_APP_PORT}`, "--provider", "codex", "--model", "synthetic-model"] :
           ["serve", "--host", "127.0.0.1", "--port", f.env.ACHILLES_HOSTED_APP_PORT]);
         artifacts.push(JSON.stringify(child.argv));
       }
