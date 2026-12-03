@@ -1,0 +1,30 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { root, zeta, zetaRef } from "./harness";
+
+const pinned = Bun.spawnSync(["git", "-C", zeta, "rev-parse", "HEAD"]);
+const clean = Bun.spawnSync(["git", "-C", zeta, "diff", "--quiet", "HEAD", "--"]);
+if (pinned.exitCode || pinned.stdout.toString().trim() !== zetaRef || clean.exitCode)
+  throw new Error("hosted a2 requires a clean pinned zeta checkout");
+const temp = await mkdtemp(join(tmpdir(), "ach-a2-"));
+try {
+  const child = Bun.spawn(["uv", "run", "--with", zeta, "python", "scripts/gate/hosted-a2.py"], {
+    cwd: root,
+    env: {
+      PATH: process.env.PATH,
+      HOME: temp,
+      XDG_DATA_HOME: join(temp, "xdg"),
+      ZETA_HOME: join(temp, "zeta"),
+      ZETA_ACCOUNT_HOME: join(temp, "accounts"),
+      ACHILLES_HOME: join(temp, "achilles"),
+      PYTHONPATH: `${zeta}:${join(zeta, "src")}`,
+      PYTHONDONTWRITEBYTECODE: "1",
+      HOSTED_A2_ZETA: zeta,
+    },
+    stdout: "inherit", stderr: "inherit",
+  });
+  if (await child.exited !== 0) throw new Error("hosted a2 gate failed");
+} finally {
+  await rm(temp, { recursive: true, force: true });
+}

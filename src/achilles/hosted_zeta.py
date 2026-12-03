@@ -1,0 +1,509 @@
+"""Private Zeta controller lifecycle and hosted WebSocket transport."""
+
+import asyncio
+import json
+import logging
+import os
+import re
+import secrets
+import stat
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from starlette.websockets import WebSocket, WebSocketDisconnect
+from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
+
+_LIMIT = 1 << 20
+_ID = re.compile(r"[0-9a-f]{32}")
+_POINTER = "fixed-session.json"
+_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+_RELAY_STATES = {"off", "joining", "live", "reconnecting", "degraded", "closed"}
+_FEATURES = [
+    "multi_controller",
+    "session_cwd",
+    "resume_attach",
+    "approval_reconnect",
+    "turn_reconnect",
+]
+_TRANSPORT_FAILURE = (OSError, WebSocketException, TimeoutError)
+
+# Even DEBUG must not log handshake headers, frame bodies or close reasons.
+_WIRE_LOG = logging.Logger(__name__ + ".wire")
+_WIRE_LOG.addHandler(logging.NullHandler())
+
+
+class _Invalid(ValueError):
+    pass
+
+
+class _RPCError(_Invalid):
+    def __init__(self, code):
+        self.code = code
+
+
+def _unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise _Invalid
+    return obj
+
+
+def _invalid_constant(_):
+    raise _Invalid
+
+
+def _object(raw):
+    value = json.loads(raw, object_pairs_hook=_unique, parse_constant=_invalid_constant)
+    if not isinstance(value, dict):
+        raise _Invalid
+    return value
+
+
+def _private(meta, test, mode):
+    if not test(meta.st_mode) or stat.S_IMODE(meta.st_mode) != mode or meta.st_uid != os.getuid():
+        raise _Invalid
+
+
+def _private_json(path, limit, *, dir_fd=None):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    with os.fdopen(fd, "rb") as stream:
+        meta = os.fstat(stream.fileno())
+        _private(meta, stat.S_ISREG, 0o600)
+        if meta.st_nlink != 1 or meta.st_size > limit:
+            raise _Invalid
+        raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise _Invalid
+        return _object(raw)
+
+
+@contextmanager
+def _pointer_dir(home, expected):
+    root = os.open(home, _DIRECTORY)
+    try:
+        _private(os.fstat(root), stat.S_ISDIR, 0o700)
+        fresh = False
+        if expected is None:
+            try:
+                os.mkdir("hosted", 0o700, dir_fd=root)
+                os.fsync(root)
+                fresh = True
+            except FileExistsError:
+                pass
+        fd = os.open("hosted", _DIRECTORY, dir_fd=root)
+        try:
+            _private(os.fstat(fd), stat.S_ISDIR, 0o700)
+            # An existing directory without its pointer is not a first start.
+            try:
+                fixed = None if fresh else _read_pointer(fd)
+            except OSError:
+                raise _Invalid from None
+            if expected is not None and fixed != expected:
+                raise _Invalid
+            yield fd, fixed
+        finally:
+            os.close(fd)
+    finally:
+        os.close(root)
+
+
+def _read_pointer(fd):
+    doc = _private_json(_POINTER, 256, dir_fd=fd)
+    if doc.keys() != {"version", "session_id"} or type(doc["version"]) is not int:
+        raise _Invalid
+    if doc["version"] != 1 or not _valid_id(doc["session_id"]):
+        raise _Invalid
+    return doc["session_id"]
+
+
+def _valid_id(value):
+    return isinstance(value, str) and _ID.fullmatch(value) is not None
+
+
+def _project_session_id(result):
+    session = result.get("session")
+    if (
+        not isinstance(session, dict)
+        or not _valid_id(session.get("session_id"))
+        or not isinstance(session.get("project_id"), str)
+        or not session["project_id"]
+        or session.get("parent_session_id") is not None
+    ):
+        raise _Invalid
+    return session["session_id"]
+
+
+def _save_pointer(fd, session_id):
+    name = "." + secrets.token_hex(16)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    with os.fdopen(os.open(name, flags, 0o600, dir_fd=fd), "wb") as stream:
+        try:
+            stream.write(json.dumps({"version": 1, "session_id": session_id}).encode())
+            stream.flush()
+            os.fsync(stream.fileno())
+            # Publish atomically without ever overwriting another pointer.
+            os.link(name, _POINTER, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+        finally:
+            os.unlink(name, dir_fd=fd)
+    os.fsync(fd)
+
+
+def _denied(request, fixed):
+    method, params = request.get("method"), request.get("params")
+    if not isinstance(params, dict):
+        return False
+    text = params.get("text")
+    if method == "slash_run" and isinstance(text, str):
+        first = text.partition("\n")[0]
+        exact = first.split(maxsplit=1)[:1] == ["/relay-authority"]
+        # Zeta splits after the slash, so a space after it is the same command.
+        native = first.startswith("/") and first[1:].split(maxsplit=1)[:1] == ["relay-authority"]
+        if exact or native:
+            return True
+    target = params.get("session_id")
+    if not isinstance(target, str) or not target:
+        return False
+    # hello can claim an exact id; resume resolves prefixes >= 4, delete resolves any prefix.
+    return (
+        method == "hello"
+        and target == fixed
+        or method == "resume"
+        and len(target) >= 4
+        and fixed.startswith(target)
+        or method == "delete_session"
+        and fixed.startswith(target)
+    )
+
+
+def _request_id(value):
+    return value if type(value) in (str, int) else None
+
+
+def _error(request, code, message, data=None):
+    error = {"code": code, "message": message}
+    if data:
+        error["data"] = data
+    return {"jsonrpc": "2.0", "id": _request_id(request.get("id")), "error": error}
+
+
+def _downstream_frame(raw, private):
+    frame = _object(raw)
+    if any(marker in raw or marker in json.dumps(frame, ensure_ascii=False) for marker in private):
+        raise _Invalid
+    if "error" in frame:
+        upstream = frame["error"]
+        code = upstream.get("code") if isinstance(upstream, dict) else None
+        data = upstream.get("data") if isinstance(upstream, dict) else None
+        safe = {}
+        if isinstance(data, dict):
+            # Keep the discriminants clients use to recover, not upstream free text.
+            for key, values in (
+                (
+                    "code",
+                    (
+                        "session_controlled",
+                        "session_out_of_scope",
+                        "stale_history_snapshot",
+                        "stale_event_sequence",
+                        "host_binding_required",
+                        "content_not_found",
+                        "child_run_not_found",
+                    ),
+                ),
+                ("reason", ("resident_limit", "parked_limit")),
+                ("outcome", ("accepted", "dropped", "refused", "applied")),
+            ):
+                if data.get(key) in values:
+                    safe[key] = data[key]
+            if _valid_id(data.get("session_id")):
+                safe["session_id"] = data["session_id"]
+        frame = _error(frame, code if type(code) is int else -32000, "Zeta request failed", safe)
+        return json.dumps(frame)
+    params = frame.get("params")
+    if frame.get("method") == "event" and isinstance(params, dict):
+        if params.get("event") == "error":
+            error = params.get("error")
+            data = params.get("data")
+            # Account recovery uses the typed auth error and the provider hint.
+            auth = isinstance(error, dict) and error.get("code") == "auth_error"
+            provider = data.get("login_provider") if isinstance(data, dict) else None
+            params["error"] = {
+                "code": "auth_error" if auth else "unknown",
+                "message": "Account sign-in required." if auth else "Zeta request failed",
+            }
+            params["data"] = (
+                {"login_provider": provider} if provider in ("claude", "codex", "openai") else {}
+            )
+            return json.dumps(frame)
+        if params.get("event") == "project_inbox_health" and isinstance(params.get("data"), dict):
+            if params["data"].get("reason") is not None:
+                params["data"]["reason"] = "Project inbox unavailable"
+                return json.dumps(frame)
+    result = frame.get("result")
+    if isinstance(result, dict):
+        if result.get("server") == "zeta" and "protocol_version" in result and "notices" in result:
+            del result["notices"]
+            return json.dumps(frame)
+        relay = result.get("relay")
+        if isinstance(relay, dict) and relay.get("last_error") is not None:
+            relay["last_error"] = "Relay unavailable"
+            return json.dumps(frame)
+    return raw
+
+
+@dataclass(frozen=True)
+class HostedZetaStatus:
+    connected: bool = False
+    relay: str = "off"
+
+    @property
+    def ready(self) -> bool:
+        return self.connected and self.relay == "live"
+
+
+class _Resident:
+    def __init__(self, socket):
+        self.socket = socket
+        self.sequence = 0
+
+    async def request(self, method, **params):
+        self.sequence += 1
+        ident = self.sequence
+        async with asyncio.timeout(10):
+            await self.socket.send(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": ident,
+                        "method": method,
+                        "params": params,
+                    }
+                )
+            )
+            while True:
+                raw = await self.socket.recv()
+                if not isinstance(raw, str):
+                    raise _Invalid
+                frame = _object(raw)
+                if frame.get("id") != ident:
+                    continue
+                if isinstance(frame.get("error"), dict):
+                    raise _RPCError(frame["error"].get("code"))
+                result = frame.get("result")
+                if not isinstance(result, dict):
+                    raise _Invalid
+                return result
+
+
+class HostedZetaGateway:
+    def __init__(self, discovery: Path, home: Path, cwd: Path, origin: str):
+        self._discovery = discovery
+        self._home = home
+        self._cwd = cwd
+        self._origin = origin
+        self._fixed = None
+        self._health = HostedZetaStatus()
+        self._resident = None
+        self._bridges = set()
+        self._closing = False
+
+    def status(self) -> HostedZetaStatus:
+        return self._health
+
+    @asynccontextmanager
+    async def _connect(self):
+        doc = _private_json(self._discovery, 8192)
+        port = doc.get("port")
+        controller, observer = doc.get("controller_token"), doc.get("observer_token")
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise _Invalid
+        if not all(
+            isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_-]{16,256}", t)
+            for t in (controller, observer)
+        ):
+            raise _Invalid
+        url = f"ws://127.0.0.1:{port}"
+        async with connect(
+            url,
+            subprotocols=["zeta.v1", f"zeta.bearer.{controller}"],
+            origin=self._origin,
+            proxy=None,
+            compression=None,
+            max_size=_LIMIT,
+            max_queue=4,
+            open_timeout=2,
+            close_timeout=1,
+            logger=_WIRE_LOG,
+        ) as upstream:
+            if upstream.subprotocol != "zeta.v1":
+                raise _Invalid
+            yield upstream, (controller, observer, f"127.0.0.1:{port}", str(self._discovery))
+
+    async def start(self) -> None:
+        started = asyncio.get_running_loop().create_future()
+        self._resident = asyncio.create_task(self._run(started))
+        try:
+            if await started:
+                return
+        except BaseException:
+            await self.close()
+            raise
+        await self.close()
+        raise RuntimeError("hosted Zeta startup failed")
+
+    async def close(self) -> None:
+        self._closing = True
+        tasks = set(self._bridges)
+        if self._resident is not None:
+            tasks.add(self._resident)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._resident = None
+        self._health = HostedZetaStatus()
+
+    async def _run(self, started):
+        try:
+            # Do not reserve the first-start directory until Zeta is available.
+            deadline = asyncio.get_running_loop().time() + 15
+            while True:
+                try:
+                    async with self._connect() as (socket, _):
+                        resident = _Resident(socket)
+                        hello = await resident.request(
+                            "hello", protocol_version="1.2", features=_FEATURES
+                        )
+                        if not set(_FEATURES) <= set(
+                            hello.get("capabilities", {}).get("features", ())
+                        ):
+                            raise _Invalid
+                        with _pointer_dir(self._home, self._fixed) as (fd, fixed):
+                            if fixed is None:
+                                result = await resident.request("new_session", cwd=str(self._cwd))
+                                fixed = _project_session_id(result)
+                                _save_pointer(fd, fixed)
+                            else:
+                                result = await resident.request("resume", session_id=fixed)
+                                if _project_session_id(result) != fixed:
+                                    raise _Invalid
+                            self._fixed = fixed
+                        await self._authority(resident)
+                        while True:
+                            status = await resident.request("status", session_id=fixed)
+                            state = status.get("relay", {}).get("state")
+                            self._health = HostedZetaStatus(
+                                True, state if state in _RELAY_STATES else "off"
+                            )
+                            if not started.done():
+                                started.set_result(True)
+                            try:
+                                await asyncio.wait_for(socket.wait_closed(), 1)
+                            except TimeoutError:
+                                continue
+                            break
+                except _TRANSPORT_FAILURE:
+                    if not started.done() and asyncio.get_running_loop().time() >= deadline:
+                        return
+                finally:
+                    self._health = HostedZetaStatus()
+                await asyncio.sleep(0.25)
+        except (ValueError, TypeError, AttributeError, RecursionError):
+            # A bad pointer or incompatible resident response isn't a reason to create again.
+            pass
+        finally:
+            if not started.done():
+                started.set_result(False)
+
+    async def _authority(self, resident):
+        params = {"session_id": self._fixed}
+        async with asyncio.timeout(15):
+            while True:
+                try:
+                    result = await resident.request(
+                        "slash_run", **params, text="/relay-authority on"
+                    )
+                    break
+                except _RPCError as error:
+                    if error.code != -32004:
+                        raise
+                    await asyncio.sleep(0.25)
+        if result != {"kind": "output", "text": "relay authority: trusted_assignment"}:
+            raise _Invalid
+        settings = await resident.request("session_settings", **params)
+        if settings.get("relay_authority") != "trusted_assignment":
+            raise _Invalid
+
+    async def websocket(self, websocket: WebSocket) -> None:
+        # a4 owns the outer identity/origin gate. Until then this is loopback-only.
+        if self._closing or self._fixed is None or not self._health.connected:
+            await websocket.close(code=1013)
+            return
+        task = asyncio.current_task()
+        self._bridges.add(task)
+        code = 1011
+        try:
+            async with self._connect() as (upstream, private):
+                await websocket.accept()
+                code = await self._bridge(websocket, upstream, private)
+        except asyncio.CancelledError:
+            code = 1001
+            raise
+        except (
+            OSError,
+            WebSocketException,
+            TimeoutError,
+            ValueError,
+            RecursionError,
+            WebSocketDisconnect,
+        ):
+            pass
+        finally:
+            self._bridges.discard(task)
+            try:
+                await websocket.close(code=code)
+            except (OSError, RuntimeError, WebSocketDisconnect):
+                pass
+
+    async def _bridge(self, websocket, upstream, private):
+        # Only one task writes downstream at a time, including local denials.
+        output = asyncio.Lock()
+
+        async def down():
+            while True:
+                event = await websocket.receive()
+                if event["type"] == "websocket.disconnect":
+                    return 1000
+                raw = event.get("text")
+                if raw is None:
+                    return 1003
+                if len(raw.encode()) > _LIMIT:
+                    return 1009
+                try:
+                    request = _object(raw)
+                except (ValueError, RecursionError):
+                    return 1007
+                if _denied(request, self._fixed):
+                    reply = _error(request, -32602, "Operation unavailable in hosted mode")
+                    async with output:
+                        await websocket.send_json(reply)
+                else:
+                    await upstream.send(raw)
+
+        async def up():
+            async for raw in upstream:
+                if not isinstance(raw, str):
+                    return 1003
+                async with output:
+                    await websocket.send_text(_downstream_frame(raw, private))
+            return 1000
+
+        tasks = {asyncio.create_task(down()), asyncio.create_task(up())}
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            return next(iter(done)).result()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
