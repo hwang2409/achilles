@@ -1,6 +1,6 @@
 import type { SessionLease, ZetaClient } from "@fulcrum/zeta";
 import { shellFetch } from "../shell";
-import { supportsFeature, type Connection } from "../zeta/connection";
+import { supportsFeature, supportsRequest, type Connection } from "../zeta/connection";
 import { holdAttached, reclaimHeld, refreshParked } from "../zeta/parked";
 import { patchChat, writeRowState, type RowState } from "../zeta/rowState";
 import { ChatBusyError, CONTROLLED_RETRIES, loadSession, openHomeSession, pageBinding, ParkedLimitError, SessionControlledError, SessionNotFoundError, TooManyChatsError } from "../zeta/session";
@@ -143,7 +143,20 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         // Resume (when allowed) must precede Fulcrum's history-and-subscribe join.
         release();
         let lease: SessionLease;
-        try { lease = await loadSession(socket, id, current, fixed); }
+        try {
+          if (fixed) {
+            if (!supportsFeature(socket, "multi_controller") || !supportsFeature(socket, "session_replay_seq") ||
+                !supportsFeature(socket, "shared_session_interaction") || !supportsRequest(socket, "session_interaction_join")) {
+              throw new Error("this zeta cannot open the hosted chat for interaction.");
+            }
+            const interaction = await socket.openSessionReplay(id, { interaction: true, signal });
+            if (interaction.state.replay.phase !== "joined") {
+              interaction.release();
+              throw new Error("this zeta did not grant interaction for the hosted chat.");
+            }
+            lease = interaction;
+          } else lease = await loadSession(socket, id, current);
+        }
         catch (error) {
           signal.throwIfAborted();
           const code = (error as { data?: { code?: string } } | null)?.data?.code;

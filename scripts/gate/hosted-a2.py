@@ -439,6 +439,47 @@ async def scenario(captured, secrets):
                         captured.extend(json.loads(output))
                         assert gateway.fixed_session_id == fixed
                         same_resident(restarted, fixed)
+                        backend.turns[len(backend.calls) :] = [
+                            ScriptedTurn(
+                                tool_calls=[ToolCall("fixture-race", "bash", {"command": "true"})]
+                            ),
+                            ScriptedTurn(content=[TextContent("synthetic decision recorded")]),
+                        ]
+                        async with downstream(origin) as first, downstream(origin) as second:
+                            left, right = Client(first, captured), Client(second, captured)
+                            for peer in (left, right):
+                                await peer.rpc(
+                                    "hello",
+                                    protocol_version="1.2",
+                                    features=[
+                                        *FEATURES,
+                                        "session_replay_seq",
+                                        "shared_session_interaction",
+                                    ],
+                                )
+                                joined = await peer.rpc(
+                                    "session_interaction_join", session_id=fixed
+                                )
+                                assert joined["interaction"] == {
+                                    "session_id": fixed,
+                                    "role": "participant",
+                                }
+                            await left.rpc(
+                                "send", session_id=fixed, text="synthetic competing decisions"
+                            )
+                            approval = await right.event("approval_request")
+                            params = {"request_id": approval["request_id"], "session_id": fixed}
+                            answers = await asyncio.gather(
+                                left.requests(("approve", {**params, "scope": "once"})),
+                                right.requests(("deny", params)),
+                            )
+                            assert sum("result" in reply for [reply] in answers) == 1
+                            assert [
+                                reply["error"]["code"] for [reply] in answers if "error" in reply
+                            ] == [-32006]
+                            await first.close()
+                            await right.event("turn_end")
+                            assert same_resident(restarted, fixed) is resident
     captured.append(json.dumps({"open_sessions": [fixed, one, two]}))
 
 
