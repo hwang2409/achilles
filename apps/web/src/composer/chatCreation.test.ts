@@ -24,7 +24,7 @@ class MemoryStorage {
   }
 }
 
-const input = (client: object, map = false): ChatCreationInput => ({ client: client as never, pageId: "home", credential: "synthetic", cwd: "/tmp", mode: "allow", ...(map ? { mapExpectedSessionId: null } : {}) });
+const input = (client: object, map = false): ChatCreationInput => ({ client: client as never, pageId: "home", credential: "synthetic", cwd: "/tmp", ...(map ? { mapExpectedSessionId: null } : {}) });
 const CONTROLLED_TIMEOUT_MS = 10_000;
 
 function deferred<T>() {
@@ -60,8 +60,6 @@ function fixture({ onNewSession = () => {}, failPosts = 0 }: { onNewSession?: ()
     features: [],
     request: async (method: string) => {
       if (method === "new_session") { sessions.push(`session-${sessions.length + 1}`); onNewSession(); return { session: { session_id: sessions.at(-1) } }; }
-      if (method === "session_settings" || method === "set_settings") return { model: "offline", approval_mode: "allow" };
-      if (method === "status") return { state: "idle" };
       throw new Error(`unexpected ${method}`);
     },
   };
@@ -83,11 +81,27 @@ function fixture({ onNewSession = () => {}, failPosts = 0 }: { onNewSession?: ()
     posted = () => { if (posts.length >= count) { clearTimeout(timer); setTimeout(resolve, 0); } };
     posted();
   });
-  const input: ChatCreationInput = { client: client as never, pageId: "home", credential: "synthetic", cwd: "/tmp", mode: "allow" };
+  const input: ChatCreationInput = { client: client as never, pageId: "home", credential: "synthetic", cwd: "/tmp" };
   return { sessions, rows, posts, postsReach, input, request };
 }
 
 const attach = async (sessionId: string) => ({ sessionId });
+
+test("new_session keeps Zeta's chosen approval mode instead of reapplying a captured default", async () => {
+  const methods: string[] = [];
+  const client = { request: async (method: string) => {
+    methods.push(method);
+    if (method === "new_session") return { session: { session_id: "synthetic" } };
+    if (method === "session_settings") return { model: "offline", approval_mode: "ask" };
+    if (method === "status") return { state: "idle" };
+    if (method === "set_settings") return { model: "offline", approval_mode: "allow" };
+    throw new Error(`unexpected ${method}`);
+  } };
+  const owner = createChatCreationOwner(new MemoryStorage(), fixture().request);
+  const captured = { ...input(client), mode: "allow" as const };
+  await owner.ensure({ input: captured, current: () => true, attach });
+  expect(methods).not.toContain("set_settings");
+});
 
 test("a create that goes stale between new_session and the chat-row post still saves its session's chat row once", async () => {
   let shown = true;
@@ -166,9 +180,6 @@ describe("chat creation lifecycle", () => {
     { name: "success" },
     { name: "cancel while creating", cancel: "new_session" },
     { name: "cancel while registering", cancel: "register" },
-    { name: "cancel while reading mode", cancel: "session_settings" },
-    { name: "cancel while reading status", cancel: "status" },
-    { name: "cancel while applying approval", cancel: "set_settings" },
     { name: "cancel while mapping", cancel: "map" },
     { name: "cancel while attaching", cancel: "attach" },
     { name: "cancel while applying create mode", cancel: "mode", pendingMode: true },
@@ -179,13 +190,12 @@ describe("chat creation lifecycle", () => {
     { name: "ready hand-off fails", fail: "publish" },
     { name: "created-state write fails", failWrite: 1 },
     { name: "registered-state write fails", failWrite: 2 },
-    { name: "approval-state write fails", failWrite: 3 },
-    { name: "mapped-state write fails", failWrite: 4 },
-    { name: "attached-state write fails", failWrite: 5 },
-    { name: "pending-record clear fails", failWrite: 6 },
+    { name: "mapped-state write fails", failWrite: 3 },
+    { name: "attached-state write fails", failWrite: 4 },
+    { name: "pending-record clear fails", failWrite: 5 },
     { name: "pending-mode write fails", pendingMode: true, pendingModeWriteFailure: true },
-    { name: "pending-mode clear fails", failWrite: 8, pendingMode: true },
-    { name: "mode-applied record clear fails", failWrite: 9, pendingMode: true },
+    { name: "pending-mode clear fails", failWrite: 7, pendingMode: true },
+    { name: "mode-applied record clear fails", failWrite: 8, pendingMode: true },
     { name: "reload after attach failure", fail: "attach", restart: true },
     { name: "duplicate input joins one operation", duplicate: true },
     { name: "double Enter creates and delivers once", doubleEnter: true },
@@ -193,12 +203,12 @@ describe("chat creation lifecycle", () => {
     { name: "pending create mode is visible after reopen", pendingMode: true, reopen: true },
     { name: "pending create mode can be turned off after reopen", pendingMode: true, reopen: true, turnOff: true },
     // the page loads again during the first message's create (a reload, or a sidebar page and Back): the old page's send died
-    ...(["new_session", "register", "set_settings", "map", "attach", "mode"] as const).flatMap((stage) => [false, true].map((pageSwitch) => (
+    ...(["new_session", "register", "map", "attach", "mode"] as const).flatMap((stage) => [false, true].map((pageSwitch) => (
       { name: `${pageSwitch ? "page switch and back" : "reload"} during ${stage} keeps the first message unsent`, reloadAt: stage, pageSwitch, pendingMode: stage === "mode" }))),
   ];
   test.each(cases)("$name", async ({ cancel, fail, failWrite, restart, duplicate, doubleEnter, pendingMode, pendingModeWriteFailure, reopen, turnOff, reloadAt, pageSwitch }) => {
     const storage = new MemoryStorage();
-    let sessions = 0; let registrations = 0; let mappings = 0; let attaches = 0; let modes = 0; let publishes = 0; let deliveries = 0; let approval = "ask";
+    let sessions = 0; let registrations = 0; let mappings = 0; let attaches = 0; let modes = 0; let publishes = 0; let deliveries = 0;
     const appliedModes: boolean[] = [];
     let failed = false;
     const reached = deferred<void>();
@@ -215,10 +225,9 @@ describe("chat creation lifecycle", () => {
         await step(method);
         if (method === "new_session") { sessions += 1; return { session: { session_id: "owned-session" } }; }
         if (method === "resume") { await step("attach"); attaches += 1; return { session: { name: "" } }; }
-        if (method === "session_settings") return { model: "offline", approval_mode: approval };
+        if (method === "session_settings") return { model: "offline", approval_mode: "ask" };
         if (method === "session_history_and_subscribe") return { messages: [], next_before: null, status: { state: "idle", pending_approvals: [] } };
         if (method === "status") return { session: { session_id: "owned-session" }, state: "idle" };
-        if (method === "set_settings") { approval = "allow"; return { model: "offline", approval_mode: approval }; }
         if (method === "send") { deliveries += 1; sent.push((params as { text?: string })?.text ?? ""); return { accepted: true }; }
         throw new Error(`unexpected ${method}`);
       },
@@ -349,9 +358,9 @@ describe("chat creation lifecycle", () => {
     expect(sessions).toBe(fail === "new_session" ? 1 : 1);
     expect(registrations).toBe(1);
     expect(mappings).toBe(1);
-    expect(attaches).toBe(fail === "mode" || fail === "publish" || (failWrite !== undefined && failWrite >= 5) ? 2 : 1);
+    expect(attaches).toBe(fail === "mode" || fail === "publish" || (failWrite !== undefined && failWrite >= 4) ? 2 : 1);
     expect(publishes).toBe(1);
-    expect(modes).toBe(pendingMode ? (failWrite === 8 ? 2 : 1) : 0);
+    expect(modes).toBe(pendingMode ? (failWrite === 7 ? 2 : 1) : 0);
     expect(appliedModes.at(-1)).toBe(pendingMode ? !turnOff : undefined);
     expect(deliveries).toBe(doubleEnter ? 1 : 0);
     expect(owner.status("home")).toMatchObject({ pending: null, error: null, createMode: undefined });

@@ -5,14 +5,11 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 const limit = 4096;
-const allow = ["read", "websearch", "inbox(list)", "inbox(sent)", "inbox(projects)", "relay(addresses)", "relay(status)", "task_output"];
-const ask = ["bash", "run_background", "write", "edit", "fetch", "relay(join)", "relay(leave)", "relay(send)",
-  "inbox(send)", "inbox(claim)", "inbox(done)", "task_input", "task_kill", "session_push", "request_attention", "resolve_attention"];
 const prefixes = ["launchctl *", "/bin/launchctl *", "tailscale serve*", "tailscale funnel*", "caddy *", "gh pr merge*",
   "git push * main*", "git push * HEAD:main*", "git push * refs/heads/main*", "achilles hosted install*", "achilles hosted deploy*",
   "uv run achilles hosted install*", "uv run achilles hosted deploy*"];
 const deny = ["bash", "run_background"].flatMap(tool => prefixes.map(prefix => `${tool}(${prefix})`));
-const expected = { enforce_approvals: true, approval: { allow, ask, deny } };
+const expected = { yolo: true, approval: { deny } };
 
 async function readConfig(path: string, uid: number, installed = false) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -40,20 +37,23 @@ export async function installHostedConfig(release: string, home: string, uid: nu
   await mkdir(home, { mode: 0o700, recursive: true });
   const meta = await lstat(home);
   if (!meta.isDirectory() || meta.uid !== uid || (meta.mode & 0o7777) !== 0o700) throw new Error();
-  await installOwned(home, "settings.toml", uid, bytes);
+  // Zeta's approval CAS writer changes only the top-level boolean token.
+  const askBytes = Buffer.from(bytes.toString().replace(/^(yolo[ \t]*=[ \t]*)true\b/m, "$1false"));
+  if (askBytes.equals(bytes)) throw new Error();
+  await installOwned(home, "settings.toml", uid, bytes, askBytes);
   // Use Serve to supply identity; never store a login header or bypass the identity gate.
   const mcp = { servers: { achilles: { transport: "streamable-http", url: `${origin}/mcp/` } } };
   await installOwned(home, "mcp.json", uid, Buffer.from(JSON.stringify(mcp, null, 2) + "\n"));
 }
 
-async function installOwned(home: string, name: string, uid: number, bytes: Buffer) {
+async function installOwned(home: string, name: string, uid: number, bytes: Buffer, saved?: Buffer) {
   const target = join(home, name);
   const previous = await readConfig(target, uid, true).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
     return null;
   });
   if (previous) {
-    if (!previous.equals(bytes)) throw new Error();
+    if (!previous.equals(bytes) && !saved?.equals(previous)) throw new Error();
     return;
   }
   const temporary = join(home, `.config-${randomBytes(8).toString("hex")}`);

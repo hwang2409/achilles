@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { ZetaClient } from "@fulcrum/zeta";
 import { Button } from "../layout/Button";
@@ -7,7 +7,7 @@ import { RouteLink, type OpenDestination } from "../layout/RouteLink";
 import { Accounts } from "../accounts/Accounts";
 import { createAccountLogin } from "../accounts/accountLogin";
 import { returnTarget } from "../accounts/returnPath";
-import { approvalHello, approvalLabel, supportsFeature, type Connection } from "../zeta/connection";
+import { approvalLabel, confirmApprovalDefault, isApprovalMode, supportsFeature, type ApprovalMode, type Connection } from "../zeta/connection";
 import { liveConnection } from "../zeta/live";
 import { allowNotifications, notificationsSupported } from "../notify";
 import { sizes, themes, updateSettings, useSettings, type Theme } from "./settingsStore";
@@ -136,19 +136,19 @@ function Notifications({ on }: { on: boolean }) {
     <input type="checkbox" role="switch" className="switch" aria-label="Show notifications" checked={showing} disabled={!supported} onChange={(event) => void change(event.target.checked)} /></Field>;
 }
 
-type Defaults = { model: string | null; provider: string | null; approval: "allow" | "ask" | null; depth: number; effectiveModel: string | null };
+type Defaults = { model: string | null; provider: string | null; depth: number; effectiveModel: string | null };
 
 /** zeta's `state_settings` answer, or null when it is unreadable. Outside input: only these fields are kept. */
 export function parseDefaults(result: unknown): Defaults | null {
   const value = result as Record<string, unknown> | null;
   if (value === null || typeof value !== "object") return null;
-  const { model, provider, approval_mode: approval, max_depth: depth, effective } = value;
+  const { model, provider, max_depth: depth, effective } = value;
   const optional = (item: unknown): item is string | null => item === null || typeof item === "string";
-  if (!optional(model) || !optional(provider) || !(approval === null || approval === "allow" || approval === "ask") ||
+  if (!optional(model) || !optional(provider) ||
       typeof depth !== "number" || !Number.isSafeInteger(depth) || depth < 0) return null;
   // the model a new chat really gets, when zeta reports it (serve flags and project settings can beat settings.toml)
   const resolved = effective !== null && typeof effective === "object" ? (effective as { model?: unknown }).model : undefined;
-  return { model, provider, approval, depth, effectiveModel: typeof resolved === "string" && resolved !== "" ? resolved : null };
+  return { model, provider, depth, effectiveModel: typeof resolved === "string" && resolved !== "" ? resolved : null };
 }
 
 // `state_settings` errors name only the kind: say what that kind is true for
@@ -172,7 +172,70 @@ function useZetaRead<T>(client: ZetaClient | null, feature: string, read: (clien
       (error) => { if (live) setState({ client, read: { kind: "failed", detail: failure(error) } }); });
     return () => { live = false; };
   }, [client, supported]);
-  return { supported, read: state?.client === client ? state.read : { kind: "loading" } as Read<T> };
+  const replace = (read: Read<T>) => setState((current) => client && current?.client === client ? { client, read } : current);
+  return { supported, read: state?.client === client ? state.read : { kind: "loading" } as Read<T>, replace };
+}
+
+function readApproval(client: ZetaClient, result: unknown, reading = false) {
+  const value = result as { revision?: unknown; settings_malformed?: unknown; settings?: { approval?: { default?: unknown; effective_default?: unknown } } } | null;
+  const saved = value?.settings?.approval?.default;
+  const effective = value?.settings?.approval?.effective_default;
+  const revision = value?.revision;
+  if (typeof revision !== "string" || !/^sha256:[0-9a-f]{64}$/.test(revision) ||
+      (reading && value?.settings_malformed !== false) || !isApprovalMode(saved) || !isApprovalMode(effective)) {
+    throw new Error("Unreadable approval default");
+  }
+  confirmApprovalDefault(client, effective);
+  return { revision, saved, effective };
+}
+
+const getApproval = async (client: ZetaClient) => readApproval(client, await client.request("home_settings_get", {}), true);
+const approvalReadFailure = () => "Could not read the default from Zeta. Check its home settings or reopen this page.";
+
+function ApprovalDefault({ client, writable }: { client: ZetaClient | null; writable: boolean }) {
+  const description = useId();
+  const { supported, read, replace } = useZetaRead(client, "home_settings_v1", getApproval, approvalReadFailure);
+  const [write, setWrite] = useState<{ client: ZetaClient; error?: string } | null>(null);
+  const writing = write?.client === client && !write.error;
+  const error = write?.client === client ? write.error : undefined;
+  const update = async (mode: ApprovalMode) => {
+    if (!client || !writable || read.kind !== "ready" || writing || mode === read.value.saved) return;
+    setWrite({ client });
+    let error: string | undefined;
+    try {
+      const result = await client.request("home_settings_update", {
+        expected_revision: read.value.revision, changes: [{ key: "approval.default", value: mode }],
+      });
+      replace({ kind: "ready", value: readApproval(client, result) });
+    } catch (caught) {
+      if ((caught as { data?: { code?: unknown } } | null)?.data?.code === "stale_revision") {
+        try {
+          replace({ kind: "ready", value: await getApproval(client) });
+          error = "The default changed elsewhere. Review it and select again.";
+        } catch {
+          replace({ kind: "failed", detail: approvalReadFailure() });
+        }
+      } else error = "Could not save the default. Try again.";
+    } finally {
+      setWrite((current) => current?.client !== client ? current : error ? { client, error } : null);
+    }
+  };
+  const value = read.kind === "ready" ? read.value : null;
+  return <>
+    <Field label="Default tool access" description={<span id={description}>
+      {value && <>New chats use <strong>{approvalLabel(value.effective)}</strong> now. {value.effective !== value.saved && <>Saved preference: {approvalLabel(value.saved)}. </>}</>}
+      The default is stored in the Zeta home and also applies to other Zeta sessions that use the same home. Existing chats keep their mode.
+    </span>}>
+      {value ? <Select aria-label="Saved default tool access" aria-describedby={description} value={value.saved} disabled={!writable || writing}
+        onChange={(event) => { if (isApprovalMode(event.target.value)) void update(event.target.value); }}>
+        <option value="ask">Ask first</option><option value="allow">Yolo</option>
+      </Select> : <span className="set-value set-value-dim" role="status">{!client ? "Not connected"
+        : !supported ? "Update Zeta to change this" : read.kind === "failed" ? "Unavailable" : "Loading…"}</span>}
+    </Field>
+    {writing && <p className="account-note" role="status">Saving default…</p>}
+    {value && !writable && <p className="account-note">Connect as a controller to change the saved default.</p>}
+    {(error || (supported && read.kind === "failed")) && <p className="account-note" role="alert">{error || (read.kind === "failed" && read.detail)}</p>}
+  </>;
 }
 
 // a project server waiting for trust gives new chats no tools; zeta names it "pending trust"
@@ -191,7 +254,6 @@ export function Model({ connection }: { connection: Pick<Connection, "client" | 
     return parsed;
   }, defaultsFailure);
   const trust = useZetaRead(client, "mcp_management_v1", pendingTrust, () => "");
-  const approval = approvalHello(client);
   const offline = !client ? (connection.state.phase === "connecting" ? "Connecting to zeta…" : "Zeta is not connected. Achilles retries by itself.")
     : !defaults.supported ? "Update zeta to see this." : null;
   const shown = (render: (value: Defaults) => ReactNode) => offline ? <span className="set-value-dim">{offline}</span>
@@ -207,14 +269,10 @@ export function Model({ connection }: { connection: Pick<Connection, "client" | 
     <Field label="Provider" description="The service zeta sends new chats to.">
       <span className="set-value">{shown(({ provider }) => provider ?? "Zeta's default")}</span>
     </Field>
-    <Field label="Approvals" description={approval?.enforceApprovals ? "This server enforces approvals." : "Zeta's current default for new chats. Global changes are not available here yet."}>
-      <span className="set-value">{approval ? approvalLabel(approval.defaultMode) : <span className="set-value-dim">{!client ? "Not connected" : "Unknown"}</span>}</span>
-    </Field>
+    <ApprovalDefault client={client} writable={connection.state.phase === "connected" && connection.state.authority === "controller"} />
     {defaults.read.kind === "failed" && !offline && <p className="account-note" role="alert">Could not read zeta's defaults. {defaults.read.detail}</p>}
     {ready && <details className="set-details"><summary>Details</summary>
       <p>Agents can start helpers up to {ready.depth} {ready.depth === 1 ? "level" : "levels"} down.</p>
-      <p>Zeta in a terminal: {ready.approval === "allow" ? "runs tools without asking" : ready.approval === "ask" ? "asks before tools run" : "not set, so it asks before tools run"}.</p>
-      <p>These come from <code>settings.toml</code> in your zeta home. Achilles reads them; it does not change them.</p>
     </details>}
     {trust.read.kind === "ready" && trust.read.value.length > 0 && <div className="set-trust" role="note">
       <h2>Tools waiting for trust</h2>
