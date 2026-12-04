@@ -1,9 +1,8 @@
 import "../test-dom";
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import type { ZetaClient } from "@fulcrum/zeta";
-import * as negotiation from "../zeta/connection";
 
-const { cleanup, render, screen, waitFor } = await import("@testing-library/react");
+const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
 const { Model } = await import("./Settings");
 
 afterEach(cleanup);
@@ -34,14 +33,64 @@ test.each([
   expect(document.querySelector("details")?.textContent).toContain("Agents can start helpers up to 3 levels down.");
 });
 
-test.each([false, true])("new-chat approvals are read-only (enforced: %s)", (enforceApprovals) => {
-  const hello = spyOn(negotiation, "approvalHello").mockReturnValue({ enforceApprovals, defaultMode: enforceApprovals ? "ask" : "allow", persistentGrantsAllowed: !enforceApprovals });
-  try {
-    mount({});
-    expect(screen.getByText(enforceApprovals ? "This server enforces approvals." : "Zeta's current default for new chats. Global changes are not available here yet.")).toBeTruthy();
-    expect(screen.getByText(enforceApprovals ? "Ask first" : "Yolo")).toBeTruthy();
-    expect(screen.queryByRole("combobox")).toBeNull();
-  } finally { hello.mockRestore(); }
+const home = (saved: unknown, effective: unknown, hash = "a") => ({
+  revision: `sha256:${hash.repeat(64)}`, settings_malformed: false,
+  settings: { approval: { default: saved, effective_default: effective } },
+});
+const mountApproval = (request: (method: string, params: unknown) => Promise<unknown>, authority: "controller" | "observer" = "controller") => {
+  const client = { features: ["home_settings_v1"], request } as unknown as ZetaClient;
+  render(<Model connection={{ client, state: { phase: "connected", authority }, subscribe: () => () => {} }} />);
+  return screen.findByRole<HTMLSelectElement>("combobox", { name: "Saved default tool access" });
+};
+
+test("a confirmed CAS save changes the preference, not the overridden effective mode", async () => {
+  const select = await mountApproval(async (method, params) => {
+    if (method === "home_settings_get") return home("ask", "ask");
+    expect(method).toBe("home_settings_update");
+    expect(params).toEqual({ expected_revision: home("ask", "ask").revision, changes: [{ key: "approval.default", value: "allow" }] });
+    return home("allow", "ask", "b");
+  });
+  expect(select.value).toBe("ask");
+  fireEvent.change(select, { target: { value: "allow" } });
+  await screen.findByText("Saved preference: Yolo.", { exact: false });
+  expect(select.value).toBe("allow");
+  expect(visibleText()).toContain("New chats use Ask first now.");
+  expect(visibleText()).toContain("also applies to other Zeta sessions that use the same home");
+});
+
+test("a stale revision refreshes the preference without retrying the write", async () => {
+  let reads = 0, writes = 0;
+  const select = await mountApproval(async (method) => {
+    if (method === "home_settings_get") return reads++ === 0 ? home("ask", "ask") : home("allow", "allow", "b");
+    writes++;
+    throw { data: { code: "stale_revision" } };
+  });
+  fireEvent.change(select, { target: { value: "allow" } });
+  expect((await screen.findByRole("alert")).textContent).toContain("changed elsewhere");
+  expect([select.value, reads, writes]).toEqual(["allow", 2, 1]);
+});
+
+test("a rejected write keeps the confirmed preference", async () => {
+  const select = await mountApproval(async (method) => {
+    if (method === "home_settings_get") return home("ask", "ask");
+    throw new Error("synthetic refusal");
+  });
+  fireEvent.change(select, { target: { value: "allow" } });
+  expect((await screen.findByRole("alert")).textContent).toContain("Could not save");
+  expect(select.value).toBe("ask");
+  expect(select.disabled).toBe(false);
+});
+
+test("an observer can read the default but cannot write it", async () => {
+  const select = await mountApproval(async () => home("allow", "allow"), "observer");
+  expect([select.value, select.disabled]).toEqual(["allow", true]);
+});
+
+test("invalid outside input never produces a writable approval setting", async () => {
+  const client = { features: ["home_settings_v1"], request: async () => home("allow", "invented") } as unknown as ZetaClient;
+  render(<Model connection={{ client, state: { phase: "connected", authority: "controller" }, subscribe: () => () => {} }} />);
+  expect((await screen.findByRole("alert")).textContent).toContain("Could not read the default");
+  expect(screen.queryByRole("combobox")).toBeNull();
 });
 
 test("MCP trust guidance shows only when a project server waits for trust", async () => {

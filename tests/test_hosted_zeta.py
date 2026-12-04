@@ -24,9 +24,9 @@ BODY = "synthetic-private-message"
 ACCOUNT = "synthetic-private-account"
 RAW_ERROR = "synthetic-upstream-failure"
 APPROVAL_HELLO = {
-    "enforce_approvals": True,
-    "default_approval_mode": "ask",
-    "persistent_approval_grants_allowed": False,
+    "enforce_approvals": False,
+    "default_approval_mode": "allow",
+    "persistent_approval_grants_allowed": True,
 }
 
 
@@ -222,17 +222,15 @@ def test_creation_reconnect_and_persistence(paths):
     ("field", "value"),
     [
         ("enforce_approvals", None),
-        ("enforce_approvals", False),
+        ("enforce_approvals", True),
         ("enforce_approvals", 1),
         ("default_approval_mode", None),
-        ("default_approval_mode", "allow"),
+        ("default_approval_mode", "deny"),
         ("default_approval_mode", True),
-        ("persistent_approval_grants_allowed", None),
-        ("persistent_approval_grants_allowed", True),
-        ("persistent_approval_grants_allowed", 0),
+        ("persistent_approval_grants_allowed", False),
     ],
 )
-def test_unenforced_hello_fails_before_attachment(paths, existing, field, value):
+def test_non_yolo_hello_fails_before_attachment(paths, existing, field, value):
     async def run():
         discovery, home, pointer = paths
         if existing:
@@ -369,6 +367,8 @@ def test_independent_pumps_policy_and_containment(paths, caplog):
                 assert event["params"]["data"]["cause"][0]["messages"][0]["sender"] == {
                     "project": "fixture/project/peer"
                 }
+                revision = "sha256:" + "a" * 64
+                change = {"key": "approval.default", "value": "ask"}
                 before = sum(len(row) for row in requests[1:])
                 for method, params in [
                     *(
@@ -384,9 +384,23 @@ def test_independent_pumps_policy_and_containment(paths, caplog):
                     ("resume", {"session_id": FIXED[:4]}),
                     ("delete_session", {"session_id": FIXED[:1]}),
                     ("rename_session", {"session_id": FIXED}),
-                    ("set_settings", {"session_id": FIXED}),
+                    (
+                        "set_settings",
+                        {"session_id": FIXED, "model": "fixture", "approval_mode": "allow"},
+                    ),
                     ("set_settings", {"session_id": OTHER}),
                     ("home_settings_update", {}),
+                    (
+                        "home_settings_update",
+                        {"expected_revision": revision, "changes": [change, change]},
+                    ),
+                    (
+                        "home_settings_update",
+                        {
+                            "expected_revision": revision,
+                            "changes": [{"key": "telemetry.enabled", "value": True}],
+                        },
+                    ),
                     ("new_session", {"approval_mode": "allow"}),
                     ("approve", {"scope": "always_tool"}),
                 ]:
@@ -396,6 +410,11 @@ def test_independent_pumps_policy_and_containment(paths, caplog):
                     }
                 assert sum(len(row) for row in requests[1:]) == before
                 for method, params in [
+                    ("home_settings_update", {"expected_revision": revision, "changes": [change]}),
+                    (
+                        "set_settings",
+                        {"session_id": OTHER, "model": "fixture", "approval_mode": "ask"},
+                    ),
                     ("slash_run", {"text": "/relay-authority-extra"}),
                     ("slash_run", {"text": "/other\n/relay-authority off"}),
                     ("send", {"text": "body /relay-authority on"}),

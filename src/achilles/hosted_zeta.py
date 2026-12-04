@@ -154,8 +154,30 @@ def _save_pointer(fd, session_id):
 
 def _denied(request, fixed):
     method, params = request.get("method"), request.get("params")
-    if method in {"home_settings_update", "set_settings"}:
-        return True
+    if method == "home_settings_update":
+        if not isinstance(params, dict) or params.keys() != {"expected_revision", "changes"}:
+            return True
+        revision, changes = params["expected_revision"], params["changes"]
+        return not (
+            isinstance(revision, str)
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", revision)
+            and isinstance(changes, list)
+            and len(changes) == 1
+            and isinstance(change := changes[0], dict)
+            and change.keys() == {"key", "value"}
+            and change["key"] == "approval.default"
+            and change["value"] in ("ask", "allow")
+        )
+    if method == "set_settings":
+        return not (
+            isinstance(params, dict)
+            and params.keys() == {"session_id", "model", "approval_mode"}
+            and _valid_id(params["session_id"])
+            and params["session_id"] != fixed
+            and isinstance(params["model"], str)
+            and bool(params["model"].strip())
+            and params["approval_mode"] in ("ask", "allow")
+        )
     if not isinstance(params, dict):
         return False
     if method == "new_session" and "approval_mode" in params:
@@ -207,6 +229,7 @@ def _bounded_error(frame):
                     "session_not_found",
                     "session_out_of_scope",
                     "stale_history_snapshot",
+                    "stale_revision",
                     "stale_event_sequence",
                     "host_binding_required",
                     "content_not_found",
@@ -436,12 +459,10 @@ class HostedZetaGateway:
 
     async def _attach_resident(self, resident):
         hello = await resident.request("hello", protocol_version="1.2", features=_FEATURES)
-        mode = hello.get("default_approval_mode")
         if (
-            hello.get("enforce_approvals") is not True
-            or type(mode) is not str
-            or mode != "ask"
-            or hello.get("persistent_approval_grants_allowed") is not False
+            hello.get("enforce_approvals") is not False
+            or hello.get("default_approval_mode") not in ("allow", "ask")
+            or hello.get("persistent_approval_grants_allowed") is not True
         ):
             raise _Invalid
         if not set(_FEATURES) <= set(hello.get("capabilities", {}).get("features", ())):

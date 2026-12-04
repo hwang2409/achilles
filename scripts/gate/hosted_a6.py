@@ -313,7 +313,7 @@ class HostedFixture:
             for replacement in (
                 None,
                 "[",
-                canonical.replace('"read"', '"fetch"'),
+                canonical.replace("caddy *", "caddy version*"),
                 "symlink",
             ):
                 policy.unlink(missing_ok=True)
@@ -586,10 +586,15 @@ async def seed(host, relay):
                 subprotocols=["zeta.v1", f"zeta.bearer.{doc['controller_token']}"],
             ) as socket:
                 peer = Client(socket)
-                await peer.rpc("hello", protocol_version="1.2", features=FEATURES)
-                fixed = (await peer.rpc("new_session", cwd=str(host.pages)))["session"][
-                    "session_id"
-                ]
+                await peer.rpc(
+                    "hello", protocol_version="1.2", features=[*FEATURES, "new_session_settings"]
+                )
+                # Model an existing Ask chat; hosted startup must retain its session mode.
+                fixed = (
+                    await peer.rpc(
+                        "new_session", cwd=str(host.pages), model=MODEL, approval_mode="ask"
+                    )
+                )["session"]["session_id"]
                 await peer.rpc("send", session_id=fixed, text="join synthetic relay")
                 request = await peer.event("approval_request")
                 await peer.rpc("approve", request_id=request["request_id"], scope="once")
@@ -630,37 +635,22 @@ def relay_history(home, fixed, sender):
 
 async def check_policy_metadata(release, cwd):
     settings = tomllib.loads((release / "config/hosted-settings.toml").read_text())
-    assert settings["enforce_approvals"] is True
-    table = settings["approval"]
-    policy = ApprovalPolicy(
-        always_allow=table["allow"], always_ask=table["ask"], always_deny=table["deny"]
-    )
+    deny = settings["approval"]["deny"]
+    assert settings == {"yolo": True, "approval": {"deny": deny}}
+    policy = ApprovalPolicy(always_deny=deny, default=ApprovalDecision.ALLOW)
     registry = ToolRegistry(cwd, skill_catalog=SkillCatalog(()), project_id="p_" + "0" * 32)
     try:
         register_relay(registry, lambda: None)
         registry.set_approval_policy(policy)
         assert not policy.notices
-        for rules in table.values():
-            for text in rules:
-                assert str(registry.resolve_approval_rule(text)) == text
-        for text in table["deny"]:
+        for text in deny:
             rule = registry.resolve_approval_rule(text)
+            assert str(rule) == text
             command = rule.subject_pattern.replace("*", "fixture").strip()
             capability = registry.resolve_call(rule.tool, {"command": command})
             assert policy.decide(capability) == ApprovalDecision.DENY
-        allowed = {
-            "read": {"path": str(cwd / "fixture.txt")},
-            "websearch": {"query": "synthetic"},
-            "task_output": {"task_id": "synthetic"},
-        }
-        for text in table["allow"]:
-            rule = registry.resolve_approval_rule(text)
-            args = {"action": rule.action} if rule.action else allowed[rule.tool]
-            assert policy.decide(registry.resolve_call(rule.tool, args)) == ApprovalDecision.ALLOW
-        assert (
-            policy.decide(registry.resolve_call("fetch", {"url": "https://example.test"}))
-            == ApprovalDecision.ASK
-        )
+        ordinary = registry.resolve_call("bash", {"command": "printf synthetic-yolo"})
+        assert policy.decide(ordinary) == ApprovalDecision.ALLOW
     finally:
         await registry.close()
 
@@ -806,9 +796,23 @@ async def scenario(captured, argv, routing, secrets, local_only):
                             stream is not original for stream in relay._active_streams(address)
                         )
                     )
+                    await fixed_settings_refused_by_zeta(host, fixed)
+                    await yolo_denies(host, captured)
                     await browser_journey(host, fixed, captured)
                     await asyncio.wait_for(mcp_tools.wait(), 10)
                     await competing_decisions(host, fixed, captured)
+                else:
+                    async with downstream(host.origin, host.public) as socket:
+                        peer = Client(socket, captured)
+                        hello = await peer.rpc(
+                            "hello", protocol_version="1.2", features=["home_settings_v1"]
+                        )
+                        assert hello["default_approval_mode"] == "ask"
+                        assert (await peer.rpc("home_settings_get"))["settings"]["approval"] == {
+                            "default": "ask",
+                            "effective_default": "ask",
+                        }
+                    print(f"cycle {cycle}: saved Ask default survived restart")
         print(f"hosted a6: supervisor, browser, relay cause and {restarts} restarts passed")
 
 
@@ -906,6 +910,69 @@ async def browser_proxy(front, host):
             yield mcp_tools
 
 
+async def fixed_settings_refused_by_zeta(host, fixed):
+    # Probe the upstream directly in the isolated fixture so the gateway's own
+    # refusal cannot mask a change in Zeta's participant support.
+    doc = json.loads(host.discovery.read_text())
+    async with (
+        asyncio.timeout(12),
+        connect(
+            f"ws://127.0.0.1:{doc['port']}",
+            origin=host.origin,
+            proxy=None,
+            subprotocols=["zeta.v1", f"zeta.bearer.{doc['controller_token']}"],
+        ) as socket,
+    ):
+        peer = Client(socket)
+        await peer.rpc("hello", protocol_version="1.2", features=INTERACTION)
+        await peer.rpc("session_interaction_join", session_id=fixed)
+        [reply] = await peer.requests(
+            (
+                "set_settings",
+                {
+                    "session_id": fixed,
+                    "model": MODEL,
+                    "approval_mode": "allow",
+                },
+            )
+        )
+        assert "error" in reply, "Zeta now accepts participant set_settings; revisit fixed chat"
+    print("fixed chat: pinned Zeta refuses participant set_settings")
+
+
+async def yolo_denies(host, captured):
+    # The command is read-only even if the deny regresses. Assert Zeta's denial,
+    # not a shell error (such as caddy missing from PATH).
+    host.turns(
+        {"tool": "bash", "args": {"command": "printf synthetic-yolo"}},
+        {"tool": "bash", "args": {"command": "caddy version"}},
+        {"tool": "run_background", "args": {"command": "caddy version"}},
+        {"text": "synthetic policy probe complete"},
+    )
+    async with asyncio.timeout(12), downstream(host.origin, host.public) as socket:
+        peer = Client(socket, captured)
+        hello = await peer.rpc("hello", protocol_version="1.2", features=INTERACTION)
+        assert hello["default_approval_mode"] == "allow"
+        chat = (await peer.rpc("new_session", cwd=str(host.pages)))["session"]["session_id"]
+        assert (await peer.rpc("session_settings", session_id=chat))["approval_mode"] == "allow"
+        await peer.rpc("send", session_id=chat, text="synthetic policy probe")
+        for tool, content, denied in (
+            ("bash", "synthetic-yolo", False),
+            ("bash", "tool execution denied", True),
+            ("run_background", "tool execution denied", True),
+        ):
+            event = await peer.event("tool_end")
+            assert event["tool_call"]["name"] == tool
+            result = event["tool_result"]
+            assert result["is_error"] is denied and content in result["content"], (
+                f"hosted yolo: {tool} did not return the expected "
+                f"{'policy denial' if denied else 'output'}"
+            )
+        await peer.event("turn_end")
+        assert not any(event["event"] == "approval_request" for event in peer.events)
+    print("hosted yolo: ordinary shell ran; operational bash and run_background denies held")
+
+
 async def browser_journey(host, fixed, captured):
     host.turns(
         {"tool": "bash", "args": {"command": "true"}},
@@ -934,7 +1001,7 @@ async def competing_decisions(host, fixed, captured):
         left, right = peers
         for method, params in (
             ("home_settings_update", {}),
-            ("set_settings", {"approval_mode": "allow"}),
+            ("set_settings", {"session_id": fixed, "model": MODEL, "approval_mode": "allow"}),
             ("new_session", {"approval_mode": "allow"}),
             ("slash_run", {"text": "/relay-authority off", "session_id": fixed}),
         ):

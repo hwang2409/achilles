@@ -139,6 +139,12 @@ function parseApprovalHello(hello: unknown): ApprovalHello | null {
 
 export const approvalHello = (client: ZetaClient | null) => client ? negotiated.get(client)?.approvals ?? null : null;
 
+/** Zeta confirmed a new effective home default without a new handshake. */
+export function confirmApprovalDefault(client: ZetaClient, mode: ApprovalMode) {
+  const approvals = negotiated.get(client)?.approvals;
+  if (approvals) approvals.defaultMode = mode;
+}
+
 export const supportsFeature = (client: ZetaClient, feature: string) => client.features.includes(feature);
 
 /** Whether the server advertised this request method in its hello capabilities (per the negotiated protocol version). */
