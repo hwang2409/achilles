@@ -1,17 +1,15 @@
 import "../test-dom";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import type { ZetaClient } from "@fulcrum/zeta";
+import * as negotiation from "../zeta/connection";
 
 const { cleanup, render, screen, waitFor } = await import("@testing-library/react");
 const { Model } = await import("./Settings");
 
-const realFetch = globalThis.fetch;
-afterEach(() => { cleanup(); globalThis.fetch = realFetch; });
+afterEach(cleanup);
 
 // synthetic zeta answers only; `mcp` is the effective MCP list
-function mount(summary: Record<string, unknown>, { approval = "allow", mcp = [] as unknown[] } = {}) {
-  globalThis.fetch = (async (input: RequestInfo | URL) => String(input) === "/api/pages/home"
-    ? Response.json({ id: "home", approval_mode: approval }) : new Response(null, { status: 404 })) as typeof fetch;
+function mount(summary: Record<string, unknown>, { mcp = [] as unknown[] } = {}) {
   const client = { features: ["state_read_v1", "mcp_management_v1"], request: async (method: string) => method === "state_settings"
     ? { model: null, provider: null, approval_mode: null, max_depth: 3, ...summary }
     : { revision: "a".repeat(64), data: { items: mcp } } } as unknown as ZetaClient;
@@ -32,14 +30,18 @@ test.each([
 ] as const)("the default model in plain words when %s: no file names or keys outside Details", async (_name, summary, model) => {
   mount(summary);
   await waitFor(() => expect(visibleText()).toContain(model));
-  expect(visibleText().match(/settings\.toml|yolo|max_depth|nesting depth/gi)).toBeNull();
+  expect(visibleText().match(/settings\.toml|max_depth|nesting depth/gi)).toBeNull();
   expect(document.querySelector("details")?.textContent).toContain("Agents can start helpers up to 3 levels down.");
 });
 
-test("approvals read the server: a server that always asks says so", async () => {
-  mount({}, { approval: "ask" });
-  await screen.findByText("This server makes every chat ask before tools run.");
-  expect(screen.getByText("Ask first")).toBeTruthy();
+test.each([false, true])("new-chat approvals are read-only (enforced: %s)", (enforceApprovals) => {
+  const hello = spyOn(negotiation, "approvalHello").mockReturnValue({ enforceApprovals, defaultMode: enforceApprovals ? "ask" : "allow", persistentGrantsAllowed: !enforceApprovals });
+  try {
+    mount({});
+    expect(screen.getByText(enforceApprovals ? "This server enforces approvals." : "Zeta's current default for new chats. Global changes are not available here yet.")).toBeTruthy();
+    expect(screen.getByText(enforceApprovals ? "Ask first" : "Yolo")).toBeTruthy();
+    expect(screen.queryByRole("combobox")).toBeNull();
+  } finally { hello.mockRestore(); }
 });
 
 test("MCP trust guidance shows only when a project server waits for trust", async () => {

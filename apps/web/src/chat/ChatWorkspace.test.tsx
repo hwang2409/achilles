@@ -24,7 +24,7 @@ test("control moves away between render and click: approve, deny, and the accoun
   for (const event of fromZetaHistory([{ event: "approval_request", request_id: "q-1", tool_call: call, delegated: false }])) store.dispatch(event);
   store.dispatch({ type: "error", error: { code: "auth_error", message: "synthetic sign-in failure" } });
   const chat: ActiveChatSnapshot = { phase: "ready", pageId: "p-1", sessionId: "s-1", store, access: "controller", canWrite: true, rebind: false,
-    pendingApprovalMode: null, settingsUnknown: false, model: null, cwd: null, title: "chat", autoTitle: "chat", sent: true };
+    approvalMode: null, model: null, cwd: null, title: "chat", autoTitle: "chat", sent: true };
   const owner = { getSnapshot: () => chat, subscribe: () => () => {}, select() {}, retry() {} } as unknown as ActiveChatOwner;
   const rpc: string[] = [];
   const account = (id: string, current: boolean) => ({ account: id, label: id.split(":")[1], detail: null, available: true, current, default: false });

@@ -1,5 +1,5 @@
 import type { Transport, ZetaClient } from "@fulcrum/zeta";
-import { applyApprovalMode, pageBinding, rebindPage, runningSession } from "./session";
+import { pageBinding, rebindPage, runningSession } from "./session";
 import { takeParkedEvent } from "./parked";
 
 type RunEndListener = (sessionId: string) => void;
@@ -77,20 +77,17 @@ export function whenTurnEnds(client: ZetaClient, sessionId: string, ended: () =>
   return () => { done = true; unsubscribe(); };
 }
 
-type TurnEndWork = { rebind: boolean; approvalMode: string | null };
-type TurnEndSettled = { rebind: false } | { approvalMode: string | null | undefined; pendingApprovalMode: string | null };
 type Clock = Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
 type TurnEndInput = {
   client: ZetaClient;
   sessionId: string;
   binding: ReturnType<typeof pageBinding>;
-  work: TurnEndWork;
-  settled: (update: TurnEndSettled) => void;
+  settled: () => void;
   failed: (caught: unknown) => void;
   clock?: Clock;
 };
 
-// zeta can still refuse settings just after agent_end while it finishes the turn, and no frame follows: a refusal is
+// zeta can still refuse resume just after agent_end while it finishes the turn, and no frame follows: a refusal is
 // tried again after a short wait, this many times; the next run end starts the count again
 export const TURN_END_RETRY_LIMIT = 5;
 const TURN_END_RETRY_MS = 300;
@@ -98,13 +95,11 @@ const TURN_RUNNING = -32004;
 const refusedByTurn = (caught: unknown) => (caught as { code?: unknown } | null)?.code === TURN_RUNNING;
 
 /**
- * The one owner of what a chat must do once zeta is idle: re-send its page binding (`rebind`) and apply a pending
- * approval mode. zeta is the authority: each try asks it (status, then the request), and a turn it is still running
- * refuses the change (-32004), which keeps the work pending. It tries at once, again on every turn end of any session
- * (zeta runs one turn at a time), and on `settle()`. Tries never overlap.
+ * Re-send the page binding once zeta is idle. Try at once and again when a turn ends or zeta is still busy.
+ * Tries never overlap.
  */
-export function createTurnEndOwner({ client, sessionId, binding, work, settled, failed, clock = globalThis }: TurnEndInput) {
-  const due = { ...work };
+export function createTurnEndOwner({ client, sessionId, binding, settled, failed, clock = globalThis }: TurnEndInput) {
+  let rebound = false;
   let disposed = false;
   let retries = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -117,23 +112,13 @@ export function createTurnEndOwner({ client, sessionId, binding, work, settled, 
     timer = clock.setTimeout(() => { timer = null; void attempt(); }, TURN_END_RETRY_MS);
   };
   const once = async () => {
-    if (!due.rebind && !due.approvalMode) return;
+    if (rebound) return;
     if (await runningSession(client) !== null) return refused();
     if (disposed) return;
-    if (due.rebind) {
-      try { await rebindPage(client, sessionId, binding); }
-      catch (caught) { if (refusedByTurn(caught)) return refused(); throw caught; }
-      due.rebind = false;
-      if (disposed) return;
-      settled({ rebind: false });
-    }
-    const mode = due.approvalMode;
-    if (!mode) return;
-    const result = await applyApprovalMode(client, sessionId, mode, () => !disposed);
-    if (disposed) return;
-    if (!result.pending) due.approvalMode = null;
-    settled({ approvalMode: result.approvalMode, pendingApprovalMode: result.pending ? mode : null });
-    if (result.pending) refused();
+    try { await rebindPage(client, sessionId, binding); }
+    catch (caught) { if (refusedByTurn(caught)) return refused(); throw caught; }
+    rebound = true;
+    if (!disposed) settled();
   };
   const attempt = (): Promise<void> => {
     if (disposed) return Promise.resolve();
@@ -150,8 +135,6 @@ export function createTurnEndOwner({ client, sessionId, binding, work, settled, 
   const unsubscribe = onRunEnd(client, () => { retries = 0; void attempt(); });
   void attempt();
   return {
-    /** One try now (send calls it first, so a message never goes out before the page binding). */
-    settle: attempt,
     dispose() { disposed = true; clearTimer(); unsubscribe(); },
   };
 }

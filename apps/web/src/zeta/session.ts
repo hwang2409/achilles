@@ -1,6 +1,6 @@
 import { fromZetaEvent, fromZetaHistory, statusTurnOutcome, type SessionLease, type ZetaClient } from "@fulcrum/zeta";
 import type { RunEvent } from "@fulcrum/core";
-import { supportsFeature } from "./connection";
+import { isApprovalMode, supportsFeature, type ApprovalMode } from "./connection";
 
 type Status = { session?: { session_id: string } | null; state: "idle" | "running" | "tool"; pending_approvals?: Array<{ request_id: string; tool_call: unknown; delegated: boolean; resolution_pending?: string }>; last_turn_outcome?: { turn_id?: unknown; reason?: unknown } | null };
 
@@ -46,27 +46,30 @@ export const parkedLimit = (caught: unknown) => {
 /** A swap refusal as the error achilles shows: too many chats, too many parked chats, or `caught` unchanged. */
 export const swapRefusal = (caught: unknown) => isResidentLimit(caught) ? new TooManyChatsError() : parkedLimit(caught) ?? caught;
 
-type SessionSettings = { model: string; approval_mode?: string | null };
-type ApprovalModeResult = { approvalMode?: string | null; model: string; pending: boolean };
-
-export async function applyApprovalMode(client: ZetaClient, sessionId: string, mode: string, current = () => true): Promise<ApprovalModeResult> {
-  let settings = await client.request("session_settings", { session_id: sessionId }) as SessionSettings;
-  if (settings.approval_mode === mode) return { approvalMode: settings.approval_mode, model: settings.model, pending: false };
-  const status = await client.request("status", { session_id: sessionId }) as Status;
-  if (status.state !== "idle") return { approvalMode: settings.approval_mode, model: settings.model, pending: true };
-  try {
-    if (!current()) throw aborted();
-    settings = await client.request("set_settings", { session_id: sessionId, model: settings.model, approval_mode: mode }) as SessionSettings;
-    return { approvalMode: settings.approval_mode, model: settings.model, pending: false };
-  } catch (caught) {
-    if ((caught as { code?: unknown }).code !== -32004) throw caught;
-    settings = await client.request("session_settings", { session_id: sessionId }) as SessionSettings;
-    return { approvalMode: settings.approval_mode, model: settings.model, pending: true };
-  }
+export async function readSessionSettings(client: ZetaClient, sessionId: string) {
+  const settings = await client.request("session_settings", { session_id: sessionId });
+  return sessionSettings(settings);
 }
 
-export function creationApprovalMode(serverMode: string | null | undefined, autoApproveDefault = true): "ask" | "allow" {
-  return serverMode === "ask" || !autoApproveDefault ? "ask" : "allow";
+function sessionSettings(value: unknown) {
+  const { approval_mode, model } = (value ?? {}) as { approval_mode?: unknown; model?: unknown };
+  return { approvalMode: isApprovalMode(approval_mode) ? approval_mode : null, model: typeof model === "string" ? model : null };
+}
+
+export async function applyApprovalMode(client: ZetaClient, sessionId: string, mode: ApprovalMode, current = () => true) {
+  const settings = await readSessionSettings(client, sessionId);
+  if (settings.approvalMode === mode) return { ...settings, pending: false };
+  if (!settings.approvalMode || !settings.model) throw new Error("zeta did not report this chat’s settings");
+  const status = await client.request("status", { session_id: sessionId }) as Status;
+  if (status.state !== "idle") return { ...settings, pending: true };
+  try {
+    if (!current()) throw aborted();
+    const updated = await client.request("set_settings", { session_id: sessionId, model: settings.model, approval_mode: mode });
+    return { ...sessionSettings(updated), pending: false };
+  } catch (caught) {
+    if ((caught as { code?: unknown }).code !== -32004) throw caught;
+    return { ...await readSessionSettings(client, sessionId), pending: true };
+  }
 }
 
 /** zeta cannot open this chat: deleted, or (`otherProject`) outside this serve's project and not held by it. */
@@ -87,7 +90,7 @@ export const CONTROLLED_RETRY_MS = 500;
 // the retry pause; tests replace `wait` so a held chat does not sleep for real
 export const controlledRetry = { wait: (ms: number) => new Promise<void>((done) => setTimeout(done, ms)) };
 
-export async function openHomeSession(client: ZetaClient, id: string, credential: string, cwd: string, serverMode?: string | null, current: () => boolean = () => true, retries = CONTROLLED_RETRIES) {
+export async function openHomeSession(client: ZetaClient, id: string, credential: string, cwd: string, current: () => boolean = () => true, retries = CONTROLLED_RETRIES) {
   let controlledRetries = 0;
   let name: string | null = null;
   let sessionCwd: string | null = null;
@@ -124,9 +127,7 @@ export async function openHomeSession(client: ZetaClient, id: string, credential
     }
   }
   if (!current()) throw aborted();
-  if (serverMode === "ask") return { id, name, cwd: sessionCwd, rebind, ...await applyApprovalMode(client, id, "ask", current) };
-  const settings = await client.request("session_settings", { session_id: id }) as SessionSettings;
-  return { id, name, cwd: sessionCwd, rebind, approvalMode: settings.approval_mode, model: settings.model, pending: false };
+  return { id, name, cwd: sessionCwd, rebind, ...await readSessionSettings(client, id) };
 }
 
 const statusEvents = (id: string, status: Status): RunEvent[] => (status.pending_approvals ?? []).flatMap((item) => fromZetaEvent({ event: "approval_request", session_id: id, ...item, ...(item.resolution_pending ? { state: "resolving", status: "resolving…" } : {}) }));

@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { ZetaError, type ZetaDiscovery } from "@fulcrum/zeta";
-import { createConnection, FEATURES, isObserverPresentation, TAKEOVER_FAILED, type ConnectionDeps, type ConnectionState } from "./connection";
+import { approvalHello, createConnection, FEATURES, isObserverPresentation, TAKEOVER_FAILED, type ConnectionDeps, type ConnectionState } from "./connection";
 import { PROJECT_INIT_FEATURE } from "./project";
 
 const discovery: ZetaDiscovery = { url: "ws://127.0.0.1:8765", controller_token: "c", observer_token: "o", origins: [] };
@@ -449,5 +449,35 @@ test("hosted controller refusal never opens an observer or reads discovery", asy
     expect(roles).toEqual(["controller"]);
     expect(opens).toBe(1);
     expect(discoveries).toBe(0);
+  } finally { connection.stop(); }
+});
+
+const approvalFields = { enforce_approvals: false, default_approval_mode: "allow", persistent_approval_grants_allowed: true };
+test.each([
+  ["valid", approvalFields, { enforceApprovals: false, defaultMode: "allow", persistentGrantsAllowed: true }],
+  ["enforced", { enforce_approvals: true, default_approval_mode: "ask", persistent_approval_grants_allowed: false }, { enforceApprovals: true, defaultMode: "ask", persistentGrantsAllowed: false }],
+  ["absent", {}, null],
+  ["invalid mode", { ...approvalFields, default_approval_mode: ["allow"] }, null],
+  ["invalid enforcement", { ...approvalFields, enforce_approvals: "false" }, null],
+  ["invalid grants", { ...approvalFields, persistent_approval_grants_allowed: 1 }, null],
+  ["contradictory enforcement", { ...approvalFields, enforce_approvals: true }, null],
+] as const)("retains only validated approval policy from hello: %s", async (_name, fields, expected) => {
+  const connection = createConnection({ origin: "http://localhost", hosted: { fixedSessionId: "a".repeat(32), async open() {
+    let receive = (_text: string) => {};
+    return {
+      onMessage(callback) { receive = callback; }, close() {},
+      send(raw) {
+        const { id, method } = JSON.parse(raw);
+        expect(method).toBe("hello");
+        queueMicrotask(() => receive(JSON.stringify({ jsonrpc: "2.0", id, result: {
+          protocol_version: "1.2", capabilities: { requests: ["session_settings"] }, ...fields,
+        } })));
+      },
+    };
+  } } });
+  try {
+    await flush();
+    expect(connection.state.phase).toBe("connected");
+    expect(approvalHello(connection.client)).toEqual(expected);
   } finally { connection.stop(); }
 });

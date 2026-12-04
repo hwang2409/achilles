@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyApprovalMode, ChatBusyError, controlledRetry, creationApprovalMode, loadSession, openHomeSession, ParkedLimitError, parkedLimit, SessionControlledError, SessionNotFoundError, TOO_MANY_CHATS, TooManyChatsError } from "./session";
+import { applyApprovalMode, ChatBusyError, controlledRetry, loadSession, openHomeSession, ParkedLimitError, parkedLimit, SessionControlledError, SessionNotFoundError, TOO_MANY_CHATS, TooManyChatsError } from "./session";
 
 describe("applyApprovalMode", () => {
   test("defers a mode change while the session is running", async () => {
@@ -28,12 +28,6 @@ describe("applyApprovalMode", () => {
 });
 
 describe("openHomeSession", () => {
-  test("chooses the creation mode from the server and default", () => {
-    expect(creationApprovalMode("allow")).toBe("allow");
-    expect(creationApprovalMode("allow", false)).toBe("ask");
-    expect(creationApprovalMode("ask")).toBe("ask");
-  });
-
   test("reports a missing resumed chat without creating a replacement", async () => {
     const methods: string[] = [];
     const client = { features: [], request: async (method: string) => {
@@ -42,22 +36,22 @@ describe("openHomeSession", () => {
       throw { data: { code: "session_not_found" } };
     } };
 
-    await expect(openHomeSession(client as never, "missing", "credential", "/tmp", "allow")).rejects.toBeInstanceOf(SessionNotFoundError);
+    await expect(openHomeSession(client as never, "missing", "credential", "/tmp")).rejects.toBeInstanceOf(SessionNotFoundError);
     expect(methods).toEqual(["status", "resume"]);
   });
 
-  test("preserves a resumed chat mode when the server does not force ask", async () => {
+  test.each(["allow", "ask"] as const)("resumes confirmed %s without a settings write", async (mode) => {
     const methods: string[] = [];
     const client = { features: [], request: async (method: string) => {
       methods.push(method);
       if (method === "status") return { state: "idle" };
       if (method === "resume") return { session: { name: "existing" } };
-      if (method === "session_settings") return { model: "offline", approval_mode: "ask" };
+      if (method === "session_settings") return { model: "offline", approval_mode: mode };
       throw new Error(`unexpected ${method}`);
     } };
 
-    const result = await openHomeSession(client as never, "existing", "credential", "/tmp", "allow");
-    expect(result.approvalMode).toBe("ask");
+    const result = await openHomeSession(client as never, "existing", "credential", "/tmp");
+    expect(result.approvalMode).toBe(mode);
     expect(result.model).toBe("offline");
     expect(methods).toEqual(["status", "resume", "session_settings"]);
   });
@@ -73,7 +67,7 @@ describe("openHomeSession", () => {
       throw new Error(`unexpected ${method}`);
     } };
 
-    const result = await openHomeSession(client as never, "existing", "credential", "/tmp", "allow").catch((caught: Error) => ({ error: caught.message }));
+    const result = await openHomeSession(client as never, "existing", "credential", "/tmp").catch((caught: Error) => ({ error: caught.message }));
     // the stored session cwd wins over the requested one: a resumed session keeps its own directory
     expect(result).toMatchObject({ id: "existing", name: "existing", cwd: "/stored/dir", rebind: false });
     expect(methods).toEqual(["status", "resume", "status", "resume", "session_settings"]);
@@ -93,7 +87,7 @@ describe("openHomeSession", () => {
       if (method === "status") return { session: { session_id: "running" }, state: "running" };
       throw new Error(`unexpected ${method}`);
     } };
-    const caught = await openHomeSession(client as never, "existing", "credential", "/tmp", "allow").catch((error: unknown) => error);
+    const caught = await openHomeSession(client as never, "existing", "credential", "/tmp").catch((error: unknown) => error);
     expect(caught).toBeInstanceOf(kind);
     expect((caught as Error).message).toBe(message);
     expect(methods).toEqual([...sent]);
@@ -110,7 +104,7 @@ describe("openHomeSession", () => {
       if (method === "resume") throw Object.assign(new Error("refused"), { code: -32004, data: { reason: "parked_limit", ...(parked === undefined ? {} : { parked }) } });
       throw new Error(`unexpected ${method}`);
     } };
-    const caught = await openHomeSession(client as never, "existing", "credential", "/tmp", "allow").catch((error: unknown) => error);
+    const caught = await openHomeSession(client as never, "existing", "credential", "/tmp").catch((error: unknown) => error);
     expect(caught).toBeInstanceOf(ParkedLimitError);
     expect((caught as ParkedLimitError).parked).toEqual([...expected]);
   });
@@ -137,7 +131,7 @@ describe("openHomeSession", () => {
       if (method === "session_settings") return { model: "offline", approval_mode: "allow" };
       throw new Error(`unexpected ${method}`);
     } };
-    const result = await openHomeSession(client as never, "existing", "credential", "/tmp", "allow", () => true, retries).catch((error: unknown) => error).finally(() => { controlledRetry.wait = realWait; });
+    const result = await openHomeSession(client as never, "existing", "credential", "/tmp", () => true, retries).catch((error: unknown) => error).finally(() => { controlledRetry.wait = realWait; });
     if (kind === null) expect(result).toMatchObject({ id: "existing", name: "existing" });
     else expect(result).toBeInstanceOf(kind);
     if (kind) expect((result as SessionControlledError).sessionId).toBe("existing");

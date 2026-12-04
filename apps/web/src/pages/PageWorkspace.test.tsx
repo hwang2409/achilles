@@ -17,7 +17,7 @@ test("the page's chat finishing a tool reads the page again, and the frame stays
   globalThis.fetch = (async (input: RequestInfo | URL) => String(input).endsWith("/credential") ? Response.json({ credential: "synthetic" }) : Response.json({})) as typeof fetch;
   const store = createRunStore((flush) => flush());
   const chat: ActiveChatSnapshot = { phase: "ready", pageId: "p-1", sessionId: "s-1", store, access: "controller", canWrite: true, rebind: false,
-    pendingApprovalMode: null, settingsUnknown: false, model: null, cwd: null, title: "chat", autoTitle: "chat", sent: true };
+    approvalMode: null, model: null, cwd: null, title: "chat", autoTitle: "chat", sent: true };
   const owner = { getSnapshot: () => chat, subscribe: () => () => {}, select() {}, retry() {} } as unknown as ActiveChatOwner;
   const state: ConnectionState = { phase: "connected", authority: "controller" };
   const connection = { state, client: { features: [], request: async () => ({}) } as unknown as ZetaClient, startCommand: "zeta serve",
@@ -25,7 +25,7 @@ test("the page's chat finishing a tool reads the page again, and the frame stays
   let reloads = 0;
   const detail = { reload: () => { reloads++; } } as unknown as PageDetailOwner;
   const page = (version: number): PageDetail => ({ id: "p-1", route: "/p", title: "Synthetic page", zeta_session_id: "s-1", archived_at: null, create_mode: false,
-    failing_jobs: 0, approval_mode: null, workspace: null, code: { version, digest: "d" }, old_layout_path: null });
+    failing_jobs: 0, workspace: null, code: { version, digest: "d" }, old_layout_path: null });
   const view = (version: number, phase: "loading" | "ready") => <PageWorkspace item={pageDestination("p-1", "Synthetic page")} page={page(version)} phase={phase}
     detail={detail} close={() => {}} chat={{ owner, connection, view: connectionView(state), keys: { enterSends: true, vim: false } }} />;
 

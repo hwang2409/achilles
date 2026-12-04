@@ -1,10 +1,9 @@
 import type { ZetaClient } from "@fulcrum/zeta";
 import { cutTitle, type ActiveChatOwner, type ActiveChatSnapshot } from "../chat/activeChatOwner";
 import { shellFetch } from "../shell";
-import { supportsFeature, supportsRequest, type Connection, type ConnectionState } from "../zeta/connection";
+import { approvalHello, supportsFeature, supportsRequest, type Connection, type ConnectionState } from "../zeta/connection";
 import { deliverChatMessage, steerDropReason, TurnEndedUnreadError } from "../zeta/message";
 import { patchChat } from "../zeta/rowState";
-import { creationApprovalMode } from "../zeta/session";
 import { createChatCreationOwner, newChatKey } from "./chatCreation";
 import { chatQueues } from "./chatQueues";
 import type { DeliveryOptions } from "./composerDelivery";
@@ -135,6 +134,8 @@ export function mountComposer(
       createdId = resumed;
       return await attachTo(client, resumed);
     }
+    const policy = approvalHello(client);
+    if (!policy) throw new Error("zeta did not report the tool access default for new chats");
     const signal = lifetime.signal;
     const url = `/api/pages/${encodeURIComponent(pageId)}`;
     const read = async <T,>(path: string): Promise<T> => {
@@ -142,7 +143,7 @@ export function mountComposer(
       if (!response.ok) throw new Error(`could not open the page (${response.status})`);
       return await response.json() as T;
     };
-    const page = await read<{ workspace: string; approval_mode?: string; zeta_session_id: string | null; create_mode?: boolean }>(url);
+    const page = await read<{ workspace: string; zeta_session_id: string | null; create_mode?: boolean }>(url);
     const { credential } = await read<{ credential: string }>(`${url}/credential`);
     if (!empty() || !current() || controller() !== client) throw new Error("the chat changed before it could be created");
     // a build needs create_page: create mode goes on before zeta makes the session, so its first tool list has it.
@@ -152,7 +153,7 @@ export function mountComposer(
       if (!empty() || !current() || controller() !== client) throw new Error("the chat changed before it could be created");
     }
     const attached = await creation.ensure({
-      input: { client, pageId, credential, cwd: page.workspace, mode: creationApprovalMode(page.approval_mode), purpose, ...(fromPane && { fromPane }),
+      input: { client, pageId, credential, cwd: page.workspace, mode: policy.defaultMode, purpose, ...(fromPane && { fromPane }),
         // An empty selection can mean the mapped session is controlled elsewhere. Never replace that mapping. A build chat maps nothing.
         ...(page.zeta_session_id === null && !purpose ? { mapExpectedSessionId: null } : {}), },
       current,

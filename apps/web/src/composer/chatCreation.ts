@@ -196,6 +196,7 @@ export function createChatCreationOwner(storage: Storage = localStorage, request
         const { sessionId, mode } = record;
         const approval = await step(() => applyApprovalMode(input.client, sessionId, mode));
         if (approval.pending) throw new Error("the creation approval mode is waiting for the session to become idle");
+        if (approval.approvalMode !== mode) throw new Error("zeta did not confirm the new chat’s approval mode");
         record = advance(record, { stage: "approvalApplied" }); save(record);
       }
       if (record.stage === "approvalApplied" && Object.hasOwn(record, "expectedSessionId")) {

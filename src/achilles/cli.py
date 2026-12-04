@@ -14,11 +14,10 @@ def main() -> None:
     serve.add_argument("--port", default=5190, type=int)
     args = parser.parse_args()
     if args.command == "serve":
-        from .hosted_identity import HostedIdentityGate
-        from .web import approval_mode, create_app
-
-        approval_mode()
         import uvicorn
+
+        from .hosted_identity import HostedIdentityGate
+        from .web import create_app
 
         host = "127.0.0.1" if args.host == "localhost" else args.host
         app = create_app(bind_host=host)

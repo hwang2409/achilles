@@ -536,16 +536,6 @@ def test_inspect_page_description_states_page_and_create_mode(monkeypatch, tmp_p
         assert "create mode is currently ON" in on
 
 
-def test_approval_mode_validation(monkeypatch) -> None:
-    monkeypatch.delenv("ACHILLES_APPROVAL", raising=False)
-    assert web.approval_mode() == "allow"
-    monkeypatch.setenv("ACHILLES_APPROVAL", "ask")
-    assert web.approval_mode() == "ask"
-    monkeypatch.setenv("ACHILLES_APPROVAL", "invalid")
-    with pytest.raises(ValueError, match="ACHILLES_APPROVAL must be allow or ask"):
-        web.approval_mode()
-
-
 def test_session_mapping_is_atomic_and_private(monkeypatch, tmp_path: Path) -> None:
     home = tmp_path / "achilles"
     home.mkdir(mode=0o755)

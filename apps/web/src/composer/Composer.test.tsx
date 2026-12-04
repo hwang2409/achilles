@@ -233,6 +233,15 @@ test("vim: the box says its mode, : shows the ex-off note and keeps the draft, a
   expect(c.sent.map(([text]) => text)).toEqual(["hello"]);
 });
 
+test("disconnected composer disables the send button and explains why", () => {
+  const ui = render(<Composer slot={null} draft="my draft" reason="Zeta is not running" locked meta={null} note={null} keys={{ enterSends: true, vim: false }} />);
+  const send = ui.getByRole<HTMLButtonElement>("button", { name: "Send message" });
+  expect(ui.getByRole<HTMLTextAreaElement>("textbox", { name: "Message zeta" }).readOnly).toBe(true);
+  expect(send.title).toBe("Zeta is not running");
+  expect(ui.getByRole("status").textContent).toBe("Zeta is not running");
+  expect(send.disabled).toBe(true);
+});
+
 // fail-first: on 55cae5c5 a read-only composer still let typing, image removal, and the queue rows change its model.
 test("a composer whose chat moves to another tab: every change is refused, from its controls and at action time", async () => {
   let fail = true;

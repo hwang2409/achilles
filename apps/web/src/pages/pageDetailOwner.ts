@@ -10,7 +10,6 @@ export type PageDetail = {
   archived_at: string | null;
   create_mode: boolean;
   failing_jobs: number;
-  approval_mode: string | null;
   workspace: string | null;
   /** the active code revision; null for home or a page that was never built */
   code: { version: number; digest: string } | null;
@@ -33,7 +32,7 @@ export function parseDetail(v: unknown): PageDetail | null {
     id: v.id, route: v.route, title: pageTitle({ id: v.id, title: v.title }),
     zeta_session_id: text(v.zeta_session_id), archived_at: text(v.archived_at), create_mode: v.create_mode === true,
     failing_jobs: typeof v.failing_jobs === "number" && v.failing_jobs > 0 ? Math.floor(v.failing_jobs) : 0,
-    approval_mode: text(v.approval_mode), workspace: text(v.workspace), code, old_layout_path: text(v.old_layout_path),
+    workspace: text(v.workspace), code, old_layout_path: text(v.old_layout_path),
   };
 }
 

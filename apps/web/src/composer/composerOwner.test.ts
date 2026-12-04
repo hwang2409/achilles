@@ -1,9 +1,10 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createElement } from "react";
 import { createRunStore } from "@fulcrum/core";
 import type { ZetaClient } from "@fulcrum/zeta";
 import type { ActiveChatSnapshot } from "../chat/activeChatOwner";
 import type { Connection, ConnectionState } from "../zeta/connection";
+import * as negotiation from "../zeta/connection";
 import { createChatCreationOwner } from "./chatCreation";
 import { MAYBE_SENT } from "./composer-machine";
 import * as owner from "./composerOwner";
@@ -17,14 +18,17 @@ const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHei
 Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get() { return this.matches('[data-part="timeline-scroll"]') ? 600 : height?.get?.call(this) ?? 0; } });
 afterAll(() => { if (height) Object.defineProperty(HTMLElement.prototype, "clientHeight", height); else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight"); });
 
-afterEach(() => { sessionStorage.clear(); cleanup(); });
+let hello: ReturnType<typeof mockHello>;
+const mockHello = () => spyOn(negotiation, "approvalHello").mockReturnValue({ enforceApprovals: false, defaultMode: "allow", persistentGrantsAllowed: true });
+beforeEach(() => { hello = mockHello(); });
+afterEach(() => { hello.mockRestore(); sessionStorage.clear(); cleanup(); });
 
 /** `replies`: zeta's scripted answers per method, in order (an Error is thrown; a dropped status with `reason` also reaches the store) */
 function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false, existingMapping = false, opening = false, echo = false, shellToken = "", replies = {} as Record<string, unknown[]> } = {}) {
   const id = `session-${pageId}`;
   const store = createRunStore((flush) => flush());
   const ready = (sessionId = id): ActiveChatSnapshot => ({ phase: "ready", pageId, sessionId, store, access: "controller", canWrite: true,
-    rebind: false, pendingApprovalMode: null, settingsUnknown: false, model: null, cwd: null, title: "new chat", autoTitle: "new chat", sent: false });
+    rebind: false, approvalMode: null, model: null, cwd: null, title: "new chat", autoTitle: "new chat", sent: false });
   let chat = existing ? ready() : opening ? { phase: "loading", slow: false, previous: null } as ActiveChatSnapshot : { phase: "empty", pageId } as ActiveChatSnapshot;
   const selections = new Set<() => void>(), sockets = new Set<() => void>();
   const subscribe = (listeners: Set<() => void>) => (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -115,6 +119,18 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
     },
   };
 }
+
+test("without hello approval policy, first send creates no session", async () => {
+  hello.mockReturnValue(null);
+  const f = fixture("no-policy");
+  const slot = f.mount();
+  try {
+    slot.delivery.edit("test prompt");
+    await slot.delivery.submit();
+    expect(f.rpc).toEqual([]);
+    expect(slot.delivery.getModel().queue[0]).toMatchObject({ failed: expect.stringContaining("did not report the tool access default") });
+  } finally { slot.dispose(); }
+});
 
 test("first send: a blank draft creates nothing; a register failure retains the row and retries the same session", async () => {
   const f = fixture("composer-create", { failRegister: true });
@@ -386,7 +402,7 @@ test("composer access: one rule for the draft and for delivery, across control a
   const target = { pageId: "p", sessionId: "s" };
   const store = createRunStore((flush) => flush());
   const chat = (access: Ready["access"], canWrite = access === "controller"): Ready => ({ phase: "ready", pageId: "p", sessionId: "s", store, access, canWrite,
-    rebind: false, pendingApprovalMode: null, settingsUnknown: false, model: null, cwd: null, title: "t", autoTitle: "t", sent: false });
+    rebind: false, approvalMode: null, model: null, cwd: null, title: "t", autoTitle: "t", sent: false });
   const retained = (access: Ready["access"]) => ({ ...chat(access), canWrite: false });
   const controller: ConnectionState = { phase: "connected", authority: "controller" };
   const observer: ConnectionState = { phase: "connected", authority: "observer" };

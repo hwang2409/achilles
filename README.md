@@ -12,7 +12,7 @@ make dev
 
 prerequisites: `make`, `uv`, `bun` 1.3.13 (the version CI pins; other versions can pack fulcrum archives whose hashes differ from `apps/web/bun.lock`), `git`, docker (page builds), and playwright chromium (`render_page`; install with `cd apps/web && bun node_modules/playwright/cli.js install chromium`), plus a provider and model in the zeta home. `make dev` prepares its pinned zeta checkout; set `ACHILLES_USE_PATH_ZETA=1` only when you want to use `zeta` on `PATH`. providers that use an account must be logged in; local ollama does not need credentials.
 
-`make dev` installs dependencies, prepares pinned zeta in `.cache/zeta` with its own virtual environment, builds pinned fulcrum packages and the web app when needed, configures achilles in `$ZETA_HOME/mcp.json`, starts or reuses its own zeta serve under the achilles data directory, starts achilles in yolo mode, and opens the app. to use zeta from `PATH` instead, set `ACHILLES_USE_PATH_ZETA=1`; an older path zeta is rejected without changing it.
+`make dev` installs dependencies, prepares pinned zeta in `.cache/zeta` with its own virtual environment, builds pinned fulcrum packages and the web app when needed, configures achilles in `$ZETA_HOME/mcp.json`, starts or reuses its own zeta serve under the achilles data directory, uses zeta's approval default, and opens the app. to use zeta from `PATH` instead, set `ACHILLES_USE_PATH_ZETA=1`; an older path zeta is rejected without changing it.
 
 without `make dev`: check out fulcrum at `fulcrum.rev` into `.cache/fulcrum`, run `FULCRUM_DIR=$PWD/.cache/fulcrum bun scripts/fulcrum.ts`, build the web app with `(cd apps/web && bun run build)`, then run `uv run achilles serve --host 127.0.0.1 --port 5190`. achilles serves the last build in `apps/web/dist`: after a pull, build the web app again. then, in a second terminal, register achilles with zeta and start a zeta serve that allows the app's origin (`.cache/zeta/.venv/bin/zeta` or `zeta` on `PATH`):
 
@@ -25,7 +25,13 @@ zeta serve --ws 0 --ws-origin http://127.0.0.1:5190 --cwd "$pages"
 
 open `http://127.0.0.1:5190`; the origin must match `--ws-origin` exactly. while zeta is not running, the app shows the serve command for its own address.
 
-set `ACHILLES_APPROVAL=ask` to require approval for tool calls.
+to explicitly start zeta with **Ask first** as the new-chat default, follow the manual setup above and use this serve command:
+
+```sh
+zeta --no-yolo serve --ws 0 --ws-origin http://127.0.0.1:5190 --cwd "$pages"
+```
+
+if zeta already enforces approvals, use the original command without `--no-yolo`; zeta already uses ask mode and rejects approval-mode flags in that configuration. explicit zeta approval rules still apply.
 
 ## using the app
 
@@ -39,6 +45,7 @@ the window has one sidebar, a row of tabs, and a status bar.
 ### chats
 
 - start a chat with **New chat**. the message box sends text and images, completes slash commands and file paths, and queues messages while a turn runs. **Stop** ends the turn.
+- the composer shows the active chat's tool access. choose **Ask first** for that chat when the selector is available. this does not change the server or new-chat default. zeta owns that default, and Settings shows it read-only.
 - a tool call that needs approval shows **Allow once**, **Allow for this chat**, and **Deny** in the transcript. the home tab lists the chats that wait on you.
 - zeta accepts a limited number of controlling tabs and apps. when it is full, the tab goes read-only and the status bar offers **Take control**; close another zeta tab first.
 - when the provider account fails, the chat offers sign-in and account switch; the draft and the unsent messages stay.

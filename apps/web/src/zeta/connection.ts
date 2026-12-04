@@ -123,12 +123,26 @@ export const OBSERVER_READ_REASON = "this tab cannot read this while zeta is ful
 
 export const FEATURES = ["approval_history", "approval_reconnect", "delivery_id", "delivery_session_guard", "mcp_refresh_tools", "session_history_fidelity", "session_replay_seq", "in_flight_replay", "served_turn_end", "user_message_event", "user_message_delivery_id", "session_cwd", "session_mcp_bindings", "resume_attach", "session_park", "turn_reconnect", "tool_approval_origin", "serve_observers", "multi_controller", TELEMETRY_FEATURE, "library_read_v1", "library_write_v1", "session_history_read_v1", "session_history_backward", "list_sessions_paging", "session_in_scope", "projects", "projects-memory-v2", "project_writes_v1", "state_read_v1", "agent_run_catalog_v1", "child_runs", "child_run_control_v1", "child_run_history", "child_run_events", "home_settings_v1", "mcp_management_v1", "account_list_idle_v1", "send_images_delivery_id", "path_completion", "model_input_ids", "child_recovery", CONTENT_READ_FEATURE, "run_work", PROJECT_INIT_FEATURE];
 
-const negotiatedRequests = new WeakMap<ZetaClient, ReadonlySet<string>>();
+export type ApprovalMode = "allow" | "ask";
+export const isApprovalMode = (mode: unknown): mode is ApprovalMode => mode === "allow" || mode === "ask";
+export const approvalLabel = (mode: ApprovalMode) => mode === "allow" ? "Yolo" : "Ask first";
+type ApprovalHello = { enforceApprovals: boolean; defaultMode: ApprovalMode; persistentGrantsAllowed: boolean };
+const negotiated = new WeakMap<ZetaClient, { requests: ReadonlySet<string>; approvals: ApprovalHello | null }>();
+
+function parseApprovalHello(hello: unknown): ApprovalHello | null {
+  if (!hello || typeof hello !== "object") return null;
+  const { enforce_approvals, default_approval_mode, persistent_approval_grants_allowed } = hello as Record<string, unknown>;
+  if (typeof enforce_approvals !== "boolean" || !isApprovalMode(default_approval_mode) || typeof persistent_approval_grants_allowed !== "boolean") return null;
+  if (enforce_approvals && (default_approval_mode !== "ask" || persistent_approval_grants_allowed)) return null;
+  return { enforceApprovals: enforce_approvals, defaultMode: default_approval_mode, persistentGrantsAllowed: persistent_approval_grants_allowed };
+}
+
+export const approvalHello = (client: ZetaClient | null) => client ? negotiated.get(client)?.approvals ?? null : null;
 
 export const supportsFeature = (client: ZetaClient, feature: string) => client.features.includes(feature);
 
 /** Whether the server advertised this request method in its hello capabilities (per the negotiated protocol version). */
-export const supportsRequest = (client: ZetaClient, request: string) => negotiatedRequests.get(client)?.has(request) ?? false;
+export const supportsRequest = (client: ZetaClient, request: string) => negotiated.get(client)?.requests.has(request) ?? false;
 
 async function connectRole(discovery: ZetaDiscovery, role: ZetaRole, opened?: (close: () => void) => void, features: readonly string[] = FEATURES) {
   const url = new URL(discovery.url);
@@ -143,7 +157,10 @@ async function connectTransport(open: Promise<Transport>, role: ZetaRole, opened
   catch { throw new ZetaError("connect_failed"); }
   opened?.(() => transport.close());
   const client: ZetaClient = createClient(teeRunEnds(transport, () => client), undefined, (handshaken, code) => new ZetaError(handshaken ? "closed" : "connect_failed", code));
-  try { const hello = await client.hello([...features], role); negotiatedRequests.set(client, new Set(hello.capabilities?.requests ?? [])); }
+  try {
+    const hello = await client.hello([...features], role);
+    negotiated.set(client, { requests: new Set(hello.capabilities?.requests ?? []), approvals: parseApprovalHello(hello) });
+  }
   catch (error) {
     transport.close();
     const code = (error as { code?: unknown }).code;
