@@ -1,10 +1,44 @@
-# hosted lifecycle (a1)
+# hosted operation
 
-this is a loopback-only lifecycle contract, not a deployment recipe. do not expose it through a proxy yet: the hosted browser transport and identity gate are not part of a1. `status` reports process ownership, not service readiness.
+hosted Achilles runs one app and one private, pinned Zeta on loopback. use the browser at the configured HTTPS origin through the trusted local Tailscale Serve proxy, on the tailnet only. the app checks the exact Tailscale login and enforces origin checks for HTTP and WebSocket traffic. the browser uses server-owned Zeta connections, not direct Zeta credentials. the resident fixed chat stays attached without a browser tab; ordinary chats and page chats have their own sessions.
 
-use one foreground command with an absolute bun path and an absolute release path. a launchd job would put the `run` arguments below into `ProgramArguments` and use the same environment for `status` and `stop`. release preparation and launchagent installation are operator responsibilities; the supervisor neither builds nor installs anything.
+hosted mode trusts local processes already running as the service user; there is no additional local proxy secret. **rollout requires separate approval after a6 validation.** this guide does not authorize installing a LaunchAgent, changing Tailscale Serve, or starting against real accounts, relay, or data. nothing here deploys the service.
 
-before `run`, configure a valid provider and model in `settings.toml` in the isolated, persistent zeta home (`$ACHILLES_HOSTED_DATA/zeta`). this configuration is required for zeta to start and does not enroll an account. enroll accounts separately in `$ACHILLES_HOSTED_DATA/accounts` as needed to use the configured provider.
+## prepare the release and data
+
+use a release with built web assets, Achilles installed in `.venv`, and the Zeta revision from `zeta.rev` installed in `.cache/zeta/.venv`. the supervisor calls each venv's Python and installed console script directly; it neither builds nor installs the release.
+
+set these required variables outside the repository. all examples are synthetic.
+
+| variable | contract | example |
+| --- | --- | --- |
+| `ACHILLES_HOSTED_DATA` | existing absolute directory with mode `0700`, owned by the service user and separate from the release and dev homes; keep it short enough for the 103-byte control socket path limit | `/tmp/ach-hosted-example` |
+| `ACHILLES_HOSTED_APP_PORT` | unused Achilles loopback port | `46100` |
+| `ACHILLES_HOSTED_ZETA_PORT` | unused Zeta control loopback port | `46101` |
+| `ACHILLES_HOSTED_ZETA_WS_PORT` | unused Zeta WebSocket loopback port | `46102` |
+| `ACHILLES_HOSTED_ORIGIN` | canonical HTTPS origin, without a path or trailing slash | `https://hosted.example.test` |
+| `ACHILLES_HOSTED_LOGIN` | exact Tailscale login the identity gate admits | `operator@example.test` |
+| `ACHILLES_HOSTED_PROVIDER` | provider identifier passed to Zeta as `--provider` | `codex` |
+| `ACHILLES_HOSTED_MODEL` | model identifier supported by that provider, passed to Zeta as `--model` | `example-model` |
+
+below the data root, `achilles`, `zeta`, and `accounts` are `ACHILLES_HOME`, `ZETA_HOME`, and `ZETA_ACCOUNT_HOME`. the children also get private `HOME` (`home`), `XDG_DATA_HOME` (`xdg`), and `TMPDIR` (`tmp`), and a fixed search path. they do not inherit the caller's environment. keep these directories separate from dev data, with no symlinks into dev homes.
+
+`run` validates the release's [`config/hosted-settings.toml`](../config/hosted-settings.toml) and installs its exact bytes as private `ZETA_HOME/settings.toml` before opening listeners or starting children. the supervisor owns this file; do not create or hand-edit it, including during bootstrap. it refuses a differing or unsafe existing file. configure the provider and model with the required variables, not with settings overrides.
+
+## bootstrap before the first start
+
+an empty hosted home cannot become ready. after rollout approval, bootstrap with the pinned Zeta as the service user. create the dedicated directories with mode `0700` and set the home variables above explicitly for bootstrap.
+
+1. enroll the hosted provider account in `ZETA_ACCOUNT_HOME`, for example with `zeta login codex`. select a usable account and model for the configured provider. the provider and model variables do not enroll an account, and the supervisor does not import dev credentials.
+2. enroll the hosted machine with `zeta relay enroll` in `ZETA_HOME`. give it the relay origin and a dedicated machine slug; enter the enrollment secret at its hidden prompt, not on the command line. enrollment alone does not join a session.
+3. initialize `ACHILLES_HOME/pages` with `zeta project init` as a directory-scoped project. start a private loopback bootstrap Zeta with `--no-yolo` and the same provider and model in that project. create a top-level project session, approve a one-shot `relay` tool call with `action: join` and a dedicated name, and verify that `relay(status)` reports `live`. this records the durable join that Zeta restores on resume. record the session ID privately and shut down the bootstrap process without leaving relay.
+4. point Achilles at that exact session before `run`: create `ACHILLES_HOME/hosted` with mode `0700` and `fixed-session.json` inside it with mode `0600`, both owned by the service user. the file contains `{"version":1,"session_id":"<bootstrapped-session-id>"}`; replace the placeholder with the actual top-level session ID. keep the persistent homes and pointer across restarts. do not share bootstrap or discovery data with the browser.
+
+if page builds are expected, configure the Docker client in the hosted child's private `HOME` before startup. select an explicit context pointing to the intended daemon endpoint in `$ACHILLES_HOSTED_DATA/home/.docker`. verify that this client configuration reaches the intended daemon as the service user. do not reuse the operator's Docker configuration or expect parent `DOCKER_HOST`, `DOCKER_CONTEXT`, or `DOCKER_CONFIG` to reach the child.
+
+## run, check, and stop
+
+use absolute paths for `bun` and `release`, and the same release and hosted environment for all three commands:
 
 ```sh
 "$bun" --no-env-file "$release/scripts/hosted.ts" run
@@ -12,22 +46,14 @@ before `run`, configure a valid provider and model in `settings.toml` in the iso
 "$bun" --no-env-file "$release/scripts/hosted.ts" stop
 ```
 
-prepare the release with built web assets, achilles installed in `.venv`, and the pinned zeta installed in `.cache/zeta/.venv`. the supervisor launches each venv's `bin/python` with its installed `bin/achilles` or `bin/zeta` console script, without an `uv run` wrapper.
+- `run` stays in the foreground. it refuses occupied ports or an existing runtime directory and never adopts a process. it publishes `running` only after authenticated `GET /ready` returns `200`: hosted identity is configured, pinned Zeta is connected, the fixed chat is attached, `shared_session_interaction` is negotiated, and relay is live. failing the startup readiness check stops both children.
+- `status` reports `stopped` when there is no runtime state, `running` for the verified supervisor and children after startup readiness, and a nonzero error for incomplete, stale, or mismatched state. it does not recheck readiness. use authenticated `/ready` for current health (`200` ready, `503` not ready). `/live` is only an empty `204` liveness check for the trusted loopback peer.
+- under the exclusive store lock, Achilles recovers only its exact owned Docker build containers before readiness. missing or unreachable Docker reports `page_build_cleanup: degraded` and does not block chat readiness. if Docker is reachable but ownership validation or cleanup fails, startup fails closed. forced page-renderer cleanup did not ship: the replacement browser did not match page-visible screen size and WebGL behavior. a hard kill may leave renderer processes behind; Docker recovery does not remove them.
+- `stop` verifies process identities and configuration, then asks that exact supervisor to stop over its private socket. `stopping` means the request was accepted; wait for `stopped`. the supervisor also accepts `SIGTERM`. a child exit shuts down both owned groups; the supervisor verifies the group leaders before signaling them and allows up to 10 seconds to drain. it does not manage processes that start separate groups or sessions.
+- `last-event` is an overwritten lifecycle message, and `run/state.json` contains bounded process metadata. raw child output is discarded; the discovery file is private and sensitive. if a hard kill or incomplete shutdown leaves stale state, disable automatic restart and verify that the supervisor and children are gone and all three ports are unused before moving the private `run` directory aside. do not kill by a stale PID or delete the persistent homes to recover. stop cleanly before switching releases or settings supplied via the environment.
 
-set these values outside the repository. example values are synthetic; choose unoccupied ports before use.
+## approvals and relay trust
 
-| variable | contract | example |
-| --- | --- | --- |
-| `ACHILLES_HOSTED_DATA` | existing dedicated absolute directory, owned by the service user and mode `0700`; outside the release and dev data. use a short path (the control socket path must fit in 103 bytes). | `/tmp/ach-hosted-example` |
-| `ACHILLES_HOSTED_APP_PORT` | fixed achilles loopback port | `46100` |
-| `ACHILLES_HOSTED_ZETA_PORT` | fixed zeta control loopback port | `46101` |
-| `ACHILLES_HOSTED_ZETA_WS_PORT` | fixed zeta websocket loopback port | `46102` |
-| `ACHILLES_HOSTED_ORIGIN` | canonical HTTPS origin, without path or trailing slash; reference only in a1 | `https://hosted.example.test` |
-| `ACHILLES_HOSTED_LOGIN` | exact login reference; not an access check in a1 | `operator@example.test` |
+Zeta tools run as the service user with **no OS sandbox**. the checked-in policy enforces approval, defaults to ask, and allows one-shot approvals rather than persistent grants. only the listed `read`, `websearch`, inbox and relay reads, and `task_output` are automatically approved. personally review requests for writes, commands, fetches, sends, and other actions that require approval. the hard denies for supported deployment and production command spellings match **prefixes only** for `bash` and `run_background`. aliases, wrappers, and alternate spellings can bypass these matches; the rules reduce mistakes, not host access.
 
-under the data directory, `achilles`, `zeta`, and `accounts` are the separate `ACHILLES_HOME`, `ZETA_HOME`, and `ZETA_ACCOUNT_HOME`. `run/zeta-ws.json` is private discovery, passed as `ACHILLES_ZETA_DISCOVERY` only to achilles. both children get a private `HOME`, `XDG_DATA_HOME`, and `TMPDIR`, and a fixed search path including the bun binary directory. achilles also gets the origin and login references. no other parent environment is forwarded. keep this directory independent of dev homes, including any nested symlinks.
-
-- `run` refuses occupied ports or an existing runtime directory; it never adopts a process. `status` reports `stopped` or `running (processes only)`, or exits nonzero for invalid state. the two pinned zeta listeners and achilles bind only to `127.0.0.1`.
-- `stop` checks the stored identities and configuration, then asks that exact supervisor to stop via its per-run private socket. it returns once the request is accepted; wait for `status` to report `stopped`. launchd can also send `SIGTERM`. the supervisor verifies the two group leaders before sending `SIGTERM` to their groups, then waits up to 10 seconds for them to drain. a server exit shuts down both groups. this does not manage processes that create separate groups or sessions. when configuring launchd, allow longer than the shutdown timeout before forced termination.
-- `last-event` is one overwritten lifecycle message. `run/state.json` is bounded process metadata, not discovery. raw child stdout/stderr and exceptions are discarded. do not add launchd output files that grow on every restart. investigate startup failures with a separate isolated reproduction.
-- if shutdown cannot finish or a hard kill leaves stale state, the next start fails closed. disable automatic restart and verify both children are gone and the three ports are unused before moving the private `run` directory aside. treat discovery in the old directory as sensitive. never kill a process based on a stale pid or delete the persistent homes to recover. a clean stop is required before switching release or configuration.
+any enrolled relay sender can start a turn in the opted-in fixed chat, and the browser shows which sender woke the turn. Achilles has no sender allowlist or wake-rate limit. an inbound wake does not approve a tool action or authorize a relay reply.

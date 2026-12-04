@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { processIdentity } from "./processOwnership";
@@ -23,6 +23,16 @@ console.error(${JSON.stringify(raw)} + '!'.repeat(100_000));
 console.log(${JSON.stringify(raw)});
 const descendant = Bun.spawn(['/bin/sleep', '12'], { stdout: 'ignore', stderr: 'ignore' });
 await Bun.write(path + '.fixture', JSON.stringify({ env: process.env, argv: process.argv.slice(2), pid: process.pid, descendant: descendant.pid }));
+if (name === 'achilles') Bun.serve({ hostname: '127.0.0.1', port: Number(process.argv.at(-1)),
+  async fetch(req) {
+    if (new URL(req.url).pathname !== '/ready' || req.headers.get('origin') !== process.env.ACHILLES_HOSTED_ORIGIN ||
+        req.headers.get('tailscale-user-login') !== process.env.ACHILLES_HOSTED_LOGIN) return new Response(null, { status: 403 });
+    const ready = !await Bun.file(path + '.hold').exists();
+    return Response.json({ ready, zeta: 'connected', fixed_session: 'attached', interaction: 'supported',
+      relay: ready ? 'live' : 'joining', identity: 'configured', page_build_cleanup: 'degraded', pages: 'degraded' },
+      { status: ready ? 200 : 503 });
+  },
+});
 setInterval(() => {}, 1000);
 `;
 
@@ -48,7 +58,8 @@ async function setup(base: string) {
   await mkdir(data, { mode: 0o700 });
   const scripts = join(release, "scripts");
   await mkdir(scripts, { recursive: true });
-  for (const name of ["hosted", "stop", "processOwnership", "zetaEnv"]) await cp(join(source, `${name}.ts`), join(scripts, `${name}.ts`));
+  for (const name of ["hosted", "hostedPolicy", "stop", "processOwnership", "zetaEnv"]) await cp(join(source, `${name}.ts`), join(scripts, `${name}.ts`));
+  await cp(join(source, "../config"), join(release, "config"), { recursive: true });
   for (const path of [join(release, ".venv/bin/achilles"), join(release, ".cache/zeta/.venv/bin/zeta")]) {
     await mkdir(dirname(path), { recursive: true });
     await symlink(process.execPath, join(dirname(path), "python"));
@@ -61,6 +72,7 @@ async function setup(base: string) {
     HOME: join(base, "parent"), XDG_DATA_HOME: join(base, "parent-xdg"), ACHILLES_HOME: join(base, "parent-achilles"),
     ZETA_HOME: join(base, "parent-zeta"), ACHILLES_HOSTED_DATA: data,
     ACHILLES_HOSTED_APP_PORT: app, ACHILLES_HOSTED_ZETA_PORT: control, ACHILLES_HOSTED_ZETA_WS_PORT: ws,
+    ACHILLES_HOSTED_PROVIDER: "codex", ACHILLES_HOSTED_MODEL: "synthetic-model",
     ACHILLES_HOSTED_ORIGIN: "https://hosted.example.test", ACHILLES_HOSTED_LOGIN: "operator@example.test", ...sentinels,
   };
   const options = { env, cwd: release, stdout: "pipe" as const, stderr: "pipe" as const, timeout: 15_000 };
@@ -118,12 +130,12 @@ test("hosted allowlists child env and keeps state and logs bounded; dev and host
           ACHILLES_HOSTED_ORIGIN: f.env.ACHILLES_HOSTED_ORIGIN, ACHILLES_HOSTED_LOGIN: f.env.ACHILLES_HOSTED_LOGIN,
         });
         expect(child.argv).toEqual(bin === "zeta" ? ["serve", "--port", f.env.ACHILLES_HOSTED_ZETA_PORT, "--ws", f.env.ACHILLES_HOSTED_ZETA_WS_PORT,
-          "--ws-discovery", discovery, "--ws-origin", `http://127.0.0.1:${f.env.ACHILLES_HOSTED_APP_PORT}`] :
+          "--ws-discovery", discovery, "--ws-origin", `http://127.0.0.1:${f.env.ACHILLES_HOSTED_APP_PORT}`, "--provider", "codex", "--model", "synthetic-model"] :
           ["serve", "--host", "127.0.0.1", "--port", f.env.ACHILLES_HOSTED_APP_PORT]);
         artifacts.push(JSON.stringify(child.argv));
       }
       expect(artifacts[0].length).toBeLessThan(2048);
-      expect(await result(f.spawn("status"))).toEqual({ exit: 0, out: "running (processes only)\n", err: "" });
+      expect(await result(f.spawn("status"))).toEqual({ exit: 0, out: "running\n", err: "" });
       const devDir = join(f.release, ".cache/dev");
       await mkdir(devDir, { recursive: true });
       const devState = join(devDir, "achilles.json");
@@ -217,7 +229,7 @@ test("occupied ports and stale, reused, malformed or foreign identities fail clo
       await cp(f.scripts, otherScripts, { recursive: true });
       for (const action of ["run", "status", "stop"]) expect((await result(f.spawn(action, {}, otherScripts))).exit).toBe(1);
       expect((await result(f.spawn("run"))).exit).toBe(1);
-      expect((await result(f.spawn("status"))).out).toBe("running (processes only)\n");
+      expect((await result(f.spawn("status"))).out).toBe("running\n");
       runner.kill("SIGTERM");
       expect((await result(runner)).exit).toBe(0);
       expect(foreign.exitCode).toBeNull();
@@ -252,3 +264,59 @@ test("a child failure stops both groups, but leaves a foreign group running", as
     }
   });
 }, 20_000);
+
+for (const policy of [null, "bad TOML = [", "enforce_approvals = false"]) {
+  test(`hosted refuses missing or invalid policy: ${policy}`, async () => {
+    await fixture(async f => {
+      const path = join(f.release, "config/hosted-settings.toml");
+      if (policy === null) await rm(path);
+      else await writeFile(path, policy);
+      const runner = f.spawn("run");
+      try {
+        await Promise.race([runner.exited, running(f)]);
+        expect(await Bun.file(join(f.achillesHome, "zeta.fixture")).exists(), "Zeta launched without a valid policy").toBe(false);
+        expect((await result(runner)).exit).toBe(1);
+      } finally { if (runner.exitCode === null) runner.kill("SIGTERM"); await runner.exited; }
+    });
+  });
+}
+
+test("hosted status does not publish running before authenticated readiness", async () => {
+  await fixture(async f => {
+    await mkdir(f.achillesHome, { mode: 0o700 });
+    const hold = join(f.achillesHome, "achilles.hold");
+    await writeFile(hold, "hold");
+    const runner = f.spawn("run");
+    try {
+      const deadline = performance.now() + 2500;
+      while (!await Bun.file(join(f.achillesHome, "achilles.fixture")).exists()) {
+        if (performance.now() > deadline) throw new Error("Achilles child did not launch");
+        await Bun.sleep(25);
+      }
+      expect((await result(f.spawn("status"))).out, "status reported running without readiness").not.toMatch(/^running/m);
+      await rm(hold);
+      await running(f);
+      expect((await result(f.spawn("status"))).out).toBe("running\n");
+    } finally { if (runner.exitCode === null) runner.kill("SIGTERM"); await runner.exited; }
+  });
+});
+
+test("the supervisor installs exact bytes and refuses linked or edited settings", async () => {
+  await fixture(async f => {
+    const path = join(f.data, "zeta/settings.toml");
+    const runner = f.spawn("run");
+    try {
+      await running(f);
+      expect(await readFile(path)).toEqual(await readFile(join(f.release, "config/hosted-settings.toml")));
+      expect((await lstat(path)).mode & 0o777).toBe(0o600);
+      expect((await result(f.spawn("stop"))).exit).toBe(0);
+      expect((await result(runner)).exit).toBe(0);
+      await writeFile(path, "yolo = true\n");
+      expect(await result(f.spawn("run"))).toMatchObject({ exit: 1, err: "hosted policy unavailable or invalid\n" });
+      expect(await readFile(path, "utf8")).toBe("yolo = true\n");
+      await rm(path);
+      await symlink(join(f.release, "config/hosted-settings.toml"), path);
+      expect(await result(f.spawn("run"))).toMatchObject({ exit: 1, err: "hosted policy unavailable or invalid\n" });
+    } finally { if (runner.exitCode === null) runner.kill("SIGTERM"); await runner.exited; }
+  });
+});

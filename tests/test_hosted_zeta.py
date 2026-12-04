@@ -23,6 +23,11 @@ OBSERVER = "synthetic-observer-marker"
 BODY = "synthetic-private-message"
 ACCOUNT = "synthetic-private-account"
 RAW_ERROR = "synthetic-upstream-failure"
+APPROVAL_HELLO = {
+    "enforce_approvals": True,
+    "default_approval_mode": "ask",
+    "persistent_approval_grants_allowed": False,
+}
 
 
 def write_private(path, data):
@@ -37,7 +42,7 @@ async def eventually(predicate):
 
 
 @asynccontextmanager
-async def fake_zeta(discovery, *, token=CONTROLLER, known=True):
+async def fake_zeta(discovery, *, token=CONTROLLER, known=True, approval_hello=APPROVAL_HELLO):
     connections = []
     sockets = set()
 
@@ -58,6 +63,7 @@ async def fake_zeta(discovery, *, token=CONTROLLER, known=True):
                         "protocol_version": "1.2",
                         "capabilities": {"features": params.get("features", [])},
                         "notices": [BODY, ACCOUNT, RAW_ERROR],
+                        **approval_hello,
                     }
                 elif method in {"new_session", "resume"} and (known or method == "new_session"):
                     attachment = params.get("session_id", FIXED)
@@ -71,8 +77,44 @@ async def fake_zeta(discovery, *, token=CONTROLLER, known=True):
                 elif method == "status":
                     result = {
                         "session_id": attachment,
-                        "relay": {"state": "live" if known else "off", "last_error": RAW_ERROR},
+                        "session": {"session_id": attachment, "project_id": "synthetic-project"},
+                        "relay": {
+                            "state": "live" if known else "off",
+                            "address": "fixture/project/runner",
+                            "last_error": RAW_ERROR,
+                        },
                     }
+                elif method == "list_sessions":
+                    result = {
+                        "sessions": [
+                            {"session_id": FIXED, "relay_address": "fixture/project/runner"}
+                        ]
+                    }
+                elif method == "history":
+                    result = {
+                        "messages": [{"tool_result": {"content": "joined fixture/project/runner"}}]
+                    }
+                elif method == "synthetic_cause":
+                    await socket.send(
+                        json.dumps(
+                            {
+                                "method": "event",
+                                "params": {
+                                    "event": "turn_start",
+                                    "data": {
+                                        "cause": [
+                                            {
+                                                "messages": [
+                                                    {"sender": {"project": "fixture/project/peer"}}
+                                                ]
+                                            }
+                                        ]
+                                    },
+                                },
+                            }
+                        )
+                    )
+                    continue
                 elif method in {"fail", "resume"}:
                     reply["error"] = {"code": -32000, "message": RAW_ERROR, "data": [BODY, ACCOUNT]}
                     await socket.send(json.dumps(reply))
@@ -175,6 +217,47 @@ def test_creation_reconnect_and_persistence(paths):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("existing", [False, True], ids=["create", "resume"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("enforce_approvals", None),
+        ("enforce_approvals", False),
+        ("enforce_approvals", 1),
+        ("default_approval_mode", None),
+        ("default_approval_mode", "allow"),
+        ("default_approval_mode", True),
+        ("persistent_approval_grants_allowed", None),
+        ("persistent_approval_grants_allowed", True),
+        ("persistent_approval_grants_allowed", 0),
+    ],
+)
+def test_unenforced_hello_fails_before_attachment(paths, existing, field, value):
+    async def run():
+        discovery, home, pointer = paths
+        if existing:
+            pointer.parent.mkdir(mode=0o700)
+            write_private(pointer, {"version": 1, "session_id": FIXED})
+        before = pointer.read_bytes() if existing else None
+        hello = APPROVAL_HELLO.copy()
+        if value is None:
+            del hello[field]
+        else:
+            hello[field] = value
+        async with fake_zeta(discovery, approval_hello=hello) as (requests, _):
+            gateway = HostedZetaGateway(discovery, home, home / "pages", ORIGIN)
+            try:
+                with pytest.raises(RuntimeError, match="^hosted Zeta startup failed$"):
+                    await asyncio.wait_for(gateway.start(), 3)
+                assert not gateway.status().ready
+                assert [r["method"] for row in requests for r in row] == ["hello"]
+                assert (pointer.read_bytes() if pointer.exists() else None) == before
+            finally:
+                await gateway.close()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -273,7 +356,19 @@ def test_independent_pumps_policy_and_containment(paths, caplog):
                 for index, peer in enumerate((first, second)):
                     ordinary = str(index + 1) * 32
                     await peer.call("resume", session_id=ordinary)
-                    assert (await peer.call("status"))["result"]["session_id"] == ordinary
+                    status = (await peer.call("status"))["result"]
+                    assert status["session_id"] == ordinary
+                    assert status["relay"]["last_error"] == "Relay unavailable"
+                    assert "fixture/project/runner" not in json.dumps(status)
+                for method in ("list_sessions", "history"):
+                    reply = await first.call(method)
+                    assert "fixture/project/runner" not in json.dumps(reply), (
+                        f"service address leaked in {method}"
+                    )
+                event = await first.call("synthetic_cause")
+                assert event["params"]["data"]["cause"][0]["messages"][0]["sender"] == {
+                    "project": "fixture/project/peer"
+                }
                 before = sum(len(row) for row in requests[1:])
                 for method, params in [
                     *(
@@ -290,6 +385,10 @@ def test_independent_pumps_policy_and_containment(paths, caplog):
                     ("delete_session", {"session_id": FIXED[:1]}),
                     ("rename_session", {"session_id": FIXED}),
                     ("set_settings", {"session_id": FIXED}),
+                    ("set_settings", {"session_id": OTHER}),
+                    ("home_settings_update", {}),
+                    ("new_session", {"approval_mode": "allow"}),
+                    ("approve", {"scope": "always_tool"}),
                 ]:
                     assert (await first.call(method, **params))["error"] == {
                         "code": -32602,

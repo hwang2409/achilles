@@ -139,13 +139,14 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
   const target = writer?.() ?? null;
   const reason = writeReason(view, chat, ready, access);
   const approvals = useMemo<Approvals>(() => ({
+    hosted: Boolean(connection.fixedSessionId),
     decide: writer && target ? async (method, requestId, always) => {
       const now = writer();
       if (!now) throw new Error("this chat is not writable");
       return await createApprovalDecider(now.client, now.chat.store)(method, requestId, always);
     } : null,
     reason: view.action === "take" ? `${reason}. take control above to answer.` : access?.reason === "controlled_elsewhere" ? "answer it in the tab or app that has this chat." : reason,
-  }), [writer, target?.client, target?.chat.store, reason, view.action, access?.reason]);
+  }), [connection.fixedSessionId, writer, target?.client, target?.chat.store, reason, view.action, access?.reason]);
 
   const shownStore = chat.phase === "ready" ? chat.store : null;
   const authId = useSyncExternalStore(shownStore?.subscribe ?? noSubscribe, () => authErrorRow(shownStore));

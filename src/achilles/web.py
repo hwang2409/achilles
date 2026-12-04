@@ -31,6 +31,7 @@ from .page_jobs import PageJobs
 from .page_routes import call_page_route, route_error
 from .page_runtime import PageRuntime, PageRuntimeError
 from .page_secrets import InvalidSecret
+from .page_subprocesses import recover_page_subprocesses
 from .page_webhooks import TOKEN_PREFIX, PageWebhooks
 from .pages import (
     CHAT_PURPOSES,
@@ -44,6 +45,7 @@ from .pages import (
 from .project_migration import RUN_CAP, SESSION_ID, MigrationRefused, prepare
 from .readme import first_paragraph, normal_absolute
 from .records import VersionConflict, call_record
+from .render_page import render_dependencies_present
 from .validation import ValidationError, error_document
 
 log = logging.getLogger(__name__)
@@ -349,8 +351,22 @@ def create_app(bind_host: str | None = None) -> PageAuthMiddleware | HostedIdent
         )
 
     async def ready(request):
-        ready = gateway.fixed_session_id is not None and gateway.status().ready
-        return Response(status_code=204 if ready else 503, headers={"cache-control": "no-store"})
+        status = gateway.status()
+        cleanup, pages = request.app.state.hosted_pages
+        return JSONResponse(
+            {
+                "ready": status.ready,
+                "zeta": "connected" if status.connected else "unavailable",
+                "fixed_session": "attached" if status.attached else "unavailable",
+                "interaction": "supported" if status.interaction else "unavailable",
+                "relay": status.relay,
+                "identity": "configured",
+                "page_build_cleanup": cleanup,
+                "pages": pages,
+            },
+            status_code=200 if status.ready else 503,
+            headers={"cache-control": "no-store"},
+        )
 
     async def page(request):
         key = request.path_params["route"]
@@ -382,7 +398,7 @@ def create_app(bind_host: str | None = None) -> PageAuthMiddleware | HostedIdent
                 )
             }
             | {
-                "approval_mode": approval_mode(),
+                "approval_mode": "ask" if gateway is not None else approval_mode(),
                 "failing_jobs": failing,
             }
             | {
@@ -1213,6 +1229,14 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
     async def lifespan(app):
         with store.serve_lock():
             await anyio.to_thread.run_sync(store.recover_activations)
+            if gateway is not None:
+                recovery = await anyio.to_thread.run_sync(recover_page_subprocesses, store.root)
+                app.state.hosted_pages = (
+                    "available" if recovery.builds_available else "degraded",
+                    "available"
+                    if recovery.builds_available and render_dependencies_present()
+                    else "degraded",
+                )
             async with mcp_lifespan(app):
                 jobs.start()
                 try:
@@ -1284,6 +1308,7 @@ addEventListener('unhandledrejection',event=>parent.postMessage({{...identity,ru
     )
     if gateway is not None:
         app.state.hosted_zeta = gateway
+        app.state.hosted_pages = ("degraded", "degraded")
     app.state.shell_token = shell_token
     app.state.store = store
     app.state.page_runtime = runtime
