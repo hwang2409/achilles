@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyApprovalMode, ChatBusyError, controlledRetry, loadSession, openHomeSession, ParkedLimitError, parkedLimit, SessionControlledError, SessionNotFoundError, TOO_MANY_CHATS, TooManyChatsError } from "./session";
+import { applyApprovalMode, applyParticipantApprovalMode, ChatBusyError, controlledRetry, loadSession, openHomeSession, ParkedLimitError, parkedLimit, SessionControlledError, SessionNotFoundError, TOO_MANY_CHATS, TooManyChatsError } from "./session";
 
 describe("applyApprovalMode", () => {
   test("defers a mode change while the session is running", async () => {
@@ -24,6 +24,59 @@ describe("applyApprovalMode", () => {
 
     expect(await applyApprovalMode(client as never, "s", "allow")).toEqual({ approvalMode: "allow", model: "offline", pending: false });
     expect(methods).toEqual(["session_settings"]);
+  });
+});
+
+describe("participant approval mode", () => {
+  const id = "a".repeat(32);
+  const ask = { model: "offline", approval_mode: "ask" };
+  const confirmedAsk = { model: "offline", approvalMode: "ask", pending: false } as const;
+  function fake(write: () => unknown, state = "idle") {
+    const calls: Array<[string, object]> = [];
+    const client = { request: async (method: string, params: object) => {
+      calls.push([method, params]);
+      if (method === "session_settings") return ask;
+      if (method === "status") return { state };
+      if (method === "set_settings") return write();
+      throw new Error(`unexpected ${method}`);
+    } } as never;
+    return { client, calls };
+  }
+
+  test("only the request shape differs from the owner command; the result is Zeta's", async () => {
+    for (const [apply, extra] of [[applyParticipantApprovalMode, {}], [applyApprovalMode, { model: "offline" }]] as const) {
+      const { client, calls } = fake(() => ask);
+      expect(await apply(client, id, "allow")).toEqual(confirmedAsk);
+      expect(calls).toEqual([
+        ["session_settings", { session_id: id }], ["status", { session_id: id }],
+        ["set_settings", { session_id: id, approval_mode: "allow", ...extra }],
+      ]);
+    }
+  });
+
+  test("participant no-op, non-idle and lost authority never write", async () => {
+    const unexpected = () => { throw new Error("unexpected write"); };
+    const idle = fake(unexpected);
+    expect(await applyParticipantApprovalMode(idle.client, id, "ask")).toEqual(confirmedAsk);
+    expect(idle.calls.map(([method]) => method)).toEqual(["session_settings"]);
+    const busy = fake(unexpected, "running");
+    expect(await applyParticipantApprovalMode(busy.client, id, "allow")).toEqual({ ...confirmedAsk, pending: true });
+    expect(busy.calls.map(([method]) => method)).toEqual(["session_settings", "status"]);
+    const lost = fake(unexpected);
+    await expect(applyParticipantApprovalMode(lost.client, id, "allow", () => false)).rejects.toHaveProperty("name", "AbortError");
+    expect(lost.calls.map(([method]) => method)).toEqual(["session_settings", "status"]);
+  });
+
+  test("participant busy race rereads, while malformed and refused writes cannot confirm a mode", async () => {
+    const racing = fake(() => { throw { code: -32004 }; });
+    expect(await applyParticipantApprovalMode(racing.client, id, "allow")).toEqual({ ...confirmedAsk, pending: true });
+    expect(racing.calls.map(([method]) => method)).toEqual(["session_settings", "status", "set_settings", "session_settings"]);
+    const malformed = fake(() => ({ model: false, approval_mode: "deny" }));
+    expect(await applyParticipantApprovalMode(malformed.client, id, "allow")).toEqual({ model: null, approvalMode: null, pending: false });
+    const error = Object.assign(new Error("approval_mode is fixed by enforce_approvals"), { code: -32602, data: { code: "approval_mode_enforced" } });
+    const refused = fake(() => { throw error; });
+    await expect(applyParticipantApprovalMode(refused.client, id, "allow")).rejects.toBe(error);
+    expect(refused.calls.map(([method]) => method)).toEqual(["session_settings", "status", "set_settings"]);
   });
 });
 

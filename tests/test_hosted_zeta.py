@@ -325,6 +325,9 @@ class Peer:
         return await asyncio.wait_for(self.rx.get(), 5)
 
     async def call(self, method, **params):
+        return await self.call_params(method, params)
+
+    async def call_params(self, method, params):
         frame = {"id": 1, "jsonrpc": "2.0", "method": method, "params": params}
         self.tx.put_nowait({"type": "websocket.receive", "text": json.dumps(frame)})
         return json.loads((await self.receive())["text"])
@@ -367,6 +370,75 @@ def test_independent_pumps_policy_and_containment(paths, caplog):
                 assert event["params"]["data"]["cause"][0]["messages"][0]["sender"] == {
                     "project": "fixture/project/peer"
                 }
+                before = sum(len(row) for row in requests[1:])
+                extra_model = await first.call(
+                    "set_settings", session_id=FIXED, approval_mode="ask", model="fixture"
+                )
+                assert extra_model["error"] == {
+                    "code": -32602,
+                    "message": "Operation unavailable in hosted mode",
+                }
+                assert sum(len(row) for row in requests[1:]) == before
+
+                for mode in ("ask", "allow"):
+                    for settings in (
+                        {"session_id": FIXED, "approval_mode": mode},
+                        {"session_id": OTHER, "approval_mode": mode, "model": "fixture"},
+                    ):
+                        before = sum(len(row) for row in requests[1:])
+                        reply = await first.call("set_settings", **settings)
+                        assert reply.get("result") == settings, reply
+                        assert sum(len(row) for row in requests[1:]) == before + 1
+                        assert requests[1][-1]["params"] == settings
+
+                participant = {"session_id": FIXED, "approval_mode": "ask"}
+                owner = {"session_id": OTHER, "approval_mode": "ask", "model": "fixture"}
+                invalid_ids = (
+                    "z" * 32,
+                    FIXED.upper(),
+                    FIXED[:4],
+                    FIXED[:-1],
+                    FIXED + "0",
+                    "",
+                    None,
+                    True,
+                    1,
+                )
+                denied_settings = [
+                    None,
+                    [],
+                    "settings",
+                    True,
+                    1,
+                    {"session_id": FIXED},
+                    {"approval_mode": "ask"},
+                    {},
+                    {**participant, "unexpected": True},
+                    {**participant, "session_id": OTHER},
+                    *(
+                        {**form, "session_id": invalid}
+                        for form in (participant, owner)
+                        for invalid in invalid_ids
+                    ),
+                    *(
+                        {**form, "approval_mode": invalid}
+                        for form in (participant, owner)
+                        for invalid in ("deny", "", "ASK", "unknown", None, False, 1, [], {})
+                    ),
+                    {"approval_mode": "ask", "model": "fixture"},
+                    {"session_id": OTHER, "model": "fixture"},
+                    {**owner, "extra": None},
+                    *({**owner, "model": model} for model in ("", " ", None, False, 1, [], {})),
+                ]
+                for params in denied_settings:
+                    before = sum(len(row) for row in requests[1:])
+                    reply = await first.call_params("set_settings", params)
+                    assert reply["error"] == {
+                        "code": -32602,
+                        "message": "Operation unavailable in hosted mode",
+                    }, params
+                    assert sum(len(row) for row in requests[1:]) == before, params
+
                 revision = "sha256:" + "a" * 64
                 change = {"key": "approval.default", "value": "ask"}
                 before = sum(len(row) for row in requests[1:])

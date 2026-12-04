@@ -56,7 +56,16 @@ function sessionSettings(value: unknown) {
   return { approvalMode: isApprovalMode(approval_mode) ? approval_mode : null, model: typeof model === "string" ? model : null };
 }
 
-export async function applyApprovalMode(client: ZetaClient, sessionId: string, mode: ApprovalMode, current = () => true) {
+export function applyApprovalMode(client: ZetaClient, sessionId: string, mode: ApprovalMode, current?: () => boolean) {
+  return changeApprovalMode(client, sessionId, mode, (model) => ({ session_id: sessionId, model, approval_mode: mode }), current);
+}
+
+export function applyParticipantApprovalMode(client: ZetaClient, sessionId: string, mode: ApprovalMode, current?: () => boolean) {
+  return changeApprovalMode(client, sessionId, mode, () => ({ session_id: sessionId, approval_mode: mode }), current);
+}
+
+async function changeApprovalMode(client: ZetaClient, sessionId: string, mode: ApprovalMode,
+  request: (model: string) => { session_id: string; model?: string; approval_mode: ApprovalMode }, current = () => true) {
   const settings = await readSessionSettings(client, sessionId);
   if (settings.approvalMode === mode) return { ...settings, pending: false };
   if (!settings.approvalMode || !settings.model) throw new Error("zeta did not report this chat’s settings");
@@ -64,7 +73,7 @@ export async function applyApprovalMode(client: ZetaClient, sessionId: string, m
   if (status.state !== "idle") return { ...settings, pending: true };
   try {
     if (!current()) throw aborted();
-    const updated = await client.request("set_settings", { session_id: sessionId, model: settings.model, approval_mode: mode });
+    const updated = await client.request("set_settings", request(settings.model));
     return { ...sessionSettings(updated), pending: false };
   } catch (caught) {
     if ((caught as { code?: unknown }).code !== -32004) throw caught;

@@ -53,18 +53,63 @@ try {
   };
   const a = await watch();
   const b = await watch();
-  stage = "two participants";
-  await Promise.all([a, b].map(async ({ page, tab, sockets }) => {
-    await page.goto(url);
-    await tab.composer.waitFor();
-    await page.getByRole("link", { name: "Hosted agent", exact: true }).first().waitFor();
-    await page.waitForFunction(() => document.querySelector('textarea[aria-label="Message zeta"]:not([readonly])') !== null);
-    checkFixed(sockets.at(-1)!);
-    const mode = page.getByRole("combobox", { name: "Tool access for this chat" });
-    assert(await mode.isDisabled());
-    assert.equal(await mode.getAttribute("title"), "Change the default in Settings. This hosted chat keeps its current mode.");
+  const modeSelector = 'select[aria-label="Tool access for this chat"]';
+  const modeOf = (page: Page) => page.getByRole("combobox", { name: "Tool access for this chat" });
+  const waitForMode = (page: Page, mode: "ask" | "allow") => page.waitForFunction(
+    ([selector, expected]) => document.querySelector<HTMLSelectElement>(`${selector}:enabled`)?.value === expected,
+    [modeSelector, mode],
+  );
+  const confirmedAllow = async ({ page, sockets }: typeof a) => {
+    await waitForMode(page, "allow");
+    const wire = sockets.at(-1)!;
+    checkFixed(wire);
+    const read = wire.sent.find((frame) => frame.method === "session_settings");
+    assert.deepEqual(read?.params, { session_id: fixed });
+    const confirmed = wire.received.find((frame) => frame.id === read.id)?.result;
+    assert.equal(confirmed?.approval_mode, "allow");
+    assert(typeof confirmed.model === "string" && confirmed.model.length);
     await snapshot(page);
+    return confirmed.model as string;
+  };
+  stage = "two participants";
+  const models = await Promise.all([a, b].map(async (tab) => {
+    await tab.page.goto(url);
+    await tab.tab.composer.waitFor();
+    await tab.page.getByRole("link", { name: "Hosted agent", exact: true }).first().waitFor();
+    return confirmedAllow(tab);
   }));
+  stage = "fixed chat: both tabs receive Ask then Allow";
+  const wires = [a.sockets.at(-1)!, b.sockets.at(-1)!] as const;
+  assert.equal(models[0], models[1]);
+  const switchMode = async (tab: typeof a, approval_mode: "ask" | "allow") => {
+    await modeOf(tab.page).selectOption(approval_mode);
+    await Promise.all([a, b].map(({ page }) => waitForMode(page, approval_mode)));
+    assert.equal(a.sockets.at(-1), wires[0]);
+    assert.equal(b.sockets.at(-1), wires[1]);
+  };
+  await switchMode(a, "ask");
+  await switchMode(b, "allow");
+  for (const [wire, approval_mode] of [[wires[0], "ask"], [wires[1], "allow"]] as const) {
+    assert.deepEqual(wire.sent.filter((frame) => frame.method === "set_settings").map((frame) => frame.params), [
+      { session_id: fixed, approval_mode },
+    ]);
+    assert.deepEqual(wire.received.filter((frame) => frame.params?.event === "session_settings_changed"), ["ask", "allow"].map((mode) => ({
+      jsonrpc: "2.0", method: "event", params: {
+        event: "session_settings_changed", session_id: fixed,
+        data: { model: models[0], approval_mode: mode },
+      },
+    })));
+  }
+  stage = "fixed chat: reload retains Allow, then restore Ask";
+  await b.page.reload();
+  assert.equal(await confirmedAllow(b), models[0]);
+  const rejoined = b.sockets.at(-1)!;
+  assert.notEqual(rejoined, wires[1]);
+  await modeOf(b.page).selectOption("ask");
+  await Promise.all([a, b].map(({ page }) => waitForMode(page, "ask")));
+  assert.deepEqual(rejoined.sent.filter((frame) => frame.method === "set_settings").map((frame) => frame.params), [
+    { session_id: fixed, approval_mode: "ask" },
+  ]);
   stage = "approval";
   await a.tab.send("synthetic approval");
   const pending = (page: Page) => page.getByRole("status", { name: "Waiting for approval to run bash" });
@@ -112,7 +157,7 @@ try {
   const ordinaryWire = a.sockets.at(-1)!;
   assert.notEqual(ordinaryWire, wire);
   stage = "ordinary chat: change tool access";
-  const mode = a.page.getByRole("combobox", { name: "Tool access for this chat" });
+  const mode = modeOf(a.page);
   await mode.selectOption("ask");
   await a.page.waitForFunction(() => document.querySelector<HTMLSelectElement>('select[aria-label="Tool access for this chat"]:enabled')?.value === "ask");
   assert(ordinaryWire.sent.some((frame) => frame.method === "set_settings" && frame.params.approval_mode === "ask"));

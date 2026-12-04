@@ -1,5 +1,6 @@
 import type { Transport, ZetaClient } from "@fulcrum/zeta";
 import { pageBinding, rebindPage, runningSession } from "./session";
+import { isApprovalMode, type ApprovalMode } from "./connection";
 import { takeParkedEvent } from "./parked";
 
 type RunEndListener = (sessionId: string) => void;
@@ -28,7 +29,7 @@ export function teeRunEnds(transport: Transport, client: () => object | null): T
     close: () => transport.close(),
     ...(transport.onClose ? { onClose: (callback: (code?: number) => void) => transport.onClose!(callback) } : {}),
     onMessage: (callback) => transport.onMessage((text) => {
-      if (takeParkedEvent(client(), text)) return;
+      if (takeSettingsEvent(client(), text) || takeParkedEvent(client(), text)) return;
       // run_work's live events are for the background-task list, not the transcript: fulcrum would show each one as an
       // unknown-event row. achilles shows no todo list, so todo_updated stops here too
       if (takeRunWorkEvent(client(), text)) return;
@@ -40,6 +41,36 @@ export function teeRunEnds(transport: Transport, client: () => object | null): T
       if (owner && frame.method === "event" && frame.params?.event === "agent_end" && typeof frame.params.session_id === "string") publishRunEnd(owner, frame.params.session_id);
     }),
   };
+}
+
+type SettingsListener = (sessionId: string, settings: { model: string; approvalMode: ApprovalMode }) => void;
+const settingsListeners = new WeakMap<object, Set<SettingsListener>>();
+
+export function onSessionSettingsChanged(client: object, listener: SettingsListener): () => void {
+  let listeners = settingsListeners.get(client);
+  if (!listeners) settingsListeners.set(client, listeners = new Set());
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+const exactKeys = (value: object, ...keys: string[]) =>
+  Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+
+function takeSettingsEvent(client: object | null, text: string) {
+  let frame: { jsonrpc?: unknown; method?: unknown; params?: {
+    event?: unknown; session_id?: unknown; data?: { model?: unknown; approval_mode?: unknown } | null;
+  } | null } | null;
+  try { frame = JSON.parse(text); } catch { return false; }
+  const params = frame?.params;
+  if (frame?.jsonrpc !== "2.0" || frame.method !== "event" || params?.event !== "session_settings_changed") return false;
+  const { session_id, data } = params;
+  if (client && exactKeys(frame, "jsonrpc", "method", "params") && exactKeys(params, "event", "session_id", "data") &&
+      typeof session_id === "string" && /^[0-9a-f]{32}$/.test(session_id) &&
+      data && typeof data === "object" && exactKeys(data, "model", "approval_mode") &&
+      typeof data.model === "string" && data.model.length > 0 && isApprovalMode(data.approval_mode)) {
+    for (const listener of [...settingsListeners.get(client) ?? []]) listener(session_id, { model: data.model, approvalMode: data.approval_mode });
+  }
+  return true;
 }
 
 const taskListeners = new WeakMap<object, Set<RunEndListener>>();
