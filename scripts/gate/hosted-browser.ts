@@ -93,12 +93,21 @@ try {
   const wire = a.sockets.at(-1)!;
   for (const method of ["send", "approve", "steer", "abort"])
     assert(wire.sent.some((frame) => frame.method === method));
-  stage = "ordinary chat and return";
-  const ordinary = await a.tab.create("synthetic ordinary", "ordinary synthetic reply");
+  stage = "ordinary chat create, send and reply";
+  const ordinary = await a.tab.create("synthetic ordinary", "ordinary synthetic reply").finally(() => {
+    const { sent, received } = a.sockets.at(-1)!;
+    const create = sent.find((frame) => frame.method === "new_session" && frame.params.mcp_bindings?.[0]?.headers?.Authorization);
+    stage = "ordinary chat: bound new_session must succeed";
+    assert(create && received.find((reply) => reply.id === create.id)?.result?.session?.session_id);
+    stage = "ordinary chat: default approval is ask without set_settings";
+    const settings = sent.find((frame) => frame.method === "session_settings");
+    assert(settings && received.find((reply) => reply.id === settings.id)?.result?.approval_mode === "ask");
+    assert(!sent.some((frame) => frame.method === "set_settings"));
+    stage = "ordinary chat create, send and reply";
+  });
   assert.notEqual(ordinary, fixed);
   const ordinaryWire = a.sockets.at(-1)!;
   assert.notEqual(ordinaryWire, wire);
-  assert(ordinaryWire.sent.some((frame) => frame.method === "new_session" && frame.params.mcp_bindings?.[0]?.headers?.Authorization));
   stage = "page chat";
   const pageChat = await watch();
   await pageChat.page.goto(`${origin}/pages/synthetic-page`);

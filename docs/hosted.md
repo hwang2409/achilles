@@ -1,6 +1,6 @@
 # hosted operation
 
-hosted Achilles runs one app and one private, pinned Zeta on loopback. use the browser at the configured HTTPS origin through the trusted local Tailscale Serve proxy, on the tailnet only. the app checks the exact Tailscale login and enforces origin checks for HTTP and WebSocket traffic. the browser uses server-owned Zeta connections, not direct Zeta credentials. the resident fixed chat stays attached without a browser tab; ordinary chats and page chats have their own sessions.
+hosted Achilles runs one app and one private, pinned Zeta on loopback. use the browser at the configured HTTPS origin through the trusted local Tailscale Serve proxy, on the tailnet only. the app checks the exact Tailscale login and enforces origin checks for HTTP and WebSocket traffic. the browser uses server-owned Zeta connections, not direct Zeta credentials. one pinned chat stays attached even without a browser tab. browser tabs can create and use ordinary chats and page chats in their own sessions.
 
 hosted mode trusts local processes already running as the service user; there is no additional local proxy secret. **rollout requires separate approval after a6 validation.** this guide does not authorize installing a LaunchAgent, changing Tailscale Serve, or starting against real accounts, relay, or data. nothing here deploys the service.
 
@@ -23,7 +23,9 @@ set these required variables outside the repository. all examples are synthetic.
 
 below the data root, `achilles`, `zeta`, and `accounts` are `ACHILLES_HOME`, `ZETA_HOME`, and `ZETA_ACCOUNT_HOME`. the children also get private `HOME` (`home`), `XDG_DATA_HOME` (`xdg`), and `TMPDIR` (`tmp`), and a fixed search path. they do not inherit the caller's environment. keep these directories separate from dev data, with no symlinks into dev homes.
 
-`run` validates the release's [`config/hosted-settings.toml`](../config/hosted-settings.toml) and installs its exact bytes as private `ZETA_HOME/settings.toml` before opening listeners or starting children. the supervisor owns this file; do not create or hand-edit it, including during bootstrap. it refuses a differing or unsafe existing file. configure the provider and model with the required variables, not with settings overrides.
+`run` validates the release's [`config/hosted-settings.toml`](../config/hosted-settings.toml) and installs its exact bytes as private `ZETA_HOME/settings.toml` before opening listeners or starting children. it also installs private `ZETA_HOME/mcp.json` with only the trusted `achilles` server, using streamable HTTP at `ACHILLES_HOSTED_ORIGIN` plus `/mcp/`. ordinary and page chats bind their own page bearer at runtime. Zeta must be able to reach that HTTPS origin through Tailscale Serve as the configured login: Serve supplies the identity header, the outer identity gate still requires it, and the page bearer is checked separately. neither the login nor a bearer is written to `mcp.json`.
+
+the supervisor owns both files. do not create or hand-edit them, including during bootstrap. it refuses differing bytes or unsafe existing files without replacing them. if a file conflicts, stop the service and move the conflicting file aside before starting again. configure the provider and model with the required variables, not with settings overrides. hosted sessions default to approval mode `ask`; browser clients cannot change it with `set_settings`.
 
 ## bootstrap before the first start
 

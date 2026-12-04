@@ -14,7 +14,7 @@ const prefixes = ["launchctl *", "/bin/launchctl *", "tailscale serve*", "tailsc
 const deny = ["bash", "run_background"].flatMap(tool => prefixes.map(prefix => `${tool}(${prefix})`));
 const expected = { enforce_approvals: true, approval: { allow, ask, deny } };
 
-async function readPolicy(path: string, uid: number, installed = false) {
+async function readConfig(path: string, uid: number, installed = false) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const meta = await file.stat();
@@ -33,15 +33,22 @@ async function readPolicy(path: string, uid: number, installed = false) {
   } finally { await file.close(); }
 }
 
-export async function installHostedSettings(release: string, home: string, uid: number) {
-  const bytes = await readPolicy(join(release, "config/hosted-settings.toml"), uid);
+export async function installHostedConfig(release: string, home: string, uid: number, origin: string) {
+  const bytes = await readConfig(join(release, "config/hosted-settings.toml"), uid);
   // Exact equality is also the closed rule grammar: no unlisted rule can reach Zeta's parser.
   if (!isDeepStrictEqual(Bun.TOML.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), expected)) throw new Error();
   await mkdir(home, { mode: 0o700, recursive: true });
   const meta = await lstat(home);
   if (!meta.isDirectory() || meta.uid !== uid || (meta.mode & 0o7777) !== 0o700) throw new Error();
-  const target = join(home, "settings.toml");
-  const previous = await readPolicy(target, uid, true).catch((error: NodeJS.ErrnoException) => {
+  await installOwned(home, "settings.toml", uid, bytes);
+  // Use Serve to supply identity; never store a login header or bypass the identity gate.
+  const mcp = { servers: { achilles: { transport: "streamable-http", url: `${origin}/mcp/` } } };
+  await installOwned(home, "mcp.json", uid, Buffer.from(JSON.stringify(mcp, null, 2) + "\n"));
+}
+
+async function installOwned(home: string, name: string, uid: number, bytes: Buffer) {
+  const target = join(home, name);
+  const previous = await readConfig(target, uid, true).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
     return null;
   });
@@ -49,7 +56,7 @@ export async function installHostedSettings(release: string, home: string, uid: 
     if (!previous.equals(bytes)) throw new Error();
     return;
   }
-  const temporary = join(home, `.settings-${randomBytes(8).toString("hex")}`);
+  const temporary = join(home, `.config-${randomBytes(8).toString("hex")}`);
   const file = await open(temporary, "wx", 0o600);
   try {
     try { await file.writeFile(bytes); await file.sync(); } finally { await file.close(); }
@@ -57,6 +64,6 @@ export async function installHostedSettings(release: string, home: string, uid: 
     await rename(temporary, target);
     const dir = await open(home, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try { await dir.sync(); } finally { await dir.close(); }
-    if (!(await readPolicy(target, uid, true)).equals(bytes)) throw new Error();
+    if (!(await readConfig(target, uid, true)).equals(bytes)) throw new Error();
   } finally { await unlink(temporary).catch(() => {}); }
 }

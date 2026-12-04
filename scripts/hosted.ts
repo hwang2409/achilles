@@ -7,7 +7,7 @@ import { userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ownedProcessMatches, processIdentity, type ProcessIdentity } from "./processOwnership";
-import { installHostedSettings } from "./hostedPolicy";
+import { installHostedConfig } from "./hostedPolicy";
 import { zetaEnv } from "./zetaEnv";
 
 class HostedError extends Error {}
@@ -269,7 +269,7 @@ async function supervise(c: Config) {
     state.processes.push(snapshot(await group.started()));
   }
   try {
-    try { await installHostedSettings(c.release, c.childEnv.ZETA_HOME, c.uid); }
+    try { await installHostedConfig(c.release, c.childEnv.ZETA_HOME, c.uid, c.origin); }
     catch { throw new HostedError("hosted policy unavailable or invalid"); }
     for (const port of c.ports) {
       const server = createServer(socket => socket.destroy());
