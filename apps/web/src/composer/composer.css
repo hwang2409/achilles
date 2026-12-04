@@ -26,14 +26,14 @@
 .comp-meta { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-6) var(--s-6) var(--s-14); color: var(--fg-3); font-size: var(--text-meta); }
 .approval-pill {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  padding: 3px 7px; border: var(--rule) solid var(--line-2); border-radius: 99px;
+  padding: var(--approval-pill-padding-block) var(--approval-pill-padding-inline); border: var(--rule) solid var(--line-2); border-radius: 99px;
   background: var(--g-1); color: var(--fg-2); font: var(--run-meta, 550 .75rem / 1rem var(--font-ui)); text-decoration: none;
 }
 .approval-pill[data-mode="ask"] { color: var(--waiting, light-dark(#795009, #efc278)); background: var(--waiting-bg, light-dark(#fff6e4, #2b261e)); border-color: var(--waiting-line, light-dark(#d9be87, #685435)); }
 .approval-pill[data-mode="allow"] { color: var(--accent, inherit); background: var(--accent-tint, var(--g-3)); }
 select.approval-pill { display: block; }
 select.approval-pill:disabled { opacity: 1; }
-.approval-pill:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.approval-pill:focus-visible { outline: 2px solid var(--focus); outline-offset: calc(var(--rule) * 2); }
 @media (hover: hover) and (pointer: fine) {
   :is(a, select:enabled).approval-pill:hover { border-color: currentColor; }
 }

@@ -3,7 +3,7 @@
 .agent-shell > .vh { grid-template-columns: 1fr auto; height: var(--run-bar); }
 .agent-shell > .vh .view-detail { justify-self: end; }
 .run-header { flex: none; border-bottom: var(--rule) solid var(--line); }
-.run-header-inner { width: var(--run-track); margin-inline: auto; padding-block: 17px 14px; }
+.run-header-inner { width: var(--run-track); margin-inline: auto; padding-block: var(--run-header-padding-start) var(--run-header-padding-end); }
 .run-header h1 { margin: 0 0 var(--s-8); color: var(--fg-0); font: var(--run-title); letter-spacing: -.025em; overflow-wrap: anywhere; }
 .run-meta { display: flex; align-items: center; gap: var(--s-10); color: var(--fg-2); font: var(--run-meta); }
 .run-identity { display: flex; align-items: center; gap: var(--s-8); min-width: 0; }
