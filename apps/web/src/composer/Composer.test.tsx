@@ -17,7 +17,7 @@ const paths: PathCompletionResult = { kind: "entries", entries: [{ text: "xs/", 
 
 function Harness({ slot, enterSends = true, vim = false }: { slot: Omit<ComposerSlot, "model">; enterSends?: boolean; vim?: boolean }) {
   const model = useSyncExternalStore(slot.delivery.subscribe, slot.delivery.getModel);
-  return <Composer slot={{ ...slot, model }} draft="" reason={null} locked={false} meta={null} note={null} keys={{ enterSends, vim }} />;
+  return <Composer slot={{ ...slot, model }} draft="" reason={null} locked={false} note={null} keys={{ enterSends, vim }} />;
 }
 
 /** A composer over a real delivery owner; `onSubmit` is zeta's send (it may track a delivery id, then fail). */
@@ -234,7 +234,7 @@ test("vim: the box says its mode, : shows the ex-off note and keeps the draft, a
 });
 
 test("disconnected composer disables the send button and explains why", () => {
-  const ui = render(<Composer slot={null} draft="my draft" reason="Zeta is not running" locked meta={null} note={null} keys={{ enterSends: true, vim: false }} />);
+  const ui = render(<Composer slot={null} draft="my draft" reason="Zeta is not running" locked note={null} keys={{ enterSends: true, vim: false }} />);
   const send = ui.getByRole<HTMLButtonElement>("button", { name: "Send message" });
   expect(ui.getByRole<HTMLTextAreaElement>("textbox", { name: "Message zeta" }).readOnly).toBe(true);
   expect(send.title).toBe("Zeta is not running");
@@ -256,7 +256,7 @@ test("a composer whose chat moves to another tab: every change is refused, from 
   const view = (locked: boolean) => {
     function Shown() {
       const model = useSyncExternalStore(delivery.subscribe, delivery.getModel);
-      return <Composer slot={{ delivery, completions, model }} draft="" reason={locked ? "read-only · this chat is open in another tab or app" : null} locked={locked} meta={null} note={null} keys={{ enterSends: true, vim: false }} />;
+      return <Composer slot={{ delivery, completions, model }} draft="" reason={locked ? "read-only · this chat is open in another tab or app" : null} locked={locked} note={null} keys={{ enterSends: true, vim: false }} />;
     }
     return <Shown />;
   };
@@ -298,7 +298,7 @@ test("vim: a box that mounts read-only starts in insert mode once it becomes wri
   const completions = { slash: async () => null, run: async () => null, paths: async () => ({ kind: "unavailable" }) } as unknown as ComposerSlot["completions"];
   function Shown({ locked }: { locked: boolean }) {
     const model = useSyncExternalStore(delivery.subscribe, delivery.getModel);
-    return <Composer slot={{ delivery, completions, model }} draft="" reason="opening the chat" locked={locked} meta={null} note={null} keys={{ enterSends: true, vim: true }} />;
+    return <Composer slot={{ delivery, completions, model }} draft="" reason="opening the chat" locked={locked} note={null} keys={{ enterSends: true, vim: true }} />;
   }
   const ui = render(<Shown locked />);
   await act(async () => {});

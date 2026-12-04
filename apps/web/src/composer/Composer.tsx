@@ -1,7 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import type { EditorView } from "@codemirror/view";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, type Ref } from "react";
 import { Button } from "../layout/Button";
 import { Icon } from "../layout/Icon";
-import { approvalLabel, isApprovalMode, type ApprovalMode } from "../zeta/connection";
+import { isApprovalMode, type ApprovalMode } from "../zeta/connection";
 import { composerStatus, enterAction, inFlight, MAYBE_SENT_HINT, MAYBE_SENT_LABEL, shownQueue, submitAction, type ComposerModel, type QueuedMessage } from "./composer-machine";
 import type { ComposerDelivery } from "./composerDelivery";
 import type { completionSource } from "./completionSource";
@@ -10,6 +11,8 @@ import { usePathList, useSlashMenu } from "./menus";
 import { VimField, type VimMode } from "./VimField";
 import "./composer.css";
 
+export type ComposerHandle = { rememberSelection(): void };
+export type ComposerApproval = { mode: ApprovalMode | null; label: string; unavailable: string | null; change?: (mode: ApprovalMode) => void };
 export type ComposerSlot = { delivery: ComposerDelivery; completions: ReturnType<typeof completionSource>; model: ComposerModel };
 /** `enterSends`: Enter sends and Shift+Enter is a new line; off, Enter is a new line and Ctrl or Command+Enter sends.
  * `vim`: vim keys in the box (no slash or path lists there; a /command still runs on Enter). */
@@ -17,28 +20,47 @@ export type ComposerKeys = { enterSends: boolean; vim: boolean };
 
 /**
  * The chat's one message box. `slot` is null while the chat opens; `reason` says why this tab cannot send now (it shows
- * only while the slot is read-only); `locked`: another tab or app controls the chat, so the draft and images are read-only; `meta` is the model; `approval` is the confirmed tool access in the same row. `note` is output or an error shown above the box until `closeNote`
+ * only while the slot is read-only); `locked`: another tab or app controls the chat, so the draft and images are read-only; `approval` is the confirmed tool access. `note` is output or an error shown above the box until `closeNote`
  * (its close button, Esc, or the next send).
  * Unavailable actions stay visible and explain why. Send is disabled while the chat is read-only.
  */
-export function Composer({ slot, draft, reason, locked, meta, approval, note, closeNote = () => {}, keys, label = "Message zeta", autoFocus = false }: {
-  slot: ComposerSlot | null; draft: string; reason: string | null; locked: boolean; meta: string | null;
-  approval?: { mode: ApprovalMode | null } | { mode: ApprovalMode | null; unavailable: string | null; change: (mode: ApprovalMode) => void };
+export function Composer({ slot, draft, reason, locked, approval, note, closeNote = () => {}, keys, label = "Message zeta", autoFocus = false, ref }: {
+  slot: ComposerSlot | null; draft: string; reason: string | null; locked: boolean;
+  approval?: ComposerApproval;
   note: { text: string; problem?: boolean } | null; closeNote?: () => void; keys: ComposerKeys; label?: string;
   /** focus the box once, when it first takes typing (it is read-only while the chat opens) */
-  autoFocus?: boolean;
+  autoFocus?: boolean; ref?: Ref<ComposerHandle>;
 }) {
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const typed = useRef<string | null>(null);
-  const vimBox = useRef<{ focus(): void } | null>(null);
+  const vimBox = useRef<EditorView>(null);
   const [vimMode, setVimMode] = useState<{ mode: VimMode; note?: string }>({ mode: "insert" });
   const focusBox = () => vimBox.current ? vimBox.current.focus() : field.current?.focus({ preventScroll: true });
   const caret = useRef<number | null>(null);
   const model = slot?.model;
   const delivery = slot?.delivery;
   const value = model?.draft ?? draft;
+  useImperativeHandle(ref, () => ({ rememberSelection() {
+    const box = field.current;
+    const selection = vimBox.current?.state.selection.main;
+    const offsets = selection ? [selection.anchor, selection.head] : box && (
+      box.selectionDirection === "backward" ? [box.selectionEnd, box.selectionStart] : [box.selectionStart, box.selectionEnd]
+    );
+    if (!offsets) return;
+    const [anchor, head] = offsets;
+    // Keep offsets on the chat's history entry, not in its shared draft.
+    history.replaceState({ ...history.state, draftSelection: { anchor, head, length: value.length } }, "");
+  } }), [value]);
+  useLayoutEffect(() => {
+    const saved = history.state?.draftSelection;
+    if (!saved || saved.length !== value.length) return;
+    const { anchor, head } = saved;
+    if (![anchor, head].every((at) => Number.isInteger(at) && at >= 0 && at <= value.length)) return;
+    if (vimBox.current) vimBox.current.dispatch({ selection: { anchor, head } });
+    else field.current?.setSelectionRange(Math.min(anchor, head), Math.max(anchor, head), anchor > head ? "backward" : "forward");
+  }, []);
   const edit = (next: string) => { typed.current = next; delivery?.edit(next); };
   // a send or a new command replaces the last command's output
   const submit = () => { closeNote(); void delivery?.submit(); };
@@ -70,7 +92,7 @@ export function Composer({ slot, draft, reason, locked, meta, approval, note, cl
   const why = readOnly ? reason ?? "this chat is opening" : null;
   const sendLabel = queues ? "Queue message" : running ? "Steer the running turn" : "Send message";
   const sendWhy = why ?? (action ? null : "type a message first");
-  const shown = why ?? (status.text || (running && approval && "change" in approval ? approval.unavailable : null) || (keys.vim ? vimMode.note ?? `vim · ${vimMode.mode}` : ""));
+  const shown = why ?? (status.text || (running && approval?.change ? approval.unavailable : null) || (keys.vim ? vimMode.note ?? `vim · ${vimMode.mode}` : ""));
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.onKeyDown(event) || paths.onKeyDown(event)) return;
@@ -132,23 +154,23 @@ export function Composer({ slot, draft, reason, locked, meta, approval, note, cl
         onMouseUp={(event) => { slash.caretMoved(); paths.sync(event.currentTarget); }}
         onBlur={paths.close} />}
       <div className="comp-meta">
-        {approval && ("change" in approval ? <>
-          <select className="comp-approval" aria-label="Tool access for this chat" value={approval.mode ?? ""}
-            disabled={!!approval.unavailable} title={approval.unavailable ?? "Tool access for this chat"}
-            aria-describedby={approval.unavailable ? `${id}-approval` : undefined}
-            onChange={(event) => { if (isApprovalMode(event.target.value)) approval.change(event.target.value); }}>
-            {!approval.mode && <option value="">Tool access unknown</option>}
-            <option value="allow">{approvalLabel("allow")}</option>
-            <option value="ask">{approvalLabel("ask")}</option>
-          </select>
-          {approval.unavailable && <span className="sr-only" id={`${id}-approval`}>{approval.unavailable}</span>}
-        </> : <span className="comp-approval-default">{approval.mode ? `New chat · ${approvalLabel(approval.mode)}` : "Tool access unknown"}</span>)}
-        <span id={`${id}-status`} className="comp-status" data-problem={status.problem && !why || undefined} role={status.problem && !why ? "alert" : "status"}>{shown || meta}<span className="sr-only">{paths.note}</span></span>
+        <span id={`${id}-status`} className="comp-status" data-problem={status.problem && !why || undefined} role={status.problem && !why ? "alert" : "status"}>{shown}<span className="sr-only">{paths.note}</span></span>
         <input ref={files} type="file" accept="image/*" multiple hidden tabIndex={-1} onChange={(event) => { addFiles([...event.target.files ?? []]); event.target.value = ""; }} />
         <Button className="ib" aria-label="Attach images" title={draftReadOnly ? why ?? undefined : "Attach images"} aria-disabled={draftReadOnly || undefined} aria-describedby={why ? `${id}-status` : undefined}
           onClick={() => { if (!draftReadOnly) files.current?.click(); }}><Icon small name="clip" /></Button>
         {running && <Button ref={stopRef} className="ib" aria-label="Stop the running turn" title={model?.stopping ? "Stopping" : "Stop the running turn"} aria-disabled={model?.stopping || undefined}
           onClick={() => void delivery?.stop()}><Icon small name="stop" /></Button>}
+        {approval && <>
+          {approval.change ? <select className="approval-pill" data-mode={approval.mode ?? undefined} aria-label="Tool access for this chat" value={approval.mode ?? ""}
+            disabled={!!approval.unavailable} title={approval.unavailable ?? "Tool access for this chat"}
+            aria-describedby={approval.unavailable ? `${id}-approval` : undefined}
+            onChange={(event) => { if (isApprovalMode(event.target.value)) approval.change?.(event.target.value); }}>
+            {!approval.mode && <option value="">{approval.label}</option>}
+            <option value="allow">YOLO</option>
+            <option value="ask">Ask</option>
+          </select> : <span className="approval-pill" data-mode={approval.mode ?? undefined} title={approval.unavailable ?? undefined}>{approval.label}</span>}
+          {approval.unavailable && <span className="sr-only" id={`${id}-approval`}>{approval.unavailable}</span>}
+        </>}
         <Button type="submit" className="ib send" aria-label={sendLabel} title={sendWhy ?? sendLabel} disabled={readOnly} aria-disabled={!readOnly && !action || undefined}
           aria-describedby={why ? `${id}-status` : undefined}><Icon small name="up" /></Button>
       </div>

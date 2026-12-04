@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Browser, Page } from "../../apps/web/node_modules/playwright";
 import { createHarness, root, zeta, zetaRef } from "./harness";
-import { chatJourneys, type Gate } from "./chat";
+import { chatJourneys, chatTab, type Gate } from "./chat";
+import { isRestartConsoleError } from "./restart-console";
 import { gateAccountSwitch } from "./auth";
 import { gateCapacity, gateNoEmptyChat, gatePark } from "./sessions";
 import { pageJourneys, seedPages } from "./pages";
@@ -36,6 +37,7 @@ const allowed: { journey: string; status: number; path: RegExp; why: string }[] 
 ];
 let current = "";
 let browserErrors: string[] = [];
+let restartingPage: Page | undefined;
 const isAllowed = (status: number, url: string) => {
   const path = URL.canParse(url) ? new URL(url).pathname : url;
   return allowed.some((item) => item.journey === current && item.status === status && item.path.test(path));
@@ -48,9 +50,12 @@ const watch = (page: Page) => {
   });
   page.on("console", (message) => {
     if (message.type() !== "error") return;
+    const text = message.text();
+    const { url } = message.location();
+    if (isRestartConsoleError(page === restartingPage, text, url, harness.origin)) return;
     // chromium logs each failed load as "the server responded with a status of <n>": allowed when its response is
-    const status = Number(message.text().match(/status of (\d+)/)?.[1]);
-    if (!isAllowed(status, message.location().url)) browserErrors.push(`console error at ${message.location().url}: ${message.text()}`);
+    const status = Number(text.match(/status of (\d+)/)?.[1]);
+    if (!isAllowed(status, url)) browserErrors.push(`console error at ${url}: ${text}`);
   });
 };
 const openTab = async () => {
@@ -144,10 +149,16 @@ try {
   await awaitOldChatMoved(browser!, harness.origin, achillesHome);
   const gate: Gate = {
     tab: openTab, origin: harness.origin, waitFor, release: (name) => writeFile(join(release, name), "release"),
-    restartAchilles: async () => {
-      app.kill("SIGTERM");
-      if (!await waitForExit(app, 15_000)) throw new Error("achilles did not exit on SIGTERM");
-      app = await startAchilles(env, "restarted achilles");
+    restartAchilles: async (page) => {
+      restartingPage = page;
+      try {
+        app.kill("SIGTERM");
+        if (!await waitForExit(app, 15_000)) throw new Error("achilles did not exit on SIGTERM");
+        app = await startAchilles(env, "restarted achilles");
+        await chatTab(page).status.getByRole("status").getByText("connected", { exact: true }).waitFor({ state: "visible" });
+      } finally {
+        restartingPage = undefined;
+      }
     },
   };
   await chatJourneys(gate, journey);

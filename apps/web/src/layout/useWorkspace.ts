@@ -95,11 +95,11 @@ export function useWorkspace() {
     });
   }, []);
 
-  function open(item: Destination, replace = false) {
+  function open(item: Destination, replace = false, hash = "") {
     const { openHealth, ...plain } = item;
     const next = openHealth ? plain : item;
-    const href = destinationHref(item);
-    if (location.pathname !== next.path || openHealth) {
+    const href = destinationHref(item) + hash;
+    if (location.pathname !== next.path || openHealth || (hash && location.hash !== hash)) {
       if (replace) history.replaceState(null, "", href);
       else history.pushState(null, "", href);
     } else if (active.openHealth) consumeHealth(active);

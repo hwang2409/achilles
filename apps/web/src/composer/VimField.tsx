@@ -21,7 +21,7 @@ const swallow = (event: KeyboardEvent) => { event.preventDefault(); event.stopPr
 export function VimField({ value, label, describedBy, readOnly, keys, onEdit, onSubmit, onMode, handle }: {
   value: string; label: string; describedBy: string; readOnly: boolean; keys: ComposerKeys;
   onEdit: (text: string) => void; onSubmit: () => void; onMode: (mode: VimMode, note?: string) => void;
-  handle: MutableRefObject<{ focus(): void } | null>;
+  handle: MutableRefObject<EditorView | null>;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -47,7 +47,7 @@ export function VimField({ value, label, describedBy, readOnly, keys, onEdit, on
       }),
     });
     view.current = editor;
-    handle.current = { focus: () => editor.focus() };
+    handle.current = editor;
     const cm = getCM(editor);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onKeyDown = (event: KeyboardEvent) => {

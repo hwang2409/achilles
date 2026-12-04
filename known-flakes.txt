@@ -1,1 +1,2 @@
 eval fixture subprocess signal death could yield blank stderr (#526, main run 46852363421); fixture builds now get a 120s deadline, and failures report the command, signal or exit code, elapsed time, and bounded output.
+real-zeta gate achilles restart mid-session counted Failed to load resource: net::ERR_CONNECTION_REFUSED as a browser error (main run 47396363966); the restart tab now allows only same-origin /api/ refusals from intentional shutdown until its connected status returns.
