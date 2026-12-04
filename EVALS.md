@@ -182,8 +182,9 @@ a task is one json file in `evals/tasks/<id>.json`. fields:
   - `browser_prompt`: type the `prompt` into the real page in a browser and send
     it from the page's composer. the browser opens a page at its route; the home
     page (route `/`, which is the Home view in the web app) opens at
-    `/pages/<id>`. an `approval_mode: "ask"` task starts achilles serve with
-    `ACHILLES_APPROVAL=ask`, so the page's chat asks. it can take:
+    `/pages/<id>`. an `approval_mode: "ask"` task starts zeta serve without
+    `--yolo`, so the eval stack uses zeta's ask default. other tasks start zeta
+    with `--yolo`. the step can take:
     - `reload` (`{ on, tool?, nth? }`, `on` is `tool_start`, `assistant_delta`,
       or `approval_request`): reload the page once, at the `nth` matching zeta
       event of the turn.
