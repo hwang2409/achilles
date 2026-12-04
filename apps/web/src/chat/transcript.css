@@ -156,9 +156,30 @@
 .transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id]:has(> [data-part="tool"]):has(+ [data-virtual-id] > :is([data-part="tool"], [data-part="row-empty"])),
 .transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id]:has(> [data-part="row-empty"]):has(+ [data-virtual-id] > :is([data-part="tool"], [data-part="row-empty"])) { padding-block-end: 0 !important; }
 
-/* a diff is gray: removed lines dimmed, added lines brighter on a raised gray */
-.transcript [data-part="diff-line"][data-kind="remove"] { color: var(--fg-3); }
-.transcript [data-part="diff-line"][data-kind="add"] { background: var(--g-4); color: var(--fg-0); }
+/* Evidence replaces the outer generic panel; supplemental results still use their own renderer. */
+.transcript [data-evidence-body] { border: 0; background: none; overflow: visible; }
+.transcript [data-path] { padding-inline: var(--s-4); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); }
+.transcript .tool-evidence { min-width: 0; border: var(--rule) solid var(--line); border-radius: var(--run-radius-evidence, 5px); background: var(--evidence, var(--g-3)); overflow: hidden; }
+.transcript .evidence-title { display: flex; align-items: center; gap: var(--s-8); height: var(--run-evidence-bar, 1.875rem); padding-inline: var(--s-8); border-bottom: var(--rule) solid var(--line); color: var(--fg-2); font: var(--run-meta, inherit); font-variant-numeric: tabular-nums; }
+.transcript .evidence-title b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-0); }
+.transcript .tool-evidence button { color: var(--fg-2); padding-inline: var(--s-8); border-radius: var(--radius-control); font: inherit; }
+.transcript [data-part="tool-body"] .evidence-title button { min-height: 0; height: 100%; }
+.transcript .tool-evidence :is(button, .evidence-code):focus-visible { outline: 2px solid var(--focus); outline-offset: calc(-2 * var(--rule)); }
+.transcript .evidence-expand { display: block; width: 100%; min-height: var(--run-evidence-bar, var(--control)); border-top: var(--rule) solid var(--line); text-align: start; }
+.transcript .evidence-count > :first-child, .transcript .evidence-title [data-exit-code="0"] { color: var(--done); }
+.transcript .evidence-count > :last-child, .transcript .evidence-title [data-exit-code]:not([data-exit-code="0"]) { color: var(--failed); }
+.transcript .evidence-note { margin: 0; padding: var(--s-4) var(--s-8); color: var(--fg-2); overflow-wrap: anywhere; }
+.transcript .evidence-code, .transcript .tool-evidence :is([data-part="tool-diff"], [data-part="text-viewer"]) { font: var(--run-code, 0.6875rem / 1.0625rem var(--font-mono)); tab-size: 4; }
+.transcript .evidence-code { margin: 0; padding: var(--s-4) var(--s-8); max-height: 13rem; overflow: auto; white-space: pre; }
+.transcript .evidence-code code { display: inline-block; font: inherit; }
+.transcript .tool-evidence > [data-part="tool-foot"] { display: none; }
+.transcript .tool-evidence [data-part="diff-line"] { min-width: max-content; }
+.transcript .tool-evidence [data-part="diff-text"] { white-space: pre; }
+.transcript .tool-evidence [data-part="diff-gutter"] { color: var(--fg-2); }
+.transcript .tool-evidence [data-change="insert"] { background: var(--add-bg); }
+.transcript .tool-evidence [data-change="delete"] { background: var(--del-bg); }
+.transcript .tool-evidence [data-change="insert"] [data-part="diff-sign"] { color: var(--done); }
+.transcript .tool-evidence [data-change="delete"] [data-part="diff-sign"] { color: var(--failed); }
 
 /* a sub-agent is one row between hairlines: name, task, meta */
 .transcript [data-part="sub-agent"] { display: flex; align-items: center; min-height: var(--palette-row); padding: 0; border: 0; border-block: var(--rule) solid var(--line); background: none; color: var(--fg-2); font: var(--text-tab) / var(--leading-ui) var(--font-ui); }
@@ -176,14 +197,18 @@
 .transcript .chat-continuation { margin: 0; padding-block: var(--s-8); border-top: var(--rule) solid var(--line); color: var(--fg-2); font-size: var(--text-label); }
 
 /* approval: pending is the one accent block in the transcript; decided is a quiet line */
-.transcript .approval { border: var(--rule) solid var(--accent-line); border-radius: var(--radius-panel); font: var(--text-label) / var(--leading-ui) var(--font-ui); }
-.transcript .approval header { display: flex; justify-content: space-between; gap: var(--s-8); padding: var(--s-10) var(--s-14) 0; color: var(--fg-3); font-size: var(--text-small); }
-.transcript .approval-command { margin: var(--s-8) var(--s-14) 0; padding: var(--s-8) var(--s-10); border-radius: var(--radius-control); background: var(--g-3); color: var(--fg-0); font: var(--text-tab) / var(--leading-ui) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.transcript .approval { border: var(--rule) solid var(--waiting-line, var(--accent-line)); background: var(--waiting-bg, var(--g-3)); border-radius: var(--run-radius-surface, var(--radius-panel)); font: var(--text-label) / var(--leading-ui) var(--font-ui); }
+.transcript .approval header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-8); padding: var(--s-10) var(--s-14) 0; color: var(--waiting, var(--fg-1)); overflow-wrap: anywhere; }
+.transcript .approval header .i { flex: none; }
+.transcript .approval header span { color: var(--fg-2); }
+.transcript .approval .attention { color: inherit; }
+.transcript .approval .attention::first-letter { text-transform: uppercase; }
+.transcript .approval-command { margin: var(--s-8) var(--s-14) var(--s-12); padding: var(--s-8) var(--s-10); border-radius: var(--radius-control); background: var(--g-3); color: var(--fg-0); font: var(--text-tab) / var(--leading-ui) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .transcript .approval p { margin: 0; padding: var(--s-8) var(--s-14) var(--s-12); color: var(--fg-2); }
-.transcript .approval-actions { display: flex; flex-wrap: wrap; gap: var(--s-8); padding: 0 var(--s-14) var(--s-12); }
+.transcript .approval-actions { display: flex; flex-wrap: wrap; gap: var(--s-8); padding: var(--s-8) var(--s-14) var(--s-12); }
 /* fulcrum resets buttons inside the transcript: the answers keep the app's outline and primary buttons */
-.transcript .approval .btn { min-height: var(--control); padding-inline: var(--s-10); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); background: transparent; color: var(--fg-1); font: var(--text-tab) / 1 var(--font-ui); }
-.transcript .approval .btn.primary { border-color: var(--inv-bg); background: var(--inv-bg); color: var(--inv-fg); }
+.transcript .approval .btn { min-height: var(--control); padding-inline: var(--s-10); border: var(--rule) solid var(--control-edge, var(--line-2)); border-radius: var(--radius-control); background: transparent; color: var(--fg-1); font: var(--text-tab) / 1 var(--font-ui); }
+.transcript .approval .btn.primary { border-color: var(--accent-fill, var(--inv-bg)); background: var(--accent-fill, var(--inv-bg)); color: var(--on-accent, var(--inv-fg)); }
 .transcript .approval-actions + p { padding-top: 0; }
 .transcript .approval [aria-disabled="true"] { color: var(--fg-3); cursor: default; }
 .transcript .approval .btn.primary[aria-disabled="true"] { border-color: var(--line-2); background: var(--g-4); color: var(--fg-3); }
@@ -208,6 +233,7 @@
 @media (hover: hover) and (pointer: fine) {
   .transcript .compact-tool > summary:hover:not(:active) { background: var(--g-3); }
   .transcript [data-part="code-fence-head"] button:hover { color: var(--fg-0); }
+  .transcript .tool-evidence button:hover,
   .transcript [data-part="jump-to-latest"]:hover,
   .transcript .approval .btn:not(.primary, [aria-disabled="true"]):hover { background: var(--hover); }
 }
@@ -227,7 +253,7 @@
   .transcript .auth-actions .btn,
   .transcript :is([data-part="tool-body"], [data-part="md-code-block"]) button { min-height: var(--s-40); }
   .transcript .approval .btn { min-height: var(--touch); }
-
+  .transcript .approval header span { flex-basis: 100%; }
 }
 /* a touch browser shows no scroll sign before a swipe, and a phone column cuts most lines: code wraps there.
    a wrapped line hangs 2ch, so a diff's +/- column stays clear of the text */

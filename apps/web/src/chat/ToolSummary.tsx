@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ToolBody, type ItemState, type ToolBodyProps, type ToolItem } from "@fulcrum/react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { EditBody, ToolBody, toolSummary, type ItemState, type ToolBodyProps, type ToolItem } from "@fulcrum/react";
+import { useOverflowFocus } from "@fulcrum/react/code";
+import { Button } from "../layout/Button";
 
 const MAX_INPUT = 64_000;
 const MAX_TEXT = 180;
@@ -227,6 +229,95 @@ function formatRaw(value: unknown): string {
 }
 
 export function formatToolArguments(value: unknown): string { return formatRaw(value); }
+
+export function toolPath(item: ToolItem): string | undefined {
+  const { view } = item;
+  const arg = primaryArgument(item);
+  const path = view?.kind === "edit" || view?.kind === "read" || view?.kind === "write" ? view.path
+    : arg?.key.includes("path") ? arg.value : undefined;
+  return path?.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "�");
+}
+
+export const pathName = (path: string) => path.replace(/\/+$/, "").split("/").pop() || path;
+
+const retained = (source: ToolBodyProps["output"]) => Array.from(source.chunks(), ({ text }) => text).join("");
+
+function CopyEvidence({ text, label }: { text: string; label: "output" | "diff" | "command" }) {
+  const [feedback, setFeedback] = useState("");
+  return <>
+    <Button data-action={`copy-${label}`} aria-label={`Copy ${label}`} onClick={async () => {
+      setFeedback("");
+      try {
+        await navigator.clipboard.writeText(text);
+        setFeedback(`${label[0]!.toUpperCase()}${label.slice(1)} copied`);
+      } catch { setFeedback(`Could not copy ${label}`); }
+    }}>{label === "command" ? "Copy command" : "Copy"}</Button>
+    <span className="tool-sr" role="status">{feedback}</span>
+  </>;
+}
+
+function BashEvidence({ item, output, state }: ToolBodyProps) {
+  const view = item.view;
+  const [expanded, setExpanded] = useState(false);
+  const scroll = useOverflowFocus("Bash output");
+  const stdout = view?.kind === "shell" ? view.stdout : undefined;
+  const stderr = view?.kind === "shell" ? view.stderr : undefined;
+  const sources = stdout && stderr ? [stdout, stderr] : [output];
+  const text = sources.map(retained).join("");
+  const { count, preview } = useMemo(() => {
+    let count = 0, end = text.length;
+    for (let cursor = 0; cursor < text.length; count++) {
+      const next = text.indexOf("\n", cursor);
+      cursor = next < 0 ? text.length : next + 1;
+      if (count === 5) end = cursor;
+    }
+    return { count, preview: text.slice(0, end) };
+  }, [text]);
+  if (view?.kind !== "shell") return null;
+  const { command, cwd, exitCode } = view;
+  const omitted = sources.reduce((sum, source) => sum + (source.omission?.bytes ?? 0), 0);
+  const truncated = item.result?.truncated || output.protocolTruncated || sources.some((source) => source.protocolTruncated);
+  return <section className="tool-evidence" aria-label="Bash output">
+    <header className="evidence-title">
+      <b>Bash output</b>
+      {exitCode !== undefined ? <span data-part="tool-exit" data-exit-code={exitCode}>exit {exitCode}</span>
+        : state !== "streaming" && <span>Exit unknown</span>}
+      {text && <CopyEvidence text={text} label="output" />}
+    </header>
+    <p data-part="tool-detail"><code data-part="tool-argument">{command}</code><CopyEvidence text={command} label="command" /></p>
+    {text ? <pre {...scroll} className="evidence-code"><code>{(expanded ? text : preview).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")}</code></pre>
+      : <p className="evidence-note">{state === "streaming" ? "No output yet" : "No retained output"}</p>}
+    {omitted > 0 && <p className="evidence-note">{omitted} bytes not kept from this output</p>}
+    {truncated && <p className="evidence-note">Host truncated the output</p>}
+    {count > 6 && <Button className="evidence-expand" data-action="expand" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? "Show less" : `Show all ${count} lines`}
+    </Button>}
+    {cwd && <p className="evidence-note" data-part="tool-cwd">{cwd}</p>}
+  </section>;
+}
+
+function DiffEvidence({ item, output, state }: ToolBodyProps) {
+  const view = item.view;
+  if (view?.kind !== "edit") return null;
+  const path = toolPath(item)!;
+  const diff = retained(view.diff);
+  const stats = !view.diff.omission && !view.diff.protocolTruncated ? toolSummary(item).slice(view.path.length + 1).split(" ") : [];
+  return <section className="tool-evidence" data-evidence="diff" aria-label="Changes">
+    <header className="evidence-title">
+      <b title={path} aria-label={path}>{pathName(path)}</b>
+      {stats.length === 2 && <span className="evidence-count"><span>{stats[0]}</span> <span>{stats[1]}</span></span>}
+      {diff && <CopyEvidence text={diff} label="diff" />}
+    </header>
+    <p data-part="tool-detail"><code data-part="tool-argument">{path}</code></p>
+    <EditBody item={item} output={output} state={state} />
+  </section>;
+}
+
+export function ToolEvidence(props: ToolBodyProps): ReactNode {
+  if (props.item.view?.kind === "shell") return <BashEvidence {...props} />;
+  if (props.item.view?.kind === "edit" && (props.item.view.diff.retainedBytes || props.item.view.diff.omission)) return <DiffEvidence {...props} />;
+  return <ToolSummaryBody {...props} />;
+}
 
 export function ToolSummaryBody({ item, output, state }: ToolBodyProps): ReactNode {
   const [rawOpen, setRawOpen] = useState(false);

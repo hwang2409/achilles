@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { GenericBody, ToolResultBlocks, useItem, useItemSelector, useRunStore, type ToolBodyProps } from "@fulcrum/react";
 import { Icon } from "../layout/Icon";
-import { ToolSummaryBody } from "./ToolSummary";
+import { ToolEvidence, pathName, toolPath } from "./ToolSummary";
 import { groupToolStatus, toolRow, toolState, TOOL_STATUS, type ToolState } from "./toolRowState";
 import { createToolGroups, toolGroupLabel, type GroupCall, type ToolGroupRow, type ToolGroups } from "./toolGroups";
 
@@ -130,6 +130,14 @@ function ToolLine({ id, grouped, closedGroup }: { id: string; grouped: boolean; 
     const approval = approvalId ? store.getItem(approvalId) : undefined;
     return approval?.type === "approval" && !approval.ended;
   });
+  const path = tool && toolPath(tool);
+  const basename = path && pathName(path);
+  const duplicate = useSyncExternalStore(path ? store.subscribeOutline : noGroups, () => !!path && store.getOutlineSnapshot().items.some((entry) => {
+    if (entry.kind !== "tool" || entry.id === id) return false;
+    const other = store.getItem(entry.id);
+    const otherPath = other?.type === "tool" && toolPath(other);
+    return otherPath && otherPath !== path && pathName(otherPath) === basename;
+  }));
   const row = tool && toolRow(tool, cwd, waiting);
   const actionable = !!row?.hasBody && !closedGroup;
   const ref = useOneTabStop<HTMLElement>(actionable || closedGroup, actionable);
@@ -140,27 +148,29 @@ function ToolLine({ id, grouped, closedGroup }: { id: string; grouped: boolean; 
   const { phrase, bodyState: state, detail, summary, family } = row;
   const props = { className: "compact-tool", "data-part": "tool", "data-kind": "tool", "data-id": id,
     "data-group": grouped ? "member" : undefined, "data-tool": row.name, "data-tool-view": tool.view?.kind, "data-state": row.state };
+  const object = path ? duplicate ? `${basename} · ${path.slice(0, path.lastIndexOf("/") + 1) || "./"}` : basename : phrase.object;
+  const evidence = tool.view?.kind === "shell" || (tool.view?.kind === "edit" && Boolean(tool.view.diff.retainedBytes || tool.view.diff.omission));
   const header = <>
     <span className="tool-family" role="img" aria-label={family[1]}><Icon name={family[0]} /></span>
-    <span data-part="tool-phrase"><b>{phrase.verb}</b>{phrase.object && <> <span data-part="tool-object" data-code={phrase.code ? "" : undefined}>{phrase.object}</span></>}</span>
+    <span data-part="tool-phrase"><b>{phrase.verb}</b>{object && <> <span data-part="tool-object" data-code={phrase.code || path ? "" : undefined} data-path={path ? "" : undefined} title={path} aria-label={path}>{object}</span></>}</span>
     <ToolStatus state={row.state} />
     <span data-part="tool-duration">{row.duration}</span>
     {actionable && <span className="tool-chevron"><Icon name="disclose" /></span>}
   </>;
   const cause = row.error && (!open || !actionable) && <span className="compact-tool-error" title={row.error}>{row.error}</span>;
-  if (!actionable) return <div {...props} ref={(el) => { ref.current = el; }}><div data-part="tool-header" title={summary || undefined}>{header}{cause}</div></div>;
+  if (!actionable) return <div {...props} ref={(el) => { ref.current = el; }}><div data-part="tool-header" title={path || summary || undefined}>{header}{cause}</div></div>;
   return <details {...props} ref={(el) => { ref.current = el; }} open={open} data-pointer={pointer || undefined}>
-    <summary data-part="tool-header" title={summary || undefined} onClick={(event) => {
+    <summary data-part="tool-header" title={path || summary || undefined} onClick={(event) => {
       event.preventDefault();
       setPointer(event.detail > 0);
       if (open) choices?.delete(id); else choices?.add(id);
       if (!open) setOpened(true);
       setOpen(!open);
     }}>{header}{cause}</summary>
-    {opened && <div data-part="tool-body">
-      {detail && <p data-part="tool-detail"><span data-part="tool-argument">{detail}</span></p>}
-      {tool.output.omission && !tool.output.omission.whole && <p data-part="tool-gap" data-cut="">{tool.output.omission.bytes} bytes not kept from the middle of this output</p>}
-      <ToolSummaryBody item={tool} output={tool.output} state={state} />
+    {opened && <div data-part="tool-body" data-evidence-body={evidence || undefined}>
+      {!evidence && (path || detail) && <p data-part="tool-detail"><span data-part="tool-argument">{path || detail}</span></p>}
+      {tool.view?.kind !== "shell" && tool.output.omission && !tool.output.omission.whole && <p data-part="tool-gap" data-cut="">{tool.output.omission.bytes} bytes not kept from the middle of this output</p>}
+      <ToolEvidence item={tool} output={tool.output} state={state} />
       {tool.result?.finalContent && <section data-part="tool-final-result" aria-label="final result"><span data-part="block-label">final result</span><GenericBody item={tool} output={tool.result.finalContent} state={state} /></section>}
       {tool.result?.blocks?.length ? <ToolResultBlocks id={id} blocks={tool.result.blocks.map((block) => block.text ? { ...block.metadata, text: readText(block.text) } : block.metadata)} /> : null}
     </div>}

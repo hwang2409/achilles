@@ -15,6 +15,8 @@ const badConfig = () => new HostedError("invalid hosted configuration");
 const badState = () => new HostedError("hosted state is incomplete, stale, or does not match this release/configuration");
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const loopback = "127.0.0.1";
+const stopRequest = "S";
+const stopTimeout = 2_000;
 
 async function config() {
   const env = process.env;
@@ -257,7 +259,15 @@ async function supervise(c: Config) {
   const done = new Promise<"stop" | "child-exit">(ok => { finish = ok; });
   const readiness = new AbortController();
   const stop = () => finish("stop");
-  const control = createServer(socket => { stop(); socket.end("stopping\n"); });
+  const control = createServer(socket => {
+    // Bun can reject a successful connect if the peer sends FIN before connect completes.
+    socket.setTimeout(stopTimeout, () => socket.destroy());
+    socket.once("error", () => socket.destroy());
+    socket.once("data", bytes => {
+      if (bytes.toString() === stopRequest) socket.end("stopping\n", stop);
+      else socket.destroy();
+    });
+  });
   const state: State = { key: c.key, socket: randomBytes(8).toString("hex"), processes: [] };
   const children: ReturnType<typeof ownChild>[] = [];
   let reason = "startup failed";
@@ -342,7 +352,8 @@ async function supervise(c: Config) {
 async function requestStop(path: string) {
   await new Promise<void>((ok, fail) => {
     const socket = createConnection(path);
-    socket.setTimeout(2_000, () => socket.destroy(badState()));
+    socket.setTimeout(stopTimeout, () => socket.destroy(badState()));
+    socket.once("connect", () => socket.write(stopRequest));
     socket.once("error", fail);
     socket.once("data", () => { socket.destroy(); ok(); });
     socket.once("end", () => fail(badState()));
