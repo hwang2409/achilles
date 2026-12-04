@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { GenericBody, ToolResultBlocks, useItem, useItemSelector, useRunStore, type ToolBodyProps } from "@fulcrum/react";
-import { ToolSummaryBody, toolArgumentSummary, toolPrimaryArgument } from "./ToolSummary";
-import { toolRow, toolState, unranWord } from "./toolRowState";
+import { Icon } from "../layout/Icon";
+import { ToolSummaryBody } from "./ToolSummary";
+import { groupToolStatus, toolRow, toolState, TOOL_STATUS, type ToolState } from "./toolRowState";
 import { createToolGroups, toolGroupLabel, type GroupCall, type ToolGroupRow, type ToolGroups } from "./toolGroups";
 
 const OpenTools = createContext<Set<string> | null>(null);
@@ -50,9 +51,10 @@ function readText(source: ToolBodyProps["output"]): string {
 
 // fulcrum makes every virtual row a tab stop (arrow keys move between rows); a tool row's summary is already one, so
 // its row keeps only the arrow-key focus. fulcrum sets tabindex again when a row it kept for focus comes back: watch it.
-export function useOneTabStop<T extends HTMLElement>(shown: boolean) {
+export function useOneTabStop<T extends HTMLElement>(shown: boolean, actionable = false) {
   const ref = useRef<T>(null);
   useLayoutEffect(() => {
+    if (!shown) return;
     const row = ref.current?.closest<HTMLElement>("[data-virtual-id]");
     if (!row) return;
     const demote = () => { if (row.tabIndex !== -1) row.tabIndex = -1; };
@@ -61,87 +63,106 @@ export function useOneTabStop<T extends HTMLElement>(shown: boolean) {
     watch.observe(row, { attributes: true, attributeFilter: ["tabindex"] });
     // a row that shows its own content again (a settled steer, an opened group) is fulcrum's tab stop again
     return () => { watch.disconnect(); row.tabIndex = 0; };
-  }, [shown]);
+  }, [shown, actionable]);
   return ref;
 }
 
-// Adjacent calls with nothing shown between them read as one line, "Read 4 files". Fulcrum gives each call its own
-// virtual row, so the first row shows the group's line and the others render their own line only once it opens; a
-// closed group's other rows are empty (tool-summary.css takes their gap). A failed call keeps its line, so its error shows.
+// The first virtual row owns the group header; closed members take no space except for failure causes.
 export function CompactTool({ id }: { id: string }) {
   const groups = useToolGroups();
   const group: ToolGroupRow | undefined = useSyncExternalStore(groups?.subscribe ?? noGroups, () => groups?.row(id));
   const failed = useItemSelector(id, (item) => item?.type === "tool" && toolState(item) === "failed");
-  const hidden = !!group && !group.open && !failed;
+  const closed = !!group && !group.open;
+  const hidden = closed && !failed;
   const ref = useOneTabStop<HTMLDivElement>(hidden && !group.members);
-  if (!group) return <ToolLine id={id} />;
-  const line = hidden ? null : <ToolLine id={id} grouped />;
-  if (group.members) return <><ToolGroupHead head={id} members={group.members} open={group.open} toggle={() => groups!.toggle(id)} />{line}</>;
+  const line = hidden ? null : <ToolLine id={id} grouped={!!group} closedGroup={closed} />;
+  if (group?.members) return <><ToolGroupHead head={id} members={group.members} open={group.open} toggle={() => groups!.toggle(id)} />{line}</>;
   return line ?? <div ref={ref} data-part="row-empty" hidden />;
+}
+
+function ToolStatus({ state, label = TOOL_STATUS[state] }: { state: ToolState; label?: string }) {
+  return <span data-part="tool-status" data-status={state}>
+    {state === "running" ? <span className="tool-spinner" aria-hidden="true" />
+      : state === "done" ? <Icon name="check" />
+      : state === "failed" ? <Icon name="bang" />
+      : state === "waiting" ? <Icon name="clock" /> : null}
+    <span className="tool-status-label">{label}</span>
+  </span>;
 }
 
 function ToolGroupHead({ head, members, open, toggle }: { head: string; members: readonly string[]; open: boolean; toggle(): void }) {
   const store = useRunStore();
   const ref = useOneTabStop<HTMLDetailsElement>(true);
+  const [pointer, setPointer] = useState(false);
   const subscribe = useCallback((listener: () => void) => {
     const stops = members.map((id) => store.subscribe(id, listener));
     return () => { for (const stop of stops) stop(); };
   }, [store, members]);
-  // one string, so a member's streaming output does not re-render the head: a name, then how a call that never ran ended
-  const calls = useSyncExternalStore(subscribe, () => JSON.stringify(members.map((id): GroupCall => {
+  // A primitive snapshot keeps streamed output from re-rendering the head.
+  const snapshot = useSyncExternalStore(subscribe, () => JSON.stringify(members.flatMap((id) => {
     const item = store.getItem(id);
-    return item?.type === "tool" ? { name: item.tool_call.name, word: unranWord(item) } : "";
+    return item?.type === "tool" ? [[item.tool_call.name, toolState(item)]] : [];
   })));
-  const running = useSyncExternalStore(subscribe, () => members.some((id) => {
-    const item = store.getItem(id);
-    return item?.type === "tool" && toolState(item) === "running";
-  }));
-  return <details ref={ref} className="compact-tool" open={open} data-part="tool" data-kind="tool-group" data-id={head} data-group="head" data-state={running ? "running" : "done"}>
-    <summary data-part="tool-header" onClick={(event) => { event.preventDefault(); toggle(); }}>
-      <span data-part="tool-phrase">{toolGroupLabel(JSON.parse(calls) as GroupCall[], running)}</span>
-      {running && <span data-part="tool-status" data-status="running" role="img" aria-label="Running" />}
+  const calls = JSON.parse(snapshot) as [string, ToolState][];
+  const states = calls.map(([, state]) => state);
+  const { state, label } = groupToolStatus(states);
+  const phrase = toolGroupLabel(calls.map(([name, state]): GroupCall =>
+    state === "denied" || state === "stopped" || state === "not answered" ? { name, word: state } : name), states.includes("running"));
+  return <details ref={ref} className="compact-tool" open={open} data-part="tool" data-kind="tool-group" data-id={head} data-group="head" data-state={state} data-pointer={pointer || undefined}>
+    <summary data-part="tool-header" title={phrase} onClick={(event) => { event.preventDefault(); setPointer(event.detail > 0); toggle(); }}>
+      <span className="tool-chevron"><Icon name="disclose" /></span>
+      <span data-part="tool-phrase">{phrase}</span>
+      <span className="tool-count"><span className="tool-sr">Tool calls: </span>{members.length}</span>
+      <ToolStatus state={state} label={label} />
     </summary>
   </details>;
 }
 
-function ToolLine({ id, grouped = false }: { id: string; grouped?: boolean }) {
+function ToolLine({ id, grouped, closedGroup }: { id: string; grouped: boolean; closedGroup: boolean }) {
   const choices = useContext(OpenTools);
   const cwd = useContext(SessionCwd);
+  const store = useRunStore();
   const item = useItem(id);
-  const ref = useOneTabStop<HTMLDetailsElement>(item?.type === "tool");
+  const tool = item?.type === "tool" ? item : undefined;
+  const waiting = useSyncExternalStore(tool?.active ? store.subscribeOutline : noGroups, () => {
+    if (!tool?.active) return false;
+    const approvalId = store.getState().toolApprovals[tool.tool_call.id];
+    const approval = approvalId ? store.getItem(approvalId) : undefined;
+    return approval?.type === "approval" && !approval.ended;
+  });
+  const row = tool && toolRow(tool, cwd, waiting);
+  const actionable = !!row?.hasBody && !closedGroup;
+  const ref = useOneTabStop<HTMLElement>(actionable || closedGroup, actionable);
   const [open, setOpen] = useState(() => choices?.has(id) ?? false);
   const [opened, setOpened] = useState(open);
-  if (item?.type !== "tool") return null;
-  const row = toolRow(item, cwd);
-  const { phrase, bodyState: state } = row;
-  const name = item.tool_call.name.trim().slice(0, 260) || "unnamed tool";
-  const summary = toolArgumentSummary(item, cwd);
-  const primary = toolPrimaryArgument(item);
-  // fulcrum's shell body prints a command itself once it is too long for a header (72 characters or a line break)
-  const detail = item.view?.kind === "shell" && primary && (primary.length > 72 || primary.includes("\n")) ? undefined : primary;
-  const duration = item.view?.durationMs;
-  return <details ref={ref} className="compact-tool" open={open} data-part="tool" data-kind="tool" data-id={id} data-group={grouped ? "member" : undefined} data-tool={name} data-tool-view={item.view?.kind} data-state={row.state}>
-      <summary data-part="tool-header" title={summary || undefined} onClick={(event) => {
-        event.preventDefault();
-        if (open) choices?.delete(id); else choices?.add(id);
-        if (!open) setOpened(true);
-        setOpen(!open);
-      }}>
-        <span data-part="tool-phrase">{phrase.verb}{phrase.object && <> <span data-part="tool-object" data-code={phrase.code ? "" : undefined}>{phrase.object}</span></>}</span>
-        {row.mark === "running" ? <span data-part="tool-status" data-status="running" role="img" aria-label="Running" />
-          : row.mark === "failed" ? <span data-part="tool-status" data-status="failed" role="img" aria-label="Failed"><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5.25" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M6 3.25v3.5M6 8.25v.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></span>
-          : row.word && <span data-part="tool-status" data-status={row.state}>{row.word.charAt(0).toUpperCase() + row.word.slice(1)}</span>}
-        {row.error && !open && <span className="compact-tool-error">{row.error}</span>}
-      </summary>
-      {opened && <div data-part="tool-body">
-          {(detail || duration !== undefined) && <p data-part="tool-detail">
-            {detail && <span data-part="tool-argument">{detail}</span>}
-            {duration !== undefined && <span data-part="tool-duration">took {duration < 1000 ? `${Math.round(duration)} ms` : `${(duration / 1000).toFixed(1)} s`}</span>}
-          </p>}
-          {item.output.omission && !item.output.omission.whole && <p data-part="tool-gap" data-cut="">{item.output.omission.bytes} bytes not kept from the middle of this output</p>}
-          <ToolSummaryBody item={item} output={item.output} state={state} />
-          {item.result?.finalContent && <section data-part="tool-final-result" aria-label="final result"><span data-part="block-label">final result</span><GenericBody item={item} output={item.result.finalContent} state={state} /></section>}
-          {item.result?.blocks?.length ? <ToolResultBlocks id={id} blocks={item.result.blocks.map((block) => block.text ? { ...block.metadata, text: readText(block.text) } : block.metadata)} /> : null}
-      </div>}
+  const [pointer, setPointer] = useState(false);
+  if (!row || !tool) return null;
+  const { phrase, bodyState: state, detail, summary, family } = row;
+  const props = { className: "compact-tool", "data-part": "tool", "data-kind": "tool", "data-id": id,
+    "data-group": grouped ? "member" : undefined, "data-tool": row.name, "data-tool-view": tool.view?.kind, "data-state": row.state };
+  const header = <>
+    <span className="tool-family" role="img" aria-label={family[1]}><Icon name={family[0]} /></span>
+    <span data-part="tool-phrase"><b>{phrase.verb}</b>{phrase.object && <> <span data-part="tool-object" data-code={phrase.code ? "" : undefined}>{phrase.object}</span></>}</span>
+    <ToolStatus state={row.state} />
+    <span data-part="tool-duration">{row.duration}</span>
+    {actionable && <span className="tool-chevron"><Icon name="disclose" /></span>}
+  </>;
+  const cause = row.error && (!open || !actionable) && <span className="compact-tool-error" title={row.error}>{row.error}</span>;
+  if (!actionable) return <div {...props} ref={(el) => { ref.current = el; }}><div data-part="tool-header" title={summary || undefined}>{header}{cause}</div></div>;
+  return <details {...props} ref={(el) => { ref.current = el; }} open={open} data-pointer={pointer || undefined}>
+    <summary data-part="tool-header" title={summary || undefined} onClick={(event) => {
+      event.preventDefault();
+      setPointer(event.detail > 0);
+      if (open) choices?.delete(id); else choices?.add(id);
+      if (!open) setOpened(true);
+      setOpen(!open);
+    }}>{header}{cause}</summary>
+    {opened && <div data-part="tool-body">
+      {detail && <p data-part="tool-detail"><span data-part="tool-argument">{detail}</span></p>}
+      {tool.output.omission && !tool.output.omission.whole && <p data-part="tool-gap" data-cut="">{tool.output.omission.bytes} bytes not kept from the middle of this output</p>}
+      <ToolSummaryBody item={tool} output={tool.output} state={state} />
+      {tool.result?.finalContent && <section data-part="tool-final-result" aria-label="final result"><span data-part="block-label">final result</span><GenericBody item={tool} output={tool.result.finalContent} state={state} /></section>}
+      {tool.result?.blocks?.length ? <ToolResultBlocks id={id} blocks={tool.result.blocks.map((block) => block.text ? { ...block.metadata, text: readText(block.text) } : block.metadata)} /> : null}
+    </div>}
   </details>;
 }

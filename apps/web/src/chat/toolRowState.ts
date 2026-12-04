@@ -1,26 +1,19 @@
 import type { RunEvent, RunItem } from "@fulcrum/core";
 import type { ItemState } from "@fulcrum/react";
 import { errorLine, tailText } from "./toolError";
-import { toolPhraseParts, type ToolPhrase } from "./toolPhrase";
+import { toolBaseName, toolPhraseParts, type ToolPhrase } from "./toolPhrase";
+import { toolArgumentSummary, toolPrimaryArgument } from "./ToolSummary";
 
 // The one owner of what a tool row shows. A live chat and a replayed one (a reload, the Sessions reader) reach the same
 // fulcrum items by different events, so every rule here reads only what both paths set. liveReplay.test.tsx holds it.
 
 type ToolItem = Extract<RunItem, { type: "tool" }>;
-export type ToolState = "running" | "done" | "failed" | "stopped" | "denied";
-export type ToolRow = {
-  state: ToolState;
-  /** the verb in the tense of the state: "Reading app.ts", "Read app.ts", "Couldn't read app.ts" */
-  phrase: ToolPhrase;
-  /** a mark right after the phrase while it runs or after it failed */
-  mark?: "running" | "failed";
-  /** how a call that never ran ended, one word for the row, its group, and its approval line */
-  word?: Unran;
-  /** a failed call's cause in one plain line */
-  error?: string;
-  /** the state fulcrum's tool bodies take */
-  bodyState: ItemState;
-};
+export type ToolState = "running" | "done" | "failed" | Unran | "waiting";
+
+export const TOOL_STATUS = {
+  running: "Running", done: "Done", failed: "Failed", waiting: "Awaiting approval",
+  denied: "Denied", stopped: "Stopped", "not answered": "Not answered",
+} satisfies Record<ToolState, string>;
 
 export type ApprovalWord = "allowed" | Unran;
 export type Unran = "denied" | "stopped" | "not answered";
@@ -36,40 +29,81 @@ export function approvalWord(ended: RunEvent): ApprovalWord {
 }
 
 /** One tool call's state, the same live and replayed. The order matters. */
-export function toolState(item: ToolItem): ToolState {
-  const decision = item.approval?.type === "approval_end" ? item.approval.decision : undefined;
+export function toolState(item: ToolItem, awaitingApproval = false): ToolState {
+  const approval = item.approval?.type === "approval_end" ? item.approval : undefined;
+  const decision = approval?.decision;
   if (decision === "deny") return "denied";
-  if (decision === "abort" || item.canceled) return "stopped";
+  if (approval?.decision === "abort") return approvalWord(approval) === "stopped" ? "stopped" : "not answered";
+  if (item.canceled) return "stopped";
   // before `active`: output that arrives after an error result (fulcrum keeps the error) does not undo the failure
   if (item.is_error) return "failed";
-  if (item.active) return "running";
+  if (item.active) return awaitingApproval ? "waiting" : "running";
   // every call that ended by itself has a result; one with none was ended with its turn (the user stopped it, or the
   // chat closed). zeta sends no tool_end for a call it cancels, while its stored history marks it canceled.
   return item.result ? "done" : "stopped";
 }
 
-/** How a call that never ran ended, by the same words as its approval line; undefined for one that ran or runs. */
-export function unranWord(item: ToolItem, state = toolState(item)): Unran | undefined {
-  if (state === "denied") return "denied";
-  if (state !== "stopped") return undefined;
-  // an aborted approval reads as its approval line does ("not answered" when its controller left); any other stop was a stop
-  return item.approval?.type === "approval_end" && item.approval.decision === "abort" ? approvalWord(item.approval) as Unran : "stopped";
+const BODY: Record<ToolState, ItemState> = {
+  running: "streaming", waiting: "streaming", done: "done", failed: "error", stopped: "canceled", denied: "error", "not answered": "canceled",
+};
+
+const FAMILIES = {
+  read: ["toolFile", "File"], read_page_file: ["toolFile", "File"],
+  edit: ["pencil", "Edit"], write: ["pencil", "Edit"],
+  bash: ["terminal", "Terminal"], shell: ["terminal", "Terminal"], run_background: ["terminal", "Terminal"],
+  search: ["magnifier", "Search"], websearch: ["magnifier", "Search"], fetch: ["globe", "Web"],
+} as const;
+
+function toolFamily(name: string, view: ToolItem["view"]) {
+  const { server, tool } = toolBaseName(name);
+  if (server) return ["plug", "MCP tool"] as const;
+  const kind = view?.kind === "fetch" && "query" in view ? "search" : view?.kind ?? tool;
+  return Object.hasOwn(FAMILIES, kind) ? FAMILIES[kind as keyof typeof FAMILIES] : ["toolGeneric", "Tool"] as const;
 }
 
-const BODY: Record<ToolState, ItemState> = { running: "streaming", done: "done", failed: "error", stopped: "canceled", denied: "error" };
+function toolDuration(ms: number | undefined) {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return undefined;
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
 
-/** Everything a tool call's closed line shows; cwd is the chat folder, or null when unknown. */
-export function toolRow(item: ToolItem, cwd?: string | null): ToolRow {
-  const state = toolState(item);
+function hasEvidence(source: ToolItem["output"] | undefined, repeated: readonly (string | undefined)[] = []) {
+  if (!source) return false;
+  if (source.omission || source.protocolTruncated) return true;
+  if (!source.retainedBytes) return false;
+  if (source.length > 512) return true;
+  const text = Array.from(source.chunks(), (chunk) => chunk.text).join("").trim();
+  return text !== "" && !repeated.includes(text);
+}
+
+/** One presentation model, independent of how the store received the call. */
+export function toolRow(item: ToolItem, cwd?: string | null, awaitingApproval = false) {
+  const state = toolState(item, awaitingApproval);
   const name = item.tool_call.name.trim().slice(0, 260) || "unnamed tool";
-  // a stopped or denied call keeps the phrase of what it was asked to do; the word says how it ended
-  const phrase = toolPhraseParts(name, item.tool_call.arguments, state === "running" || state === "failed" ? state : "done");
-  const row: ToolRow = { state, phrase, bodyState: BODY[state] };
-  if (state === "running" || state === "failed") row.mark = state;
-  const word = unranWord(item, state);
-  if (word) row.word = word;
-  if (state === "failed") row.error = errorLine(tailText(item.result?.finalContent ?? item.output), item.view?.kind === "shell" || name === "bash", cwd);
-  return row;
+  const tense = state === "running" || state === "waiting" ? "running" : state === "failed" ? "failed" : "done";
+  const phrase: ToolPhrase = toolPhraseParts(name, item.tool_call.arguments, tense);
+  const summary = toolArgumentSummary(item, cwd);
+  const primary = toolPrimaryArgument(item);
+  const fullShell = item.view?.kind === "shell" && primary && (primary.length > 72 || primary.includes("\n"));
+  const error = state === "failed" ? errorLine(tailText(item.result?.finalContent ?? item.output), item.view?.kind === "shell" || name === "bash", cwd) : undefined;
+  const { output, result, view } = item;
+  // A replay may retain Zeta's cancellation marker even though no result arrived live.
+  const repeated = [phrase.object, summary, error, state === "stopped" ? "tool execution canceled" : undefined];
+  const hasBody = hasEvidence(output, repeated) || hasEvidence(result?.finalContent, repeated) || Boolean(result?.blocks?.length
+    || (view?.kind === "edit" && hasEvidence(view.diff)) || (view?.kind === "write" && hasEvidence(view.content))
+    || (view?.kind === "shell" && (hasEvidence(view.stdout) || hasEvidence(view.stderr) || view.exitCode !== undefined || fullShell))
+    || (view?.kind === "search" && view.matches?.some((match) => hasEvidence(match)))
+    || result?.truncated || item.tool_call.meta?.argumentsTruncated
+    || (primary && primary.trim() !== summary && !phrase.code));
+  return { state, name, phrase, summary, family: toolFamily(name, view), duration: toolDuration(view?.durationMs), error,
+    hasBody, detail: fullShell ? undefined : primary, bodyState: BODY[state] };
+}
+
+const PRIORITY = ["failed", "waiting", "running", "denied", "not answered", "stopped", "done"] as const;
+
+export function groupToolStatus(states: readonly ToolState[]) {
+  const state = PRIORITY.find((state) => states.includes(state)) ?? "done";
+  const failed = state === "failed" ? states.filter((member) => member === "failed").length : 0;
+  return { state, label: failed ? `${failed} ${TOOL_STATUS.failed.toLowerCase()}` : TOOL_STATUS[state] };
 }
 
 /**

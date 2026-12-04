@@ -155,7 +155,7 @@ test.each([
     const ui = render(<div style={{ height: "600px", display: "flex" }}><ReadOnlyTranscript store={store} sessionId="s-1" cwd={null} /></div>);
     await act(async () => {});
     act(() => store.dispatch({ type: "approval_end", request_id: "q-1", decision: "abort", data: { reason } }));
-    expect(ui.container.querySelector('[data-part=tool][data-state="stopped"] [data-part=tool-status]')?.textContent).toBe(word);
+    expect(ui.container.querySelector(`[data-part=tool][data-state="${word.toLowerCase()}"] [data-part=tool-status]`)?.textContent).toBe(word);
   } finally {
     store.dispose();
   }
