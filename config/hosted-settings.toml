@@ -1,4 +1,4 @@
-yolo = false
+enforce_approvals = true
 
 [approval]
 allow = [

@@ -12,7 +12,7 @@ const prefixes = ["launchctl *", "/bin/launchctl *", "tailscale serve*", "tailsc
   "git push * main*", "git push * HEAD:main*", "git push * refs/heads/main*", "achilles hosted install*", "achilles hosted deploy*",
   "uv run achilles hosted install*", "uv run achilles hosted deploy*"];
 const deny = ["bash", "run_background"].flatMap(tool => prefixes.map(prefix => `${tool}(${prefix})`));
-const expected = { yolo: false, approval: { allow, ask, deny } };
+const expected = { enforce_approvals: true, approval: { allow, ask, deny } };
 
 async function readPolicy(path: string, uid: number, installed = false) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

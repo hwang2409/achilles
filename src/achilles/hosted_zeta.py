@@ -436,6 +436,14 @@ class HostedZetaGateway:
 
     async def _attach_resident(self, resident):
         hello = await resident.request("hello", protocol_version="1.2", features=_FEATURES)
+        mode = hello.get("default_approval_mode")
+        if (
+            hello.get("enforce_approvals") is not True
+            or type(mode) is not str
+            or mode != "ask"
+            or hello.get("persistent_approval_grants_allowed") is not False
+        ):
+            raise _Invalid
         if not set(_FEATURES) <= set(hello.get("capabilities", {}).get("features", ())):
             raise _Invalid
         self._health = HostedZetaStatus(connected=True, interaction=True)

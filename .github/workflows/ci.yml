@@ -70,6 +70,7 @@ jobs:
           bun scripts/gate/main.ts
           bun scripts/gate/hosted-a6.ts
         env:
+          HOSTED_SOAK_RESTARTS: "3"
           ZETA_CHECKOUT: ${{ github.workspace }}/.cache/zeta
       - name: upload real-zeta gate logs
         if: failure()

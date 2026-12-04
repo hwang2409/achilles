@@ -58,7 +58,7 @@ async function config() {
   const appBin = join(release, ".venv/bin");
   const zetaBin = join(release, ".cache/zeta/.venv/bin");
   const appArgs = [join(appBin, "python"), join(appBin, "achilles"), "serve", "--host", loopback, "--port", String(app)];
-  const zetaArgs = [join(zetaBin, "python"), join(zetaBin, "zeta"), "--no-yolo", "serve", "--port", String(control), "--ws", String(ws),
+  const zetaArgs = [join(zetaBin, "python"), join(zetaBin, "zeta"), "serve", "--port", String(control), "--ws", String(ws),
     "--ws-discovery", discovery, "--ws-origin", `http://${loopback}:${app}`, "--provider", provider, "--model", model];
   return {
     data, release, run, discovery, achillesHome, pages, childEnv, ports, appArgs, zetaArgs, origin, login, uid,

@@ -382,6 +382,13 @@ class HostedFixture:
         finally:
             for cid in owned:
                 await self.docker("container", "rm", "--force", cid)
+            for cid in owned:
+                remaining = await self.docker(
+                    "container", "ls", "--all", "--quiet", "--filter", f"id={cid}"
+                )
+                assert remaining.returncode == 0 and not remaining.stdout, (
+                    "fixture container cleanup failed"
+                )
 
     async def call(self, command):
         proc = await asyncio.create_subprocess_exec(
@@ -565,7 +572,6 @@ async def seed(host, relay):
             ws_origins=(host.origin,),
             provider="codex",
             model=MODEL,
-            cli_yolo=False,
             auto_memory=False,
             backend_factory=lambda *_: (backend, MODEL),
         )
@@ -622,7 +628,9 @@ def relay_history(home, fixed, sender):
 
 
 async def check_policy_metadata(release, cwd):
-    table = tomllib.loads((release / "config/hosted-settings.toml").read_text())["approval"]
+    settings = tomllib.loads((release / "config/hosted-settings.toml").read_text())
+    assert settings["enforce_approvals"] is True
+    table = settings["approval"]
     policy = ApprovalPolicy(
         always_allow=table["allow"], always_ask=table["ask"], always_deny=table["deny"]
     )
@@ -658,6 +666,11 @@ async def check_policy_metadata(release, cwd):
 
 async def scenario(captured, argv, routing, secrets, local_only):
     from achilles.pages import PageStore
+
+    # Clean supervisor stop, Achilles child exit, Zeta child exit, final clean stop.
+    cycles = (None, 1, 0, None)
+    restarts = len(cycles) - 1
+    assert os.environ.get("HOSTED_SOAK_RESTARTS") == str(restarts) == "3"
 
     temp = Path(os.environ["HOME"])
     relay = FakeRelay(
@@ -739,11 +752,9 @@ async def scenario(captured, argv, routing, secrets, local_only):
         source = await sender_client.join(project, "d" * 32, "peer")
         # The authenticated causal label may show the sender; service argv may not.
         local_only.append(source.address)
-        restarts = 3
         prior_wakes = []
         exact, foreign = await stack.enter_async_context(host.builds_to_recover())
-        # Clean supervisor stop, Achilles child exit, Zeta child exit, final clean stop.
-        for cycle, exit_child in enumerate((None, 1, 0, None)):
+        for cycle, exit_child in enumerate(cycles):
             host.turns({"text": "wake handled"})
             async with host.run(captured, argv, routing, secrets, exit_child=exit_child):
                 assert json.loads(host.pointer.read_text())["session_id"] == fixed
@@ -923,6 +934,7 @@ async def competing_decisions(host, fixed, captured):
         for method, params in (
             ("home_settings_update", {}),
             ("set_settings", {"approval_mode": "allow"}),
+            ("new_session", {"approval_mode": "allow"}),
             ("slash_run", {"text": "/relay-authority off", "session_id": fixed}),
         ):
             [denied] = await left.requests((method, params))
