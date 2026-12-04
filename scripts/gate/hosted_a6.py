@@ -805,7 +805,9 @@ async def scenario(captured, argv, routing, secrets, local_only):
                     async with downstream(host.origin, host.public) as socket:
                         peer = Client(socket, captured)
                         hello = await peer.rpc(
-                            "hello", protocol_version="1.2", features=["home_settings_v1"]
+                            "hello",
+                            protocol_version="1.2",
+                            features=[*INTERACTION, "home_settings_v1"],
                         )
                         assert hello["default_approval_mode"] == "ask"
                         assert (await peer.rpc("home_settings_get"))["settings"]["approval"] == {
