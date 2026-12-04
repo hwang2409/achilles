@@ -168,6 +168,17 @@ def _denied(request, fixed):
             and change["key"] == "approval.default"
             and change["value"] in ("ask", "allow")
         )
+    if method == "session_interaction_join":
+        return params != {"session_id": fixed}
+    if method == "session_settings" or (
+        method == "status" and isinstance(params, dict) and "session_id" in params
+    ):
+        # Zeta binds exact reads to the current interaction or the socket's owned session.
+        return not (
+            isinstance(params, dict)
+            and params.keys() == {"session_id"}
+            and _valid_id(params["session_id"])
+        )
     if method == "set_settings":
         participant = {"session_id", "approval_mode"}
         owner = participant | {"model"}

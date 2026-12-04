@@ -17,7 +17,7 @@ beforeEach(() => {
 afterEach(() => { globalThis.fetch = realFetch; });
 
 describe("transport tee", () => {
-  test("the settings tee consumes only identified notifications and publishes only exact payloads to its client", () => {
+  test("the settings tee preserves replay frames and publishes only valid settings to its client", () => {
     let deliver!: (text: string) => void;
     const client = {};
     const other = {};
@@ -30,7 +30,7 @@ describe("transport tee", () => {
     const id = "a".repeat(32);
     const data = { model: "offline", approval_mode: "ask" };
     const params = { event: "session_settings_changed", session_id: id, data };
-    const frame = { jsonrpc: "2.0", method: "event", params };
+    const frame = { jsonrpc: "2.0", method: "event", params: { ...params, stream_id: "stream", seq: 2 } };
     try {
       deliver(JSON.stringify(frame));
       expect(events).toEqual([[id, { model: "offline", approvalMode: "ask" }]]);
@@ -50,14 +50,14 @@ describe("transport tee", () => {
       stop();
       deliver(JSON.stringify(frame));
       expect(events).toHaveLength(1);
-      expect(forwarded).toEqual([]);
+      expect(forwarded).toEqual([frame, ...consumed, frame].map((value) => JSON.stringify(value)));
       const unrelated = ["not json", "null", ...[
         { ...frame, jsonrpc: undefined }, { ...frame, jsonrpc: 2 }, { ...frame, method: undefined }, { ...frame, method: true },
         { ...frame, params: undefined }, { ...frame, params: [] }, { ...frame, params: null },
         ...[undefined, false, "unrelated"].map((event) => ({ ...frame, params: { ...params, event } })),
       ].map((other) => JSON.stringify(other))];
       for (const text of unrelated) deliver(text);
-      expect(forwarded).toEqual(unrelated);
+      expect(forwarded.slice(-unrelated.length)).toEqual(unrelated);
     } finally { stop(); stopOther(); transport.close(); }
   });
 

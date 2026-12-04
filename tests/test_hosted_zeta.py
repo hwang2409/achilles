@@ -391,6 +391,32 @@ def test_independent_pumps_policy_and_containment(paths, caplog):
                         assert sum(len(row) for row in requests[1:]) == before + 1
                         assert requests[1][-1]["params"] == settings
 
+                before = sum(len(row) for row in requests[1:])
+                for method, params in (
+                    ("session_interaction_join", {"session_id": OTHER}),
+                    ("session_interaction_join", {"session_id": FIXED, "model": "fixture"}),
+                    ("session_settings", {}),
+                    *(
+                        (read, params)
+                        for read in ("session_settings", "status")
+                        for params in (
+                            {"session_id": FIXED, "include_connection_setup_counts": True},
+                            {"session_id": FIXED[:4]},
+                            {"session_id": None},
+                        )
+                    ),
+                ):
+                    assert (await first.call(method, **params))["error"]["code"] == -32602, (
+                        method,
+                        params,
+                    )
+                assert sum(len(row) for row in requests[1:]) == before
+                for method in ("session_settings", "status"):
+                    for sid in (FIXED, OTHER):
+                        target = {"session_id": sid}
+                        await first.call(method, **target)
+                        assert requests[1][-1]["params"] == target
+
                 participant = {"session_id": FIXED, "approval_mode": "ask"}
                 owner = {"session_id": OTHER, "approval_mode": "ask", "model": "fixture"}
                 invalid_ids = (

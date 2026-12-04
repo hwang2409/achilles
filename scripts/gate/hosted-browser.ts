@@ -93,7 +93,7 @@ try {
     assert.deepEqual(wire.sent.filter((frame) => frame.method === "set_settings").map((frame) => frame.params), [
       { session_id: fixed, approval_mode },
     ]);
-    assert.deepEqual(wire.received.filter((frame) => frame.params?.event === "session_settings_changed"), ["ask", "allow"].map((mode) => ({
+    assert.deepEqual(wire.received.filter((frame) => frame.params?.event === "session_settings_changed").map(({ jsonrpc, method, params: { event, session_id, data } }) => ({ jsonrpc, method, params: { event, session_id, data } })), ["ask", "allow"].map((mode) => ({
       jsonrpc: "2.0", method: "event", params: {
         event: "session_settings_changed", session_id: fixed,
         data: { model: models[0], approval_mode: mode },
@@ -141,6 +141,8 @@ try {
   const wire = a.sockets.at(-1)!;
   for (const method of ["send", "approve", "steer", "abort"])
     assert(wire.sent.some((frame) => frame.method === method));
+  assert.equal(wire.sent.filter((frame) => frame.method === "session_interaction_join").length, 1);
+  assert.equal(await a.page.getByText("session_settings_changed", { exact: true }).count(), 0);
   stage = "ordinary chat create, send and reply";
   const ordinary = await a.tab.create("synthetic ordinary", "ordinary synthetic reply").finally(() => {
     const { sent, received } = a.sockets.at(-1)!;

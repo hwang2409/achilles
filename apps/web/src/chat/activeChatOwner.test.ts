@@ -485,9 +485,9 @@ test("a current fixed settings event updates the ready chat without a read", asy
     frames.change("ask");
     expect({ snapshot: f.owner.getSnapshot(), forwarded: frames.forwarded, methods: f.methods() }).toMatchObject({
       snapshot: { phase: "ready", sessionId: fixed, approvalMode: "ask", model: "offline" },
-      forwarded: [],
       methods: before,
     });
+    expect(frames.forwarded).toHaveLength(1);
   } finally { frames.close(); f.owner.dispose(); policy.mockRestore(); join.mockRestore(); }
 });
 
