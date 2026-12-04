@@ -5,9 +5,11 @@ import io
 import json
 import logging
 import os
+import re
 import shlex
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tomllib
@@ -283,6 +285,26 @@ class HostedFixture:
         temporary.write_text(json.dumps(turns))
         temporary.replace(path)
 
+    async def check_make_stop_isolation(self):
+        # Exercise the real dev stop target without reading the worktree's dev cache.
+        copyfile(self.repo / "Makefile", self.release / "Makefile")
+        for name in ("stop.ts", "locked.py"):
+            copyfile(self.repo / "scripts" / name, self.release / "scripts" / name)
+        state = self.discovery.parent / "state.json"
+        before = (state.read_bytes(), self.discovery.read_bytes())
+        stopped = await asyncio.to_thread(
+            subprocess.run,
+            ["make", "stop"],
+            cwd=self.release,
+            env={**self.env, "UV_PYTHON": sys.executable},
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+        assert stopped.returncode == 0 and not stopped.stdout and not stopped.stderr
+        assert (state.read_bytes(), self.discovery.read_bytes()) == before
+        assert await self.call("status") == (0, "running")
+
     async def reject_invalid_policy(self):
         policy = self.release / "config/hosted-settings.toml"
         canonical = policy.read_text()
@@ -379,7 +401,7 @@ class HostedFixture:
                 await asyncio.wait_for(proc.communicate(), 20)
 
     @asynccontextmanager
-    async def run(self, captured, secrets, *, exit_child=None):
+    async def run(self, captured, argv, routing, secrets, *, exit_child=None):
         proc = await asyncio.create_subprocess_exec(
             *self.command,
             "run",
@@ -442,26 +464,35 @@ class HostedFixture:
                         pass
                     await asyncio.sleep(0.10)
             assert await self.call("status") == (0, "running")
+            assert stat.S_IMODE(self.discovery.stat().st_mode) == 0o600
             doc = json.loads(self.discovery.read_text())
-            secrets.extend(
-                (doc["controller_token"], doc["observer_token"], f"127.0.0.1:{doc['port']}")
-            )
+            secrets.extend((doc["controller_token"], doc["observer_token"]))
+            routing.append(f"127.0.0.1:{doc['port']}")
             snapshot = state.read_text()
             captured.append(snapshot)
             leaders = [row["pid"] for row in json.loads(snapshot)["processes"][1:]]
             assert len(leaders) == 2
+            for pid in (proc.pid, *leaders):
+                argv.append(
+                    subprocess.check_output(
+                        ["/bin/ps", "-ww", "-p", str(pid), "-o", "args="], text=True
+                    )
+                )
+            children = subprocess.check_output(
+                ["/bin/ps", "-axww", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "args="],
+                text=True,
+            )
+            owned = {}
+            for row in children.splitlines():
+                pid, parent, group, command = row.split(maxsplit=3)
+                if int(parent) == int(group) and int(group) in leaders:
+                    owned[int(parent)] = int(pid)
+                    argv.append(command)
+            assert set(owned) == set(leaders)
             yield
             if exit_child is not None:
                 leader = leaders[exit_child]
-                children = subprocess.check_output(
-                    ["/bin/ps", "-ax", "-o", "pid=", "-o", "ppid=", "-o", "pgid="], text=True
-                )
-                [child] = [
-                    int(pid)
-                    for pid, parent, group in map(str.split, children.splitlines())
-                    if int(parent) == int(group) == leader
-                ]
-                os.kill(child, signal.SIGTERM)
+                os.kill(owned[leader], signal.SIGTERM)
                 await asyncio.wait_for(proc.wait(), 20)
         finally:
             if proc.returncode is None:
@@ -625,7 +656,7 @@ async def check_policy_metadata(release, cwd):
         await registry.close()
 
 
-async def scenario(captured, secrets):
+async def scenario(captured, argv, routing, secrets, local_only):
     from achilles.pages import PageStore
 
     temp = Path(os.environ["HOME"])
@@ -665,10 +696,17 @@ async def scenario(captured, secrets):
         host = HostedFixture(temp, free_port(), public, f"http://{relay_address}")
         await host.reject_invalid_policy()
         await check_policy_metadata(host.release, host.data)
-        secrets.append(str(host.discovery))
+        routing.extend((str(host.discovery), str(host.discovery.relative_to(host.data))))
+        checked_in = host.release / "config/hosted-settings.toml"
+        secrets.extend(
+            line.strip().strip('",')
+            for line in checked_in.read_text().splitlines()
+            if line.strip().startswith(('"bash(', '"run_background('))
+        )
         project, fixed, bearer = await seed(host, relay)
         secrets.append(bearer)
         address = f"receiver/{project}/runner"
+        secrets.append(address)
         sender = await exchange_enrollment(
             ORIGIN, "sender", relay.issue_token(), transport=relay.transport
         )
@@ -699,13 +737,15 @@ async def scenario(captured, secrets):
             RelayClient(sender, transport=relay.transport)
         )
         source = await sender_client.join(project, "d" * 32, "peer")
+        # The authenticated causal label may show the sender; service argv may not.
+        local_only.append(source.address)
         restarts = 3
         prior_wakes = []
         exact, foreign = await stack.enter_async_context(host.builds_to_recover())
         # Clean supervisor stop, Achilles child exit, Zeta child exit, final clean stop.
         for cycle, exit_child in enumerate((None, 1, 0, None)):
             host.turns({"text": "wake handled"})
-            async with host.run(captured, secrets, exit_child=exit_child):
+            async with host.run(captured, argv, routing, secrets, exit_child=exit_child):
                 assert json.loads(host.pointer.read_text())["session_id"] == fixed
                 assert (await host.docker("container", "inspect", exact)).returncode != 0
                 assert (await host.docker("container", "inspect", foreign)).returncode == 0
@@ -719,6 +759,7 @@ async def scenario(captured, secrets):
                         await http.get(host.origin + "/api/zeta/discovery", headers=HEADER)
                     ).status_code == 404
                 if cycle == 0:
+                    await host.check_make_stop_isolation()
                     for origin, headers in ((public, {}), ("https://wrong.test", HEADER)):
                         try:
                             async with connect(
@@ -912,7 +953,9 @@ def main():
         .resolve()
         .is_relative_to(Path(os.environ["HOSTED_ZETA_CHECKOUT"]).resolve())
     )
-    captured, secrets = [], [BODY, ACCOUNT, RAW, "zeta.bearer."]
+    captured, argv, routing, local_only = [], [], [], []
+    secrets = [ACCOUNT, RAW, "zeta.bearer."]
+
     stdout, stderr, logs = io.StringIO(), io.StringIO(), io.StringIO()
     handler = logging.StreamHandler(logs)
     # The production supervisor discards upstream child output. Capture Achilles, not
@@ -921,15 +964,25 @@ def main():
     logging.getLogger().addHandler(handler)
     try:
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            asyncio.run(asyncio.wait_for(scenario(captured, secrets), 120))
+            asyncio.run(
+                asyncio.wait_for(scenario(captured, argv, routing, secrets, local_only), 120)
+            )
     finally:
         logging.getLogger().removeHandler(handler)
         diagnostics = stdout.getvalue() + stderr.getvalue() + logs.getvalue()
-        assert not any(secret in diagnostics for secret in secrets), (
+        assert not any(secret in diagnostics for secret in [BODY, *routing, *secrets]), (
             "sensitive value in diagnostics"
         )
-        assert not any(secret in frame for secret in secrets[1:] for frame in captured), (
-            "sensitive value in downstream capture"
+        for name, values in (("private routing", routing), ("private payload", secrets)):
+            for index, value in enumerate(values):
+                assert not any(value in frame for frame in captured), (
+                    f"{name} sentinel #{index} in downstream capture"
+                )
+        assert not any(
+            secret in command for secret in [BODY, *secrets, *local_only] for command in argv
+        ), "sensitive value in local process arguments"
+        assert not any(re.search(r"wss?://[^/\s]+@", command) for command in argv), (
+            "credentialed websocket URL in local process arguments"
         )
     print(stdout.getvalue(), end="")
 
