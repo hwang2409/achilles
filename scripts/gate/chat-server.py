@@ -72,7 +72,13 @@ ADD_BOOK = {
 }
 
 
-SURFACE_OUTPUT = "".join(f"synthetic output line {n:02d}\n" for n in range(1, 81))
+SURFACE_OUTPUT = (
+    "synthetic output line 01 "
+    + "sample " * 30
+    + "\n"
+    + "".join(f"synthetic output line {n:02d}\n" for n in range(2, 81))
+)
+SURFACE_CONTEXT = "".join(f"unchanged line {n:02d}\n" for n in range(2, 19))
 
 
 def surface_result(text, *, error=False, structured=None, full_size=None):
@@ -97,15 +103,13 @@ SURFACE_TOOLS = {
     ),
     "surface-denied": ("read", {"path": "fixture.txt"}, None),
     "surface-unanswered": ("read", {"path": "fixture.txt"}, None),
-    "surface-read": ("read", {"path": "fixture.txt"}, surface_result("synthetic fixture\n")),
+    "surface-read": ("read", {"path": "source/surface.ts"}, surface_result("synthetic fixture\n")),
     "surface-edit": (
         "edit",
         {
-            "path": "surface.ts",
-            "edits": [
-                {"old_string": f"old-{letter}\n", "new_string": f"new-{letter}\n"}
-                for letter in "ab"
-            ],
+            "path": "revised/surface.ts",
+            "old_string": f"old-a\n{SURFACE_CONTEXT}old-b\n",
+            "new_string": f"new-a\n{SURFACE_CONTEXT}new-b\n",
         },
         surface_result("edited surface.ts"),
     ),

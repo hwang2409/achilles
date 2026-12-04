@@ -219,7 +219,7 @@ async function toolSurface(gate: Gate, page: Page, cwd: string, secrets: readonl
   });
   const approvalCopy = pending.locator(".approval-command");
   const mode = page.getByRole("combobox", { name: "Tool access for this chat" });
-  const output = Array.from({ length: 80 }, (_, i) => `synthetic output line ${String(i + 1).padStart(2, "0")}\n`).join("");
+  const output = Array.from({ length: 80 }, (_, i) => `synthetic output line ${String(i + 1).padStart(2, "0")}${i === 0 ? ` ${"sample ".repeat(30)}` : ""}\n`).join("");
   let webRequested = false;
   await page.route("https://tool-fixture.invalid/**", async (route) => {
     webRequested = true;
@@ -278,7 +278,15 @@ async function toolSurface(gate: Gate, page: Page, cwd: string, secrets: readonl
     for (const [change, lines] of [["hunk", 2], ["insert", 2], ["delete", 2]] as const) {
       assert.equal(await diff.locator(`[data-change="${change}"]`).count(), lines);
     }
-    assert.deepEqual(await diff.locator('[data-part="diff-text"]').allTextContents(), ["@@ -1 +1 @@", "old-a", "new-a", "@@ -1 +1 @@", "old-b", "new-b"]);
+    assert.deepEqual(await diff.locator('[data-change="delete"] [data-part="diff-gutter"]').allTextContents(), ["1", "", "19", ""]);
+    assert.deepEqual(await diff.locator('[data-change="insert"] [data-part="diff-gutter"]').allTextContents(), ["", "1", "", "19"]);
+    assert.equal(await diff.locator('.evidence-count').innerText(), "+2 -2");
+    for (const [id, parent] of [["read", "source"], ["edit", "revised"]]) {
+      const chip = row(id).locator('[data-path]');
+      assert.equal(await chip.innerText(), `surface.ts · ${parent}/`);
+      assert.equal(await chip.getAttribute("title"), `${parent}/surface.ts`);
+      assert.equal(await chip.evaluate((el) => el.closest("a")), null);
+    }
   };
   await checkGroups();
   await row("bash-1").getByText("synthetic check failed", { exact: false }).first().waitFor();
@@ -295,12 +303,21 @@ async function toolSurface(gate: Gate, page: Page, cwd: string, secrets: readonl
   assert.equal(await row("bash-unknown").locator('summary, [data-part="tool-exit"]').count(), 0);
   const checkBash = async () => {
     const bash = row("bash-0");
-    await bash.getByText("output truncated", { exact: true }).waitFor();
-    await bash.getByRole("button", { name: /open all 80 lines/ }).waitFor();
+    await bash.getByText("Host truncated the output", { exact: true }).waitFor();
+    const expand = bash.getByRole("button", { name: "Show all 80 lines", exact: true });
+    const code = bash.locator(".evidence-code");
+    assert(await code.evaluate((el) => el.scrollWidth > el.clientWidth), "long code scrolls inside evidence");
+    assert(!await code.innerText().then((text) => text.includes("line 80")));
+    await expand.press("Space");
+    assert.equal(await code.textContent(), output);
+    const less = bash.getByRole("button", { name: "Show less", exact: true });
+    assert(await less.evaluate((el) => el === document.activeElement));
+    await less.press("Enter");
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.evaluate(() => navigator.clipboard.writeText(""));
-    await bash.getByRole("button", { name: "copy output", exact: true }).click();
+    await bash.getByRole("button", { name: "Copy output", exact: true }).click();
     await gate.waitFor(async () => await page.evaluate(() => navigator.clipboard.readText()) === output, "exact retained bash clipboard");
+    await bash.getByRole("status").getByText("Output copied", { exact: true }).waitFor({ state: "attached" });
   };
   const checkExpandedEvidence = async (stage: string) => {
     // Opening another virtual row can unmount this one before its copy is read.
