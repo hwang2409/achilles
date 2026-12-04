@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { processIdentity } from "./processOwnership";
 
@@ -173,6 +173,29 @@ test("hosted allowlists child env and keeps state and logs bounded; dev and host
   });
 }, 20_000);
 
+test("hosted control requires a stop request after connecting", async () => {
+  await fixture(async f => {
+    const runner = f.spawn("run");
+    try {
+      await running(f);
+      const { socket } = JSON.parse(await readFile(f.state, "utf8"));
+      const reply = await new Promise<string>((ok, fail) => {
+        const peer = createConnection({ path: join(f.data, `run/${socket}.sock`), signal: AbortSignal.timeout(2_000) },
+          () => peer.end());
+        let text = "";
+        peer.setEncoding("utf8");
+        peer.on("data", chunk => { text += chunk; });
+        peer.once("error", fail);
+        peer.once("close", () => ok(text));
+      });
+      expect(reply).toBe("");
+      expect(await result(f.spawn("status"))).toEqual({ exit: 0, out: "running\n", err: "" });
+      expect(await result(f.spawn("stop"))).toEqual({ exit: 0, out: "stopping\n", err: "" });
+      expect(await result(runner)).toEqual({ exit: 0, out: "", err: "" });
+    } finally { if (runner.exitCode === null) runner.kill("SIGTERM"); await runner.exited; }
+  });
+});
+
 test("hosted shutdown retains evidence when the discovery lock is a directory", async () => {
   await fixture(async f => {
     const runner = f.spawn("run");
@@ -315,8 +338,7 @@ test("the supervisor owns private settings and MCP config and refuses edits or l
       } } });
       expect((await lstat(mcp)).mode & 0o777).toBe(0o600);
       expect((await lstat(path)).mode & 0o777).toBe(0o600);
-      const stop = await result(f.spawn("stop"));
-      expect(stop.exit, JSON.stringify(stop)).toBe(0);
+      expect(await result(f.spawn("stop"))).toEqual({ exit: 0, out: "stopping\n", err: "" });
       expect((await result(runner)).exit).toBe(0);
       const changed = ownedMcp.replace(f.env.ACHILLES_HOSTED_ORIGIN, "https://different.example.test");
       await writeFile(mcp, changed);
