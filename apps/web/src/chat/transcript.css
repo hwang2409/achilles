@@ -92,27 +92,60 @@
 .transcript [data-part="md-table"] th { background: var(--g-1); color: var(--fg-0); font-weight: 600; }
 .transcript [data-part="md-rule"] { border: 0; border-top: var(--rule) solid var(--line); }
 
-/* a tool step is one mono line in secondary gray; the open body is the only box */
-.transcript [data-part="tool"] { display: flow-root; border: 0; background: transparent; color: var(--fg-2); font: var(--text-tab) / var(--leading-ui) var(--font-mono); content-visibility: visible; contain: none; }
+/* Tool activity is a ruled list; only expanded evidence has a box. */
+.transcript .compact-tool { display: flow-root; border: 0; background: var(--g-2); color: var(--fg-1); font: var(--run-row, 13px / 19px var(--font-ui)); content-visibility: visible; contain: none; }
 .transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id] { contain: none !important; }
-.transcript [data-part="tool-header"] { display: flex; align-items: center; gap: var(--s-8); min-height: var(--control); padding: 0; border-radius: var(--radius-control); background: none; cursor: pointer; }
-.transcript [data-part="tool-header"]::before,
-.transcript [data-part="tool-header"]::marker { display: none; content: none; }
-.transcript [data-part="tool-phrase"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.transcript [data-part="tool-object"] { color: var(--fg-1); }
-.transcript :is([data-part="tool-status"], [data-part="text-viewer-status"])::before { display: none; }
-.transcript [data-part="tool-status"] { flex: none; color: var(--fg-3); font-size: var(--text-small); }
-.transcript [data-part="tool-status"][data-status="running"]::before { content: "running"; }
-.transcript [data-part="tool-status"][data-status="failed"] { display: inline-flex; color: var(--fg-0); }
-/* a failed step's error sits on its own line under the phrase, in the tool's own words */
-.transcript [data-part="tool-header"]:has(> .compact-tool-error) { flex-wrap: wrap; row-gap: 0; padding-block: var(--s-4); }
-.transcript .compact-tool-error { flex-basis: 100%; min-width: 0; overflow: hidden; color: var(--fg-0); text-overflow: ellipsis; white-space: nowrap; }
-.transcript [data-part="tool"][data-state="failed"] [data-part="tool-phrase"] { color: var(--fg-1); }
-.transcript .compact-tool[data-group="member"] { margin-inline-start: var(--s-16); }
+.transcript .compact-tool > [data-part="tool-header"] {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto 4.25rem 16px; align-items: center;
+  gap: 0 var(--s-8); min-height: var(--run-row-height, 36px); padding: 0 var(--s-10);
+  border: 0; border-block-end: var(--rule) solid var(--line); background: transparent; color: inherit;
+}
+.transcript .compact-tool[data-group="head"] > summary {
+  grid-template-columns: 16px minmax(0, 1fr) auto auto; min-height: var(--run-group, 34px);
+  background: var(--g-1); color: var(--fg-0); font-weight: 600;
+}
+.transcript .compact-tool > summary { cursor: pointer; touch-action: manipulation; }
+.transcript .compact-tool > [data-part="tool-header"]::before,
+.transcript .compact-tool > summary::marker { display: none; content: none; }
+.transcript .compact-tool > summary::-webkit-details-marker { display: none; }
+.transcript .compact-tool > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: calc(-2 * var(--rule)); }
+.transcript .compact-tool > summary:active { background: var(--g-4); }
+.transcript .compact-tool [data-part="tool-phrase"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transcript .compact-tool [data-part="tool-phrase"] b { color: var(--fg-0); font-weight: 600; }
+.transcript .compact-tool [data-part="tool-object"][data-code],
+.transcript .compact-tool [data-part="tool-duration"],
+.transcript .tool-count { color: var(--fg-2); font: var(--run-timing, 11px / 16px var(--font-mono)); font-variant-numeric: tabular-nums; }
+.transcript .compact-tool [data-part="tool-duration"] { text-align: end; white-space: nowrap; }
+.transcript .tool-count { min-width: 17px; padding-inline: var(--run-count-padding-inline); border-radius: 99px; background: var(--g-4); text-align: center; }
+.transcript .tool-family, .transcript .tool-chevron { display: grid; place-items: center; color: var(--fg-2); }
+.transcript .tool-family .i { width: 16px; height: 16px; }
+.transcript .tool-chevron .i { width: 14px; height: 14px; opacity: .8; }
+.transcript .compact-tool[open] > summary .tool-chevron .i { transform: rotate(90deg); opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  /* Do not animate measured virtual height: both the body and the group's sibling rows must settle immediately. */
+  .transcript .compact-tool[data-pointer="true"] > summary .tool-chevron .i { transition: transform var(--duration-disclosure) var(--ease-out), opacity var(--duration-fade) var(--ease-standard); }
+}
+.transcript [data-part="text-viewer-status"]::before { display: none; }
+.transcript .compact-tool [data-part="tool-status"] {
+  display: inline-flex; justify-self: end; align-items: center; gap: var(--s-4);
+  color: var(--fg-2); font: var(--run-meta, 550 12px / 16px var(--font-ui)); white-space: nowrap;
+}
+.transcript .compact-tool [data-part="tool-status"]::before { display: none; }
+.transcript .compact-tool [data-part="tool-status"][data-status="running"] { color: var(--running, light-dark(#324ebc, #a6b5ff)); }
+.transcript .compact-tool [data-part="tool-status"][data-status="done"] { color: var(--done, light-dark(#176344, #83d8ad)); }
+.transcript .compact-tool [data-part="tool-status"][data-status="failed"] { color: var(--failed, light-dark(#a3293a, #ff9daa)); }
+.transcript .compact-tool [data-part="tool-status"][data-status="waiting"] { color: var(--waiting, light-dark(#795009, #efc278)); }
+.transcript .compact-tool [data-part="tool-status"] .i { width: 13px; height: 13px; }
+.transcript .tool-spinner { width: 11px; height: 11px; border: 1.5px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .transcript .tool-spinner { animation: tool-spin var(--duration-spinner) var(--ease-linear) infinite; }
+}
+@keyframes tool-spin { to { transform: rotate(1turn); } }
+.transcript .compact-tool-error { grid-column: 2 / -1; min-width: 0; padding-block-end: var(--s-4); overflow: hidden; color: var(--fg-1); text-overflow: ellipsis; white-space: nowrap; }
+.transcript .tool-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .transcript [data-part="tool-body"] { margin: var(--s-4) 0 var(--s-8); border: var(--rule) solid var(--line); border-radius: var(--radius-panel); background: var(--g-3); color: var(--fg-1); overflow: hidden; user-select: text; }
 .transcript [data-part="tool-detail"] { display: flex; flex-wrap: wrap; gap: var(--s-4) var(--s-12); margin: 0; padding: var(--s-8) var(--s-12); border-bottom: var(--rule) solid var(--line); color: var(--fg-2); }
 .transcript [data-part="tool-argument"] { color: var(--fg-1); white-space: pre-wrap; overflow-wrap: anywhere; }
-.transcript [data-part="tool-duration"] { font-variant-numeric: tabular-nums; }
 .transcript [data-part="tool-body"] pre { overflow-x: auto; }
 .transcript [data-part="tool-summary-preview"] { padding: var(--s-8) var(--s-12); white-space: pre-wrap; }
 .transcript [data-part="tool-summary-preview"] > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -173,7 +206,7 @@
 .transcript-state p { margin: 0 0 var(--s-12); }
 
 @media (hover: hover) and (pointer: fine) {
-  .transcript [data-part="tool-header"]:hover [data-part="tool-phrase"],
+  .transcript .compact-tool > summary:hover:not(:active) { background: var(--g-3); }
   .transcript [data-part="code-fence-head"] button:hover { color: var(--fg-0); }
   .transcript [data-part="jump-to-latest"]:hover,
   .transcript .approval .btn:not(.primary, [aria-disabled="true"]):hover { background: var(--hover); }
@@ -187,7 +220,6 @@
   .transcript-state,
   .transcript > .turn-activity,
   .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: calc(100% - var(--s-16) * 2); }
-  .transcript [data-part="tool-header"],
   .transcript [data-part="code-fence-head"] button,
   .transcript [data-part="item"][data-kind="error"] summary,
   .transcript [data-part="tool-raw"] summary,
@@ -195,10 +227,7 @@
   .transcript .auth-actions .btn,
   .transcript :is([data-part="tool-body"], [data-part="md-code-block"]) button { min-height: var(--s-40); }
   .transcript .approval .btn { min-height: var(--touch); }
-  /* a failed step reads in full on a phone: the phrase wraps beside its mark, the error wraps */
-  .transcript [data-part="tool-header"]:has(> .compact-tool-error) > [data-part="tool-phrase"] { max-width: calc(100% - var(--s-24)); }
-  .transcript [data-part="tool"][data-state="failed"] > summary > [data-part="tool-phrase"],
-  .transcript .compact-tool-error { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+
 }
 /* a touch browser shows no scroll sign before a swipe, and a phone column cuts most lines: code wraps there.
    a wrapped line hangs 2ch, so a diff's +/- column stays clear of the text */
@@ -207,8 +236,14 @@
   .transcript [data-part="md-code-block"]:not([data-size="large"]) > code { display: block; text-indent: 2ch hanging each-line; }
 }
 @media (pointer: coarse) {
-  .transcript [data-part="tool-header"],
   .transcript [data-part="code-fence-head"] button,
   .transcript [data-part="item"][data-kind="error"] summary,
   .transcript [data-part="tool-raw"] summary { min-height: var(--touch); }
+}
+
+@media (max-width: 36rem) {
+  .transcript .compact-tool > [data-part="tool-header"] { column-gap: var(--s-4); padding-inline: var(--s-6); }
+  .transcript .compact-tool [data-status="done"] > .tool-status-label {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
 }

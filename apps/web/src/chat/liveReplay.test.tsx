@@ -66,21 +66,20 @@ function chat(steps: Step[], end: "done" | "stopped" | "running" = "done"): Chat
   return { live, history, running: end === "running" };
 }
 
-type Row = { kind: string; empty: boolean; state?: string; text: string; mark?: string; word?: string; error?: string };
+type Row = { kind: string; empty: boolean; state?: string; text: string; word?: string; error?: string };
 // what a reader sees of each top-level part of each virtual row
 function rowsOf(container: HTMLElement): Row[] {
   return [...container.querySelectorAll<HTMLElement>("[data-virtual-id]")].flatMap((virtual) => [...virtual.children].map((part) => {
     const tool = part.matches('[data-part="tool"]') ? part : undefined;
-    const status = tool?.querySelector(':scope > summary > [data-part="tool-status"]');
+    const status = tool?.querySelector(':scope > [data-part="tool-header"] > [data-part="tool-status"]');
     const row: Row = {
       kind: part.getAttribute("data-kind") ?? part.getAttribute("data-part") ?? part.tagName.toLowerCase(),
       empty: part.matches('[data-part="row-empty"]') || (part as HTMLElement).hidden,
-      text: ((tool ? tool.querySelector(':scope > summary > [data-part="tool-phrase"]') : part)?.textContent ?? "").replace(/\s+/g, " ").trim(),
+      text: ((tool ? tool.querySelector(':scope > [data-part="tool-header"] > [data-part="tool-phrase"]') : part)?.textContent ?? "").replace(/\s+/g, " ").trim(),
     };
     if (tool?.getAttribute("data-state")) row.state = tool.getAttribute("data-state")!;
-    if (status?.getAttribute("role") === "img") row.mark = status.getAttribute("data-status")!;
-    else if (status?.textContent) row.word = status.textContent;
-    const error = tool?.querySelector(":scope > summary > .compact-tool-error")?.textContent;
+    if (status?.textContent) row.word = status.textContent;
+    const error = tool?.querySelector(':scope > [data-part="tool-header"] > .compact-tool-error')?.textContent;
     if (error) row.error = error;
     return row;
   }));
@@ -133,16 +132,16 @@ const reads = (ids: string[], result?: (id: string) => Result | undefined): Call
 
 test.each([
   ["success", chat([{ calls: [{ call: bash("a", "echo hi"), result: shell("hi\n", "") }] }]),
-    [user, { kind: "tool", state: "done", text: "Ran echo hi" }]],
+    [user, { kind: "tool", state: "done", text: "Ran echo hi", word: "Done" }]],
   ["bash exit 1 with stderr", chat([{ calls: [{ call: bash("a", "cat /w/missing.txt"), result: shell("", "cat: /w/missing.txt: No such file or directory\n", 1) }] }]),
-    [user, { kind: "tool", state: "failed", text: "Command failed: cat /w/missing.txt", mark: "failed", error: "cat: missing.txt: No such file or directory" }]],
+    [user, { kind: "tool", state: "failed", text: "Command failed: cat /w/missing.txt", word: "Failed", error: "cat: missing.txt: No such file or directory" }]],
   // the command's normal stdout is never shown as its error
   ["bash exit 1 with stdout only", chat([{ calls: [{ call: bash("a", "ls && false"), result: shell("achilles.sqlite3\npages\n", "", 1) }] }]),
-    [user, { kind: "tool", state: "failed", text: "Command failed: ls && false", mark: "failed", error: "The command failed and printed no error." }]],
+    [user, { kind: "tool", state: "failed", text: "Command failed: ls && false", word: "Failed", error: "The command failed and printed no error." }]],
   ["bash exit 1 with a hint", chat([{ calls: [{ call: bash("a", "grep -q x a.txt"), result: shell("", "", 1, "exit 1 from grep means no match") }] }]),
-    [user, { kind: "tool", state: "failed", text: "Command failed: grep -q x a.txt", mark: "failed", error: "exit 1 from grep means no match" }]],
+    [user, { kind: "tool", state: "failed", text: "Command failed: grep -q x a.txt", word: "Failed", error: "exit 1 from grep means no match" }]],
   ["bash timeout", chat([{ calls: [{ call: bash("a", "sleep 99"), result: { content: "[timed out after 5s; process group killed]\nstdout:\n\nstderr:\n", is_error: true, structured_content: { stdout: "", stderr: "", exit_code: -9 } } }] }]),
-    [user, { kind: "tool", state: "failed", text: "Command failed: sleep 99", mark: "failed", error: "Timed out after 5 s" }]],
+    [user, { kind: "tool", state: "failed", text: "Command failed: sleep 99", word: "Failed", error: "Timed out after 5 s" }]],
   // live, zeta ends the turn with no tool_end for the call; its history marks the result canceled
   ["user stop mid-call", chat([{ calls: [{ call: bash("a", "sleep 60"), result: { content: "tool execution canceled", is_error: true, is_canceled: true } }] }]),
     [user, { kind: "tool", state: "stopped", text: "Ran sleep 60", word: "Stopped" }]],
@@ -151,26 +150,26 @@ test.each([
   // a denied call in a group is counted by how it ended, never by its verb (ideation-2 S2)
   ["a denied edit in a group", chat([{ calls: [...reads(["a"]), { call: bash("b", "echo hi"), result: shell("hi\n", "") }, { call: bash("c", "true"), result: shell("", "") },
     { call: call("d", "edit", { path: `${CWD}/a.ts`, old_string: "x", new_string: "y" }), approval: "deny", result: { content: "denied by the user", is_error: true } }] }]),
-    [user, { kind: "tool-group", state: "done", text: "Read 1 file, ran 2 commands, 1 denied" }]],
+    [user, { kind: "tool-group", state: "denied", text: "Read 1 file, ran 2 commands, 1 denied", word: "Denied" }]],
   ["one of two commands denied", chat([{ calls: [{ call: bash("a", "git status"), result: shell("", "") }, { call: bash("b", "git push"), approval: "deny", result: { content: "denied by the user", is_error: true } }] }]),
-    [user, { kind: "tool-group", state: "done", text: "Ran 1 command, 1 denied" }]],
+    [user, { kind: "tool-group", state: "denied", text: "Ran 1 command, 1 denied", word: "Denied" }]],
   ["running", chat([{ calls: [{ call: bash("a", "sleep 60") }] }], "running"),
-    [user, { kind: "tool", state: "running", text: "Running sleep 60", mark: "running" }]],
+    [user, { kind: "tool", state: "running", text: "Running sleep 60", word: "Running" }]],
   ["running group", chat([{ calls: reads(["a", "b", "c"], (id) => id === "c" ? undefined : { content: `contents of ${id}` }) }], "running"),
-    [user, { kind: "tool-group", state: "running", text: "Reading 3 files", mark: "running" }]],
+    [user, { kind: "tool-group", state: "running", text: "Reading 3 files", word: "Running" }]],
   ["fetch 404", chat([{ calls: [{ call: call("a", "fetch", { url: "https://example.com/x" }), result: { content: "request failed: HTTP 404 Not Found", is_error: true } }] }]),
-    [user, { kind: "tool", state: "failed", text: "Couldn't fetch example.com", mark: "failed", error: "Page not found (404)" }]],
+    [user, { kind: "tool", state: "failed", text: "Couldn't fetch example.com", word: "Failed", error: "Page not found (404)" }]],
   ["websearch with a markup body", chat([{ calls: [{ call: call("a", "websearch", { query: "orca" }), result: { content: "failed: search provider served a no-results/challenge page (HTTP 202, body: '<!-- <!DOCTYPE html>", is_error: true } }] }]),
-    [user, { kind: "tool", state: "failed", text: 'Couldn\'t search the web for "orca"', mark: "failed", error: "search provider served a no-results/challenge page" }]],
+    [user, { kind: "tool", state: "failed", text: 'Couldn\'t search the web for "orca"', word: "Failed", error: "search provider served a no-results/challenge page" }]],
   ["unknown skill", chat([{ calls: [{ call: call("a", "skill", { name: "ponytail" }), result: { content: "unknown skill 'ponytail'; available skills: none", is_error: true } }] }]),
-    [user, { kind: "tool", state: "failed", text: "Couldn't load skill ponytail", mark: "failed", error: "unknown skill 'ponytail'" }]],
+    [user, { kind: "tool", state: "failed", text: "Couldn't load skill ponytail", word: "Failed", error: "unknown skill 'ponytail'" }]],
   ["missing file", chat([{ calls: [{ call: call("a", "read", { path: "/w/src/gone.py" }), result: { content: "could not read file: [Errno 2] No such file or directory: '/private/w/src/gone.py'", is_error: true } }] }]),
-    [user, { kind: "tool", state: "failed", text: "Couldn't read gone.py", mark: "failed", error: "File not found: src/gone.py" }]],
+    [user, { kind: "tool", state: "failed", text: "Couldn't read gone.py", word: "Failed", error: "File not found: src/gone.py" }]],
   // a compiler line starts with a path: its case is the program's, never sentence case
   ["page tool error that starts with a path", chat([{ calls: [{ call: call("a", "achilles__write_page", { source: "x" }), result: { content: JSON.stringify({ diagnostics: ["src/Page.tsx:1:1: Unexpected token"] }), is_error: true } }] }]),
-    [user, { kind: "tool", state: "failed", text: "Couldn't update the page", mark: "failed", error: "src/Page.tsx:1:1: Unexpected token" }]],
+    [user, { kind: "tool", state: "failed", text: "Couldn't update the page", word: "Failed", error: "src/Page.tsx:1:1: Unexpected token" }]],
   ["page tool error document", chat([{ calls: [{ call: call("a", "achilles__write_page", { source: "x" }), result: { content: JSON.stringify({ code: "build_unavailable", hint: "Fix the syntax error, then write again." }), is_error: true } }] }]),
-    [user, { kind: "tool", state: "failed", text: "Couldn't update the page", mark: "failed", error: "Couldn't build the page: Fix the syntax error, then write again." }]],
+    [user, { kind: "tool", state: "failed", text: "Couldn't update the page", word: "Failed", error: "Couldn't build the page: Fix the syntax error, then write again." }]],
   // tool-only assistant turns between the calls: live keeps a message with nothing to show, a reload drops it
   ...([
     ["no content", {}],
@@ -181,9 +180,9 @@ test.each([
     // m4: the message row exists (streamed blank text) before it commits with nothing to show
     ["streamed blank text that commits empty", { stream: " " }],
   ] as [string, Partial<Step>][]).map(([name, turn]) => [`empty assistant message between tools: ${name}`,
-    chat(["a", "b", "c", "d"].map((id) => ({ ...turn, calls: reads([id]) }))), [user, { kind: "tool-group", state: "done", text: "Read 4 files" }]] as const),
+    chat(["a", "b", "c", "d"].map((id) => ({ ...turn, calls: reads([id]) }))), [user, { kind: "tool-group", state: "done", text: "Read 4 files", word: "Done" }]] as const),
   ["text between tools (no group)", chat(["a", "b", "c"].map((id, index) => ({ ...(index ? { text: `step ${index}` } : {}), calls: reads([id]) }))),
-    [user, { kind: "tool", state: "done", text: "Read a.ts" }, { kind: "message", text: "step 1" }, { kind: "tool", state: "done", text: "Read b.ts" }, { kind: "message", text: "step 2" }, { kind: "tool", state: "done", text: "Read c.ts" }]],
+    [user, { kind: "tool", state: "done", text: "Read a.ts", word: "Done" }, { kind: "message", text: "step 1" }, { kind: "tool", state: "done", text: "Read b.ts", word: "Done" }, { kind: "message", text: "step 2" }, { kind: "tool", state: "done", text: "Read c.ts", word: "Done" }]],
   // S1 strict M7: zeta's note that a background task ended (live it has no text; replayed it is zeta's raw line)
   ["background task finished", chat([{ notification: { kind: "task_exited", origin: "notification", task_id: "task-1edb", headline: "sleep 1; echo done", exit_code: 0, output_tail: "done" }, text: "background task task-1edb exited (0); sleep 1; echo done" }]),
     [user, { kind: "task-exit", state: "done", text: "Background task finished" }]],

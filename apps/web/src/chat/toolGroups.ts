@@ -13,11 +13,24 @@ type Source = {
 
 /** Runs of two or more tool calls with nothing shown between them, in outline order. */
 export function findToolGroups(outline: readonly OutlineItem[], getItem: Source["getItem"]): string[][] {
+  const pending = new Set<string>();
+  for (const { id, kind } of outline) {
+    if (kind !== "approval") continue;
+    const approval = getItem(id);
+    if (approval?.type === "approval" && !approval.ended && approval.request.type === "approval_request") pending.add(approval.request.tool_call.id);
+  }
   const groups: string[][] = [];
   let run: string[] = [];
   const close = () => { if (run.length > 1) groups.push(run); run = []; };
-  for (const { id, kind } of outline) {
-    if (kind === "tool") run.push(id);
+  let turn: string | undefined;
+  for (const { id, kind, turnId } of outline) {
+    if (turnId !== turn) close();
+    turn = turnId;
+    if (kind === "tool") {
+      const item = pending.size ? getItem(id) : undefined;
+      if (item?.type === "tool" && pending.has(item.tool_call.id)) close();
+      else run.push(id);
+    }
     else if (kind !== "message" || !showsNothing(getItem(id))) close();
   }
   close();

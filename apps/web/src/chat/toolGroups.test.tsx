@@ -63,10 +63,13 @@ describe("adjacent tool calls read as one line", () => {
     const store = createRunStore((job) => job());
     read(store, "a");
     read(store, "missing", "could not open path: /repo/src/missing.ts", true);
-    read(store, "c");
+    start(store, "c", "read", { path: "/repo/src/c.ts" });
     const { container, restore } = await mount(store);
     try {
-      expect(shown(container)).toEqual(["Read 3 files", "Couldn't read missing.ts"]);
+      expect(shown(container)).toEqual(["Reading 3 files", "Couldn't read missing.ts"]);
+      expect(groupHead(container).querySelector(".tool-count")?.textContent).toBe("Tool calls: 3");
+      expect(groupHead(container).querySelector('[data-status="failed"]')?.textContent).toBe("1 failed");
+      expect([...container.querySelectorAll("summary")]).toEqual([groupHead(container)]);
       const error = [...container.querySelectorAll(".compact-tool-error")].filter((element) => !element.closest("[hidden]"));
       expect(error.map((element) => element.textContent)).toEqual(["could not open path: /repo/src/missing.ts"]);
     } finally { restore(); }
@@ -158,4 +161,17 @@ test("an assistant turn that shows nothing does not split calls; one with text, 
   ]);
   const outline = ["t1", "empty", "t2", "blank", "t3", "reasoning", "t4", "t5", "redacted", "t6", "space", "t7", "streaming", "t8", "t9"].map((id) => ({ id, kind: /^t\d$/.test(id) ? "tool" as const : "message" as const }));
   expect(findToolGroups(outline, (id) => items.get(id) as never)).toEqual([["t1", "t2", "t3"], ["t4", "t5", "t6", "t7"], ["t8", "t9"]]);
+});
+
+test("tool runs never cross a durable turn boundary, even through an invisible message", async () => {
+  const { findToolGroups } = await import("./toolGroups");
+  const outline = [
+    { id: "a", kind: "tool", turnId: "one" },
+    { id: "b", kind: "tool", turnId: "one" },
+    { id: "empty", kind: "message", turnId: "two" },
+    { id: "c", kind: "tool", turnId: "two" },
+    { id: "d", kind: "tool", turnId: "two" },
+  ] as const;
+  const empty = { id: "empty", type: "message", version: 1, active: false, message: { role: "assistant", content: [] } } as const;
+  expect(findToolGroups(outline, (id) => id === empty.id ? empty : undefined)).toEqual([["a", "b"], ["c", "d"]]);
 });

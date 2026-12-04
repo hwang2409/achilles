@@ -54,6 +54,7 @@
   --empty-offset: 19dvh;
   --palette-offset: min(6rem, 12dvh);
   --rule: 1px;
+  --run-count-padding-inline: 5px;
   --approval-pill-padding-block: 3px;
   --approval-pill-padding-inline: 7px;
   --radius-inline: 2px;
@@ -91,6 +92,12 @@
   --hint-column: 4rem;
   --compose-padding: var(--s-16);
   --duration-instant: 0s;
+  --duration-disclosure: 180ms;
+  --duration-fade: 120ms;
+  --duration-spinner: 850ms;
+  --ease-standard: ease;
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-linear: linear;
   /* fulcrum's transcript parts in the same grays; failures show by weight, never by hue */
   --fulcrum-bg: var(--g-2);
   --fulcrum-fg: var(--fg-1);
@@ -212,11 +219,13 @@
   .agent-shell {
     --run-inset: var(--s-12);
     --run-title: 650 1.25rem / 1.5625rem var(--font-ui);
-    --run-row-height: var(--touch);
-    --run-group: var(--touch);
     --run-status: var(--touch);
   }
 }
 @media (max-width: 53rem), (pointer: coarse) {
+  :root, .agent-shell {
+    --run-row-height: var(--touch);
+    --run-group: var(--touch);
+  }
   .agent-shell { --run-input: 1rem / 1.3125rem var(--font-ui); }
 }

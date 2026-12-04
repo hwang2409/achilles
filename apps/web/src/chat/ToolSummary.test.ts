@@ -186,22 +186,21 @@ describe("a tool call is one quiet line", () => {
 
   test.each(cases)("%s closed reads as a phrase, opens to its output in one click", async (name, args, content, phrase) => {
     const { mounted, header } = mount(name, args, content);
-    expect(header.textContent).toBe(phrase);
+    expect(header.querySelector('[data-part="tool-phrase"]')?.textContent).toBe(phrase);
     if (name.includes("_")) expect(header.textContent).not.toContain(name);
-    expect(header.textContent).not.toMatch(/\bdone\b|\d\s*ms\b|1\.2/);
-    expect(header.querySelector('[data-part="tool-status"]')).toBeNull();
+    expect(header.querySelector('[data-part="tool-status"]')?.textContent).toBe("Done");
+    expect(header.querySelector('[data-part="tool-duration"]')?.textContent).toBe(resolveToolView(zetaTools, { id: "call", name, arguments: args }) ? "1.2 s" : "");
     expect(header.tagName).toBe("SUMMARY");
     await act(async () => { fireEvent.click(header); });
     expect(mounted.container.querySelector("details")!.open).toBe(true);
     const body = mounted.container.querySelector('[data-part="tool-body"]')!.textContent!;
     expect(body).toContain(content);
-    // zeta's adapter reports no duration today; a host that does gets it in the open body only
-    if (resolveToolView(zetaTools, { id: "call", name, arguments: args })) expect(body).toContain("took 1.2 s");
+
   });
 
   test.each(cases)("a failed %s shows its failure verb, mark, and plain error line while closed", (name, args, _content, _phrase, failed) => {
     const { header } = mount(name, args, "boom: no such file", true);
-    expect(header.querySelector('[data-part="tool-status"][data-status="failed"]')?.getAttribute("aria-label")).toBe("Failed");
+    expect(header.querySelector('[data-part="tool-status"][data-status="failed"]')?.textContent).toBe("Failed");
     expect(header.querySelector(".compact-tool-error")?.textContent).toBe("boom: no such file");
     expect(header.querySelector('[data-part="tool-phrase"]')?.textContent).toBe(failed);
     expect(header.textContent).not.toMatch(/\bdone\b|\d\s*ms\b/);
@@ -220,7 +219,22 @@ describe("a tool call is one quiet line", () => {
     const id = "tool:call";
     const { container } = render(React.createElement(RunProvider, { store }, React.createElement(CompactTool, { id })));
     const header = container.querySelector('[data-part="tool-header"]')!;
-    expect(header.textContent).toBe("Running sleep 5");
-    expect(header.querySelector('[data-part="tool-status"]')?.getAttribute("aria-label")).toBe("Running");
+    expect(header.querySelector('[data-part="tool-phrase"]')?.textContent).toBe("Running sleep 5");
+    expect(header.querySelector('[data-part="tool-status"]')?.textContent).toBe("Running");
   });
+});
+
+test("a read with no evidence has no disclosure and reports only supplied timing", () => {
+  const cases = [[undefined, ""], [-1, ""], [Infinity, ""], [17.6, "18 ms"], [1000, "1.0 s"]] as const;
+  for (const [durationMs, label] of cases) {
+    const store = createRunStore((job) => job());
+    const tool_call = { id: "call", name: "read", arguments: { path: "sample.ts" } };
+    store.dispatch({ type: "tool_end", tool_call, view: { kind: "read", path: "sample.ts", durationMs }, tool_result: { tool_call_id: "call", content: "", is_error: false } });
+    const { container, unmount } = render(React.createElement(RunProvider, { store }, React.createElement(CompactTool, { id: "tool:call" })));
+    try {
+      expect(container.querySelector('[data-part="tool-phrase"]')?.textContent).toBe("Read sample.ts");
+      expect(container.querySelector('summary, [data-part="tool-body"]')).toBeNull();
+      expect(container.querySelector('[data-part="tool-duration"]')?.textContent).toBe(label);
+    } finally { unmount(); }
+  }
 });
