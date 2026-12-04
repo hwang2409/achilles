@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import { createElement } from "react";
 import { createRunStore } from "@fulcrum/core";
 import type { ZetaClient } from "@fulcrum/zeta";
@@ -18,10 +18,7 @@ const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHei
 Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get() { return this.matches('[data-part="timeline-scroll"]') ? 600 : height?.get?.call(this) ?? 0; } });
 afterAll(() => { if (height) Object.defineProperty(HTMLElement.prototype, "clientHeight", height); else Reflect.deleteProperty(HTMLElement.prototype, "clientHeight"); });
 
-let hello: ReturnType<typeof mockHello>;
-const mockHello = () => spyOn(negotiation, "approvalHello").mockReturnValue({ enforceApprovals: false, defaultMode: "allow", persistentGrantsAllowed: true });
-beforeEach(() => { hello = mockHello(); });
-afterEach(() => { hello.mockRestore(); sessionStorage.clear(); cleanup(); });
+afterEach(() => { sessionStorage.clear(); cleanup(); });
 
 /** `replies`: zeta's scripted answers per method, in order (an Error is thrown; a dropped status with `reason` also reaches the store) */
 function fixture(pageId: string, { existing = false, failRegister = false, mappedElsewhere = false, existingMapping = false, opening = false, echo = false, shellToken = "", replies = {} as Record<string, unknown[]> } = {}) {
@@ -57,7 +54,6 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
       return scripted;
     }
     if (method === "new_session") return { session: { session_id: id } };
-    if (method === "session_settings") return { approval_mode: "allow" };
     if (method === "send") { if (failSend) throw new Error("socket closed"); return { accepted: true }; }
     if (method === "abort") return {};
     throw new Error(`unexpected ${method}`);
@@ -120,16 +116,17 @@ function fixture(pageId: string, { existing = false, failRegister = false, mappe
   };
 }
 
-test("without hello approval policy, first send creates no session", async () => {
-  hello.mockReturnValue(null);
+test("without hello approval policy, first send creates a session and delivers the prompt", async () => {
   const f = fixture("no-policy");
   const slot = f.mount();
+  const hello = spyOn(negotiation, "approvalHello").mockReturnValue(null);
   try {
     slot.delivery.edit("test prompt");
     await slot.delivery.submit();
-    expect(f.rpc).toEqual([]);
-    expect(slot.delivery.getModel().queue[0]).toMatchObject({ failed: expect.stringContaining("did not report the tool access default") });
-  } finally { slot.dispose(); }
+    expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "send"]);
+    expect(f.rpc[1][1]).toMatchObject({ session_id: f.id, text: "test prompt" });
+    expect(slot.delivery.getModel().queue).toEqual([]);
+  } finally { hello.mockRestore(); slot.dispose(); }
 });
 
 test("first send: a blank draft creates nothing; a register failure retains the row and retries the same session", async () => {
@@ -145,8 +142,8 @@ test("first send: a blank draft creates nothing; a register failure retains the 
     expect(slot.delivery.getModel().queue).toMatchObject([{ text: "first prompt", failed: "could not save chat (503)" }]);
     expect(f.creation.status("composer-create").pending?.sessionId).toBe(f.id);
     await slot.delivery.retry(1);
-    expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "session_settings", "send"]);
-    expect(f.rpc[2][1]).toMatchObject({ session_id: f.id, text: "first prompt" });
+    expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "send"]);
+    expect(f.rpc[1][1]).toMatchObject({ session_id: f.id, text: "first prompt" });
     attached = f.mount(f.id);
     expect(attached.delivery).toBe(slot.delivery);
     expect(attached.delivery.getModel().queue).toEqual([]);
@@ -161,7 +158,7 @@ test("a new chat after a server restart reads the new shell token once and opens
     slot.delivery.edit("first prompt");
     await slot.delivery.submit();
     expect(slot.delivery.getModel().queue).toEqual([]);
-    expect(f.writes).toEqual(["refused /api/pages/composer-restart", "GET /", "new_session", "POST /api/pages/composer-restart/chats", "session_settings", "PUT /api/pages/composer-restart/session", "send", "PATCH /api/chats/session-composer-restart"]);
+    expect(f.writes).toEqual(["refused /api/pages/composer-restart", "GET /", "new_session", "POST /api/pages/composer-restart/chats", "PUT /api/pages/composer-restart/session", "send", "PATCH /api/chats/session-composer-restart"]);
   } finally { slot.dispose(); }
 });
 
@@ -172,7 +169,7 @@ test("a competing mapping never receives the new-chat prompt", async () => {
     slot.delivery.edit("first prompt");
     await slot.delivery.submit();
     expect(f.activeChat.getSnapshot()).toMatchObject({ sessionId: "other-chat" });
-    expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "session_settings"]);
+    expect(f.rpc.map(([method]) => method)).toEqual(["new_session"]);
     expect(slot.delivery.getModel().queue).toMatchObject([{ text: "first prompt", failed: "another tab opened this page before the message was sent" }]);
     expect(localStorage.getItem("achilles:unsent:other-chat")).toBeNull();
   } finally { slot.dispose(); }
@@ -206,8 +203,8 @@ test("an empty selection cannot replace an existing home mapping", async () => {
     slot.delivery.edit("first prompt");
     await slot.delivery.submit();
     expect(f.mappingWrites).toBe(0);
-    expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "session_settings", "send"]);
-    expect(f.rpc[2][1]).toMatchObject({ session_id: f.id, text: "first prompt" });
+    expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "send"]);
+    expect(f.rpc[1][1]).toMatchObject({ session_id: f.id, text: "first prompt" });
   } finally { slot.dispose(); }
 });
 
@@ -233,8 +230,8 @@ test.each<[string, { existing?: boolean; opening?: boolean; running?: boolean; r
   ["disconnect at send: maybe sent, never resent", { existing: true, replies: { send: [new Error("socket closed")] }, methods: ["send"], queue: [{ text: "hello", failed: MAYBE_SENT }] }],
   ["disconnect at the steer retry: maybe sent", { existing: true, replies: { send: [zetaRefuses(-32004)], steer: [new Error("socket closed")] }, methods: ["send", "steer"], queue: [{ text: "hello", failed: MAYBE_SENT }] }],
   ["disconnect at the steer's status: maybe sent", { existing: true, running: true, replies: { steer: [accepted], delivery_status: [new Error("socket closed")] }, methods: ["steer", "delivery_status"], queue: [{ text: "hello", failed: MAYBE_SENT }] }],
-  ["Enter while the new chat opens: it waits, then sends once", { opening: true, steps: ["enter", "open"], methods: ["new_session", "session_settings", "send"] }],
-  ["Enter while the new chat opens, then a disconnect: it waits for the reconnect", { opening: true, steps: ["enter", "offline", "controller", "open"], methods: ["new_session", "session_settings", "send"] }],
+  ["Enter while the new chat opens: it waits, then sends once", { opening: true, steps: ["enter", "open"], methods: ["new_session", "send"] }],
+  ["Enter while the new chat opens, then a disconnect: it waits for the reconnect", { opening: true, steps: ["enter", "offline", "controller", "open"], methods: ["new_session", "send"] }],
   ["Enter while the new chat opens, then the open fails: nothing sends, and the row can be cancelled", { opening: true, steps: ["enter", "fail", "cancel"], methods: [] }],
   ["duplicate Enter: one send", { existing: true, steps: ["enter", "enter"], methods: ["send"] }],
   // fail-first on 2f1c7bdf: the stopped steer became a "not sent" row and the next message only queued behind it
@@ -297,7 +294,7 @@ test("a page build turns create mode on before zeta makes its session, and two q
     await Promise.all([first, second, slot.delivery.submit()]);
     await Promise.resolve();
     // create mode first, so the session's first tool list has create_page; a build chat never maps the page's session
-    expect(f.writes).toEqual(["POST /api/pages/build-once/create-mode", "new_session", "POST /api/pages/build-once/chats", "session_settings", "send", "PATCH /api/chats/session-build-once", "send", "PATCH /api/chats/session-build-once"]);
+    expect(f.writes).toEqual(["POST /api/pages/build-once/create-mode", "new_session", "POST /api/pages/build-once/chats", "send", "PATCH /api/chats/session-build-once", "send", "PATCH /api/chats/session-build-once"]);
     expect(f.registered).toEqual([{ session_id: f.id, purpose: "page_build" }]);
     expect(f.mappingWrites).toBe(0);
     expect(f.rpc.filter(([method]) => method === "send").map(([, params]) => [params.session_id, params.text])).toEqual([[f.id, "a synthetic reading list"], [f.id, "make it dark"]]);
@@ -319,8 +316,8 @@ test("a build whose chat was made but not saved keeps the prompt; only an explic
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(f.rpc.map(([method]) => method)).toEqual(["new_session"]);
     await slot.delivery.retry(1);
-    expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "session_settings", "send"]);
-    expect(f.rpc[2][1]).toMatchObject({ session_id: f.id, text: "a synthetic reading list" });
+    expect(f.rpc.map(([method]) => method)).toEqual(["new_session", "send"]);
+    expect(f.rpc[1][1]).toMatchObject({ session_id: f.id, text: "a synthetic reading list" });
     expect(f.registered).toEqual([{ session_id: f.id, purpose: "page_build" }, { session_id: f.id, purpose: "page_build" }]);
     expect(f.creation.status("build-partial", "page_build").pending).toBeNull();
     expect(f.createMode).toBe(true);
