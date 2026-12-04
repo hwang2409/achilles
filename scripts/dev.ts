@@ -13,7 +13,8 @@ export { ownedProcessMatches, processIdentity, type ProcessIdentity } from "./pr
 export const root = resolve(process.env.ACHILLES_ROOT ?? new URL("..", import.meta.url).pathname);
 export const port = Number(process.env.PORT ?? 5191);
 const home = resolve(process.env.ZETA_HOME ?? `${process.env.HOME}/.zeta`);
-const achillesHome = resolve(process.env.ACHILLES_HOME ?? `${process.env.HOME}/.local/share/achilles`);
+const dataHome = process.env.XDG_DATA_HOME ?? `${process.env.HOME}/.local/share`;
+const achillesHome = resolve(process.env.ACHILLES_HOME ?? resolve(dataHome, "achilles"));
 const cache = resolve(root, ".cache/dev");
 // every page workspace sits below it; the owned serve starts here so its launch project is "achilles pages"
 const pagesRoot = resolve(achillesHome, "pages");
@@ -328,7 +329,7 @@ async function startAchilles(appOrigin: string, stamp: string) {
   await mkdir(cache, { recursive: true }); const logPath = resolve(cache, "achilles.log"); const log = openLog(logPath);
   const args = ["uv", "run", "achilles", "serve", "--host", "127.0.0.1", "--port", String(port)];
   // page builds run docker: use the explicit endpoint, not the current docker context
-  const child = Bun.spawn(args, { stdout: log, stderr: log, env: dockerEnv(process.env), detached: true });
+  const child = Bun.spawn(args, { stdout: log, stderr: log, env: dockerEnv({ ...process.env, ACHILLES_HOME: achillesHome }), detached: true });
   closeSync(log);
   let ready = false;
   for (let i = 0; i < 150; i++) {
@@ -444,11 +445,11 @@ async function dev() {
     if (old !== hash) { run(["bun", "run", "build"], resolve(root, "apps/web")); await writeFile(webStamp, hash); } else console.log("web build unchanged");
   }
   const requestedOrigin = `http://127.0.0.1:${port}`; const zetaPin = process.env.ACHILLES_ZETA_DISCOVERY ? "" : (await readFile(resolve(root, "zeta.rev"), "utf8")).trim(); const selected = await chooseServe(requestedOrigin, zeta, zetaPin);
-  const achillesStamp = await digest([webStamp, ...(await filesUnder(resolve(root, "src/achilles"))), resolve(root, "pyproject.toml"), resolve(root, "uv.lock")]);
+  const buildStamp = await digest([webStamp, ...(await filesUnder(resolve(root, "src/achilles"))), resolve(root, "pyproject.toml"), resolve(root, "uv.lock")]);
   // an owned serve runs on `home`: the old-chat migration reads its sessions there. an attached serve's home is unknown
   if (!process.env.ACHILLES_ZETA_DISCOVERY) process.env.ACHILLES_ZETA_HOME = home;
   process.env.ACHILLES_ZETA_DISCOVERY = selected.discovery;
-  await ensureMcp(mcpUrl(port), zeta); await startAchilles(selected.origin, achillesStamp);
+  await ensureMcp(mcpUrl(port), zeta); await startAchilles(selected.origin, `${buildStamp}:${achillesHome}`);
   const opener = process.platform === "darwin" ? "open" : "xdg-open";
   if (Bun.spawnSync(["sh", "-c", `command -v ${opener}`]).exitCode === 0) Bun.spawn([opener, selected.origin]); else console.log(`open ${selected.origin} in your browser`);
 }
