@@ -10,6 +10,7 @@
 - "book <title>": one `achilles__add_book` call. A title "hold-<name>" holds the call before
   it reaches the page tools: the server writes <release dir>/<name>.held and waits for
   <release dir>/<name>.
+- "surface fixture", "surface deny", "surface unanswered": synthetic tool surface journey.
 - anything else: "reply: <prompt>".
 For a held add_book call <name>, the server also writes <name>.left when that call's page binding
 leaves, and counts the calls made with no binding in <name>.detached. After the release, it holds
@@ -31,10 +32,12 @@ from zeta.mcp.server_actor import MCPServerActor  # noqa: E402
 from zeta.protocol.types import MessageRole, TextContent, ToolCall  # noqa: E402
 from zeta.providers.completion import owned_completion  # noqa: E402
 from zeta.runtime.loop.agent import AgentLoop  # noqa: E402
+from zeta.server.control import ServeControl  # noqa: E402
 from zeta.server.handlers.registry import HANDLERS  # noqa: E402
 from zeta.server.protocol import MethodDescriptor  # noqa: E402
 from zeta.server.server import ZetaServer  # noqa: E402
 from zeta.storage_format import advance  # noqa: E402
+from zeta.tools.registry import ToolRegistry  # noqa: E402
 
 RELEASE = Path(os.environ["ZETA_PROOF_RELEASE_DIR"])
 FIXTURE = Path(os.environ["ZETA_PROOF_CWD"]) / "fixture.txt"
@@ -69,6 +72,176 @@ ADD_BOOK = {
 }
 
 
+SURFACE_OUTPUT = "".join(f"synthetic output line {n:02d}\n" for n in range(1, 81))
+LIVE = ToolCall(
+    "surface-running",
+    "bash",
+    {
+        "cwd": str(RELEASE),
+        "command": "printf 'live output started\\n'; "
+        "for ((i=0;i<300;i++)); do "
+        "if [ -e surface-running ]; then printf 'live output finished\\n'; exit 0; fi; "
+        "sleep 0.1; done; exit 1",
+    },
+)
+DENY = ToolCall("surface-denied", "read", {"path": str(FIXTURE)})
+UNANSWERED = ToolCall("surface-unanswered", "read", {"path": str(FIXTURE)})
+
+
+def surface_result(text, *, error=False, structured=None, full_size=None):
+    block = {
+        "type": "text",
+        "text": text,
+        "truncated": full_size is not None,
+        "full_size": full_size if full_size is not None else len(text.encode()),
+    }
+    return {"content": [block] if text else [], "isError": error, "structuredContent": structured}
+
+
+SURFACE_RESULTS = {
+    "surface-read": ("read", {"path": "fixture.txt"}, surface_result("synthetic fixture\n")),
+    "surface-edit": (
+        "edit",
+        {
+            "path": "surface.ts",
+            "edits": [
+                {"old_string": f"old-{letter}\n", "new_string": f"new-{letter}\n"}
+                for letter in "ab"
+            ],
+        },
+        surface_result("edited surface.ts"),
+    ),
+    "surface-bash-0": (
+        "bash",
+        {"command": "printf synthetic-output"},
+        surface_result(
+            f"stdout:\n{SURFACE_OUTPUT}\nstderr:\n",
+            structured={
+                "stdout": SURFACE_OUTPUT,
+                "stderr": "",
+                "exit_code": 0,
+                "stdout_truncated": True,
+            },
+            full_size=4096,
+        ),
+    ),
+    "surface-bash-1": (
+        "bash",
+        {"command": "synthetic-check --fail"},
+        surface_result(
+            "stdout:\n\nstderr:\nsynthetic check failed\n",
+            error=True,
+            structured={"stdout": "", "stderr": "synthetic check failed\n", "exit_code": 1},
+        ),
+    ),
+    "surface-bash-unknown": (
+        "bash",
+        {"command": "synthetic-check --unknown"},
+        surface_result("process ended before an exit status was reported", error=True),
+    ),
+    "surface-search": (
+        "search",
+        {"pattern": "new-[ab]", "path": "surface.ts"},
+        surface_result("surface.ts:4:new-a\nsurface.ts:19:new-b\n"),
+    ),
+    "surface-fetch": (
+        "fetch",
+        {"url": "https://tool-fixture.invalid/reference"},
+        surface_result("synthetic reference response"),
+    ),
+    "surface-mcp": (
+        "fixture__lookup",
+        {"query": "synthetic record"},
+        surface_result(
+            "Synthetic record", structured={"title": "Synthetic record", "status": "ready"}
+        ),
+    ),
+    "surface-empty": ("fixture__ack", {}, surface_result("")),
+    "surface-precheck-a": ("fixture__ack", {}, surface_result("")),
+    "surface-precheck-b": ("fixture__ack", {}, surface_result("")),
+}
+
+
+def watch_surface_tools() -> None:
+    execute, run_handler = ToolRegistry.execute, ToolRegistry._run_tool_handler
+    grace_deadline = ServeControl._grace_deadline
+    refused = surface_result("unexpected synthetic tool input", error=True)
+
+    async def controlled(registry, call, **kwargs):
+        if not call.id.startswith("surface-") or call in (LIVE, DENY, UNANSWERED):
+            return await execute(registry, call, **kwargs)
+        fixture = SURFACE_RESULTS.get(call.id)
+        if fixture is None or (call.name, call.arguments) != fixture[:2]:
+            return refused
+        return fixture[2]
+
+    async def guarded_handler(registry, call, *args, **kwargs):
+        # Approval is real; an accidental Allow must not run the approval fixture on disk.
+        if call.id in (DENY.id, UNANSWERED.id):
+            return refused
+        return await run_handler(registry, call, *args, **kwargs)
+
+    async def fixture_deadline(control):
+        if not any(
+            request["tool_call"]["id"] == UNANSWERED.id
+            for request in control.pending_approvals_now()
+        ):
+            await grace_deadline(control)
+
+    ToolRegistry.execute = controlled
+    ToolRegistry._run_tool_handler = guarded_handler
+    ServeControl._grace_deadline = fixture_deadline
+
+
+def surface_turn(messages, prompt) -> ScriptedTurn:
+    # The provider can be recreated on resume. Derive the phase from this turn's messages.
+    phase = 0
+    for message in reversed(messages):
+        if message.role is MessageRole.USER:
+            break
+        phase += message.role is MessageRole.ASSISTANT
+    if prompt == "surface fixture":
+        phases = (
+            ("Inspecting synthetic sources.", ("surface-read", "surface-edit")),
+            (
+                "Checking synthetic commands.",
+                ("surface-bash-0", "surface-bash-1", "surface-bash-unknown"),
+            ),
+            (
+                "Looking up synthetic references.",
+                ("surface-search", "surface-fetch", "surface-mcp", "surface-empty"),
+            ),
+        )
+        if phase < len(phases):
+            text, ids = phases[phase]
+            return ScriptedTurn(
+                content=[TextContent(text)],
+                tool_calls=[ToolCall(id, *SURFACE_RESULTS[id][:2]) for id in ids],
+            )
+        if phase == len(phases):
+            return ScriptedTurn(
+                content=[TextContent("Streaming synthetic output.")], tool_calls=[LIVE]
+            )
+        return ScriptedTurn(
+            content=[
+                TextContent(
+                    "Synthetic tool surface complete.\n\n"
+                    + "\n\n".join(f"Synthetic checkpoint {n:02d}." for n in range(1, 61))
+                )
+            ]
+        )
+    if phase == 0 and prompt == "surface deny":
+        return ScriptedTurn(
+            tool_calls=[
+                ToolCall(id, *SURFACE_RESULTS[id][:2])
+                for id in ("surface-precheck-a", "surface-precheck-b")
+            ]
+        )
+    if phase == (1 if prompt == "surface deny" else 0):
+        return ScriptedTurn(tool_calls=[DENY if prompt == "surface deny" else UNANSWERED])
+    return ScriptedTurn(content=[TextContent("Synthetic approval settled.")])
+
+
 def latest_prompt(messages) -> str:
     for message in reversed(messages):
         if message.role is MessageRole.USER:
@@ -80,13 +253,15 @@ def latest_prompt(messages) -> str:
 
 def scripted_turn(messages, call: int) -> tuple[ScriptedTurn, str | None]:
     """The turn for this provider call, and the release name it waits for (hold only)."""
+    prompt = latest_prompt(messages)
+    if prompt in ("surface fixture", "surface deny", "surface unanswered"):
+        return surface_turn(messages, prompt), None
     last = messages[-1] if messages else None
     if last is not None and last.role is MessageRole.TOOL_RESULT:
         refused = last.tool_result is not None and last.tool_result.is_error
         return ScriptedTurn(
             content=[TextContent("tool result refused" if refused else "tool result ok")]
         ), None
-    prompt = latest_prompt(messages)
     word, _, rest = prompt.partition(" ")
     if word == "stream":
         lines = [TextContent(f"stream line {index:02d}\n") for index in range(30)]
@@ -240,4 +415,5 @@ async def main(server: ZetaServer) -> None:
 
 if __name__ == "__main__":
     watch_page_tools()
+    watch_surface_tools()
     asyncio.run(main(make_server()))

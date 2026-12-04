@@ -1,4 +1,6 @@
-import type { Page } from "../../apps/web/node_modules/playwright";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import type { Locator, Page } from "../../apps/web/node_modules/playwright";
 
 /** What the journeys need from the gate run: tabs, achilles' origin, a wait, the scripted zeta's release
  * files for "hold <name>" turns, and an achilles restart on the same port. */
@@ -110,6 +112,11 @@ export async function chatJourneys(gate: Gate, journey: Journey) {
     await pending.waitFor({ state: "detached" });
   });
 
+  await journey("tool surface live, replay and approvals", async () => {
+    const { page } = await fresh();
+    await toolSurface(gate, page);
+  });
+
   await journey("achilles restart mid-session", async () => {
     const { page, tab } = await fresh();
     const id = await tab.create("restart chat");
@@ -124,4 +131,213 @@ export async function chatJourneys(gate: Gate, journey: Journey) {
     await tab.text("reply: after restart").waitFor();
     if (tab.sessionId() !== id) throw new Error(`the chat changed across the restart: ${page.url()}`);
   });
+}
+
+async function captureToolSurface(page: Page, phase: string, anchor: Locator) {
+  const dir = process.env.SCREENSHOT_DIR;
+  if (!dir) return;
+  const viewport = page.viewportSize()!;
+  const root = page.locator("html");
+  const captured = async (name: string) => {
+    await anchor.scrollIntoViewIfNeeded();
+    assert(await root.evaluate((el) => el.scrollWidth <= el.clientWidth), `page overflows at ${name}`);
+    await page.screenshot({ path: join(dir, `tool-surface-${phase}-${name}.png`), animations: "disabled" });
+  };
+  const theme = async (value: string) => {
+    await page.evaluate((theme) => {
+      const key = "achilles.settings";
+      const newValue = JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), theme });
+      localStorage.setItem(key, newValue);
+      // Settings normally gets this event from another tab.
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
+    }, value);
+  };
+  for (const palette of ["light", "dark"]) {
+    await theme(palette);
+    for (const [width, height] of [[320, 720], [390, 844], [1440, 900]] as const) {
+      await page.setViewportSize({ width, height });
+      await captured(`${palette}-${width}`);
+    }
+    if (phase === "complete") {
+      // Native Chromium visual viewport zoom (pinch), not device scale or CSS zoom.
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+        assert.equal(await page.evaluate(() => visualViewport?.scale), 2);
+        await captured(`${palette}-200pct`);
+      } finally {
+        await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+        await cdp.detach();
+      }
+    }
+  }
+  await page.setViewportSize(viewport);
+}
+
+async function toolSurface(gate: Gate, page: Page) {
+  let tab = chatTab(page);
+  const row = (suffix: string) => page.locator(`[data-kind="tool"][data-id="tool:surface-${suffix}"]`);
+  const header = (item: Locator) => item.locator('summary[data-part="tool-header"]');
+  const toggleGroups = async () => {
+    for (const head of ["read", "bash-0", "search"]) await header(group(head)).click();
+  };
+  const group = (suffix: string) => page.locator(`[data-kind="tool-group"][data-id="tool:surface-${suffix}"]`);
+  const scroll = (end: boolean) => page.locator('[data-part="timeline"]').evaluate((el, end) => {
+    const viewport = el.closest('[data-part="timeline-scroll"]');
+    if (!viewport) throw new Error("transcript scroll owner missing");
+    viewport.scrollTop = end ? viewport.scrollHeight : 0;
+  }, end);
+  const pending = page.getByRole("status", { name: "Waiting for approval to run read" });
+  const mode = page.getByRole("combobox", { name: "Tool access for this chat" });
+  const output = Array.from({ length: 80 }, (_, i) => `synthetic output line ${String(i + 1).padStart(2, "0")}\n`).join("");
+  let webRequested = false;
+  await page.route("https://tool-fixture.invalid/**", async (route) => {
+    webRequested = true;
+    await route.abort();
+  });
+  await tab.create("synthetic tools", "reply: synthetic tools");
+  await mode.selectOption("allow");
+  await page.locator('select[data-mode="allow"]:enabled').waitFor();
+  await tab.send("surface fixture");
+  try {
+    await row("running").locator('[data-status="running"]').getByText("Running", { exact: true }).waitFor();
+    await header(row("running")).click();
+    await row("running").getByText("live output started", { exact: true }).first().waitFor();
+    assert.equal(await row("running").getByText("live output finished", { exact: true }).count(), 0);
+    await captureToolSurface(page, "running", header(row("running")));
+    await header(row("running")).focus();
+  } finally {
+    await gate.release("surface-running");
+  }
+  await tab.stop.waitFor({ state: "detached" });
+  await row("running").locator('[data-status="done"]').waitFor();
+  const live = row("running");
+  if (await live.getAttribute("open") === null) await header(live).click();
+  assert.match(await live.locator('[data-part="tool-body"]').innerText(), /live output started\s+live output finished/);
+  await header(live).click();
+  await tab.composer.focus();
+  await scroll(false);
+
+  const checkGroups = async () => {
+    for (const [head, count] of [["read", 2], ["bash-0", 3], ["search", 4]] as const) {
+      await header(group(head)).waitFor();
+      assert.equal(await group(head).locator(".tool-count").textContent(), `Tool calls: ${count}`);
+    }
+    assert.equal(await page.locator('[data-kind="tool-group"]:not([data-id="tool:surface-precheck-a"])').count(), 3);
+    for (const [label, head] of [["Inspecting synthetic sources.", "read"], ["Checking synthetic commands.", "bash-0"], ["Looking up synthetic references.", "search"]] as const) {
+      const phase = await tab.text(label).evaluate((el) => Number(el.closest<HTMLElement>("[data-virtual-index]")?.dataset.virtualIndex));
+      const index = await group(head).evaluate((el) => Number(el.closest<HTMLElement>("[data-virtual-index]")?.dataset.virtualIndex));
+      assert.equal(index, phase + 1, `group must start immediately after ${label}`);
+    }
+  };
+  const checkRows = async () => {
+    for (const [id, family, status] of [
+      ["read", "File", "done"], ["edit", "Edit", "done"], ["bash-0", "Terminal", "done"],
+      ["bash-1", "Terminal", "failed"], ["bash-unknown", "Terminal", "failed"],
+      ["search", "Search", "done"], ["fetch", "Web", "done"], ["mcp", "MCP tool", "done"], ["empty", "MCP tool", "done"],
+    ] as const) {
+      await row(id).getByRole("img", { name: family, exact: true }).waitFor();
+      assert.equal(await row(id).getAttribute("data-state"), status);
+      assert.equal((await row(id).locator('[data-part="tool-duration"]').innerText()).trim(), "");
+    }
+    assert.equal(await row("empty").locator("summary, .tool-chevron").count(), 0);
+  };
+  const checkDiff = async () => {
+    const diff = row("edit");
+    await diff.locator('[data-change="insert"]').first().waitFor();
+    for (const [change, lines] of [["hunk", 2], ["insert", 2], ["delete", 2]] as const) {
+      assert.equal(await diff.locator(`[data-change="${change}"]`).count(), lines);
+    }
+    assert.deepEqual(await diff.locator('[data-part="diff-text"]').allTextContents(), ["@@ -1 +1 @@", "old-a", "new-a", "@@ -1 +1 @@", "old-b", "new-b"]);
+  };
+  await checkGroups();
+  await row("bash-1").getByText("synthetic check failed", { exact: false }).first().waitFor();
+  await row("bash-unknown").getByText("process ended before an exit status was reported", { exact: false }).first().waitFor();
+  assert.equal(await header(row("bash-1")).count(), 0);
+  await toggleGroups();
+  await checkRows();
+  for (const [id, text] of [["read", "synthetic fixture"], ["search", "surface.ts:4:new-a surface.ts:19:new-b"], ["fetch", "synthetic reference response"], ["mcp", "Synthetic record"]] as const) {
+    await header(row(id)).click();
+    await row(id).locator('[data-part="tool-body"]').getByText(text, { exact: true }).first().waitFor();
+    await header(row(id)).click();
+  }
+  assert.equal(await row("bash-unknown").locator('summary, [data-part="tool-exit"]').count(), 0);
+  for (const [suffix, code] of [["bash-1", "1"], ["bash-0", "0"]] as const) {
+    await header(row(suffix)).click();
+    const exit = row(suffix).locator('[data-part="tool-exit"]');
+    assert.equal(await exit.innerText(), `exit ${code}`);
+  }
+  const checkBash = async () => {
+    const bash = row("bash-0");
+    await bash.getByText("output truncated", { exact: true }).waitFor();
+    await bash.getByRole("button", { name: /open all 80 lines/ }).waitFor();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    await bash.getByRole("button", { name: "copy output", exact: true }).click();
+    await gate.waitFor(async () => await page.evaluate(() => navigator.clipboard.readText()) === output, "exact retained bash clipboard");
+  };
+  await checkBash();
+  await header(row("edit")).click();
+  await checkDiff();
+  await captureToolSurface(page, "complete", header(row("edit")));
+  await tab.composer.focus(); // Fulcrum keeps a focused virtual row mounted.
+  await scroll(true);
+  await group("read").waitFor({ state: "detached" });
+  await row("edit").waitFor({ state: "detached" });
+  await row("bash-0").waitFor({ state: "detached" });
+  await scroll(false);
+  await header(group("read")).waitFor();
+  assert.equal(await group("read").getAttribute("open"), "");
+  assert.equal(await row("edit").getAttribute("open"), "");
+  await checkDiff();
+  await checkBash();
+  await toggleGroups();
+
+  await mode.selectOption("ask");
+  await page.locator('select[data-mode="ask"]:enabled').waitFor();
+  await tab.send("surface deny");
+  await tab.status.getByText("1 approval", { exact: true }).waitFor();
+  await scroll(true);
+  await pending.waitFor();
+  await header(group("precheck-a")).waitFor();
+  assert.equal(await group("precheck-a").getAttribute("open"), null);
+  assert.equal(await group("precheck-a").locator(".tool-count").textContent(), "Tool calls: 2");
+  assert.equal(await pending.evaluate((el) => el.closest('[data-kind="tool-group"]')), null);
+  await pending.getByRole("button", { name: "Allow once", exact: true }).waitFor();
+  await captureToolSurface(page, "approval", pending);
+  await pending.getByRole("button", { name: "Deny", exact: true }).click();
+  await group("precheck-a").getByText("Denied", { exact: true }).waitFor();
+  await tab.stop.waitFor({ state: "detached" });
+  await tab.send("surface unanswered");
+  await pending.waitFor();
+  assert.equal(webRequested, false, "the synthetic web tool must never make a request");
+  const url = page.url();
+  await page.close();
+  page = await gate.tab();
+  tab = chatTab(page);
+  const checkApprovals = async () => {
+    await row("unanswered").getByText("Not answered", { exact: true }).waitFor();
+    assert.equal(await row("unanswered").getAttribute("data-group"), null);
+    await group("precheck-a").getByText("Denied", { exact: true }).waitFor();
+    assert.equal(await group("precheck-a").locator(".tool-count").textContent(), "Tool calls: 3");
+    await header(group("precheck-a")).click();
+    await row("denied").getByText("Denied", { exact: true }).waitFor();
+    assert.equal(await page.locator('[data-part="approval"][data-state="pending"]').count(), 0);
+  };
+  await page.goto(url);
+  await checkApprovals();
+  await page.reload();
+  await checkApprovals();
+  await captureToolSurface(page, "history", row("unanswered"));
+  await scroll(false);
+  await checkGroups();
+  await toggleGroups();
+  await checkRows();
+  await header(row("edit")).click();
+  await checkDiff();
+  await header(row("bash-0")).click();
+  assert.equal(await row("bash-0").locator('[data-part="tool-exit"]').innerText(), "exit 0");
+  await checkBash();
+  await header(row("bash-1")).click();
+  assert.equal(await row("bash-1").locator('[data-part="tool-exit"]').innerText(), "exit 1");
 }
