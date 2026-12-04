@@ -119,11 +119,11 @@
 .transcript .tool-count { min-width: 17px; padding-inline: var(--run-count-padding-inline); border-radius: 99px; background: var(--g-4); text-align: center; }
 .transcript .tool-family, .transcript .tool-chevron { display: grid; place-items: center; color: var(--fg-2); }
 .transcript .tool-family .i { width: 16px; height: 16px; }
-.transcript .tool-chevron .i { width: 14px; height: 14px; }
-.transcript .compact-tool[open] > summary .tool-chevron .i { transform: rotate(90deg); }
+.transcript .tool-chevron .i { width: 14px; height: 14px; opacity: .8; }
+.transcript .compact-tool[open] > summary .tool-chevron .i { transform: rotate(90deg); opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
   /* Do not animate measured virtual height: both the body and the group's sibling rows must settle immediately. */
-  .transcript .compact-tool[data-pointer="true"] > summary .tool-chevron .i { transition: transform var(--duration-disclosure) var(--ease-out); }
+  .transcript .compact-tool[data-pointer="true"] > summary .tool-chevron .i { transition: transform var(--duration-disclosure) var(--ease-out), opacity var(--duration-fade) var(--ease-standard); }
 }
 .transcript [data-part="text-viewer-status"]::before { display: none; }
 .transcript .compact-tool [data-part="tool-status"] {
@@ -136,10 +136,9 @@
 .transcript .compact-tool [data-part="tool-status"][data-status="failed"] { color: var(--failed, light-dark(#a3293a, #ff9daa)); }
 .transcript .compact-tool [data-part="tool-status"][data-status="waiting"] { color: var(--waiting, light-dark(#795009, #efc278)); }
 .transcript .compact-tool [data-part="tool-status"] .i { width: 13px; height: 13px; }
-.transcript .tool-spinner { width: 11px; height: 11px; border: 1.5px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; animation: tool-spin var(--duration-spinner) var(--ease-linear) infinite; }
-@media (prefers-reduced-motion: reduce) {
-  /* Running state still moves; override Fulcrum's blanket reduced-motion reset. */
-  .transcript .tool-spinner { animation: tool-spin var(--duration-spinner) var(--ease-linear) infinite !important; }
+.transcript .tool-spinner { width: 11px; height: 11px; border: 1.5px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .transcript .tool-spinner { animation: tool-spin var(--duration-spinner) var(--ease-linear) infinite; }
 }
 @keyframes tool-spin { to { transform: rotate(1turn); } }
 .transcript .compact-tool-error { grid-column: 2 / -1; min-width: 0; padding-block-end: var(--s-4); overflow: hidden; color: var(--fg-1); text-overflow: ellipsis; white-space: nowrap; }

@@ -93,7 +93,9 @@
   --compose-padding: var(--s-16);
   --duration-instant: 0s;
   --duration-disclosure: 180ms;
+  --duration-fade: 120ms;
   --duration-spinner: 850ms;
+  --ease-standard: ease;
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   --ease-linear: linear;
   /* fulcrum's transcript parts in the same grays; failures show by weight, never by hue */
