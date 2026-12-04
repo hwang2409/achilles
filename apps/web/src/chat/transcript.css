@@ -17,7 +17,6 @@
 .transcript [data-part="timeline"] { padding-block: var(--s-24) var(--s-16); background: var(--g-2); font: var(--text-reading) / var(--leading-reading) var(--font-ui); font-variant-ligatures: normal; }
 /* Keep the row at full width; only its prose is measured so wide code and tool evidence can use the track. */
 .agent-shell .transcript :is([data-part="message"], [data-part="item"][data-kind="user"]) { font: var(--run-prose); letter-spacing: .002em; }
-.agent-shell .transcript [data-part="message"] { --fulcrum-measure: var(--run-prose-measure); }
 .agent-shell .transcript :is([data-part="md-paragraph"], [data-part="md-list"], [data-part="md-blockquote"]) { max-width: var(--run-prose-measure); overflow-wrap: anywhere; }
 .agent-shell .transcript :is([data-part="message"][data-role="user"], [data-part="item"][data-kind="user"]) { border-radius: var(--run-radius-surface); overflow-wrap: anywhere; }
 .transcript .relay-senders { margin: 0 0 var(--s-4); color: var(--fg-2); font: var(--text-small) / var(--leading-ui) var(--font-ui); overflow-wrap: anywhere; }

@@ -206,6 +206,8 @@
   --run-radius-evidence: 5px;
   --run-radius-surface: 6px;
 }
+/* Fulcrum sets its default measure on each message, not on the shell. */
+.agent-shell .transcript [data-part="message"] { --fulcrum-measure: var(--run-prose-measure); }
 @media (max-width: 53rem) {
   .agent-shell {
     --run-inset: var(--s-12);
