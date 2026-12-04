@@ -19,7 +19,7 @@ export type ComposerKeys = { enterSends: boolean; vim: boolean };
  * The chat's one message box. `slot` is null while the chat opens; `reason` says why this tab cannot send now (it shows
  * only while the slot is read-only); `locked`: another tab or app controls the chat, so the draft and images are read-only; `meta` is the model; `approval` is the confirmed tool access in the same row. `note` is output or an error shown above the box until `closeNote`
  * (its close button, Esc, or the next send).
- * Every action stays focusable: an unavailable one says why instead of disappearing.
+ * Unavailable actions stay visible and explain why. Send is disabled while the chat is read-only.
  */
 export function Composer({ slot, draft, reason, locked, meta, approval, note, closeNote = () => {}, keys, label = "Message zeta", autoFocus = false }: {
   slot: ComposerSlot | null; draft: string; reason: string | null; locked: boolean; meta: string | null;
@@ -149,7 +149,7 @@ export function Composer({ slot, draft, reason, locked, meta, approval, note, cl
           onClick={() => { if (!draftReadOnly) files.current?.click(); }}><Icon small name="clip" /></Button>
         {running && <Button ref={stopRef} className="ib" aria-label="Stop the running turn" title={model?.stopping ? "Stopping" : "Stop the running turn"} aria-disabled={model?.stopping || undefined}
           onClick={() => void delivery?.stop()}><Icon small name="stop" /></Button>}
-        <Button type="submit" className="ib send" aria-label={sendLabel} title={sendWhy ?? sendLabel} aria-disabled={!action || undefined}
+        <Button type="submit" className="ib send" aria-label={sendLabel} title={sendWhy ?? sendLabel} disabled={readOnly} aria-disabled={!readOnly && !action || undefined}
           aria-describedby={why ? `${id}-status` : undefined}><Icon small name="up" /></Button>
       </div>
     </form>
