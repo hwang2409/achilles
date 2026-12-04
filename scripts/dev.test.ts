@@ -253,7 +253,10 @@ exit 0
   }
 });
 
-test("the real dev entry preserves MCP wiring and owns its process lifecycle", async () => {
+test("make dev keeps the pages project and serve discovery under XDG_DATA_HOME", () => exerciseDev("xdg"), 30_000);
+test("the real dev entry preserves MCP wiring and owns its process lifecycle", () => exerciseDev("explicit"), 60_000);
+
+async function exerciseDev(homeSource: "xdg" | "explicit") {
   const sourceSnapshot = await sourceRuntimeSnapshot();
   const temp = await mkdtemp(resolve(tmpdir(), "achilles-dev-test-"));
   const testRootPath = resolve(temp, "testRoot");
@@ -275,7 +278,8 @@ test("the real dev entry preserves MCP wiring and owns its process lifecycle", a
   ]);
   const home = resolve(temp, "home");
   const bin = resolve(temp, "bin");
-  const achillesHome = resolve(temp, "achilles-home");
+  const dataHome = resolve(temp, "data");
+  const achillesHome = homeSource === "xdg" ? resolve(dataHome, "achilles") : resolve(temp, "achilles-home");
   const calls = resolve(temp, "zeta-calls.jsonl");
   const serverPids = resolve(temp, "server-pids.jsonl");
   const serveEnv = resolve(temp, "serve-env.jsonl");
@@ -302,7 +306,7 @@ test("the real dev entry preserves MCP wiring and owns its process lifecycle", a
   const fakeServer = resolve(temp, "server.ts");
   await writeFile(fakeServer, `import { appendFileSync } from "node:fs";
 const port = Number(process.argv[process.argv.indexOf("--port") + 1] ?? process.argv[2]);
-appendFileSync(process.env.FAKE_SERVER_PIDS!, JSON.stringify({ pid: process.pid, zeta_home: process.env.ACHILLES_ZETA_HOME ?? null, docker: [process.env.DOCKER_HOST ?? null, process.env.DOCKER_CONTEXT ?? null] }) + "\\n");
+appendFileSync(process.env.FAKE_SERVER_PIDS!, JSON.stringify({ pid: process.pid, zeta_home: process.env.ACHILLES_ZETA_HOME ?? null, achilles_home: process.env.ACHILLES_HOME ?? null, docker: [process.env.DOCKER_HOST ?? null, process.env.DOCKER_CONTEXT ?? null] }) + "\\n");
 const server = Bun.serve({ port, hostname: "127.0.0.1", fetch(request) { return Response.json({ url: new URL(request.url).origin }); } });
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => { server.stop(true); process.exit(0); });
 await new Promise(() => {});
@@ -383,13 +387,19 @@ exec /usr/bin/git "$@"
 
   const port = await freePort();
   const gitCalls = resolve(temp, "git-calls");
+  const env = { ...process.env };
+  delete env.ACHILLES_HOME;
+  delete env.ACHILLES_ZETA_DISCOVERY;
   const baseEnv = {
-    ...process.env,
+    ...env,
     PATH: `${bin}:${process.env.PATH}`,
     ACHILLES_USE_PATH_ZETA: "1",
     PORT: String(port),
+    HOME: temp,
+    XDG_DATA_HOME: dataHome,
     ZETA_HOME: home,
-    ACHILLES_HOME: achillesHome,
+    ACHILLES_ROOT: testRoot,
+    ...(homeSource === "explicit" ? { ACHILLES_HOME: achillesHome } : {}),
     ACHILLES_DEV_SKIP_BUILD: "1",
     FAKE_MCP_URL: `http://127.0.0.1:${port}/mcp/`,
     FAKE_ZETA_CALLS: calls,
@@ -416,21 +426,37 @@ exec /usr/bin/git "$@"
   try {
     const first = await runDev();
     expect(first.exitCode, first.stderr).toBe(0);
+    const callsAfterFirst = (await readFile(calls, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[]);
+    const startedServe = callsAfterFirst.find((args) => args[0] === "serve" && !args.includes("--help"));
+    const registered = callsAfterFirst.findIndex((args) => args[0] === "project");
+    expect({
+      pagesProject: callsAfterFirst[registered],
+      discoveryPath: startedServe?.[startedServe.indexOf("--ws-discovery") + 1],
+    }, "dev startup must use the selected Achilles home for both paths").toEqual({
+      pagesProject: ["project", "init", resolve(achillesHome, "pages"), "--name", PAGES_PROJECT_NAME, "--scope", "directory"],
+      discoveryPath: resolve(achillesHome, "run/serve.json"),
+    });
+    if (homeSource === "xdg") {
+      const nextDataHome = resolve(temp, "next-data");
+      const next = await runDev({ ...baseEnv, XDG_DATA_HOME: nextDataHome });
+      expect(next.exitCode, next.stderr).toBe(0);
+      const serverHomes = (await readFile(serverPids, "utf8")).trim().split("\n").map((line) => JSON.parse(line).achilles_home);
+      expect(serverHomes, "the Achilles server must start in the selected home and restart when it changes").toEqual([
+        achillesHome, resolve(nextDataHome, "achilles"),
+      ]);
+      return;
+    }
+
     expect(first.stdout).toContain("mcp.json: unchanged");
     expect(first.stderr, "an agent-started make dev must warn before it starts zeta serve").toContain(agentShellWarning);
     const firstServeEnv = JSON.parse((await readFile(serveEnv, "utf8")).trim().split("\n")[0]);
     expect(firstServeEnv.toolSubprocess, "make dev must pass ZETA_TOOL_SUBPROCESS to zeta serve unchanged").toBe("1");
     expect(firstServeEnv.docker, "the owned zeta serve must use the explicit docker endpoint").toEqual([baseEnv.ACHILLES_DOCKER_HOST, null]);
-    const callsAfterFirst = (await readFile(calls, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as string[]);
-    const startedServe = callsAfterFirst.find((args) => args[0] === "serve" && !args.includes("--help"));
     expect(startedServe?.flatMap((arg, index) => arg === "--ws-origin" ? [startedServe[index + 1]] : [])).toEqual([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
-    expect(startedServe?.[startedServe.indexOf("--ws-discovery") + 1]).toBe(resolve(achillesHome, "run/serve.json"));
     expect(await readFile(resolve(home, "run/serve.ws.json"), "utf8")).toBe("shared discovery sentinel");
     // zeta fixes its read scope from its cwd at start: the serve starts in the pages root, after the pages project exists
     const ownedServe = JSON.parse(await readFile(resolve(achillesHome, "run/serve.json"), "utf8")) as { cwd: string };
     expect(ownedServe.cwd, "the owned zeta serve must start in the pages root").toBe(resolve(await realpath(achillesHome), "pages"));
-    const registered = callsAfterFirst.findIndex((args) => args[0] === "project");
-    expect(callsAfterFirst[registered]).toEqual(["project", "init", resolve(achillesHome, "pages"), "--name", PAGES_PROJECT_NAME, "--scope", "directory"]);
     expect(registered).toBeLessThan(callsAfterFirst.indexOf(startedServe!));
     const firstZetaState = JSON.parse(await readFile(resolve(devCache, "zeta-serve.json"), "utf8")) as ProcessIdentity & { executable: string };
     expect(firstZetaState.executable).toBe(fakeZeta);
@@ -736,7 +762,7 @@ exec /usr/bin/git "$@"
       throw new Error([...cleanupErrors, ...details].join("\n"));
     }
   }
-}, 60_000);
+}
 
 test("make dev refuses an installed zeta that predates the pin before starting serve", async () => {
   const temp = await mkdtemp(resolve(tmpdir(), "achilles-zeta-rev-test-"));
