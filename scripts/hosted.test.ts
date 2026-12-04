@@ -315,7 +315,7 @@ test("the supervisor owns private settings and MCP config and refuses edits or l
       } } });
       expect((await lstat(mcp)).mode & 0o777).toBe(0o600);
       expect((await lstat(path)).mode & 0o777).toBe(0o600);
-      expect((await result(f.spawn("stop"))).exit).toBe(0);
+      expect(await result(f.spawn("stop"))).toEqual({ exit: 0, out: "stopping\n", err: "" });
       expect((await result(runner)).exit).toBe(0);
       const changed = ownedMcp.replace(f.env.ACHILLES_HOSTED_ORIGIN, "https://different.example.test");
       await writeFile(mcp, changed);
