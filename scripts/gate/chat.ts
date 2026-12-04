@@ -293,11 +293,6 @@ async function toolSurface(gate: Gate, page: Page, cwd: string, secrets: readonl
     await header(row(id)).click();
   }
   assert.equal(await row("bash-unknown").locator('summary, [data-part="tool-exit"]').count(), 0);
-  for (const [suffix, code] of [["bash-1", "1"], ["bash-0", "0"]] as const) {
-    await header(row(suffix)).click();
-    const exit = row(suffix).locator('[data-part="tool-exit"]');
-    assert.equal(await exit.innerText(), `exit ${code}`);
-  }
   const checkBash = async () => {
     const bash = row("bash-0");
     await bash.getByText("output truncated", { exact: true }).waitFor();
@@ -307,10 +302,17 @@ async function toolSurface(gate: Gate, page: Page, cwd: string, secrets: readonl
     await bash.getByRole("button", { name: "copy output", exact: true }).click();
     await gate.waitFor(async () => await page.evaluate(() => navigator.clipboard.readText()) === output, "exact retained bash clipboard");
   };
-  await checkBash();
-  await header(row("edit")).click();
-  await checkDiff();
-  await publicCopy("expanded diff and bash evidence", ["edit", "bash-0", "bash-1"].map((id) => [row(id)]));
+  const checkExpandedEvidence = async (stage: string) => {
+    // Opening another virtual row can unmount this one before its copy is read.
+    for (const [id, exitCode, check] of [["bash-1", 1], ["bash-0", 0, checkBash], ["edit", null, checkDiff]] as const) {
+      const tool = row(id);
+      await header(tool).click();
+      if (exitCode !== null) assert.equal(await tool.locator('[data-part="tool-exit"]').innerText(), `exit ${exitCode}`);
+      await check?.();
+      await publicCopy(`${stage}: ${id}`, [[tool]]);
+    }
+  };
+  await checkExpandedEvidence("expanded diff and bash evidence");
   await capture("complete", header(row("edit")));
   await tab.composer.focus(); // Fulcrum keeps a focused virtual row mounted.
   await scroll(true);
@@ -371,16 +373,10 @@ async function toolSurface(gate: Gate, page: Page, cwd: string, secrets: readonl
   await checkGroups();
   await toggleGroups();
   await checkRows();
-  await header(row("edit")).click();
-  await checkDiff();
-  await header(row("bash-0")).click();
-  assert.equal(await row("bash-0").locator('[data-part="tool-exit"]').innerText(), "exit 0");
-  await checkBash();
-  await header(row("bash-1")).click();
-  assert.equal(await row("bash-1").locator('[data-part="tool-exit"]').innerText(), "exit 1");
-  await publicCopy("expanded diff and bash evidence after reload and restart", ["edit", "bash-0", "bash-1"].map((id) => [row(id)]));
   await header(group("search")).scrollIntoViewIfNeeded();
   const replayedBash = row("running");
   await header(replayedBash).click();
   await publicCopy("finished live bash after reload and restart", [[replayedBash], [replayedBash.locator('[data-part="tool-cwd"]'), cwd]], true);
+  await scroll(false);
+  await checkExpandedEvidence("expanded diff and bash evidence after reload and restart");
 }
