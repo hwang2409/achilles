@@ -19,7 +19,7 @@ export function NewPage({ item, chat, close, replace, open }: {
   const take = (sessionId: string, title: string) => { adopt(sessionId); replace(item, chatDestination(sessionId, title)); };
   // a reload before this tab took its build's chat: take it now, so a second send cannot start a second build
   useEffect(() => { const resumed = unadopted(); if (resumed) take(resumed, item.title); }, []);
-  return <>
+  return <div className="agent-shell">
     <ViewHeader title={item.title}>
       <TabMenu id="new-page-menu" item={item} close={close} />
     </ViewHeader>
@@ -30,5 +30,5 @@ export function NewPage({ item, chat, close, replace, open }: {
       // the box is the only action here; a phone keeps its keyboard closed until the user taps the box
       autoFocus={matchMedia("(pointer: fine)").matches}
       adopt={(built) => take(built.sessionId, built.title)} />
-  </>;
+  </div>;
 }

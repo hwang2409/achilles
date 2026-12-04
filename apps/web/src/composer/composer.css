@@ -1,6 +1,12 @@
-/* the chat's one message box: a flat bordered field in the reading column. Tokens: layout/tokens.css. */
+/* The box, queue and command output use the same edges as the transcript. */
+.comp, .comp-queue, .comp-note { width: var(--run-track); margin-inline: auto; }
 .comp-wrap { flex: none; padding-bottom: var(--compose-padding); }
-.comp { position: relative; width: min(var(--reading), calc(100% - var(--s-48))); margin-inline: auto; border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); background: var(--g-2); }
+.comp { position: relative; border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); background: var(--g-2); }
+.agent-shell .comp { border-color: var(--control-edge); border-radius: var(--run-radius-surface); background: var(--evidence); box-shadow: var(--composer-lift); }
+.agent-shell .comp:focus-within { border-color: var(--focus); outline: var(--rule) solid var(--focus); outline-offset: calc(-1 * var(--rule)); }
+.agent-shell .comp :is(textarea, .comp-vim) { font: var(--run-input); }
+.agent-shell .comp .send:not(:disabled, [aria-disabled="true"]) { background: var(--accent-fill); color: var(--on-accent); }
+.agent-shell .comp .send:focus-visible { outline-offset: var(--s-2); }
 .comp:focus-within { border-color: var(--fg-3); }
 .comp textarea { resize: none; display: block; width: 100%; min-height: var(--touch); max-height: 40dvh; padding: var(--s-10) var(--s-14) var(--s-4); background: none; border: 0; font-size: var(--text-reading); line-height: var(--leading-reading); }
 .comp textarea:focus-visible { outline: none; }
@@ -17,8 +23,9 @@
 .comp-vim .cm-selectionBackground, .comp-vim .cm-content ::selection { background: var(--g-4) !important; }
 .comp-vim[data-empty]::before { content: attr(data-placeholder); position: absolute; color: var(--fg-3); pointer-events: none; }
 .comp-meta { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-6) var(--s-6) var(--s-14); color: var(--fg-3); font-size: var(--text-meta); }
-.comp-approval, .comp-approval-default { flex: none; color: var(--fg-1); }
-.comp-approval { min-height: var(--touch); max-width: 50%; padding-inline: var(--s-4); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); background: var(--g-2); font: inherit; }
+.comp-approval, .comp-approval-default { color: var(--fg-1); }
+.comp-approval-default { flex: none; }
+.comp-approval { min-width: 0; min-height: var(--touch); max-width: 50%; padding-inline: var(--s-4); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); background: var(--g-2); font: inherit; }
 .comp-approval:disabled { opacity: 1; color: var(--fg-2); }
 @media (pointer: coarse) { .comp-approval { font-size: 16px; } }
 .comp-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -38,14 +45,14 @@
 .comp-list > .m { display: block; padding: var(--s-6) var(--s-8); }
 
 /* submitted messages wait above the box, in send order */
-.comp-queue { padding: 0; list-style: none; width: min(var(--reading), calc(100% - var(--s-48))); margin: 0 auto var(--s-8); border-top: var(--rule) solid var(--line); }
+.comp-queue { padding: 0; list-style: none; margin-block: 0 var(--s-8); border-top: var(--rule) solid var(--line); }
 .comp-queue li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-8); min-height: var(--control); padding-block: var(--s-4); border-bottom: var(--rule) solid var(--line); font-size: var(--text-label); }
 .comp-queue .q-label { flex: none; width: var(--wait-label); color: var(--fg-3); font-size: var(--text-meta); }
 .comp-queue [data-failed] .q-label { color: var(--fg-0); }
 .comp-queue .q-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-1); }
 .comp-queue .q-why { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; padding-inline-start: calc(var(--wait-label) + var(--s-8)); color: var(--fg-2); font-size: var(--text-meta); }
 /* a command's output: a bounded block above the box, so the box keeps its place at the bottom */
-.comp-note { display: flex; align-items: flex-start; gap: var(--s-8); width: min(var(--reading), calc(100% - var(--s-48))); margin: 0 auto var(--s-8); padding: var(--s-6) var(--s-6) var(--s-6) var(--s-14); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); background: var(--g-1); }
+.comp-note { display: flex; align-items: flex-start; gap: var(--s-8); margin-block: 0 var(--s-8); padding: var(--s-6) var(--s-6) var(--s-6) var(--s-14); border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); background: var(--g-1); }
 .comp-note pre { flex: 1; min-width: 0; max-height: 24dvh; overflow: auto; margin: 0; padding-block: var(--s-4); color: var(--fg-2); font: var(--text-meta)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .comp-note[data-problem] pre { color: var(--fg-0); }
 .comp-note .ib { flex: none; color: var(--fg-2); }
@@ -54,7 +61,6 @@
   .comp-list [role="option"]:hover { background: var(--hover); }
 }
 @media (max-width: 53rem) {
-  .comp, .comp-queue, .comp-note { width: calc(100% - var(--s-16) * 2); }
   .comp textarea, .comp-vim { font-size: var(--text-input); }
   .comp-wrap { padding-bottom: var(--s-8); }
   /* narrow screens are touch screens: every composer target is at least 40px */
