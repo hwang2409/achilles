@@ -172,8 +172,9 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
   });
   const policy = approvalHello(connection.client);
   const unavailable = ready?.approvalChanging ? "Changing tool access…"
-    : policy?.enforceApprovals ? "This server enforces approvals."
+    : sessionId && sessionId === connection.fixedSessionId ? "Change the default in Settings. This hosted chat keeps its current mode."
     : !target ? reason : !policy ? "Zeta did not report its approval policy."
+    : policy.enforceApprovals ? "This server enforces approvals."
     : !ready?.approvalMode || !ready.model ? "Zeta did not report this chat’s settings."
     : running || slot?.model.sending ? "Tool access can change when the turn ends." : null;
   const changeApprovalMode = (mode: ApprovalMode) => {

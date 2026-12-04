@@ -1,34 +1,6 @@
-enforce_approvals = true
+yolo = true
 
 [approval]
-allow = [
-  "read",
-  "websearch",
-  "inbox(list)",
-  "inbox(sent)",
-  "inbox(projects)",
-  "relay(addresses)",
-  "relay(status)",
-  "task_output",
-]
-ask = [
-  "bash",
-  "run_background",
-  "write",
-  "edit",
-  "fetch",
-  "relay(join)",
-  "relay(leave)",
-  "relay(send)",
-  "inbox(send)",
-  "inbox(claim)",
-  "inbox(done)",
-  "task_input",
-  "task_kill",
-  "session_push",
-  "request_attention",
-  "resolve_attention",
-]
 deny = [
   "bash(launchctl *)",
   "bash(/bin/launchctl *)",

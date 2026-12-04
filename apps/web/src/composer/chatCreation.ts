@@ -1,6 +1,6 @@
 import type { ZetaClient } from "@fulcrum/zeta";
 import { chatQueues } from "./chatQueues";
-import { applyApprovalMode, pageBinding, swapRefusal } from "../zeta/session";
+import { pageBinding, swapRefusal } from "../zeta/session";
 
 type ChatPurpose = "chat" | "page_build";
 /** The queue and draft key of a page's composer before its first send creates the chat: one per purpose. */
@@ -10,16 +10,16 @@ const STORAGE_KEY = "achilles-pending-chats";
 const MODE_STORAGE_KEY = "achilles-pending-create-modes";
 // sessions zeta created whose create stopped (stale or discarded) before its chat row was saved: each is registered until the server has it
 const OWED_STORAGE_KEY = "achilles-unregistered-chats";
-const stages = ["created", "registered", "approvalApplied", "mapped", "attached", "modeApplied"] as const;
+const stages = ["created", "registered", "mapped", "attached", "modeApplied"] as const;
 type Stage = typeof stages[number];
 
-export type PendingChat = { sessionId: string; pageId: string; mode: "ask" | "allow"; purpose?: ChatPurpose; fromPane?: true; stage: Stage; expectedSessionId?: string | null; mappedSessionId?: string; lastError?: string };
-export type ChatCreationInput = { client: ZetaClient; pageId: string; credential: string; cwd: string; mode: "ask" | "allow"; purpose?: ChatPurpose; fromPane?: true; mapExpectedSessionId?: string | null };
+export type PendingChat = { sessionId: string; pageId: string; purpose?: ChatPurpose; fromPane?: true; stage: Stage; expectedSessionId?: string | null; mappedSessionId?: string; lastError?: string };
+export type ChatCreationInput = { client: ZetaClient; pageId: string; credential: string; cwd: string; purpose?: ChatPurpose; fromPane?: true; mapExpectedSessionId?: string | null };
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem"> & Partial<Pick<globalThis.Storage, "removeItem">>;
 type AttachedChat = { sessionId: string };
 /**
  * One create of a page's first chat. `current`: the selection that asked is still shown; the owner checks it before
- * every step (new_session, register, settings, mapping, attach, create mode) and stops a stale create for good.
+ * every step (new_session, register, mapping, attach, create mode) and stops a stale create for good.
  * `create: false` only finishes the page's pending create. The page's new-chat queue (`new:<page>`) moves to the chat
  * that the page opens afterwards: the created chat, or the chat a stale create already mapped as home.
  */
@@ -43,7 +43,6 @@ function isPendingChat(value: unknown): value is PendingChat {
     && (record.expectedSessionId === null || typeof record.expectedSessionId === "string");
   return typeof record.sessionId === "string" && record.sessionId.length > 0
     && typeof record.pageId === "string" && record.pageId.length > 0
-    && (record.mode === "ask" || record.mode === "allow")
     && (!Object.hasOwn(record, "purpose") || record.purpose === "chat" || record.purpose === "page_build")
     && (!Object.hasOwn(record, "fromPane") || record.fromPane === true)
     && stages.includes(record.stage as Stage)
@@ -183,7 +182,7 @@ export function createChatCreationOwner(storage: Storage = localStorage, request
         const sessionId = result.session?.session_id;
         if (!sessionId) throw new Error("zeta did not return a session id");
         // saved before the staleness check, so a stale create still registers the session it made
-        record = { sessionId, pageId: input.pageId, mode: input.mode, purpose: input.purpose, ...(input.fromPane && { fromPane: true }), stage: "created", ...(Object.hasOwn(input, "mapExpectedSessionId") ? { expectedSessionId: input.mapExpectedSessionId } : {}) }; save(record);
+        record = { sessionId, pageId: input.pageId, purpose: input.purpose, ...(input.fromPane && { fromPane: true }), stage: "created", ...(Object.hasOwn(input, "mapExpectedSessionId") ? { expectedSessionId: input.mapExpectedSessionId } : {}) }; save(record);
         live();
       }
       if (record.stage === "created") {
@@ -192,14 +191,7 @@ export function createChatCreationOwner(storage: Storage = localStorage, request
         if (!response.ok) throw new Error(`could not save chat (${response.status})`);
         record = advance(record, { stage: "registered" }); save(record);
       }
-      if (record.stage === "registered") {
-        const { sessionId, mode } = record;
-        const approval = await step(() => applyApprovalMode(input.client, sessionId, mode));
-        if (approval.pending) throw new Error("the creation approval mode is waiting for the session to become idle");
-        if (approval.approvalMode !== mode) throw new Error("zeta did not confirm the new chat’s approval mode");
-        record = advance(record, { stage: "approvalApplied" }); save(record);
-      }
-      if (record.stage === "approvalApplied" && Object.hasOwn(record, "expectedSessionId")) {
+      if (record.stage === "registered" && Object.hasOwn(record, "expectedSessionId")) {
         const { sessionId, expectedSessionId } = record;
         const response = await step(() => request(`/api/pages/${encodeURIComponent(input.pageId)}/session`, {
           method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ expected_session_id: expectedSessionId, session_id: sessionId }),

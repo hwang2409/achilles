@@ -265,7 +265,7 @@ test("a child failure stops both groups, but leaves a foreign group running", as
   });
 }, 20_000);
 
-for (const policy of [null, "bad TOML = [", "enforce_approvals = false"]) {
+for (const policy of [null, "bad TOML = [", "yolo = false"]) {
   test(`hosted refuses missing or invalid policy: ${policy}`, async () => {
     await fixture(async f => {
       const path = join(f.release, "config/hosted-settings.toml");

@@ -1,7 +1,7 @@
 import type { ZetaClient } from "@fulcrum/zeta";
 import { cutTitle, type ActiveChatOwner, type ActiveChatSnapshot } from "../chat/activeChatOwner";
 import { shellFetch } from "../shell";
-import { approvalHello, supportsFeature, supportsRequest, type Connection, type ConnectionState } from "../zeta/connection";
+import { supportsFeature, supportsRequest, type Connection, type ConnectionState } from "../zeta/connection";
 import { deliverChatMessage, steerDropReason, TurnEndedUnreadError } from "../zeta/message";
 import { patchChat } from "../zeta/rowState";
 import { createChatCreationOwner, newChatKey } from "./chatCreation";
@@ -134,8 +134,6 @@ export function mountComposer(
       createdId = resumed;
       return await attachTo(client, resumed);
     }
-    const policy = approvalHello(client);
-    if (!policy) throw new Error("zeta did not report the tool access default for new chats");
     const signal = lifetime.signal;
     const url = `/api/pages/${encodeURIComponent(pageId)}`;
     const read = async <T,>(path: string): Promise<T> => {
@@ -153,7 +151,7 @@ export function mountComposer(
       if (!empty() || !current() || controller() !== client) throw new Error("the chat changed before it could be created");
     }
     const attached = await creation.ensure({
-      input: { client, pageId, credential, cwd: page.workspace, mode: policy.defaultMode, purpose, ...(fromPane && { fromPane }),
+      input: { client, pageId, credential, cwd: page.workspace, purpose, ...(fromPane && { fromPane }),
         // An empty selection can mean the mapped session is controlled elsewhere. Never replace that mapping. A build chat maps nothing.
         ...(page.zeta_session_id === null && !purpose ? { mapExpectedSessionId: null } : {}), },
       current,
