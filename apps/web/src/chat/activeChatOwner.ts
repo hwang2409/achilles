@@ -1,13 +1,13 @@
 import type { SessionLease, ZetaClient } from "@fulcrum/zeta";
 import { shellFetch } from "../shell";
-import { supportsFeature, supportsRequest, type Connection } from "../zeta/connection";
+import { approvalHello, isApprovalMode, supportsFeature, supportsRequest, type ApprovalMode, type Connection } from "../zeta/connection";
 import { holdAttached, reclaimHeld, refreshParked } from "../zeta/parked";
 import { patchChat, writeRowState, type RowState } from "../zeta/rowState";
-import { ChatBusyError, CONTROLLED_RETRIES, loadSession, openHomeSession, pageBinding, ParkedLimitError, SessionControlledError, SessionNotFoundError, TooManyChatsError } from "../zeta/session";
+import { applyApprovalMode, ChatBusyError, CONTROLLED_RETRIES, loadSession, openHomeSession, pageBinding, ParkedLimitError, readSessionSettings, SessionControlledError, SessionNotFoundError, TooManyChatsError } from "../zeta/session";
 import { createTurnEndOwner, whenTurnEnds } from "../zeta/turnEnd";
 import { findChatRow, paneChatRows, type ChatRow } from "./chatRows";
 
-type Page = { id: string; zeta_session_id: string | null; workspace: string; approval_mode?: string | null };
+type Page = { id: string; zeta_session_id: string | null; workspace: string };
 // a chat tab names only its session: the owner finds its page. `fresh`: a new chat, so attach none of the page's chats.
 type Target = { pageKey: string; sessionId?: string | null; fresh?: true } | { pageKey?: undefined; sessionId: string; fresh?: undefined };
 // a session names one chat whatever page key came with it, so a tab that names the chat a new-chat send created keeps it attached
@@ -16,8 +16,8 @@ const sameTarget = (a: Target | null, b: Target | null) =>
 type Ready = {
   phase: "ready"; pageId: string; sessionId: string; store: SessionLease["store"];
   access: "controller" | "observer" | "controlled_elsewhere";
-  canWrite: boolean; rebind: boolean; pendingApprovalMode: string | null;
-  approvalMode?: string | null; settingsUnknown: boolean; model: string | null; cwd: string | null;
+  canWrite: boolean; rebind: boolean; approvalChanging?: boolean;
+  approvalMode: ApprovalMode | null; model: string | null; cwd: string | null;
   title: string; autoTitle: string; sent: boolean;
 };
 export type ActiveChatSnapshot =
@@ -57,9 +57,9 @@ async function openFixedInteraction(socket: ZetaClient, id: string, signal: Abor
   throw new Error("this zeta did not grant interaction for the hosted chat.");
 }
 
-type SessionSettings = { name: string | null; approvalMode?: string | null; model: string | null; pending: boolean; rebind: boolean; cwd: string | null };
-const rowSettings = (row: ChatRow | null, mode: string | null): SessionSettings => ({
-  name: row?.title ?? row?.first_title ?? null, approvalMode: mode, model: null, pending: false, rebind: false, cwd: null,
+type SessionSettings = { name: string | null; rebind: boolean; cwd: string | null } & Awaited<ReturnType<typeof readSessionSettings>>;
+const rowSettings = (row: ChatRow | null): SessionSettings => ({
+  name: row?.title ?? row?.first_title ?? null, rebind: false, cwd: null, approvalMode: null, model: null,
 });
 
 /** One per tab/connection. The caller selects (or clears) a target and disposes the owner, not the shared connection. */
@@ -83,7 +83,7 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
     for (const listener of [...listeners]) listener();
   };
   const release = () => { retained?.lease.release(); retained = null; };
-  const previous = () => { const ready = retained?.ready ?? stale; return ready ? { ...ready, canWrite: false } : null; };
+  const previous = () => { const ready = retained?.ready ?? stale; return ready ? { ...ready, canWrite: false, approvalChanging: false } : null; };
   const lose = () => { stale = retained?.ready ?? stale; release(); };
   const cancel = () => {
     attempt?.abort(); attempt = null;
@@ -123,7 +123,7 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
       }
       return pending.lease;
     };
-    const retain = (page: Page, id: string, lease: SessionLease, row: ChatRow | null, access: Ready["access"], session: SessionSettings, settingsUnknown: boolean) => {
+    const retain = (page: Page, id: string, lease: SessionLease, row: ChatRow | null, access: Ready["access"], session: SessionSettings) => {
       const userTitled = Boolean(row?.titled_by_user);
       const historyTitle = row && !userTitled && !(row.message_sent && (row.title || row.first_title)) ? cutTitle(firstUserText(lease.store)) : "";
       const autoTitle = session.name?.trim() || (userTitled ? "" : row?.title?.trim()) || row?.first_title?.trim() || historyTitle || "new chat";
@@ -131,9 +131,9 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
       const controlled = access === "controller";
       const ready: Ready = {
         phase: "ready", pageId: page.id, sessionId: id, store: lease.store, access, title, autoTitle,
-        sent: row?.message_sent ?? false, cwd: session.cwd, model: session.model, settingsUnknown,
-        rebind: session.rebind, approvalMode: session.approvalMode, pendingApprovalMode: session.pending ? "ask" : null,
-        canWrite: controlled && !session.rebind && !session.pending,
+        sent: row?.message_sent ?? false, cwd: session.cwd, model: session.model,
+        rebind: session.rebind, approvalMode: session.approvalMode,
+        canWrite: controlled && !session.rebind,
       };
       const opened = retained = { lease, ready, lastState: row?.last_state };
       stale = null;
@@ -148,14 +148,16 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         finish({ phase: "missing", pageId: page.id, sessionId: target.sessionId });
         return;
       }
-      const serverMode = page.approval_mode ?? null;
+      const observedSettings = (id: string) => readSessionSettings(socket, id).catch(() => ({ approvalMode: null, model: null }));
       if (fixedId) {
         signal.throwIfAborted();
         const id = fixedId;
         const lease = await openLease(page, id, () => openFixedInteraction(socket, id, signal));
         if (!lease) return;
         signal.throwIfAborted();
-        publish(retain(page, id, lease, selected, "controller", rowSettings(selected, serverMode), true).opened.ready);
+        const settings = await observedSettings(id);
+        signal.throwIfAborted();
+        publish(retain(page, id, lease, selected, "controller", { ...rowSettings(selected), ...settings }).opened.ready);
         return;
       }
       const pane = target.sessionId || target.fresh ? [] : await paneChatRows(fetcher, page, signal);
@@ -178,9 +180,9 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         const row = selected ?? pane.find((chat) => chat.session_id === id) ?? null;
         signal.throwIfAborted();
         let access: Ready["access"] = writer ? "controller" : "observer";
-        let session = rowSettings(row, serverMode);
+        let session = rowSettings(row);
         if (auth !== null) {
-          try { session = await openHomeSession(socket, id, auth, page.workspace, serverMode, current, target.sessionId ? retries : 0); }
+          try { session = await openHomeSession(socket, id, auth, page.workspace, current, target.sessionId ? retries : 0); }
           catch (error) {
             if (error instanceof SessionNotFoundError) {
               if (!target.sessionId) continue;
@@ -200,28 +202,23 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
           continue;
         }
         signal.throwIfAborted();
-        let settingsUnknown = access === "controlled_elsewhere";
-        if (access === "observer") {
-          const observed = await socket.request("session_settings", { session_id: id }).catch(() => null) as { model?: string; approval_mode?: string | null } | null;
+        if (access !== "controller") {
+          session = { ...session, ...await observedSettings(id) };
           signal.throwIfAborted();
-          settingsUnknown = observed === null;
-          session = { ...session, approvalMode: serverMode === "ask" ? "ask" : observed?.approval_mode ?? serverMode, model: observed?.model ?? null };
         }
-        const { opened, userTitled, historyTitle } = retain(page, id, lease, row, access, session, settingsUnknown);
+        const { opened, userTitled, historyTitle } = retain(page, id, lease, row, access, session);
         const { ready } = opened;
         if (access === "controller") {
           if (historyTitle) void patchChat(id, { first_message: historyTitle }, fetcher).catch(() => {});
           if (!userTitled && session.name?.trim() && session.name.trim() !== row?.title?.trim()) void patchChat(id, { title: ready.title }, fetcher).catch(() => {});
           holdAttached(id);
           void refreshParked(socket).catch(() => {});
-          if (auth !== null && (ready.rebind || ready.pendingApprovalMode)) {
+          if (auth !== null && ready.rebind) {
             const work = createTurnEndOwner({
               client: socket, sessionId: id, binding: pageBinding(auth, page.workspace), clock,
-              work: { rebind: ready.rebind, approvalMode: ready.pendingApprovalMode },
-              settled(update) {
+              settled() {
                 if (!current()) return;
-                const next = { ...opened.ready, ...update };
-                opened.ready = { ...next, canWrite: !next.rebind && !next.pendingApprovalMode };
+                opened.ready = { ...opened.ready, rebind: false, canWrite: true };
                 publish(opened.ready);
               },
               failed(error) { if (current()) { cancel(); finish({ phase: "error", error: attachmentError(error, true), sessionId: id }); } },
@@ -290,7 +287,34 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
     lose();
     if (wanted) start(CONTROLLED_RETRIES);
   });
+  const controls = (socket: ZetaClient) => connection.client === socket && connection.state.phase === "connected" && connection.state.authority === "controller";
   return {
+    async setApprovalMode(sessionId: string, mode: ApprovalMode) {
+      const chat = retained;
+      const socket = client;
+      const policy = approvalHello(socket);
+      if (!isApprovalMode(mode) || !chat || !socket || !controls(socket) || snapshot !== chat.ready ||
+          chat.ready.sessionId !== sessionId || !chat.ready.canWrite || chat.ready.access !== "controller" ||
+          !chat.ready.approvalMode || !chat.ready.model || !policy || policy.enforceApprovals || chat.ready.approvalChanging) {
+        throw new Error("tool access cannot change for this chat right now");
+      }
+      const running = () => chat.ready.store.getState().turn === "running";
+      const busy = "tool access can change when the turn ends";
+      if (running()) throw new Error(busy);
+      const current = () => retained === chat && snapshot === chat.ready && controls(socket);
+      const show = (update: Partial<Ready>) => { chat.ready = { ...chat.ready, ...update }; publish(chat.ready); };
+      show({ approvalChanging: true });
+      try {
+        const result = await applyApprovalMode(socket, sessionId, mode, () => current() && !running());
+        if (!current()) return;
+        if (!result.approvalMode) throw new Error("zeta did not confirm this chat’s tool access");
+        show({ approvalMode: result.approvalMode, model: result.model });
+        if (result.pending) throw new Error(busy);
+        if (result.approvalMode !== mode) throw new Error("zeta did not change this chat’s tool access");
+      } finally {
+        if (current()) show({ approvalChanging: false });
+      }
+    },
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     select(target: Target | null) {

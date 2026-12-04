@@ -180,12 +180,11 @@ async function selectedModel(owner: ProcessOwner, zeta: string, sourceHome: stri
   const provider = result.stdout.trim(); if (namedProvider && namedProvider !== provider) throw new Error(`model ${model} belongs to ${provider}, not ${namedProvider}`);
   return { provider, model };
 }
-// `approval`: the task's approval mode, which achilles serve gives the page, so the browser's chat asks like a user's
-function childEnvironment(root: string, accountHome: string, ollamaBaseUrl?: string, approval?: string) {
+function childEnvironment(root: string, accountHome: string, ollamaBaseUrl?: string) {
   const env: NodeJS.ProcessEnv = {};
   // page builds run in docker: achilles serve must use the daemon the fixture setup used
   for (const key of ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR", "NO_PROXY", "ACHILLES_DOCKER_HOST", "DOCKER_HOST", "DOCKER_CONTEXT"]) if (Bun.env[key]) env[key] = Bun.env[key];
-  return { ...dockerEnv(env), ACHILLES_HOME: join(root, "achilles-home"), ACHILLES_ZETA_DISCOVERY: join(root, "zeta-home/run/serve.ws.json"), ZETA_HOME: join(root, "zeta-home"), ZETA_ACCOUNT_HOME: accountHome, ZETA_ANTHROPIC_OAUTH_COMPAT: "1", ...(ollamaBaseUrl ? { ZETA_OLLAMA_BASE_URL: ollamaBaseUrl } : {}), ...(approval ? { ACHILLES_APPROVAL: approval } : {}) };
+  return { ...dockerEnv(env), ACHILLES_HOME: join(root, "achilles-home"), ACHILLES_ZETA_DISCOVERY: join(root, "zeta-home/run/serve.ws.json"), ZETA_HOME: join(root, "zeta-home"), ZETA_ACCOUNT_HOME: accountHome, ZETA_ANTHROPIC_OAUTH_COMPAT: "1", ...(ollamaBaseUrl ? { ZETA_OLLAMA_BASE_URL: ollamaBaseUrl } : {}) };
 }
 async function prepareTargetWeb(owner: ProcessOwner, achillesDir: string) {
   const cache = join(achillesDir, ".cache", "fulcrum");
@@ -271,7 +270,7 @@ async function startAttempt(config: EvalStackConfig, owner: ProcessOwner, root: 
   await Bun.write(join(root, "zeta-home/settings.toml"), "[memory]\nauto = false\n[inbox]\nenabled = false\n");
   const achillesPort = await freePort(); const zetaPort = await freePort(new Set([achillesPort]));
   await Bun.write(join(root, "zeta-home/mcp.json"), JSON.stringify({ servers: { achilles: { transport: "streamable-http", url: `http://127.0.0.1:${achillesPort}/mcp/` } } }));
-  const env = childEnvironment(root, accountHome, config.ollamaBaseUrl, config.approval);
+  const env = childEnvironment(root, accountHome, config.ollamaBaseUrl);
   const achillesOrigin = `http://127.0.0.1:${achillesPort}`; const zetaOrigin = `ws://127.0.0.1:${zetaPort}`; let closing: Promise<CleanupProof> | undefined; let stack: EvalStack | undefined; let lostPort: number | undefined;
   const close = () => closing ??= (async () => {
     const discoveryPath = join(root, "zeta-home/run/serve.ws.json"); let discoveryPid = 0;
@@ -295,7 +294,7 @@ async function startAttempt(config: EvalStackConfig, owner: ProcessOwner, root: 
     const pagesRoot = join(root, "achilles-home/pages");
     progress("zeta pages project"); const registered = await owner.run("uv", ["run", "--project", zeta, "zeta", "project", "init", pagesRoot, "--name", PAGES_PROJECT, "--scope", "directory"], pagesRoot, 120_000, undefined, zetaEnv(env, { tempRoot: root }));
     if (registered.exitCode) throw new Error(`zeta project init ${pagesRoot} failed: ${registered.stderr.trim()}`);
-    const spawnZeta = () => { const zetaLog = openSync(join(root, "zeta-home/serve.log"), "a"); const child = owner.spawn("uv", ["run", "--project", zeta, "zeta", "--yolo", "--max-turns", String(config.maxTurns ?? DEFAULT_MAX_TURNS), "serve", "--ws", String(zetaPort), "--ws-origin", achillesOrigin, "--provider", selected.provider, "--model", selected.model, ...toolArgs, "--cwd", pagesRoot, "--no-auto-memory"], { cwd: pagesRoot, env: zetaEnv(env, { tempRoot: root }), stdio: ["ignore", zetaLog, zetaLog] }); closeSync(zetaLog); return child; };
+    const spawnZeta = () => { const zetaLog = openSync(join(root, "zeta-home/serve.log"), "a"); const child = owner.spawn("uv", ["run", "--project", zeta, "zeta", ...(config.approval === "ask" ? [] : ["--yolo"]), "--max-turns", String(config.maxTurns ?? DEFAULT_MAX_TURNS), "serve", "--ws", String(zetaPort), "--ws-origin", achillesOrigin, "--provider", selected.provider, "--model", selected.model, ...toolArgs, "--cwd", pagesRoot, "--no-auto-memory"], { cwd: pagesRoot, env: zetaEnv(env, { tempRoot: root }), stdio: ["ignore", zetaLog, zetaLog] }); closeSync(zetaLog); return child; };
     progress("zeta serve"); let zetaProcess = spawnZeta();
     const discovery = await waitForDiscovery(owner, root, zetaProcess, config.signal);
     await assertServeAtPagesRoot(JSON.parse(await readFile(join(root, "zeta-home/run/serve.ws.json"), "utf8")));

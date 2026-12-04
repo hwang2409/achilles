@@ -115,7 +115,6 @@ try {
     ZETA_PROOF_RELEASE_DIR: release,
     ACHILLES_ZETA_DISCOVERY: ownDiscovery,
     ACHILLES_ZETA_HOME: zetaHome,
-    ACHILLES_APPROVAL: "ask",
   };
   // the launcher's serve in the pages root reads its chats by id (own temp homes; short: zeta's unix socket path)
   await journey("serve cwd reads chats by id", () => gateServeCwd(zeta, (args, serveEnv, serveCwd) => start(args[0]!, args.slice(1), serveEnv, serveCwd), async (child) => {

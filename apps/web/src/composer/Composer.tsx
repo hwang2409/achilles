@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { Button } from "../layout/Button";
 import { Icon } from "../layout/Icon";
+import { approvalLabel, isApprovalMode, type ApprovalMode } from "../zeta/connection";
 import { composerStatus, enterAction, inFlight, MAYBE_SENT_HINT, MAYBE_SENT_LABEL, shownQueue, submitAction, type ComposerModel, type QueuedMessage } from "./composer-machine";
 import type { ComposerDelivery } from "./composerDelivery";
 import type { completionSource } from "./completionSource";
@@ -16,12 +17,13 @@ export type ComposerKeys = { enterSends: boolean; vim: boolean };
 
 /**
  * The chat's one message box. `slot` is null while the chat opens; `reason` says why this tab cannot send now (it shows
- * only while the slot is read-only); `locked`: another tab or app controls the chat, so the draft and images are read-only; `meta` is the quiet line under the box (the model); `note` is a command's output, shown above the box until `closeNote`
+ * only while the slot is read-only); `locked`: another tab or app controls the chat, so the draft and images are read-only; `meta` is the model; `approval` is the confirmed tool access in the same row. `note` is output or an error shown above the box until `closeNote`
  * (its close button, Esc, or the next send).
  * Every action stays focusable: an unavailable one says why instead of disappearing.
  */
-export function Composer({ slot, draft, reason, locked, meta, note, closeNote = () => {}, keys, label = "Message zeta", autoFocus = false }: {
+export function Composer({ slot, draft, reason, locked, meta, approval, note, closeNote = () => {}, keys, label = "Message zeta", autoFocus = false }: {
   slot: ComposerSlot | null; draft: string; reason: string | null; locked: boolean; meta: string | null;
+  approval?: { mode: ApprovalMode | null } | { mode: ApprovalMode | null; unavailable: string | null; change: (mode: ApprovalMode) => void };
   note: { text: string; problem?: boolean } | null; closeNote?: () => void; keys: ComposerKeys; label?: string;
   /** focus the box once, when it first takes typing (it is read-only while the chat opens) */
   autoFocus?: boolean;
@@ -68,7 +70,7 @@ export function Composer({ slot, draft, reason, locked, meta, note, closeNote = 
   const why = readOnly ? reason ?? "this chat is opening" : null;
   const sendLabel = queues ? "Queue message" : running ? "Steer the running turn" : "Send message";
   const sendWhy = why ?? (action ? null : "type a message first");
-  const shown = why ?? (status.text || (keys.vim ? vimMode.note ?? `vim · ${vimMode.mode}` : ""));
+  const shown = why ?? (status.text || (running && approval && "change" in approval ? approval.unavailable : null) || (keys.vim ? vimMode.note ?? `vim · ${vimMode.mode}` : ""));
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.onKeyDown(event) || paths.onKeyDown(event)) return;
@@ -104,9 +106,9 @@ export function Composer({ slot, draft, reason, locked, meta, note, closeNote = 
     focusBox();
   }}>
     {model && delivery && <Queue model={model} delivery={delivery} focus={focusBox} why={why} />}
-    {note && <section className="comp-note" data-problem={note.problem || undefined} aria-label="Command output">
+    {note && <section className="comp-note" data-problem={note.problem || undefined} aria-label={note.problem ? "Composer error" : "Command output"}>
       <pre role={note.problem ? "alert" : "status"}>{note.text}</pre>
-      <Button className="ib" aria-label="Close command output" title="Close (Esc)" onClick={() => { closeNote(); focusBox(); }}><Icon small name="x" /></Button>
+      <Button className="ib" aria-label={note.problem ? "Close error" : "Close command output"} title="Close (Esc)" onClick={() => { closeNote(); focusBox(); }}><Icon small name="x" /></Button>
     </section>}
     <form className="comp" aria-label="Message composer" data-state={model?.state ?? "opening"} aria-busy={model?.sending || model?.stopping || undefined}
       onSubmit={(event) => { event.preventDefault(); focusBox(); submit(); }}
@@ -130,6 +132,17 @@ export function Composer({ slot, draft, reason, locked, meta, note, closeNote = 
         onMouseUp={(event) => { slash.caretMoved(); paths.sync(event.currentTarget); }}
         onBlur={paths.close} />}
       <div className="comp-meta">
+        {approval && ("change" in approval ? <>
+          <select className="comp-approval" aria-label="Tool access for this chat" value={approval.mode ?? ""}
+            disabled={!!approval.unavailable} title={approval.unavailable ?? "Tool access for this chat"}
+            aria-describedby={approval.unavailable ? `${id}-approval` : undefined}
+            onChange={(event) => { if (isApprovalMode(event.target.value)) approval.change(event.target.value); }}>
+            {!approval.mode && <option value="">Tool access unknown</option>}
+            <option value="allow">{approvalLabel("allow")}</option>
+            <option value="ask">{approvalLabel("ask")}</option>
+          </select>
+          {approval.unavailable && <span className="sr-only" id={`${id}-approval`}>{approval.unavailable}</span>}
+        </> : <span className="comp-approval-default">{approval.mode ? `New chat · ${approvalLabel(approval.mode)}` : "Tool access unknown"}</span>)}
         <span id={`${id}-status`} className="comp-status" data-problem={status.problem && !why || undefined} role={status.problem && !why ? "alert" : "status"}>{shown || meta}<span className="sr-only">{paths.note}</span></span>
         <input ref={files} type="file" accept="image/*" multiple hidden tabIndex={-1} onChange={(event) => { addFiles([...event.target.files ?? []]); event.target.value = ""; }} />
         <Button className="ib" aria-label="Attach images" title={draftReadOnly ? why ?? undefined : "Attach images"} aria-disabled={draftReadOnly || undefined} aria-describedby={why ? `${id}-status` : undefined}

@@ -14,7 +14,7 @@ import { useWrite } from "../pages/PagePanel";
 import { archivedOn } from "../pages/PageView";
 import type { BuiltPage } from "../pages/buildActivity";
 import { createApprovalDecider } from "../zeta/approvals";
-import type { Connection } from "../zeta/connection";
+import { approvalHello, type ApprovalMode, type Connection } from "../zeta/connection";
 import type { ActiveChatOwner, ActiveChatSnapshot } from "./activeChatOwner";
 import type { ApiChat } from "./chatCatalogOwner";
 import { ApprovalContext, type Approvals } from "./ApprovalActions";
@@ -39,7 +39,6 @@ function writeReason(view: ConnectionView, chat: ActiveChatSnapshot, ready: Read
   if (view.problem) return view.word;
   if (access?.reason === "controlled_elsewhere") return "read-only · this chat is open in another tab or app";
   if (ready?.rebind) return "page tools refresh when the turn ends";
-  if (ready?.pendingApprovalMode) return "the approval setting changes when the turn ends";
   if (ready && chat.phase === "ready" && !ready.canWrite) return "read-only";
   if (chat.phase === "missing") return chat.otherProject ? "read-only · this chat belongs to another project" : "read-only · this chat no longer exists";
   if (chat.phase === "error") return "this chat is not open";
@@ -155,6 +154,22 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
     live: (asked) => { const now = writer?.(); return now?.client === asked && now.chat.sessionId === ready.sessionId; },
   } : null, [authId, ready?.sessionId, writer, target?.client, reason]);
 
+  const running = useSyncExternalStore(ready?.store.subscribe ?? noSubscribe, () => ready?.store.getState().turn === "running");
+  const policy = approvalHello(connection.client);
+  const unavailable = ready?.approvalChanging ? "Changing tool access…"
+    : !target ? reason : !policy ? "Zeta did not report its approval policy."
+    : policy.enforceApprovals ? "This server enforces approvals."
+    : !ready?.approvalMode || !ready.model ? "Zeta did not report this chat’s settings."
+    : running || slot?.model.sending ? "Tool access can change when the turn ends." : null;
+  const changeApprovalMode = (mode: ApprovalMode) => {
+    if (!ready || unavailable) return;
+    const run = ++commandRun.current;
+    setNote(null);
+    void owner.setApprovalMode(ready.sessionId, mode).catch((error: unknown) => {
+      if (run === commandRun.current) setNote({ text: error instanceof Error ? error.message : String(error), problem: true });
+    });
+  };
+
   // a build's Try again sends its request as a new message, only while the box is empty and nothing else waits to send
   const idle = slot && access?.deliveryWritable && !slot.model.sending && !slot.model.queue.length && !slot.model.draft.trim() ? slot : null;
   const retry = idle && ready && ((request: string) => { idle.delivery.edit(request); void idle.delivery.submit(); });
@@ -168,6 +183,8 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
       </AuthRecoveryContext.Provider>
     </ApprovalContext.Provider>
     {build && ready && <BuildReceipt pageId={ready.pageId} sessionId={ready.sessionId} store={ready.store} retry={retry} open={build} />}
-    <Composer slot={slot} draft={draftStore.get(sessionId ?? newChatKey(pageId ?? "", purpose))} reason={reason} locked={!access?.draftWritable} meta={ready?.model ?? null} note={note} closeNote={() => { commandRun.current++; setNote(null); }} keys={keys} label={label} autoFocus={autoFocus} />
+    <Composer slot={slot} draft={draftStore.get(sessionId ?? newChatKey(pageId ?? "", purpose))} reason={reason} locked={!access?.draftWritable} meta={ready?.model ?? null}
+      approval={ready ? { mode: ready.approvalMode, unavailable, change: changeApprovalMode } : { mode: sessionId === null ? policy?.defaultMode ?? null : null }}
+      note={note} closeNote={() => { commandRun.current++; setNote(null); }} keys={keys} label={label} autoFocus={autoFocus} />
   </>;
 }

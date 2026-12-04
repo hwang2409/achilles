@@ -1,8 +1,9 @@
-import { beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, spyOn, test } from "bun:test";
 import { act, renderHook } from "@testing-library/react";
 import { createRunStore, type RunEvent } from "@fulcrum/core";
 import type { ZetaClient } from "@fulcrum/zeta";
 import type { Connection, ConnectionState } from "../zeta/connection";
+import * as negotiation from "../zeta/connection";
 import { holdAttached, readHeld, parkedRows } from "../zeta/parked";
 import { teeRunEnds, TURN_END_RETRY_LIMIT } from "../zeta/turnEnd";
 import { createActiveChatOwner, cutTitle, type ActiveChatSnapshot } from "./activeChatOwner";
@@ -60,7 +61,7 @@ function connection(client: ZetaClient, authority: "observer" | "controller" = "
   } };
 }
 
-function server({ home = null, rows = [row("chat")], mode = "allow" }: { home?: string | null; rows?: Array<ReturnType<typeof row> & { titled_by_user?: boolean; first_title?: string }>; mode?: string } = {}) {
+function server({ home = null, rows = [row("chat")] }: { home?: string | null; rows?: Array<ReturnType<typeof row> & { titled_by_user?: boolean; first_title?: string }> } = {}) {
   const urls: string[] = [];
   const writes: string[] = [];
   const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -68,7 +69,7 @@ function server({ home = null, rows = [row("chat")], mode = "allow" }: { home?: 
     urls.push(url);
     if (init?.method && init.method !== "GET") writes.push(`${init.method} ${url}`);
     if (url.endsWith("/credential")) return Response.json({ credential: "synthetic-page" });
-    if (url.startsWith("/api/pages/")) return Response.json({ id: url.split("/").at(-1), zeta_session_id: url === "/api/pages/home" ? home : null, workspace: "/tmp", approval_mode: mode });
+    if (url.startsWith("/api/pages/")) return Response.json({ id: url.split("/").at(-1), zeta_session_id: url === "/api/pages/home" ? home : null, workspace: "/tmp" });
     if (url.startsWith("/api/chats?")) {
       // the server's filters: a page's rows, only those its pane made, unsent ones only when named
       const query = new URL(url, "http://achilles.test").searchParams;
@@ -264,18 +265,22 @@ test.each(["controller", "observer"] as const)("zeta's session_out_of_scope refu
 });
 
 test.each(["observer", "controlled_elsewhere"] as const)("%s joins read-only without settings or row writes", async (access) => {
-  const f = fixture({ role: access === "observer" ? "observer" : "controller", server: server({ mode: "ask" }), rpc(method, params) {
+  const f = fixture({ role: access === "observer" ? "observer" : "controller", rpc(method, params) {
     // Refusal naming another session skips the reload grace retries.
     if (method === "resume") throw refusal("session_controlled", "other");
-    if (method === "session_settings" && params.session_id !== "chat") throw new Error("unscoped setting read");
+    if (method === "session_settings") {
+      expect(params.session_id).toBe("chat");
+      if (access === "controlled_elsewhere") throw new Error("chat is not attached here");
+    }
     return DEFAULT;
   } });
   try {
     f.owner.select(explicit);
-    expect(await phase(f.owner, "ready")).toMatchObject({ sessionId: "chat", canWrite: false, access, settingsUnknown: access !== "observer", model: access === "observer" ? "offline" : null, approvalMode: "ask" });
+    expect(await phase(f.owner, "ready")).toMatchObject({ sessionId: "chat", canWrite: false, access, model: access === "observer" ? "offline" : null, approvalMode: access === "observer" ? "allow" : null });
+    await expect(f.owner.setApprovalMode("chat", "ask")).rejects.toThrow("cannot change");
     f.owner.recordLastState("chat", "running");
     expect(f.writes).toEqual([]);
-    expect(f.methods()).toEqual(access === "observer" ? ["session_history_and_subscribe", "status", "session_settings"] : ["resume", "session_history_and_subscribe", "status"]);
+    expect(f.methods()).toEqual(access === "observer" ? ["session_history_and_subscribe", "status", "session_settings"] : ["resume", "session_history_and_subscribe", "status", "session_settings"]);
     if (access === "observer") expect(f.urls.some((url) => url.endsWith("/credential"))).toBe(false);
     expect(readHeld()).toEqual({ attached: null, parked: [] });
   } finally { f.owner.dispose(); }
@@ -339,18 +344,15 @@ test("reload during approval binds page tools before the history join", async ()
   } finally { f.owner.dispose(); }
 });
 
-test("a deferred rebind and forced ask mode wait for idle, including bounded server-busy retries", async () => {
+test("a deferred rebind waits for idle, including bounded server-busy retries", async () => {
   const clock = new ManualClock();
   let idleNow = false;
   let permitResume = false;
-  let mode = "allow";
-  const f = fixture({ features: [], server: server({ mode: "ask" }), clock, rpc(method, params) {
+  const f = fixture({ features: [], clock, rpc(method, params) {
     const status = { ...idle, state: idleNow ? "idle" : "running", session: { session_id: "chat" } };
     if (method === "status") return status;
     if (method === "session_history_and_subscribe") return joined(status);
-    if (method === "session_settings") return { model: "offline", approval_mode: mode };
     if (method === "resume" && !permitResume) throw turnRunning;
-    if (method === "set_settings") { mode = params.approval_mode!; return { model: "offline", approval_mode: mode }; }
     return DEFAULT;
   } });
   let frame!: (text: string) => void;
@@ -359,7 +361,7 @@ test("a deferred rebind and forced ask mode wait for idle, including bounded ser
   const end = () => frame(JSON.stringify({ method: "event", params: { event: "agent_end", session_id: "chat", data: {} } }));
   try {
     f.owner.select(explicit);
-    expect(await phase(f.owner, "ready")).toMatchObject({ rebind: true, pendingApprovalMode: "ask", canWrite: false });
+    expect(await phase(f.owner, "ready")).toMatchObject({ rebind: true, approvalMode: "allow", canWrite: false });
     expect(f.methods()).not.toContain("resume");
     expect(f.methods()).not.toContain("set_settings");
     await until(() => clock.timers.size === 1);
@@ -372,105 +374,63 @@ test("a deferred rebind and forced ask mode wait for idle, including bounded ser
     await until(() => clock.timers.size === 0);
     clock.advance(30_000);
     expect(f.methods().filter((method) => method === "resume")).toHaveLength(TURN_END_RETRY_LIMIT);
-    expect(mode).toBe("allow");
     permitResume = true;
     end();
     await until(() => { const state = f.owner.getSnapshot(); return state.phase === "ready" && state.canWrite; });
-    expect(f.owner.getSnapshot()).toMatchObject({ rebind: false, pendingApprovalMode: null, approvalMode: "ask", canWrite: true });
-    expect(f.requests.filter(([method]) => method === "set_settings")).toEqual([["set_settings", expect.objectContaining({ approval_mode: "ask" })]]);
+    expect(f.owner.getSnapshot()).toMatchObject({ rebind: false, approvalMode: "allow", canWrite: true });
+    expect(f.methods()).not.toContain("set_settings");
   } finally { transport.close(); f.owner.dispose(); }
 });
 
-type TurnPhase = "idle" | "setup" | "running" | "finishing";
-type Row = {
-  name: string;
-  phase: TurnPhase;
-  // zeta 461b9490 reports idle during a woken turn's setup; f858c5c1 reports running
-  setupStatus?: "idle" | "running";
-  resumeAttach?: boolean;
-  drive: (zeta: TurnZeta) => Promise<void>;
-  sets: number; // set_settings requests zeta answered with the change applied
-  refused?: number; // set_settings requests zeta refused with -32004
-};
-type TurnZeta = ReturnType<typeof turnZeta>;
-const TURN_RUNNING_ERROR = () => turnRunning;
-
-function turnZeta(row: Row) {
-  const state = { phase: row.phase, mode: "allow", sets: 0, refused: 0, refuseNext: 0, beforeJoin: null as null | (() => void) };
-  const running = () => state.phase === "running" || (state.phase === "setup" && (row.setupStatus ?? "running") === "running");
-  const status = () => ({ session: { session_id: "chat" }, state: running() ? "running" : "idle", pending_approvals: [] });
-  const make = () => ({
-    features: ["session_mcp_bindings", "session_replay_seq", ...(row.resumeAttach === false ? [] : ["resume_attach"])],
-    request: async (method: string, params?: { session_id?: string; approval_mode?: string }) => {
-      if (method === "status") return status();
-      if (method === "resume") {
-        if (state.phase !== "idle" && row.resumeAttach === false) throw TURN_RUNNING_ERROR();
-        return { session: { session_id: "chat", name: null }, attached: state.phase === "idle" ? null : "live_turn" };
-      }
-      if (method === "session_settings") return { model: "offline", approval_mode: state.mode };
-      if (method === "set_settings") {
-        if (state.phase !== "idle" || state.refuseNext > 0) { state.refuseNext = Math.max(0, state.refuseNext - 1); state.refused += 1; throw TURN_RUNNING_ERROR(); }
-        state.sets += 1; state.mode = params!.approval_mode!;
-        return { model: "offline", approval_mode: state.mode };
-      }
-      if (method === "session_history_and_subscribe") { state.beforeJoin?.(); state.beforeJoin = null; return { messages: [], next_before: null, history_validator: { end: 0, entry_id: null, repair_generation: null }, status: status() }; }
-      throw new Error(`unexpected ${method}`);
-    },
-    replay: async (_id: string, refresh: () => Promise<unknown[]>) => { await refresh(); return { store: { getState: () => ({ outline: [] }), resync() {} }, release() {} }; },
-    replayRevision: () => 1,
-    finishReplay: () => true,
-  });
-  let client = make();
-  return {
-    state,
-    get client() { return client; },
-    reconnect() { client = make(); return client; },
-    /** zeta's event frames for this chat, as they arrive on the socket */
-    async frames(...events: string[]) {
-      let deliver = (_text: string) => {};
-      teeRunEnds({ send() {}, close() {}, onMessage: (callback) => { deliver = callback; } }, () => client).onMessage(() => {});
-      for (const event of events) await act(async () => { deliver(JSON.stringify({ jsonrpc: "2.0", method: "event", params: { event, session_id: "chat" } })); });
-    },
-    /** the turn ends: zeta is idle, then sends turn_end and agent_end */
-    async end() { state.phase = "idle"; await this.frames("turn_end", "agent_end"); },
-  };
-}
-
-const turnEndRows: Row[] = [
-  { name: "normal turn end (reload during a turn, zeta without resume_attach: rebind, then the mode)", phase: "running", resumeAttach: false, sets: 1, drive: async (zeta) => { await zeta.frames("turn_start"); await zeta.end(); } },
-  { name: "turn end after a reload attached to the live turn", phase: "running", sets: 1, drive: (zeta) => zeta.end() },
-  { name: "woken turn joined during its setup (status running), then it runs and ends", phase: "setup", sets: 1, drive: async (zeta) => { zeta.state.phase = "running"; await zeta.frames("agent_start", "turn_start"); await zeta.end(); } },
-  { name: "-32004 during the woken turn's setup (status idle), then applied at the turn end", phase: "setup", setupStatus: "idle", sets: 1, refused: 2, drive: async (zeta) => { zeta.state.phase = "running"; await zeta.frames("agent_start", "turn_start", "tool_start", "tool_end", "turn_start"); await zeta.end(); } },
-  { name: "turn already ended before the attach (attached null)", phase: "idle", sets: 1, drive: async () => {} },
-  { name: "agent_end before the owner exists (the turn ends while the page loads its history)", phase: "running", sets: 1, drive: async () => {} },
-  { name: "disconnect mid-turn, then reattach while it still runs", phase: "running", sets: 1, drive: async () => {} },
-  { name: "duplicate turn_end and agent_end apply the mode once", phase: "running", sets: 1, drive: async (zeta) => { await zeta.end(); await zeta.frames("turn_end", "agent_end", "agent_end"); } },
-  // an agent_end only wakes the owner; zeta decides: during the setup it refuses (one more refusal), the mode stays pending
-  { name: "a replayed agent_end of an older turn during the setup does not settle early", phase: "setup", setupStatus: "idle", sets: 1, refused: 3, drive: async (zeta) => { await zeta.frames("agent_end"); zeta.state.phase = "running"; await zeta.frames("agent_start", "turn_start"); await zeta.end(); } },
-  { name: "the settle is refused with -32004 once after the turn end, then retried", phase: "running", sets: 1, refused: 1, drive: async (zeta) => { zeta.state.refuseNext = 1; await zeta.end(); } },
-];
-
-test.each(turnEndRows)("a pending ask mode is applied when the turn ends: $name", async (row) => {
-  const zeta = turnZeta(row);
-  if (row.name.startsWith("agent_end before the owner")) zeta.state.beforeJoin = () => { zeta.state.phase = "idle"; void zeta.frames("turn_end", "agent_end"); };
-  const clock = new ManualClock();
-  const live = connection(zeta.client as unknown as ZetaClient);
-  const owner = createActiveChatOwner(live.conn, { clock, fetcher: server({ mode: "ask" }).fetcher });
-  try {
-    await act(async () => { owner.select(explicit); await phase(owner, "ready"); });
-    if (row.name.startsWith("disconnect")) {
-      live.set(null);
-      expect(owner.getSnapshot().phase).toBe("offline");
-      live.set(zeta.reconnect() as unknown as ZetaClient);
-      await phase(owner, "ready");
-      await zeta.end();
+test("only a selected idle controller can change tool access, and reopening reads the confirmed mode", async () => {
+  const policy = spyOn(negotiation, "approvalHello").mockReturnValue({ enforceApprovals: false, defaultMode: "allow", persistentGrantsAllowed: true });
+  let mode = "allow";
+  let busy = false;
+  let refuse = false;
+  const f = fixture({ rpc(method, params) {
+    if (method === "session_settings") return { model: "offline", approval_mode: mode };
+    if (method === "status" && busy) return { ...idle, state: "running" };
+    if (method === "set_settings") {
+      if (refuse) throw turnRunning;
+      mode = params.approval_mode!;
+      return { model: "offline", approval_mode: mode };
     }
-    await row.drive(zeta);
-    for (let tick = 0; tick < 3; tick += 1) await act(async () => { clock.advance(300); });
-    await until(() => { const state = owner.getSnapshot(); return state.phase === "ready" && state.approvalMode === "ask"; });
-    expect(owner.getSnapshot()).toMatchObject({ phase: "ready", approvalMode: "ask", pendingApprovalMode: null });
-    expect({ sets: zeta.state.sets, refused: zeta.state.refused }).toEqual({ sets: row.sets, refused: row.refused ?? 0 });
-  } finally { owner.dispose(); }
+    return DEFAULT;
+  } });
+  const writes = () => f.requests.filter(([method]) => method === "set_settings").map(([, params]) => params);
+  try {
+    f.owner.select(explicit);
+    const ready = await phase(f.owner, "ready");
+    expect(ready.approvalMode).toBe("allow");
+    await expect(f.owner.setApprovalMode("other", "ask")).rejects.toThrow("cannot change");
+    policy.mockReturnValue({ enforceApprovals: true, defaultMode: "ask", persistentGrantsAllowed: false });
+    await expect(f.owner.setApprovalMode("chat", "ask")).rejects.toThrow("cannot change");
+    policy.mockReturnValue({ enforceApprovals: false, defaultMode: "allow", persistentGrantsAllowed: true });
+    busy = true;
+    await expect(f.owner.setApprovalMode("chat", "ask")).rejects.toThrow("when the turn ends");
+    expect(writes()).toEqual([]);
+    busy = false;
+    refuse = true;
+    await expect(f.owner.setApprovalMode("chat", "ask")).rejects.toThrow("when the turn ends");
+    expect(f.owner.getSnapshot()).toMatchObject({ approvalMode: "allow", approvalChanging: false });
+    refuse = false;
+    const changing = f.owner.setApprovalMode("chat", "ask");
+    expect(f.owner.getSnapshot()).toMatchObject({ approvalMode: "allow", approvalChanging: true });
+    await expect(f.owner.setApprovalMode("chat", "allow")).rejects.toThrow("cannot change");
+    await changing;
+    expect(f.owner.getSnapshot()).toMatchObject({ approvalMode: "ask", approvalChanging: false });
+    f.set(null);
+    await expect(f.owner.setApprovalMode("chat", "allow")).rejects.toThrow("cannot change");
+    f.set(f.client, "observer");
+    expect(await phase(f.owner, "ready")).toMatchObject({ approvalMode: "ask" });
+    await expect(f.owner.setApprovalMode("chat", "allow")).rejects.toThrow("cannot change");
+    f.set(null);
+    f.set(f.client, "controller");
+    expect(await phase(f.owner, "ready")).toMatchObject({ approvalMode: "ask" });
+    await f.owner.setApprovalMode("chat", "allow");
+    expect(f.owner.getSnapshot()).toMatchObject({ approvalMode: "allow" });
+    expect(writes()).toEqual(["ask", "ask", "allow"].map((approval_mode) => ({ session_id: "chat", model: "offline", approval_mode })));
+  } finally { f.owner.dispose(); policy.mockRestore(); }
 });
 
 test("a refused swap retains the old chat read-only until a retry succeeds", async () => {

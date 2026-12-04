@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 const detailOf = (id: string, title: string): PageDetail => ({ id, route: `/${id}`, title, zeta_session_id: null, archived_at: null, create_mode: false,
-  failing_jobs: 0, approval_mode: null, workspace: null, code: { version: 2, digest: "d" }, old_layout_path: null });
+  failing_jobs: 0, workspace: null, code: { version: 2, digest: "d" }, old_layout_path: null });
 const apiPage = (page: PageDetail): ApiPage => ({ id: page.id, route: page.route, title: page.title, updated_at: "", archived_at: page.archived_at, failing_jobs: 0 });
 
 type Call = { url: string; method: string; body: unknown };

@@ -17,6 +17,10 @@
 .comp-vim .cm-selectionBackground, .comp-vim .cm-content ::selection { background: var(--g-4) !important; }
 .comp-vim[data-empty]::before { content: attr(data-placeholder); position: absolute; color: var(--fg-3); pointer-events: none; }
 .comp-meta { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-6) var(--s-6) var(--s-14); color: var(--fg-3); font-size: var(--text-meta); }
+.comp-approval, .comp-approval-default { flex: none; color: var(--fg-1); }
+.comp-approval { min-height: var(--control); max-width: 50%; padding-inline: var(--s-4); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); background: var(--g-2); font: inherit; }
+.comp-approval:disabled { opacity: 1; color: var(--fg-2); }
+@media (pointer: coarse) { .comp-approval { min-height: var(--touch); font-size: 16px; } }
 .comp-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comp-status[data-problem] { color: var(--fg-0); }
 .comp .ib { color: var(--fg-2); }

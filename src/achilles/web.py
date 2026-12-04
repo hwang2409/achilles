@@ -58,13 +58,6 @@ def _home() -> Path:
     return Path(os.environ.get("ACHILLES_HOME", Path.home() / ".local/share/achilles"))
 
 
-def approval_mode() -> str:
-    value = os.environ.get("ACHILLES_APPROVAL", "allow")
-    if value not in {"allow", "ask"}:
-        raise ValueError("ACHILLES_APPROVAL must be allow or ask")
-    return value
-
-
 def _database():
     """compatibility entry point used by the real-zeta fixture seeder."""
     return PageStore(_home())._connect()
@@ -398,7 +391,6 @@ def create_app(bind_host: str | None = None) -> PageAuthMiddleware | HostedIdent
                 )
             }
             | {
-                "approval_mode": "ask" if gateway is not None else approval_mode(),
                 "failing_jobs": failing,
             }
             | {

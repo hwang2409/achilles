@@ -7,7 +7,7 @@ import { RouteLink, type OpenDestination } from "../layout/RouteLink";
 import { Accounts } from "../accounts/Accounts";
 import { createAccountLogin } from "../accounts/accountLogin";
 import { returnTarget } from "../accounts/returnPath";
-import { supportsFeature, type Connection } from "../zeta/connection";
+import { approvalHello, approvalLabel, supportsFeature, type Connection } from "../zeta/connection";
 import { liveConnection } from "../zeta/live";
 import { allowNotifications, notificationsSupported } from "../notify";
 import { sizes, themes, updateSettings, useSettings, type Theme } from "./settingsStore";
@@ -175,20 +175,6 @@ function useZetaRead<T>(client: ZetaClient | null, feature: string, read: (clien
   return { supported, read: state?.client === client ? state.read : { kind: "loading" } as Read<T> };
 }
 
-// ACHILLES_APPROVAL=ask makes every chat ask; the server says so on every page record, so read the home page's
-function useServerApproval() {
-  const [mode, setMode] = useState<Read<"allow" | "ask">>({ kind: "loading" });
-  useEffect(() => {
-    const abort = new AbortController();
-    fetch("/api/pages/home", { cache: "no-store", signal: abort.signal }).then((response) => response.ok ? response.json() : null)
-      .then((page: { approval_mode?: unknown } | null) => setMode(page?.approval_mode === "ask" || page?.approval_mode === "allow"
-        ? { kind: "ready", value: page.approval_mode } : { kind: "failed", detail: "Achilles did not say." }),
-      () => { if (!abort.signal.aborted) setMode({ kind: "failed", detail: "Could not reach achilles." }); });
-    return () => abort.abort();
-  }, []);
-  return mode;
-}
-
 // a project server waiting for trust gives new chats no tools; zeta names it "pending trust"
 async function pendingTrust(client: ZetaClient) {
   const result = await client.request("mcp_server_list", { scope: "effective" }) as { data?: { items?: unknown } } | null;
@@ -205,7 +191,7 @@ export function Model({ connection }: { connection: Pick<Connection, "client" | 
     return parsed;
   }, defaultsFailure);
   const trust = useZetaRead(client, "mcp_management_v1", pendingTrust, () => "");
-  const approval = useServerApproval();
+  const approval = approvalHello(client);
   const offline = !client ? (connection.state.phase === "connecting" ? "Connecting to zeta…" : "Zeta is not connected. Achilles retries by itself.")
     : !defaults.supported ? "Update zeta to see this." : null;
   const shown = (render: (value: Defaults) => ReactNode) => offline ? <span className="set-value-dim">{offline}</span>
@@ -221,9 +207,8 @@ export function Model({ connection }: { connection: Pick<Connection, "client" | 
     <Field label="Provider" description="The service zeta sends new chats to.">
       <span className="set-value">{shown(({ provider }) => provider ?? "Zeta's default")}</span>
     </Field>
-    <Field label="Approvals" description={approval.kind === "ready" ? approval.value === "ask" ? "This server makes every chat ask before tools run." : "Agents in new chats run tools without asking."
-      : approval.kind === "failed" ? approval.detail : "Reading…"}>
-      <span className="set-value">{approval.kind === "ready" ? approval.value === "ask" ? "Ask first" : "Run without asking" : approval.kind === "failed" ? <span className="set-value-dim">Unknown</span> : <span className="set-value-dim" role="status">Loading…</span>}</span>
+    <Field label="Approvals" description={approval?.enforceApprovals ? "This server enforces approvals." : "Zeta's current default for new chats. Global changes are not available here yet."}>
+      <span className="set-value">{approval ? approvalLabel(approval.defaultMode) : <span className="set-value-dim">{!client ? "Not connected" : "Unknown"}</span>}</span>
     </Field>
     {defaults.read.kind === "failed" && !offline && <p className="account-note" role="alert">Could not read zeta's defaults. {defaults.read.detail}</p>}
     {ready && <details className="set-details"><summary>Details</summary>
