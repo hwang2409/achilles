@@ -227,7 +227,9 @@
   .transcript .auth-actions .btn,
   .transcript :is([data-part="tool-body"], [data-part="md-code-block"]) button { min-height: var(--s-40); }
   .transcript .approval .btn { min-height: var(--touch); }
-
+  .agent-shell .transcript [data-part="tool-foot"]:has(> [data-part="tool-meta"] > [data-part="tool-cwd"]) { flex-wrap: wrap; }
+  .agent-shell .transcript [data-part="tool-meta"]:has(> [data-part="tool-cwd"]) { flex-basis: var(--s-48); }
+  .agent-shell .transcript [data-part="tool-cwd"] { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 }
 /* a touch browser shows no scroll sign before a swipe, and a phone column cuts most lines: code wraps there.
    a wrapped line hangs 2ch, so a diff's +/- column stays clear of the text */
