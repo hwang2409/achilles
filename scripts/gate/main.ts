@@ -1,4 +1,5 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Browser, Page } from "../../apps/web/node_modules/playwright";
@@ -21,7 +22,14 @@ const { chromium } = await import(pathToFileURL(join(root, "apps/web/node_module
 const buildImage = (await readFile(join(root, "src/achilles/page_build.py"), "utf8")).match(/^_BUILD_IMAGE = "([^"]+)"$/m)?.[1];
 if (!buildImage) throw new Error("src/achilles/page_build.py has no _BUILD_IMAGE");
 await ensureDockerImage(buildImage, process.env);
+if (process.env.SCREENSHOT_DIR) {
+  const scratch = await realpath(join(homedir(), ".zeta/scratch"));
+  const captures = await realpath(process.env.SCREENSHOT_DIR);
+  if (!captures.startsWith(`${scratch}/`)) throw new Error("create SCREENSHOT_DIR inside ~/.zeta/scratch first");
+  process.env.SCREENSHOT_DIR = captures;
+}
 const harness = await createHarness();
+let neutralPages: string | undefined;
 const { temp, zetaHome, achillesHome, ownDiscovery, cwd, secrets, readDiscovery, start, waitFor, waitForExit, startAchilles, logs, frameLog } = harness;
 const journeys: { name: string; ms: number }[] = [];
 let passed = false;
@@ -101,8 +109,15 @@ try {
   await Bun.spawn(["git", "init", "-q", cwd]).exited;
   await mkdir(join(achillesHome, "run"), { recursive: true, mode: 0o700 });
   await Bun.write(join(cwd, "fixture.txt"), "synthetic fixture\n");
+  // Home sessions must stay in the serve's pages project. Keep only that tree in neutral temp;
+  // the harness still owns the separate Docker-visible page build cache.
   const pagesRoot = join(achillesHome, "pages");
-  await mkdir(pagesRoot, { recursive: true, mode: 0o700 });
+  const neutralTemp = await realpath(process.platform === "darwin" ? "/private/tmp" : "/tmp");
+  neutralPages = await mkdtemp(join(neutralTemp, "achilles-tool-fixture-"));
+  await symlink(neutralPages, pagesRoot);
+  const surfaceCwd = join(neutralPages, "home", "workspace");
+  await mkdir(surfaceCwd, { recursive: true, mode: 0o700 });
+  await Bun.write(join(surfaceCwd, "fixture.txt"), "synthetic fixture\n");
   const release = join(temp, "release");
   await mkdir(release);
   const env: NodeJS.ProcessEnv = {
@@ -115,6 +130,7 @@ try {
     ACHILLES_HOME: achillesHome,
     ZETA_PROOF_WORKTREE: root,
     ZETA_PROOF_CWD: cwd,
+    ZETA_PROOF_SURFACE_CWD: surfaceCwd,
     ZETA_PROOF_SERVE_CWD: pagesRoot,
     ZETA_PROOF_DISCOVERY: ownDiscovery,
     ZETA_PROOF_RELEASE_DIR: release,
@@ -161,7 +177,7 @@ try {
       }
     },
   };
-  await chatJourneys(gate, journey);
+  await chatJourneys(gate, journey, surfaceCwd, secrets);
   await pageJourneys(gate, journey, { achillesHome, releaseDir: release, secrets });
   await journey("one pages project after restarts", async () => {
     const tab = await openTab();
@@ -207,6 +223,10 @@ try {
   passed = true;
   console.log(`real-zeta gate passed on zeta ${zetaRef}: ${journeys.map(({ name, ms }) => `${name} (${ms} ms)`).join("; ")}`);
 } finally {
-  await harness.cleanup(passed, browser);
+  try {
+    await harness.cleanup(passed, browser);
+  } finally {
+    if (neutralPages) await rm(neutralPages, { recursive: true, force: true });
+  }
 }
 if (!passed) process.exitCode = 1;

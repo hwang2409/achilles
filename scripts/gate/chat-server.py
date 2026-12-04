@@ -22,7 +22,6 @@ the first history read of the chat named in <name>.session (writes <name>.histor
 import asyncio
 import os
 import sys
-from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -86,16 +85,13 @@ def surface_result(text, *, error=False, structured=None, full_size=None):
     return {"content": [block] if text else [], "isError": error, "structuredContent": structured}
 
 
-# The public call arguments and results must contain only synthetic display data.
+# Keep displayed inputs and exact execution identities in the same table.
 SURFACE_TOOLS = {
     "surface-running": (
         "bash",
         {
-            "cwd": "release",
-            "command": "printf 'live output started\\n'; "
-            "for ((i=0;i<300;i++)); do "
-            "if [ -e surface-running ]; then printf 'live output finished\\n'; exit 0; fi; "
-            "sleep 0.1; done; exit 1",
+            "cwd": os.environ["ZETA_PROOF_SURFACE_CWD"],
+            "command": "printf 'live output started\\n'; sleep 5; printf 'live output finished\\n'",
         },
         None,
     ),
@@ -179,14 +175,6 @@ def watch_surface_tools() -> None:
         fixture = SURFACE_TOOLS.get(call.id)
         if fixture is None or call != surface_call(call.id):
             return refused
-        if call.id == "surface-running":
-            # Resolve the one live call privately; the displayed cwd stays synthetic.
-            result = await execute(
-                registry, replace(call, arguments={**call.arguments, "cwd": str(RELEASE)}), **kwargs
-            )
-            if isinstance(structured := result.get("structuredContent"), dict):
-                structured.pop("cwd_after", None)
-            return result
         if fixture[2] is None:
             return await execute(registry, call, **kwargs)
         return fixture[2]

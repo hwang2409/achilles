@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { tmpdir, userInfo } from "node:os";
+import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import type { Locator, Page } from "../../apps/web/node_modules/playwright";
 
@@ -41,7 +41,7 @@ export function chatTab(page: Page) {
   };
 }
 
-export async function chatJourneys(gate: Gate, journey: Journey) {
+export async function chatJourneys(gate: Gate, journey: Journey, surfaceCwd: string, secrets: readonly string[]) {
   // each journey starts in a fresh tab on home
   const fresh = async () => {
     const page = await gate.tab();
@@ -115,7 +115,7 @@ export async function chatJourneys(gate: Gate, journey: Journey) {
 
   await journey("tool surface live, replay and approvals", async () => {
     const { page } = await fresh();
-    await toolSurface(gate, page);
+    await toolSurface(gate, page, surfaceCwd, secrets);
   });
 
   await journey("achilles restart mid-session", async () => {
@@ -134,7 +134,7 @@ export async function chatJourneys(gate: Gate, journey: Journey) {
   });
 }
 
-async function captureToolSurface(page: Page, phase: string, anchor: Locator) {
+async function captureToolSurface(page: Page, phase: string, anchor: Locator, scan: () => Promise<void>) {
   const dir = process.env.SCREENSHOT_DIR;
   if (!dir) return;
   const viewport = page.viewportSize()!;
@@ -142,6 +142,7 @@ async function captureToolSurface(page: Page, phase: string, anchor: Locator) {
   const captured = async (name: string) => {
     await anchor.scrollIntoViewIfNeeded();
     assert(await root.evaluate((el) => el.scrollWidth <= el.clientWidth), `page overflows at ${name}`);
+    await scan();
     await page.screenshot({ path: join(dir, `tool-surface-${phase}-${name}.png`), animations: "disabled" });
   };
   const theme = async (value: string) => {
@@ -175,7 +176,7 @@ async function captureToolSurface(page: Page, phase: string, anchor: Locator) {
   await page.setViewportSize(viewport);
 }
 
-async function toolSurface(gate: Gate, page: Page) {
+async function toolSurface(gate: Gate, page: Page, cwd: string, secrets: readonly string[]) {
   let tab = chatTab(page);
   const row = (suffix: string) => page.locator(`[data-kind="tool"][data-id="tool:surface-${suffix}"]`);
   const header = (item: Locator) => item.locator('summary[data-part="tool-header"]');
@@ -189,19 +190,33 @@ async function toolSurface(gate: Gate, page: Page) {
     viewport.scrollTop = end ? viewport.scrollHeight : 0;
   }, end);
   const pending = page.getByRole("status", { name: "Waiting for approval to run read" });
-  const publicCopy = async (stage: string, cases: [Locator, string?][]) => {
-    const privatePaths = [tmpdir(), process.cwd()].map((path) => path.toLowerCase());
-    const user = new RegExp(`\\b${RegExp.escape(userInfo().username)}\\b`, "i");
-    const absolute = /(?:^|[\s"'=(>])(?:[a-z]:[\\/]|\/(?!\/))[\w.-]/i;
+  const privatePaths = [homedir(), process.cwd(), tmpdir()].map((path) => path.toLowerCase());
+  const host = hostname();
+  const privateNames = new RegExp(`\\b(?:${[userInfo().username, host, host.split(".")[0]!].map(RegExp.escape).join("|")})\\b`, "i");
+  const absolute = /(?:^|[\s"'`=(><:[{])(?:[a-z]:[\\/]|\\\\|\/(?!\/))[\w.-]/i;
+  const privateData = /(?:\bBearer\s+|\b(?:controller|observer)_token\b|\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+\b|\.ts\.net\b)/i;
+  const neutral = new RegExp(`(^|[\\s"'\x60=(><:[{])${RegExp.escape(cwd)}(?=$|[\\s"'\x60),}\\]])`, "g");
+  const publicCopy = async (stage: string, cases: [Locator, string?][], allowCwd = false) => {
     for (const [target, expected] of cases) {
-      const copy = await target.evaluate((el) => [el.textContent, ...[el, ...el.querySelectorAll("[title], [aria-label]")].flatMap(
-        (item) => [item.getAttribute("title"), item.getAttribute("aria-label")],
-      )].join("\n"));
-      assert(!absolute.test(copy) && !user.test(copy) && !privatePaths.some((path) => copy.toLowerCase().includes(path)),
-        `${stage}: fixture copy must not contain private or absolute paths`);
-      if (expected !== undefined) assert(copy.trim() === expected, `${stage}: expected only ${expected}`);
+      const copy = await target.evaluate((el) => {
+        const parts: string[] = [];
+        const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        while (nodes.nextNode()) parts.push(nodes.currentNode.textContent ?? "");
+        for (const item of [el, ...el.querySelectorAll("[title], [aria-label]")])
+          parts.push(...[item.getAttribute("title"), item.getAttribute("aria-label")].filter((value) => value !== null));
+        return parts.join("\n");
+      });
+      if (expected !== undefined) assert(copy.trim() === expected, `${stage}: expected exact fixture copy (${expected === cwd ? "neutral cwd" : expected})`);
+      const rest = allowCwd ? copy.replace(neutral, "$1") : copy;
+      assert(!absolute.test(rest) && !privateNames.test(copy) && !privateData.test(copy) &&
+        !privatePaths.some((path) => rest.toLowerCase().includes(path)) && !secrets.some((secret) => copy.includes(secret)),
+      `${stage}: fixture copy contains private data or an unexpected absolute path`);
     }
   };
+  const capture = (phase: string, anchor: Locator) => captureToolSurface(page, phase, anchor, async () => {
+    if (phase === "running") await row("running").locator('[data-status="running"]').getByText("Running", { exact: true }).waitFor({ timeout: 500 });
+    await publicCopy(`capture ${phase}`, [[page.locator("body")]], true);
+  });
   const approvalCopy = pending.locator(".approval-command");
   const mode = page.getByRole("combobox", { name: "Tool access for this chat" });
   const output = Array.from({ length: 80 }, (_, i) => `synthetic output line ${String(i + 1).padStart(2, "0")}\n`).join("");
@@ -214,23 +229,19 @@ async function toolSurface(gate: Gate, page: Page) {
   await mode.selectOption("allow");
   await page.locator('select[data-mode="allow"]:enabled').waitFor();
   await tab.send("surface fixture");
-  try {
-    await row("running").locator('[data-status="running"]').getByText("Running", { exact: true }).waitFor();
-    await header(row("running")).click();
-    await row("running").getByText("live output started", { exact: true }).first().waitFor();
-    assert.equal(await row("running").getByText("live output finished", { exact: true }).count(), 0);
-    await publicCopy("running", [[row("running")], [row("running").locator('[data-part="tool-cwd"]'), "release"]]);
-    await captureToolSurface(page, "running", header(row("running")));
-    await header(row("running")).focus();
-  } finally {
-    await gate.release("surface-running");
-  }
+  const live = row("running");
+  const liveCwd = live.locator('[data-part="tool-cwd"]');
+  await live.locator('[data-status="running"]').getByText("Running", { exact: true }).waitFor();
+  await header(live).click();
+  await live.getByText("live output started", { exact: true }).first().waitFor();
+  assert.equal(await live.getByText("live output finished", { exact: true }).count(), 0);
+  await publicCopy("running", [[live], [liveCwd, cwd]], true);
+  await capture("running", header(live));
   await tab.stop.waitFor({ state: "detached" });
   await row("running").locator('[data-status="done"]').waitFor();
-  const live = row("running");
   if (await live.getAttribute("open") === null) await header(live).click();
   assert.match(await live.locator('[data-part="tool-body"]').innerText(), /live output started\s+live output finished/);
-  await publicCopy("finished live bash", [[live]]);
+  await publicCopy("finished live bash", [[live], [liveCwd, cwd]], true);
   await header(live).click();
   await tab.composer.focus();
   await scroll(false);
@@ -257,6 +268,7 @@ async function toolSurface(gate: Gate, page: Page) {
       await row(id).getByRole("img", { name: family, exact: true }).waitFor();
       assert.equal(await row(id).getAttribute("data-state"), status);
       assert.equal((await row(id).locator('[data-part="tool-duration"]').innerText()).trim(), "");
+      await publicCopy(status, [[row(id)]]);
     }
     assert.equal(await row("empty").locator("summary, .tool-chevron").count(), 0);
   };
@@ -298,8 +310,8 @@ async function toolSurface(gate: Gate, page: Page) {
   await checkBash();
   await header(row("edit")).click();
   await checkDiff();
-  await publicCopy("completed and failed tools", toolRows.map(([id]) => [row(id)]));
-  await captureToolSurface(page, "complete", header(row("edit")));
+  await publicCopy("expanded diff and bash evidence", ["edit", "bash-0", "bash-1"].map((id) => [row(id)]));
+  await capture("complete", header(row("edit")));
   await tab.composer.focus(); // Fulcrum keeps a focused virtual row mounted.
   await scroll(true);
   await group("read").waitFor({ state: "detached" });
@@ -325,7 +337,7 @@ async function toolSurface(gate: Gate, page: Page) {
   assert.equal(await pending.evaluate((el) => el.closest('[data-kind="tool-group"]')), null);
   await pending.getByRole("button", { name: "Allow once", exact: true }).waitFor();
   await publicCopy("deny approval", [[pending], [approvalCopy, "fixture.txt"]]);
-  await captureToolSurface(page, "approval", pending);
+  await capture("approval", pending);
   await pending.getByRole("button", { name: "Deny", exact: true }).click();
   await group("precheck-a").getByText("Denied", { exact: true }).waitFor();
   await tab.stop.waitFor({ state: "detached" });
@@ -354,7 +366,7 @@ async function toolSurface(gate: Gate, page: Page) {
   await gate.restartAchilles(page);
   await page.reload();
   await checkApprovals("history after Achilles restart");
-  await captureToolSurface(page, "history", row("unanswered"));
+  await capture("history", row("unanswered"));
   await scroll(false);
   await checkGroups();
   await toggleGroups();
@@ -366,5 +378,9 @@ async function toolSurface(gate: Gate, page: Page) {
   await checkBash();
   await header(row("bash-1")).click();
   assert.equal(await row("bash-1").locator('[data-part="tool-exit"]').innerText(), "exit 1");
-  await publicCopy("completed and failed tools after reload and restart", toolRows.map(([id]) => [row(id)]));
+  await publicCopy("expanded diff and bash evidence after reload and restart", ["edit", "bash-0", "bash-1"].map((id) => [row(id)]));
+  await header(group("search")).scrollIntoViewIfNeeded();
+  const replayedBash = row("running");
+  await header(replayedBash).click();
+  await publicCopy("finished live bash after reload and restart", [[replayedBash], [replayedBash.locator('[data-part="tool-cwd"]'), cwd]], true);
 }
