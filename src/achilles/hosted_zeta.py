@@ -223,11 +223,17 @@ def _bounded_error(frame):
     return _error(frame, code if type(code) is int else -32000, "Zeta request failed", safe)
 
 
-def _downstream_frame(raw, private):
+def _downstream_frame(raw, private, service_address):
     frame = _object(raw)
     decoded = json.dumps(frame, ensure_ascii=False)
     if any(marker in raw or marker in decoded for marker in private):
         raise _Invalid
+    # The resident address can appear both in metadata and in tool history text.
+    if service_address is not None:
+        marker = json.dumps(service_address, ensure_ascii=False)[1:-1]
+        if marker in decoded:
+            raw = decoded.replace(marker, "[hosted relay address]")
+            frame = _object(raw)
     if "error" in frame:
         return json.dumps(_bounded_error(frame))
     params = frame.get("params")
@@ -317,6 +323,7 @@ class HostedZetaGateway:
         self._fixed = None
         self._register_fixed = register_fixed
         self._health = HostedZetaStatus()
+        self._service_relay_address = None
         self._resident = None
         self._bridges = set()
         self._closing = False
@@ -388,9 +395,13 @@ class HostedZetaGateway:
                         fixed = await self._attach_resident(resident)
                         while True:
                             status = await resident.request("status", session_id=fixed)
-                            state = status.get("relay", {}).get("state")
+                            relay = status.get("relay", {})
+                            state = relay.get("state")
+                            address = relay.get("address")
                             if _project_session_id(status) != fixed:
                                 raise _Invalid
+                            if isinstance(address, str) and address:
+                                self._service_relay_address = address
                             self._health = HostedZetaStatus(
                                 connected=True,
                                 relay=state
@@ -524,7 +535,9 @@ class HostedZetaGateway:
                 if not isinstance(raw, str):
                     return 1003
                 async with output:
-                    await websocket.send_text(_downstream_frame(raw, private))
+                    await websocket.send_text(
+                        _downstream_frame(raw, private, self._service_relay_address)
+                    )
             return 1000
 
         tasks = {asyncio.create_task(down()), asyncio.create_task(up())}

@@ -72,8 +72,43 @@ async def fake_zeta(discovery, *, token=CONTROLLER, known=True):
                     result = {
                         "session_id": attachment,
                         "session": {"session_id": attachment, "project_id": "synthetic-project"},
-                        "relay": {"state": "live" if known else "off", "last_error": RAW_ERROR},
+                        "relay": {
+                            "state": "live" if known else "off",
+                            "address": "fixture/project/runner",
+                            "last_error": RAW_ERROR,
+                        },
                     }
+                elif method == "list_sessions":
+                    result = {
+                        "sessions": [
+                            {"session_id": FIXED, "relay_address": "fixture/project/runner"}
+                        ]
+                    }
+                elif method == "history":
+                    result = {
+                        "messages": [{"tool_result": {"content": "joined fixture/project/runner"}}]
+                    }
+                elif method == "synthetic_cause":
+                    await socket.send(
+                        json.dumps(
+                            {
+                                "method": "event",
+                                "params": {
+                                    "event": "turn_start",
+                                    "data": {
+                                        "cause": [
+                                            {
+                                                "messages": [
+                                                    {"sender": {"project": "fixture/project/peer"}}
+                                                ]
+                                            }
+                                        ]
+                                    },
+                                },
+                            }
+                        )
+                    )
+                    continue
                 elif method in {"fail", "resume"}:
                     reply["error"] = {"code": -32000, "message": RAW_ERROR, "data": [BODY, ACCOUNT]}
                     await socket.send(json.dumps(reply))
@@ -274,7 +309,19 @@ def test_independent_pumps_policy_and_containment(paths, caplog):
                 for index, peer in enumerate((first, second)):
                     ordinary = str(index + 1) * 32
                     await peer.call("resume", session_id=ordinary)
-                    assert (await peer.call("status"))["result"]["session_id"] == ordinary
+                    status = (await peer.call("status"))["result"]
+                    assert status["session_id"] == ordinary
+                    assert status["relay"]["last_error"] == "Relay unavailable"
+                    assert "fixture/project/runner" not in json.dumps(status)
+                for method in ("list_sessions", "history"):
+                    reply = await first.call(method)
+                    assert "fixture/project/runner" not in json.dumps(reply), (
+                        f"service address leaked in {method}"
+                    )
+                event = await first.call("synthetic_cause")
+                assert event["params"]["data"]["cause"][0]["messages"][0]["sender"] == {
+                    "project": "fixture/project/peer"
+                }
                 before = sum(len(row) for row in requests[1:])
                 for method, params in [
                     *(
