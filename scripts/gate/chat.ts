@@ -5,7 +5,7 @@ import type { Page } from "../../apps/web/node_modules/playwright";
 export type Gate = {
   /** A new 1440x900 browser tab; the journey runner closes it after the journey (and shows its text if the journey failed). */
   tab: () => Promise<Page>; origin: string; waitFor: (check: () => Promise<boolean>, label: string) => Promise<void>;
-  release: (name: string) => Promise<void>; restartAchilles: () => Promise<void>;
+  release: (name: string) => Promise<void>; restartAchilles: (page: Page) => Promise<void>;
 };
 type Journey = (name: string, run: () => Promise<void>) => Promise<void>;
 
@@ -115,7 +115,7 @@ export async function chatJourneys(gate: Gate, journey: Journey) {
     const id = await tab.create("restart chat");
     await tab.send("hold restart1");
     await tab.text("hold restart1 started").waitFor();
-    await gate.restartAchilles();
+    await gate.restartAchilles(page);
     await gate.release("restart1");
     await tab.text("hold restart1 finished").waitFor();
     await tab.send("after restart");
