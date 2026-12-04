@@ -97,18 +97,18 @@
 .transcript [data-part="timeline"][data-virtual="true"] > [data-virtual-id] { contain: none !important; }
 .transcript .compact-tool > [data-part="tool-header"] {
   display: grid; grid-template-columns: 16px minmax(0, 1fr) auto 4.25rem 16px; align-items: center;
-  gap: 0 var(--s-8); min-height: var(--tool-row-height, var(--run-row-height, 36px)); padding: 0 var(--s-10);
+  gap: 0 var(--s-8); min-height: var(--run-row-height, 36px); padding: 0 var(--s-10);
   border: 0; border-block-end: var(--rule) solid var(--line); background: transparent; color: inherit;
 }
 .transcript .compact-tool[data-group="head"] > summary {
-  grid-template-columns: 16px minmax(0, 1fr) auto auto; min-height: var(--tool-row-height, var(--run-group, 34px));
+  grid-template-columns: 16px minmax(0, 1fr) auto auto; min-height: var(--run-group, 34px);
   background: var(--g-1); color: var(--fg-0); font-weight: 600;
 }
 .transcript .compact-tool > summary { cursor: pointer; touch-action: manipulation; }
 .transcript .compact-tool > [data-part="tool-header"]::before,
 .transcript .compact-tool > summary::marker { display: none; content: none; }
 .transcript .compact-tool > summary::-webkit-details-marker { display: none; }
-.transcript .compact-tool > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.transcript .compact-tool > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: calc(-2 * var(--rule)); }
 .transcript .compact-tool > summary:active { background: var(--g-4); }
 .transcript .compact-tool [data-part="tool-phrase"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .transcript .compact-tool [data-part="tool-phrase"] b { color: var(--fg-0); font-weight: 600; }
@@ -116,14 +116,14 @@
 .transcript .compact-tool [data-part="tool-duration"],
 .transcript .tool-count { color: var(--fg-2); font: var(--run-timing, 11px / 16px var(--font-mono)); font-variant-numeric: tabular-nums; }
 .transcript .compact-tool [data-part="tool-duration"] { text-align: end; white-space: nowrap; }
-.transcript .tool-count { min-width: 17px; padding-inline: 5px; border-radius: 99px; background: var(--g-4); text-align: center; }
+.transcript .tool-count { min-width: 17px; padding-inline: var(--run-count-padding-inline); border-radius: 99px; background: var(--g-4); text-align: center; }
 .transcript .tool-family, .transcript .tool-chevron { display: grid; place-items: center; color: var(--fg-2); }
 .transcript .tool-family .i { width: 16px; height: 16px; }
 .transcript .tool-chevron .i { width: 14px; height: 14px; }
 .transcript .compact-tool[open] > summary .tool-chevron .i { transform: rotate(90deg); }
 @media (prefers-reduced-motion: no-preference) {
   /* Do not animate measured virtual height: both the body and the group's sibling rows must settle immediately. */
-  .transcript .compact-tool[data-pointer="true"] > summary .tool-chevron .i { transition: transform 180ms cubic-bezier(.23, 1, .32, 1); }
+  .transcript .compact-tool[data-pointer="true"] > summary .tool-chevron .i { transition: transform var(--duration-disclosure) var(--ease-out); }
 }
 .transcript [data-part="text-viewer-status"]::before { display: none; }
 .transcript .compact-tool [data-part="tool-status"] {
@@ -136,10 +136,10 @@
 .transcript .compact-tool [data-part="tool-status"][data-status="failed"] { color: var(--failed, light-dark(#a3293a, #ff9daa)); }
 .transcript .compact-tool [data-part="tool-status"][data-status="waiting"] { color: var(--waiting, light-dark(#795009, #efc278)); }
 .transcript .compact-tool [data-part="tool-status"] .i { width: 13px; height: 13px; }
-.transcript .tool-spinner { width: 11px; height: 11px; border: 1.5px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; animation: tool-spin 850ms linear infinite; }
+.transcript .tool-spinner { width: 11px; height: 11px; border: 1.5px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; animation: tool-spin var(--duration-spinner) var(--ease-linear) infinite; }
 @media (prefers-reduced-motion: reduce) {
   /* Running state still moves; override Fulcrum's blanket reduced-motion reset. */
-  .transcript .tool-spinner { animation: tool-spin 850ms linear infinite !important; }
+  .transcript .tool-spinner { animation: tool-spin var(--duration-spinner) var(--ease-linear) infinite !important; }
 }
 @keyframes tool-spin { to { transform: rotate(1turn); } }
 .transcript .compact-tool-error { grid-column: 2 / -1; min-width: 0; padding-block-end: var(--s-4); overflow: hidden; color: var(--fg-1); text-overflow: ellipsis; white-space: nowrap; }
@@ -242,9 +242,6 @@
   .transcript [data-part="tool-raw"] summary { min-height: var(--touch); }
 }
 
-@media (max-width: 53rem), (pointer: coarse) {
-  .transcript .compact-tool { --tool-row-height: var(--touch); }
-}
 @media (max-width: 36rem) {
   .transcript .compact-tool > [data-part="tool-header"] { column-gap: var(--s-4); padding-inline: var(--s-6); }
   .transcript .compact-tool [data-status="done"] > .tool-status-label {
