@@ -1,11 +1,28 @@
-/* The chat transcript: fulcrum's parts in the monochrome reading column. Tokens: layout/tokens.css. */
+/* The agent shell and Fulcrum transcript share a run track, not the document measure. */
+.agent-shell { display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--g-2); color: var(--fg-1); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+.agent-shell > .vh { grid-template-columns: minmax(0, 1fr) auto auto; min-height: var(--run-bar); height: auto; padding: var(--s-4) 0; }
+.agent-shell > .vh h1 { grid-area: 1 / 1; color: var(--fg-0); font: var(--run-title); letter-spacing: -.025em; }
+.agent-shell > .vh .history { grid-area: 1 / 2; }
+.agent-shell > .vh .view-detail { grid-area: 1 / 3; }
+
+.transcript-state,
+.transcript > .turn-activity,
+.transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: min(var(--reading), calc(100% - var(--s-48))); margin-inline: auto; }
+
+.agent-shell > :is(.vh, .notice),
+.agent-shell .transcript-state,
+.agent-shell .transcript > .turn-activity,
+.agent-shell .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: var(--run-track); margin-inline: auto; }
+
 .transcript { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
 .transcript > [data-part="timeline-frame"] { flex: 1 1 0; min-height: 0; }
 /* the running turn's quiet line: its own row under the scroll box, in the reading column */
-.transcript > .turn-activity { flex: none; width: min(var(--reading), calc(100% - var(--s-48))); margin: 0 auto; padding-block: var(--s-4) var(--s-8); background: var(--g-2); color: var(--fg-3); font: var(--text-small) / var(--leading-ui) var(--font-ui); }
+.transcript > .turn-activity { flex: none; margin-block: 0; padding-block: var(--s-4) var(--s-8); background: var(--g-2); color: var(--fg-3); font: var(--text-small) / var(--leading-ui) var(--font-ui); }
 .transcript [data-part="timeline"] { padding-block: var(--s-24) var(--s-16); background: var(--g-2); font: var(--text-reading) / var(--leading-reading) var(--font-ui); font-variant-ligatures: normal; }
-/* virtual rows are absolutely placed and ignore the timeline padding, so each row takes the reading column itself */
-.transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: min(var(--reading), calc(100% - var(--s-48))); margin-inline: auto; }
+/* Keep the row at full width; only its prose is measured so wide code and tool evidence can use the track. */
+.agent-shell .transcript :is([data-part="message"], [data-part="item"][data-kind="user"]) { font: var(--run-prose); letter-spacing: .002em; }
+.agent-shell .transcript :is([data-part="md-paragraph"], [data-part="md-list"], [data-part="md-blockquote"]) { max-width: var(--run-prose-measure); overflow-wrap: anywhere; }
+.agent-shell .transcript :is([data-part="message"][data-role="user"], [data-part="item"][data-kind="user"]) { border-radius: var(--run-radius-surface); overflow-wrap: anywhere; }
 .transcript .relay-senders { margin: 0 0 var(--s-4); color: var(--fg-2); font: var(--text-small) / var(--leading-ui) var(--font-ui); overflow-wrap: anywhere; }
 .transcript [data-part="timeline-frame"] :focus-visible { outline: var(--rule) solid var(--focus); outline-offset: var(--s-2); }
 .transcript ::selection { background: var(--g-4); color: var(--fg-0); }
@@ -140,7 +157,7 @@
 /* jump to latest: a plain outline control in its own lane */
 .transcript [data-part="jump-to-latest"] { min-height: var(--control); padding-inline: var(--s-10); border: var(--rule) solid var(--line-2); border-radius: var(--radius-control); background: var(--g-2); color: var(--fg-1); font: var(--text-tab) / 1 var(--font-ui); }
 
-.transcript-state { flex: 1 1 0; width: min(var(--reading), calc(100% - var(--s-48))); margin: 0 auto; padding-top: var(--s-24); color: var(--fg-2); font-size: var(--text-label); }
+.transcript-state { flex: 1 1 0; margin-block: 0; padding-top: var(--s-24); color: var(--fg-2); font-size: var(--text-label); }
 .transcript-state p { margin: 0 0 var(--s-12); }
 
 @media (hover: hover) and (pointer: fine) {
@@ -150,9 +167,11 @@
   .transcript .approval .btn:not(.primary, [aria-disabled="true"]):hover { background: var(--hover); }
 }
 @media (max-width: 53rem) {
-  .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]),
-  .transcript > .turn-activity { width: calc(100% - var(--s-16) * 2); }
-  .transcript-state { width: calc(100% - var(--s-16) * 2); }
+  .agent-shell > .vh { grid-template-columns: minmax(0, 1fr); }
+  .agent-shell > .vh :is(.history, .view-detail) { display: none; }
+  .transcript-state,
+  .transcript > .turn-activity,
+  .transcript [data-part="timeline"] > :is([data-virtual-id], [data-id]) { width: calc(100% - var(--s-16) * 2); }
   .transcript [data-part="tool-header"],
   .transcript [data-part="code-fence-head"] button,
   .transcript [data-part="item"][data-kind="error"] summary,
