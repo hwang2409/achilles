@@ -22,6 +22,7 @@ the first history read of the chat named in <name>.session (writes <name>.histor
 import asyncio
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -73,19 +74,6 @@ ADD_BOOK = {
 
 
 SURFACE_OUTPUT = "".join(f"synthetic output line {n:02d}\n" for n in range(1, 81))
-LIVE = ToolCall(
-    "surface-running",
-    "bash",
-    {
-        "cwd": str(RELEASE),
-        "command": "printf 'live output started\\n'; "
-        "for ((i=0;i<300;i++)); do "
-        "if [ -e surface-running ]; then printf 'live output finished\\n'; exit 0; fi; "
-        "sleep 0.1; done; exit 1",
-    },
-)
-DENY = ToolCall("surface-denied", "read", {"path": str(FIXTURE)})
-UNANSWERED = ToolCall("surface-unanswered", "read", {"path": str(FIXTURE)})
 
 
 def surface_result(text, *, error=False, structured=None, full_size=None):
@@ -98,7 +86,21 @@ def surface_result(text, *, error=False, structured=None, full_size=None):
     return {"content": [block] if text else [], "isError": error, "structuredContent": structured}
 
 
-SURFACE_RESULTS = {
+# The public call arguments and results must contain only synthetic display data.
+SURFACE_TOOLS = {
+    "surface-running": (
+        "bash",
+        {
+            "cwd": "release",
+            "command": "printf 'live output started\\n'; "
+            "for ((i=0;i<300;i++)); do "
+            "if [ -e surface-running ]; then printf 'live output finished\\n'; exit 0; fi; "
+            "sleep 0.1; done; exit 1",
+        },
+        None,
+    ),
+    "surface-denied": ("read", {"path": "fixture.txt"}, None),
+    "surface-unanswered": ("read", {"path": "fixture.txt"}, None),
     "surface-read": ("read", {"path": "fixture.txt"}, surface_result("synthetic fixture\n")),
     "surface-edit": (
         "edit",
@@ -162,28 +164,42 @@ SURFACE_RESULTS = {
 }
 
 
+def surface_call(id):
+    return ToolCall(id, *SURFACE_TOOLS[id][:2])
+
+
 def watch_surface_tools() -> None:
     execute, run_handler = ToolRegistry.execute, ToolRegistry._run_tool_handler
     grace_deadline = ServeControl._grace_deadline
     refused = surface_result("unexpected synthetic tool input", error=True)
 
     async def controlled(registry, call, **kwargs):
-        if not call.id.startswith("surface-") or call in (LIVE, DENY, UNANSWERED):
+        if not call.id.startswith("surface-"):
             return await execute(registry, call, **kwargs)
-        fixture = SURFACE_RESULTS.get(call.id)
-        if fixture is None or (call.name, call.arguments) != fixture[:2]:
+        fixture = SURFACE_TOOLS.get(call.id)
+        if fixture is None or call != surface_call(call.id):
             return refused
+        if call.id == "surface-running":
+            # Resolve the one live call privately; the displayed cwd stays synthetic.
+            result = await execute(
+                registry, replace(call, arguments={**call.arguments, "cwd": str(RELEASE)}), **kwargs
+            )
+            if isinstance(structured := result.get("structuredContent"), dict):
+                structured.pop("cwd_after", None)
+            return result
+        if fixture[2] is None:
+            return await execute(registry, call, **kwargs)
         return fixture[2]
 
     async def guarded_handler(registry, call, *args, **kwargs):
         # Approval is real; an accidental Allow must not run the approval fixture on disk.
-        if call.id in (DENY.id, UNANSWERED.id):
+        if call.id in ("surface-denied", "surface-unanswered"):
             return refused
         return await run_handler(registry, call, *args, **kwargs)
 
     async def fixture_deadline(control):
         if not any(
-            request["tool_call"]["id"] == UNANSWERED.id
+            request["tool_call"]["id"] == "surface-unanswered"
             for request in control.pending_approvals_now()
         ):
             await grace_deadline(control)
@@ -216,11 +232,12 @@ def surface_turn(messages, prompt) -> ScriptedTurn:
             text, ids = phases[phase]
             return ScriptedTurn(
                 content=[TextContent(text)],
-                tool_calls=[ToolCall(id, *SURFACE_RESULTS[id][:2]) for id in ids],
+                tool_calls=[surface_call(id) for id in ids],
             )
         if phase == len(phases):
             return ScriptedTurn(
-                content=[TextContent("Streaming synthetic output.")], tool_calls=[LIVE]
+                content=[TextContent("Streaming synthetic output.")],
+                tool_calls=[surface_call("surface-running")],
             )
         return ScriptedTurn(
             content=[
@@ -232,13 +249,14 @@ def surface_turn(messages, prompt) -> ScriptedTurn:
         )
     if phase == 0 and prompt == "surface deny":
         return ScriptedTurn(
-            tool_calls=[
-                ToolCall(id, *SURFACE_RESULTS[id][:2])
-                for id in ("surface-precheck-a", "surface-precheck-b")
-            ]
+            tool_calls=[surface_call(id) for id in ("surface-precheck-a", "surface-precheck-b")]
         )
     if phase == (1 if prompt == "surface deny" else 0):
-        return ScriptedTurn(tool_calls=[DENY if prompt == "surface deny" else UNANSWERED])
+        return ScriptedTurn(
+            tool_calls=[
+                surface_call("surface-denied" if prompt == "surface deny" else "surface-unanswered")
+            ]
+        )
     return ScriptedTurn(content=[TextContent("Synthetic approval settled.")])
 
 

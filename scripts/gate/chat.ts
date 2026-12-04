@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import type { Locator, Page } from "../../apps/web/node_modules/playwright";
 
@@ -188,6 +189,20 @@ async function toolSurface(gate: Gate, page: Page) {
     viewport.scrollTop = end ? viewport.scrollHeight : 0;
   }, end);
   const pending = page.getByRole("status", { name: "Waiting for approval to run read" });
+  const publicCopy = async (stage: string, cases: [Locator, string?][]) => {
+    const privatePaths = [tmpdir(), process.cwd()].map((path) => path.toLowerCase());
+    const user = new RegExp(`\\b${RegExp.escape(userInfo().username)}\\b`, "i");
+    const absolute = /(?:^|[\s"'=(>])(?:[a-z]:[\\/]|\/(?!\/))[\w.-]/i;
+    for (const [target, expected] of cases) {
+      const copy = await target.evaluate((el) => [el.textContent, ...[el, ...el.querySelectorAll("[title], [aria-label]")].flatMap(
+        (item) => [item.getAttribute("title"), item.getAttribute("aria-label")],
+      )].join("\n"));
+      assert(!absolute.test(copy) && !user.test(copy) && !privatePaths.some((path) => copy.toLowerCase().includes(path)),
+        `${stage}: fixture copy must not contain private or absolute paths`);
+      if (expected !== undefined) assert(copy.trim() === expected, `${stage}: expected only ${expected}`);
+    }
+  };
+  const approvalCopy = pending.locator(".approval-command");
   const mode = page.getByRole("combobox", { name: "Tool access for this chat" });
   const output = Array.from({ length: 80 }, (_, i) => `synthetic output line ${String(i + 1).padStart(2, "0")}\n`).join("");
   let webRequested = false;
@@ -204,6 +219,7 @@ async function toolSurface(gate: Gate, page: Page) {
     await header(row("running")).click();
     await row("running").getByText("live output started", { exact: true }).first().waitFor();
     assert.equal(await row("running").getByText("live output finished", { exact: true }).count(), 0);
+    await publicCopy("running", [[row("running")], [row("running").locator('[data-part="tool-cwd"]'), "release"]]);
     await captureToolSurface(page, "running", header(row("running")));
     await header(row("running")).focus();
   } finally {
@@ -214,6 +230,7 @@ async function toolSurface(gate: Gate, page: Page) {
   const live = row("running");
   if (await live.getAttribute("open") === null) await header(live).click();
   assert.match(await live.locator('[data-part="tool-body"]').innerText(), /live output started\s+live output finished/);
+  await publicCopy("finished live bash", [[live]]);
   await header(live).click();
   await tab.composer.focus();
   await scroll(false);
@@ -230,12 +247,13 @@ async function toolSurface(gate: Gate, page: Page) {
       assert.equal(index, phase + 1, `group must start immediately after ${label}`);
     }
   };
+  const toolRows = [
+    ["read", "File", "done"], ["edit", "Edit", "done"], ["bash-0", "Terminal", "done"],
+    ["bash-1", "Terminal", "failed"], ["bash-unknown", "Terminal", "failed"],
+    ["search", "Search", "done"], ["fetch", "Web", "done"], ["mcp", "MCP tool", "done"], ["empty", "MCP tool", "done"],
+  ] as const;
   const checkRows = async () => {
-    for (const [id, family, status] of [
-      ["read", "File", "done"], ["edit", "Edit", "done"], ["bash-0", "Terminal", "done"],
-      ["bash-1", "Terminal", "failed"], ["bash-unknown", "Terminal", "failed"],
-      ["search", "Search", "done"], ["fetch", "Web", "done"], ["mcp", "MCP tool", "done"], ["empty", "MCP tool", "done"],
-    ] as const) {
+    for (const [id, family, status] of toolRows) {
       await row(id).getByRole("img", { name: family, exact: true }).waitFor();
       assert.equal(await row(id).getAttribute("data-state"), status);
       assert.equal((await row(id).locator('[data-part="tool-duration"]').innerText()).trim(), "");
@@ -259,6 +277,7 @@ async function toolSurface(gate: Gate, page: Page) {
   for (const [id, text] of [["read", "synthetic fixture"], ["search", "surface.ts:4:new-a surface.ts:19:new-b"], ["fetch", "synthetic reference response"], ["mcp", "Synthetic record"]] as const) {
     await header(row(id)).click();
     await row(id).locator('[data-part="tool-body"]').getByText(text, { exact: true }).first().waitFor();
+    await publicCopy(id, [[row(id)]]);
     await header(row(id)).click();
   }
   assert.equal(await row("bash-unknown").locator('summary, [data-part="tool-exit"]').count(), 0);
@@ -279,6 +298,7 @@ async function toolSurface(gate: Gate, page: Page) {
   await checkBash();
   await header(row("edit")).click();
   await checkDiff();
+  await publicCopy("completed and failed tools", toolRows.map(([id]) => [row(id)]));
   await captureToolSurface(page, "complete", header(row("edit")));
   await tab.composer.focus(); // Fulcrum keeps a focused virtual row mounted.
   await scroll(true);
@@ -304,30 +324,36 @@ async function toolSurface(gate: Gate, page: Page) {
   assert.equal(await group("precheck-a").locator(".tool-count").textContent(), "Tool calls: 2");
   assert.equal(await pending.evaluate((el) => el.closest('[data-kind="tool-group"]')), null);
   await pending.getByRole("button", { name: "Allow once", exact: true }).waitFor();
+  await publicCopy("deny approval", [[pending], [approvalCopy, "fixture.txt"]]);
   await captureToolSurface(page, "approval", pending);
   await pending.getByRole("button", { name: "Deny", exact: true }).click();
   await group("precheck-a").getByText("Denied", { exact: true }).waitFor();
   await tab.stop.waitFor({ state: "detached" });
   await tab.send("surface unanswered");
   await pending.waitFor();
+  await publicCopy("unanswered approval (same read input)", [[pending], [approvalCopy, "fixture.txt"]]);
   assert.equal(webRequested, false, "the synthetic web tool must never make a request");
   const url = page.url();
   await page.close();
   page = await gate.tab();
   tab = chatTab(page);
-  const checkApprovals = async () => {
+  const checkApprovals = async (stage: string) => {
     await row("unanswered").getByText("Not answered", { exact: true }).waitFor();
     assert.equal(await row("unanswered").getAttribute("data-group"), null);
     await group("precheck-a").getByText("Denied", { exact: true }).waitFor();
     assert.equal(await group("precheck-a").locator(".tool-count").textContent(), "Tool calls: 3");
-    await header(group("precheck-a")).click();
+    if (await group("precheck-a").getAttribute("open") === null) await header(group("precheck-a")).click();
     await row("denied").getByText("Denied", { exact: true }).waitFor();
     assert.equal(await page.locator('[data-part="approval"][data-state="pending"]').count(), 0);
+    await publicCopy(stage, ["precheck-a", "precheck-b", "denied", "unanswered"].map((id) => [row(id)]));
   };
   await page.goto(url);
-  await checkApprovals();
+  await checkApprovals("reopened history");
   await page.reload();
-  await checkApprovals();
+  await checkApprovals("reloaded history");
+  await gate.restartAchilles(page);
+  await page.reload();
+  await checkApprovals("history after Achilles restart");
   await captureToolSurface(page, "history", row("unanswered"));
   await scroll(false);
   await checkGroups();
@@ -340,4 +366,5 @@ async function toolSurface(gate: Gate, page: Page) {
   await checkBash();
   await header(row("bash-1")).click();
   assert.equal(await row("bash-1").locator('[data-part="tool-exit"]').innerText(), "exit 1");
+  await publicCopy("completed and failed tools after reload and restart", toolRows.map(([id]) => [row(id)]));
 }
