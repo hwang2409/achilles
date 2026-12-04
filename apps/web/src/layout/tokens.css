@@ -102,7 +102,6 @@
   --fulcrum-live: var(--fg-2);
   --fulcrum-cursor: var(--fg-0);
   --fulcrum-font: var(--font-mono);
-  --fulcrum-measure: var(--reading);
   --fulcrum-gap: var(--s-12);
   --fulcrum-ui-added: var(--fg-0);
   --fulcrum-ui-removed: var(--fg-3);
@@ -153,4 +152,67 @@
 /* narrow widths (the shell's one-column layout) give the status bar's control a touch target */
 @media (max-width: 53rem) {
   :root { --status-control: var(--touch); }
+}
+
+.agent-shell {
+  --run-inset: 2rem;
+  --run-track: min(56rem, calc(100% - 2 * var(--run-inset)));
+  --g-0: light-dark(#e9edf3, #12151b);
+  --g-1: light-dark(#f1f3f7, #171b23);
+  --g-2: light-dark(#fcfdff, #1b2029);
+  --g-3: light-dark(#eff2f7, #222936);
+  --g-4: light-dark(#e5eaf4, #2a3444);
+  --evidence: light-dark(#f6f8fb, #181d25);
+  --line: light-dark(#dbe1e9, #323b4b);
+  --line-2: light-dark(#b9c4d4, #49566b);
+  --control-edge: light-dark(#7c8ba2, #8292ac);
+  --fg-0: light-dark(#1a2332, #edf2fa);
+  --fg-1: light-dark(#303b4e, #d6dfed);
+  --fg-2: light-dark(#515f73, #a9b6cb);
+  --fg-3: light-dark(#5c6a7d, #97a7bf);
+  --accent: light-dark(#314cc0, #a6b5ff);
+  --focus: var(--accent);
+  --hover: var(--g-3);
+  --accent-fill: light-dark(#3d55c4, #acbaff);
+  --on-accent: light-dark(#ffffff, #172348);
+  --accent-tint: light-dark(#e9edff, #29365e);
+  --running: light-dark(#324ebc, #a6b5ff);
+  --done: light-dark(#176344, #83d8ad);
+  --failed: light-dark(#a3293a, #ff9daa);
+  --waiting: light-dark(#795009, #efc278);
+  --waiting-bg: light-dark(#fff6e4, #2b261e);
+  --waiting-line: light-dark(#d9be87, #685435);
+  --add-bg: light-dark(#e7f5ec, #253b36);
+  --del-bg: light-dark(#fcebef, #432c38);
+  --composer-lift: 0 1px 2px light-dark(#18254014, #0005);
+  --run-title: 650 1.4375rem / 1.75rem var(--font-ui);
+  /* The browser’s transcript text-size preference overrides the nominal 14px. */
+  --run-prose: 400 var(--text-reading, 0.875rem) / 1.3125rem var(--font-ui);
+  --run-prose-measure: 72ch;
+  --run-row: 0.8125rem / 1.1875rem var(--font-ui);
+  --run-meta: 550 0.75rem / 1rem var(--font-ui);
+  --run-code: 0.6875rem / 1.0625rem var(--font-mono);
+  --run-timing: 0.6875rem / 1rem var(--font-mono);
+  --run-input: var(--text-reading, 0.875rem) / 1.3125rem var(--font-ui);
+  --run-bar: 2.75rem;
+  --run-group: 2.125rem;
+  --run-row-height: 2.25rem;
+  --run-evidence-bar: 1.875rem;
+  --run-status: 2.125rem;
+  --run-radius-evidence: 5px;
+  --run-radius-surface: 6px;
+}
+/* Fulcrum sets its default measure on each message, not on the shell. */
+.agent-shell .transcript [data-part="message"] { --fulcrum-measure: var(--run-prose-measure); }
+@media (max-width: 53rem) {
+  .agent-shell {
+    --run-inset: var(--s-12);
+    --run-title: 650 1.25rem / 1.5625rem var(--font-ui);
+    --run-row-height: var(--touch);
+    --run-group: var(--touch);
+    --run-status: var(--touch);
+  }
+}
+@media (max-width: 53rem), (pointer: coarse) {
+  .agent-shell { --run-input: 1rem / 1.3125rem var(--font-ui); }
 }

@@ -81,7 +81,7 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
   const pages = useRef(new Map<string, string>());
   if (sessionId && ready) pages.current.set(sessionId, ready.pageId);
   const pageId = sessionId === null ? NEW_CHAT_PAGE : pages.current.get(sessionId) ?? null;
-  return <>
+  return <div className="agent-shell">
     <ViewHeader title={item.title}>
       <ChatMenu id="chat-menu" item={item} close={close} writable={writable} archived={!!archivedAt} />
     </ViewHeader>
@@ -90,7 +90,7 @@ export function ChatWorkspace({ item, close, replace, owner, connection, view, k
     {gone ? <GoneChat sessionId={sessionId} archived={!!archivedAt} /> : <ChatPane owner={owner} connection={connection} view={view} keys={keys} pageId={pageId} sessionId={sessionId} build={build}
       autoFocus={sessionId === null && matchMedia("(pointer: fine)").matches}
       adopt={(chat) => replace(item, chatDestination(chat.sessionId, chat.title))} />}
-  </>;
+  </div>;
 }
 
 /** One chat's transcript, approvals, and composer. `pageId` null: the chat's page is not known yet, so no composer slot.
