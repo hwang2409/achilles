@@ -3,6 +3,7 @@ import { storeToolView } from "@fulcrum/core/internal";
 import { Fallback, RunProvider, subAgentRow, Timeline, toolSummary, useItem, useItemSelector, useRunStatus, type Renderers, type TimelineProps, type TimelineViewport, type ToolItem } from "@fulcrum/react";
 import { createContext, useContext, useSyncExternalStore, type ComponentProps } from "react";
 import type { ComposerDelivery } from "../composer/composerDelivery";
+import { Icon } from "../layout/Icon";
 import { ApprovalActions } from "./ApprovalActions";
 import { ToolDisclosure, useOneTabStop } from "./CompactTool";
 import { renderers } from "./renderers";
@@ -25,9 +26,8 @@ function ReadApproval({ id }: { id: string }) {
   try { command = toolSummary({ tool_call, view: storeToolView(view) } as ToolItem); }
   catch { /* a summary that cannot be drawn never takes the answers with it */ }
   return <section className="approval" data-part="approval" data-id={id} data-state="pending" role="status" aria-label={`Waiting for approval to run ${name}`}>
-    <header><span className="attention">approval needed</span><span>{name}</span></header>
+    <header><Icon name="clock" /><b className="attention">approval needed</b><span>Waiting for approval to run {name}.</span></header>
     {command && <pre className="approval-command"><code>{command}</code></pre>}
-    <p>Waiting for approval to run {name}.</p>
     <ApprovalActions requestId={item.request.request_id} tool={name} />
   </section>;
 }
