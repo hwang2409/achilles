@@ -54,6 +54,8 @@
   --empty-offset: 19dvh;
   --palette-offset: min(6rem, 12dvh);
   --rule: 1px;
+  --approval-pill-padding-block: 3px;
+  --approval-pill-padding-inline: 7px;
   --radius-inline: 2px;
   --radius-control: 3px;
   --radius-panel: 4px;
@@ -195,6 +197,8 @@
   --run-timing: 0.6875rem / 1rem var(--font-mono);
   --run-input: var(--text-reading, 0.875rem) / 1.3125rem var(--font-ui);
   --run-bar: 2.75rem;
+  --run-header-padding-start: 17px;
+  --run-header-padding-end: 14px;
   --run-group: 2.125rem;
   --run-row-height: 2.25rem;
   --run-evidence-bar: 1.875rem;
