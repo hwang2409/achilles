@@ -14,7 +14,7 @@ import { useWrite } from "../pages/PagePanel";
 import { archivedOn } from "../pages/PageView";
 import type { BuiltPage } from "../pages/buildActivity";
 import { createApprovalDecider, pendingApprovals } from "../zeta/approvals";
-import { approvalHello, type ApprovalMode, type Connection } from "../zeta/connection";
+import { approvalHello, type ApprovalMode, type Connection, type ConnectionState } from "../zeta/connection";
 import type { ActiveChatOwner, ActiveChatSnapshot } from "./activeChatOwner";
 import type { ApiChat } from "./chatCatalogOwner";
 import { ApprovalContext, type Approvals } from "./ApprovalActions";
@@ -33,6 +33,20 @@ const shownChat = (chat: ActiveChatSnapshot, sessionId: string | null, pageId: s
   const kept = chat.phase === "ready" ? chat : chat.phase === "loading" || chat.phase === "busy" || chat.phase === "offline" ? chat.previous : null;
   return kept && (kept.sessionId === sessionId || (sessionId === null && chat.phase === "ready" && kept.pageId === pageId)) ? kept : null;
 };
+
+function runStateLabel(phase: ActiveChatSnapshot["phase"], connectionPhase: ConnectionState["phase"], ready: Ready | null, sessionId: string | null): string {
+  if (phase === "offline") return connectionPhase === "connecting" ? "Connecting" : "Offline";
+  if (phase === "loading" || phase === "busy") return "Opening";
+  if (phase === "missing" || phase === "error") return "Unavailable";
+  if (!ready) return sessionId === null ? "Ready" : "Opening";
+  if (pendingApprovals(ready.store).length) return "Awaiting approval";
+  const { turn, endOutcome } = ready.store.getState();
+  if (turn === "running") return "Running";
+  if (endOutcome === "completed") return "Complete";
+  if (endOutcome === "failed") return "Failed";
+  if (endOutcome === "cancelled") return "Stopped";
+  return ready.canWrite ? "Idle" : "Read-only";
+}
 
 /** Why this tab cannot write to the chat now, in the status bar's words when the connection is the cause. */
 function writeReason(view: ConnectionView, chat: ActiveChatSnapshot, ready: Ready | null, access: ComposerAccess | null): string {
@@ -157,19 +171,8 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
 
   const store = ready?.store;
   const running = useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.getState().turn === "running");
-  const runState = useSyncExternalStore((runHeader ? store?.subscribe : undefined) ?? noSubscribe, () => {
-    if (chat.phase === "offline") return connection.state.phase === "connecting" ? "Connecting" : "Offline";
-    if (chat.phase === "loading" || chat.phase === "busy") return "Opening";
-    if (chat.phase === "missing" || chat.phase === "error") return "Unavailable";
-    if (!store) return sessionId === null ? "Ready" : "Opening";
-    if (pendingApprovals(store).length) return "Awaiting approval";
-    const { turn, endOutcome } = store.getState();
-    if (turn === "running") return "Running";
-    if (endOutcome === "completed") return "Complete";
-    if (endOutcome === "failed") return "Failed";
-    if (endOutcome === "cancelled") return "Stopped";
-    return ready?.canWrite ? "Idle" : "Read-only";
-  });
+  const runState = useSyncExternalStore((runHeader ? store?.subscribe : undefined) ?? noSubscribe,
+    () => runStateLabel(chat.phase, connection.state.phase, ready, sessionId));
   const policy = approvalHello(connection.client);
   const unavailable = ready?.approvalChanging ? "Changing tool access…"
     : sessionId && sessionId === connection.fixedSessionId ? "Change the default in Settings. This hosted chat keeps its current mode."
@@ -205,9 +208,8 @@ export function ChatPane({ owner, connection, view, keys, pageId, sessionId, ado
           <h1>{runHeader.title}</h1>
           <div className="run-meta">
             <div className="run-identity"><span className="run-agent-mark" aria-hidden="true">Z</span><b>Zeta</b><span className="run-model" title={ready?.model ?? undefined}>{ready?.model ?? "Model unavailable"}</span></div>
-            {mode ? <RouteLink item={settings} hash="#model" open={(item, hash) => { composer.current?.rememberSelection(); runHeader.open(item, hash); }}
-              className="approval-pill" data-mode={mode} title={approval.unavailable ?? "Open Model settings"}>{approval.label}</RouteLink>
-              : <span className="approval-pill" title={approval.unavailable ?? undefined}>{approval.label}</span>}
+            <RouteLink item={settings} hash="#model" open={(item, hash) => { composer.current?.rememberSelection(); runHeader.open(item, hash); }}
+              className="approval-pill" data-mode={mode ?? undefined} title={approval.unavailable ?? "Open Model settings"}>{approval.label}</RouteLink>
             <span className="run-state" data-state={runState}>{runState}</span>
             <span className="run-elapsed"><span aria-hidden="true">—</span><span className="sr-only">Elapsed unavailable</span></span>
           </div>
