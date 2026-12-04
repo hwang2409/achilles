@@ -161,10 +161,11 @@ export function Composer({ slot, draft, reason, locked, approval, note, closeNot
         {running && <Button ref={stopRef} className="ib" aria-label="Stop the running turn" title={model?.stopping ? "Stopping" : "Stop the running turn"} aria-disabled={model?.stopping || undefined}
           onClick={() => void delivery?.stop()}><Icon small name="stop" /></Button>}
         {approval && <>
-          {approval.mode && approval.change ? <select className="approval-pill" data-mode={approval.mode} aria-label="Tool access for this chat" value={approval.mode}
+          {approval.change ? <select className="approval-pill" data-mode={approval.mode ?? undefined} aria-label="Tool access for this chat" value={approval.mode ?? ""}
             disabled={!!approval.unavailable} title={approval.unavailable ?? "Tool access for this chat"}
             aria-describedby={approval.unavailable ? `${id}-approval` : undefined}
             onChange={(event) => { if (isApprovalMode(event.target.value)) approval.change?.(event.target.value); }}>
+            {!approval.mode && <option value="">{approval.label}</option>}
             <option value="allow">YOLO</option>
             <option value="ask">Ask</option>
           </select> : <span className="approval-pill" data-mode={approval.mode ?? undefined} title={approval.unavailable ?? undefined}>{approval.label}</span>}
