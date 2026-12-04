@@ -36,7 +36,7 @@ test("control moves away between render and click: approve, deny, and the accoun
   const connection = { get state() { return state; }, client, startCommand: "zeta serve", subscribe: () => () => {}, retryNow() {}, takeControl: async () => null } as Connection;
 
   const ui = render(<div style={{ height: "600px", display: "flex", flexDirection: "column" }}>
-    <ChatWorkspace item={chatDestination("s-1", "chat")} close={() => {}} replace={() => {}} owner={owner} connection={connection}
+    <ChatWorkspace open={() => {}} item={chatDestination("s-1", "chat")} close={() => {}} replace={() => {}} owner={owner} connection={connection}
       view={connectionView(state)} keys={{ enterSends: true, vim: false }} />
   </div>);
   await act(async () => {});
@@ -72,7 +72,7 @@ test("Enter while a new chat opens queues the text and says it waits; nothing se
   const connection = { state, client, startCommand: "zeta serve", subscribe: () => () => {}, retryNow() {}, takeControl: async () => null } as Connection;
 
   const ui = render(<div style={{ height: "600px", display: "flex", flexDirection: "column" }}>
-    <ChatWorkspace item={newChat} close={() => {}} replace={() => {}} owner={owner} connection={connection}
+    <ChatWorkspace open={() => {}} item={newChat} close={() => {}} replace={() => {}} owner={owner} connection={connection}
       view={connectionView(state)} keys={{ enterSends: true, vim: false }} />
   </div>);
   await act(async () => {});

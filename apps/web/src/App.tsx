@@ -103,8 +103,8 @@ export function App({ catalog, pages, page, chat, connection }: {
     focusFirstVisible([opener.current, ...paletteTriggers.map((ref) => ref.current)]);
   }
   const clickPalette = (event: { currentTarget: Element }) => showPalette(event.currentTarget);
-  function navigate(item: Destination) {
-    workspace.open(item);
+  function navigate(item: Destination, hash?: string) {
+    workspace.open(item, false, hash);
     if (menu) setMenu(false);
   }
   // after the palette or the narrow menu routes, focus goes to the content it opened, not back to the closed overlay
@@ -158,7 +158,7 @@ export function App({ catalog, pages, page, chat, connection }: {
         reopen={lastTabs && { count: lastTabs.tabs.length, run: () => workspace.reopen(lastTabs.tabs, lastTabs.active) }} /></>
         : active === settings ? <Settings open={navigate} />
         : active === archivedChats ? <ArchivedChats catalog={catalog} open={navigate} />
-        : isChat ? <ChatWorkspace item={active} close={workspace.close} replace={replaceTab} owner={chat} connection={connection} view={view} keys={keys} build={build ? openBuilt : undefined} writable={!otherProject} row={chatRow} />
+        : isChat ? <ChatWorkspace open={navigate} item={active} close={workspace.close} replace={replaceTab} owner={chat} connection={connection} view={view} keys={keys} build={build ? openBuilt : undefined} writable={!otherProject} row={chatRow} />
         : <PageTab item={active} detail={page} catalog={pages} open={navigate} close={workspace.close} replace={replaceTab}
           openBuilt={openBuilt} chat={{ owner: chat, connection, view, keys }} />}
     </main>

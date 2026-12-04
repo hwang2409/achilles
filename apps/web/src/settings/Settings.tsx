@@ -57,6 +57,9 @@ export function Settings({ open }: { open: OpenDestination }) {
     addEventListener("popstate", sync);
     return () => removeEventListener("popstate", sync);
   }, []);
+  useEffect(() => {
+    if (location.hash === "#model") body.current?.querySelector<HTMLElement>("#model-title")?.focus();
+  }, []);
   const backLink = back && <RouteLink className="btn set-back" item={back} open={open}>Back to the {back.kind}</RouteLink>;
   // on a narrow screen the clicked control hides with its column: focus goes to what the other column shows, and
   // opening a section is a history entry, so Back returns to the list
