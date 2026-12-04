@@ -301,16 +301,30 @@ test("hosted status does not publish running before authenticated readiness", as
   });
 });
 
-test("the supervisor installs exact bytes and refuses linked or edited settings", async () => {
+test("the supervisor owns private settings and MCP config and refuses edits or links", async () => {
   await fixture(async f => {
     const path = join(f.data, "zeta/settings.toml");
+    const mcp = join(f.data, "zeta/mcp.json");
     const runner = f.spawn("run");
     try {
       await running(f);
       expect(await readFile(path)).toEqual(await readFile(join(f.release, "config/hosted-settings.toml")));
+      const ownedMcp = await readFile(mcp, "utf8");
+      expect(JSON.parse(ownedMcp)).toEqual({ servers: { achilles: {
+        transport: "streamable-http", url: `${f.env.ACHILLES_HOSTED_ORIGIN}/mcp/`,
+      } } });
+      expect((await lstat(mcp)).mode & 0o777).toBe(0o600);
       expect((await lstat(path)).mode & 0o777).toBe(0o600);
       expect((await result(f.spawn("stop"))).exit).toBe(0);
       expect((await result(runner)).exit).toBe(0);
+      const changed = ownedMcp.replace(f.env.ACHILLES_HOSTED_ORIGIN, "https://different.example.test");
+      await writeFile(mcp, changed);
+      expect(await result(f.spawn("run"))).toMatchObject({ exit: 1, err: "hosted policy unavailable or invalid\n" });
+      expect(await readFile(mcp, "utf8")).toBe(changed);
+      await rm(mcp);
+      await symlink(path, mcp);
+      expect(await result(f.spawn("run"))).toMatchObject({ exit: 1, err: "hosted policy unavailable or invalid\n" });
+      await rm(mcp);
       await writeFile(path, "yolo = true\n");
       expect(await result(f.spawn("run"))).toMatchObject({ exit: 1, err: "hosted policy unavailable or invalid\n" });
       expect(await readFile(path, "utf8")).toBe("yolo = true\n");

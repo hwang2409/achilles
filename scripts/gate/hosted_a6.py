@@ -259,7 +259,8 @@ class HostedFixture:
         interpreter.chmod(0o700)
         zeta_root = str(Path(os.environ["HOSTED_ZETA_CHECKOUT"]).resolve())
         (scripts / "zeta").write_text(
-            "import sys\n"
+            "import os, sys\n"
+            f"os.environ['SSL_CERT_FILE'] = {str(temp / 'test-cert.pem')!r}\n"
             f"sys.path[:0] = {[str(self.repo / 'scripts/gate'), zeta_root, zeta_root + '/src']!r}\n"
             "from hosted_zeta_fixture import run\n"
             f"raise SystemExit(run({zeta_root!r}, {relay!r}))\n"
@@ -732,20 +733,7 @@ async def scenario(captured, argv, routing, secrets, local_only):
                 "datetime('now'),datetime('now'))"
             )
         (host.pages / "synthetic-page" / "workspace").mkdir(parents=True)
-        (host.home / "mcp.json").write_text(
-            json.dumps(
-                {
-                    "servers": {
-                        "achilles": {
-                            "transport": "streamable-http",
-                            "url": host.origin + "/mcp/",
-                            "headers": HEADER,
-                        }
-                    }
-                }
-            )
-        )
-        await stack.enter_async_context(browser_proxy(front, host))
+        mcp_tools = await stack.enter_async_context(browser_proxy(front, host))
         sender_client = await stack.enter_async_context(
             RelayClient(sender, transport=relay.transport)
         )
@@ -819,6 +807,7 @@ async def scenario(captured, argv, routing, secrets, local_only):
                         )
                     )
                     await browser_journey(host, fixed, captured)
+                    await asyncio.wait_for(mcp_tools.wait(), 10)
                     await competing_decisions(host, fixed, captured)
         print(f"hosted a6: supervisor, browser, relay cause and {restarts} restarts passed")
 
@@ -840,6 +829,8 @@ async def browser_proxy(front, host):
             "1",
             "-subj",
             "/CN=127.0.0.1",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
             "-keyout",
             str(key),
             "-out",
@@ -849,20 +840,30 @@ async def browser_proxy(front, host):
         capture_output=True,
         timeout=10,
     )
+    mcp_tools = asyncio.Event()
     async with httpx.AsyncClient(trust_env=False) as http:
 
         async def proxy(request):
             headers = [
                 (k, v) for k, v in request.headers.raw if k.lower() != b"tailscale-user-login"
             ]
+            body = await request.body()
             result = await http.request(
                 request.method,
                 host.origin
                 + request.url.path
                 + ("?" + request.url.query if request.url.query else ""),
                 headers=[*headers, (b"tailscale-user-login", LOGIN.encode())],
-                content=await request.body(),
+                content=body,
             )
+            if (
+                request.url.path == "/mcp/"
+                and request.method == "POST"
+                and result.status_code == 200
+                and json.loads(body).get("method") == "tools/list"
+                and result.json().get("result", {}).get("tools")
+            ):
+                mcp_tools.set()
             return Response(
                 result.content,
                 status_code=result.status_code,
@@ -902,7 +903,7 @@ async def browser_proxy(front, host):
             ]
         )
         async with serve(app, front, ssl_keyfile=key, ssl_certfile=cert):
-            yield
+            yield mcp_tools
 
 
 async def browser_journey(host, fixed, captured):

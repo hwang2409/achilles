@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmod, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { installHostedSettings } from "./hostedPolicy";
+import { installHostedConfig } from "./hostedPolicy";
 
 const canonical = await readFile(join(import.meta.dir, "../config/hosted-settings.toml"), "utf8");
 
@@ -28,7 +28,7 @@ test.each<[string, (path: string) => Promise<unknown>]>([
   try {
     await mkdir(join(root, "config"));
     await arrange(path);
-    await expect(installHostedSettings(root, home, process.getuid!())).rejects.toThrow();
+    await expect(installHostedConfig(root, home, process.getuid!(), "https://hosted.example.test")).rejects.toThrow();
     await expect(readFile(join(home, "settings.toml"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
