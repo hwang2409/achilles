@@ -154,13 +154,9 @@
   :root { --status-control: var(--touch); }
 }
 
-/* Run edges share one measure, including the chat inside a page. */
-.agent-shell, .pchat {
-  --run-inset: var(--s-16);
-  --run-track: min(56rem, calc(100% - 2 * var(--run-inset)));
-}
 .agent-shell {
   --run-inset: 2rem;
+  --run-track: min(56rem, calc(100% - 2 * var(--run-inset)));
   --g-0: light-dark(#e9edf3, #12151b);
   --g-1: light-dark(#f1f3f7, #171b23);
   --g-2: light-dark(#fcfdff, #1b2029);

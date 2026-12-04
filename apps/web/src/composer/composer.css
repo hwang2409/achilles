@@ -1,5 +1,6 @@
 /* The box, queue and command output use the same edges as the transcript. */
-.comp, .comp-queue, .comp-note { width: var(--run-track); margin-inline: auto; }
+.comp, .comp-queue, .comp-note { width: min(var(--reading), calc(100% - var(--s-48))); margin-inline: auto; }
+.agent-shell :is(.comp, .comp-queue, .comp-note) { width: var(--run-track); }
 .comp-wrap { flex: none; padding-bottom: var(--compose-padding); }
 .comp { position: relative; border: var(--rule) solid var(--line-2); border-radius: var(--radius-panel); background: var(--g-2); }
 .agent-shell .comp { border-color: var(--control-edge); border-radius: var(--run-radius-surface); background: var(--evidence); box-shadow: var(--composer-lift); }
@@ -61,6 +62,7 @@
   .comp-list [role="option"]:hover { background: var(--hover); }
 }
 @media (max-width: 53rem) {
+  .comp, .comp-queue, .comp-note { width: calc(100% - var(--s-16) * 2); }
   .comp textarea, .comp-vim { font-size: var(--text-input); }
   .comp-wrap { padding-bottom: var(--s-8); }
   /* narrow screens are touch screens: every composer target is at least 40px */
