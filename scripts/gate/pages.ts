@@ -148,9 +148,9 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     await tab.frame.getByRole("heading", { name: "gate home", exact: true }).waitFor();
     await page.getByText("Revision 2", { exact: true }).filter({ visible: true }).first().waitFor();
     // restoring code needs create mode on this page: the status bar's switch follows the active page
-    const mode = page.getByRole("contentinfo", { name: "Workspace status" }).getByRole("button", { name: "Create mode", exact: true });
+    const mode = page.getByRole("contentinfo", { name: "Workspace status" }).getByRole("switch", { name: "Create mode", exact: true });
     await mode.click();
-    await gate.waitFor(async () => await mode.getAttribute("aria-pressed") === "true", "home create mode on");
+    await gate.waitFor(async () => await mode.getAttribute("aria-checked") === "true", "home create mode on");
     await tab.action("History");
     const history = page.getByRole("dialog", { name: "History" });
     await history.getByRole("button", { name: "Restore revision 1", exact: true }).click();
@@ -162,7 +162,7 @@ export async function pageJourneys(gate: Gate, journey: Journey, { achillesHome,
     // revision 3 runs revision 1's code
     await tab.frame.getByRole("heading", { name: "gate home v1", exact: true }).waitFor();
     await mode.click();
-    await gate.waitFor(async () => await mode.getAttribute("aria-pressed") === "false", "home create mode off");
+    await gate.waitFor(async () => await mode.getAttribute("aria-checked") === "false", "home create mode off");
   });
 
   let readingId = "";

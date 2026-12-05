@@ -74,16 +74,22 @@ export function Status({ view, readOnly, approvals, mode }: { view: ConnectionVi
   const word = refusal === "restarted" ? "Achilles restarted" : refusal ? "Achilles refused this request"
     : server ? view.word : "Achilles server is not reachable";
   return <footer className="status" aria-label="Workspace status">
+    <span className="status-page" title={mode.title}>{mode.title}</span>
     {server && !view.problem && view.word === "connected" && readOnly && <span>read-only</span>}
-    <span className="grow" />
-    {/* the shown page's create mode, a visible on/off toggle on every tab; only a change is announced */}
-    {mode.on !== null && <Button className="mode" aria-label="Create mode" aria-pressed={mode.on} aria-disabled={mode.pending || undefined}
-      title={`Turn ${mode.on ? "off" : "on"} create mode (Ctrl or Command+.)`} onClick={mode.toggle}>
-      {mode.on ? `create mode on · ${mode.title}` : "create mode off"}</Button>}
-    <span className="sr-only" role="status">{said}</span>
     {approvals > 0 && <span className="attention">{approvals} {approvals === 1 ? "approval" : "approvals"}</span>}
     {/* healthy is quiet: "connected" is only announced, so a screen reader still hears the recovery */}
     <span className={view.problem || !server || refusal ? "attention" : "sr-only"} role="status">{word}</span>
     {refusal && <Button className="mode" onClick={() => location.reload()}>Reload</Button>}
+    {mode.on === null ? <span className="create-switch">Create mode <span className="create-word">Loading…</span></span>
+      : <Button className="create-switch" role="switch" aria-label="Create mode" aria-checked={mode.on}
+        aria-keyshortcuts="Control+. Meta+." aria-disabled={mode.pending || undefined}
+        onClick={() => { if (!mode.pending) mode.toggle(); }}>
+        <span>Create mode</span>
+        <span className="create-track" aria-hidden="true" />
+        <span className="create-word" aria-hidden="true">{mode.on ? "On" : "Off"}</span>
+        <kbd aria-hidden="true">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘." : "Ctrl+."}</kbd>
+      </Button>}
+    <span className="sr-only" role="status">{mode.on === null ? "Reading create mode…" : mode.pending ? "Saving create mode…" : ""}</span>
+    <span className="sr-only" role="status">{said}</span>
   </footer>;
 }
