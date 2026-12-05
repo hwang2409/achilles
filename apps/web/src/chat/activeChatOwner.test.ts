@@ -1,5 +1,6 @@
 import { beforeEach, expect, spyOn, test } from "bun:test";
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
+import { createElement } from "react";
 import { createRunStore, type RunEvent } from "@fulcrum/core";
 import type { ZetaClient } from "@fulcrum/zeta";
 import type { Connection, ConnectionState } from "../zeta/connection";
@@ -7,6 +8,8 @@ import * as negotiation from "../zeta/connection";
 import { holdAttached, readHeld, parkedRows } from "../zeta/parked";
 import { teeRunEnds, TURN_END_RETRY_LIMIT } from "../zeta/turnEnd";
 import { createActiveChatOwner, cutTitle, type ActiveChatSnapshot } from "./activeChatOwner";
+import { ChatPane } from "./ChatWorkspace";
+import { connectionView } from "../layout/Status";
 import { useActiveChat } from "./useActiveChat";
 
 beforeEach(() => { sessionStorage.clear(); });
@@ -41,19 +44,23 @@ function zeta(reply: (method: string, params: Rpc) => unknown = () => DEFAULT, f
       for (const event of await load()) { events.push(event); store.dispatch(event); }
       return { store, release: () => { releases.push(id); } };
     },
+    async openSessionReplay(id: string) {
+      return { store: createRunStore((flush) => flush()), state: { replay: { phase: "joined" } }, release: () => { releases.push(id); } };
+    },
     replayRevision: () => 1,
   };
   return { client: fake as unknown as ZetaClient, requests, releases, events, methods: () => requests.map(([method]) => method) };
 }
 
-function connection(client: ZetaClient, authority: "observer" | "controller" = "controller") {
+function connection(client: ZetaClient, authority: "observer" | "controller" = "controller", fixedSessionId: string | null = null) {
   let state: ConnectionState = { phase: "connected", authority };
   let socket: ZetaClient | null = client;
   const listeners = new Set<() => void>();
   const conn = {
+    fixedSessionId, selectInteraction() {},
     get state() { return state; }, get client() { return socket; },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-  } as Connection;
+  } as unknown as Connection;
   return { conn, listeners, set(next: ZetaClient | null, role = authority) {
     socket = next;
     state = next ? { phase: "connected", authority: role } : { phase: "connecting", attempt: 1, lost: true };
@@ -83,9 +90,9 @@ function server({ home = null, rows = [row("chat")] }: { home?: string | null; r
   return { fetcher, urls, writes };
 }
 
-function fixture(options: { rpc?: Parameters<typeof zeta>[0]; features?: string[]; role?: "observer" | "controller"; server?: ReturnType<typeof server>; clock?: ManualClock } = {}) {
+function fixture(options: { rpc?: Parameters<typeof zeta>[0]; features?: string[]; fixedSessionId?: string; role?: "observer" | "controller"; server?: ReturnType<typeof server>; clock?: ManualClock } = {}) {
   const runtime = zeta(options.rpc, options.features);
-  const live = connection(runtime.client, options.role);
+  const live = connection(runtime.client, options.role, options.fixedSessionId);
   const api = options.server ?? server();
   const owner = createActiveChatOwner(live.conn, { fetcher: api.fetcher, clock: options.clock });
   return { ...runtime, ...live, ...api, owner };
@@ -431,6 +438,170 @@ test("only a selected idle controller can change tool access, and reopening read
     expect(f.owner.getSnapshot()).toMatchObject({ approvalMode: "allow" });
     expect(writes()).toEqual(["ask", "ask", "allow"].map((approval_mode) => ({ session_id: "chat", model: "offline", approval_mode })));
   } finally { f.owner.dispose(); policy.mockRestore(); }
+});
+
+const fixed = "a".repeat(32);
+const fixedTarget = { pageKey: "home", sessionId: fixed };
+const fixedFeatures = ["multi_controller", "shared_session_interaction"];
+const permissive = { enforceApprovals: false, defaultMode: "allow", persistentGrantsAllowed: true } as const;
+function fixedFixture(rpc?: Parameters<typeof zeta>[0]) {
+  return fixture({ fixedSessionId: fixed, features: fixedFeatures, server: server({ rows: [row(fixed)] }), rpc });
+}
+function settingsFrames(client: ZetaClient) {
+  let deliver!: (text: string) => void;
+  const forwarded: string[] = [];
+  const transport = teeRunEnds({ send() {}, close() {}, onMessage(fn) { deliver = fn; } }, () => client);
+  transport.onMessage((text) => forwarded.push(text));
+  return { forwarded, close: () => transport.close(), change(approval_mode: string, session_id = fixed) {
+    deliver(JSON.stringify({ jsonrpc: "2.0", method: "event", params: {
+      event: "session_settings_changed", session_id, data: { model: "offline", approval_mode },
+    } }));
+  } };
+}
+
+test("a fixed chat sends the exact participant settings form", async () => {
+  const join = spyOn(negotiation, "supportsRequest").mockReturnValue(true);
+  const policy = spyOn(negotiation, "approvalHello").mockReturnValue(permissive);
+  const f = fixedFixture((method) => method === "set_settings" ? { model: "offline", approval_mode: "ask" } : DEFAULT);
+  try {
+    f.owner.select(fixedTarget);
+    await phase(f.owner, "ready");
+    await f.owner.setApprovalMode(fixed, "ask");
+    expect(f.requests.filter(([method]) => method === "set_settings")).toEqual([
+      ["set_settings", { session_id: fixed, approval_mode: "ask" }],
+    ]);
+  } finally { f.owner.dispose(); policy.mockRestore(); join.mockRestore(); }
+});
+
+test("a current fixed settings event updates the ready chat without a read", async () => {
+  const join = spyOn(negotiation, "supportsRequest").mockReturnValue(true);
+  const policy = spyOn(negotiation, "approvalHello").mockReturnValue(permissive);
+  const f = fixedFixture();
+  const frames = settingsFrames(f.client);
+  try {
+    f.owner.select(fixedTarget);
+    await phase(f.owner, "ready");
+    const before = f.methods();
+    frames.change("ask");
+    expect({ snapshot: f.owner.getSnapshot(), forwarded: frames.forwarded, methods: f.methods() }).toMatchObject({
+      snapshot: { phase: "ready", sessionId: fixed, approvalMode: "ask", model: "offline" },
+      methods: before,
+    });
+    expect(frames.forwarded).toHaveLength(1);
+  } finally { frames.close(); f.owner.dispose(); policy.mockRestore(); join.mockRestore(); }
+});
+
+test("fixed settings cannot update a different, released, stale-socket, or disposed chat", async () => {
+  const join = spyOn(negotiation, "supportsRequest").mockReturnValue(true);
+  const f = fixedFixture();
+  const next = zeta(undefined, fixedFeatures);
+  const oldFrames = settingsFrames(f.client);
+  const frames = settingsFrames(next.client);
+  try {
+    f.owner.select(fixedTarget);
+    const ready = await phase(f.owner, "ready");
+    oldFrames.change("ask", "b".repeat(32));
+    oldFrames.change("ask", fixed.slice(0, 8));
+    expect(f.owner.getSnapshot()).toBe(ready);
+    f.owner.select({ pageKey: "home", sessionId: "other" });
+    const loading = f.owner.getSnapshot();
+    oldFrames.change("ask");
+    expect(f.owner.getSnapshot()).toBe(loading);
+    await phase(f.owner, "missing");
+    expect(f.releases).toEqual([fixed]);
+    const missing = f.owner.getSnapshot();
+    oldFrames.change("ask");
+    expect(f.owner.getSnapshot()).toBe(missing);
+
+    f.owner.select(fixedTarget);
+    await phase(f.owner, "ready");
+    f.set(null);
+    const offline = f.owner.getSnapshot();
+    oldFrames.change("ask");
+    expect(f.owner.getSnapshot()).toBe(offline);
+    f.set(next.client);
+    const rejoined = await phase(f.owner, "ready");
+    oldFrames.change("ask");
+    expect(f.owner.getSnapshot()).toBe(rejoined);
+    frames.change("ask");
+    expect(f.owner.getSnapshot()).toMatchObject({ approvalMode: "ask" });
+    f.owner.dispose();
+    const closed = f.owner.getSnapshot();
+    frames.change("allow");
+    expect(f.owner.getSnapshot()).toBe(closed);
+  } finally { oldFrames.close(); frames.close(); f.owner.dispose(); join.mockRestore(); }
+});
+
+test("two retained participants converge on confirmed Ask and Allow, not on a refused write", async () => {
+  const join = spyOn(negotiation, "supportsRequest").mockReturnValue(true);
+  const policy = spyOn(negotiation, "approvalHello").mockReturnValue(permissive);
+  let mode = "allow";
+  let refuse = false;
+  const error = Object.assign(refusal("approval_mode_enforced", fixed), { code: -32602 });
+  const rpc = (method: string, params: Rpc) => {
+    if (method === "set_settings") {
+      if (refuse) throw error;
+      mode = params.approval_mode!;
+      for (const frame of frames) frame.change(mode);
+    }
+    return method === "session_settings" || method === "set_settings" ? { model: "offline", approval_mode: mode } : DEFAULT;
+  };
+  const clients = [fixedFixture(rpc), fixedFixture(rpc)];
+  const [a, b] = clients;
+  const frames = clients.map((f) => settingsFrames(f.client));
+  try {
+    for (const f of clients) f.owner.select(fixedTarget);
+    const modes = () => clients.map(({ owner }) => owner.getSnapshot()).map((snap) => snap.phase === "ready" && snap.approvalMode);
+    await Promise.all(clients.map((f) => phase(f.owner, "ready")));
+    expect(modes()).toEqual(["allow", "allow"]);
+    await a.owner.setApprovalMode(fixed, "ask");
+    expect(modes()).toEqual(["ask", "ask"]);
+    refuse = true;
+    const untouched = a.owner.getSnapshot();
+    const subscribed: unknown[] = [];
+    const stop = b.owner.subscribe(() => {
+      const snap = b.owner.getSnapshot();
+      if (snap.phase === "ready") subscribed.push([snap.approvalMode, snap.model]);
+    });
+    try {
+      await expect(b.owner.setApprovalMode(fixed, "allow")).rejects.toBe(error);
+      expect(b.requests.filter(([method]) => method === "set_settings")).toEqual([["set_settings", { session_id: fixed, approval_mode: "allow" }]]);
+      expect(subscribed).toEqual([["ask", "offline"], ["ask", "offline"]]);
+      expect(a.owner.getSnapshot()).toBe(untouched);
+      expect(mode).toBe("ask");
+    } finally { stop(); }
+    refuse = false;
+    await b.owner.setApprovalMode(fixed, "allow");
+    expect(modes()).toEqual(["allow", "allow"]);
+  } finally {
+    for (const frame of frames) frame.close();
+    for (const f of clients) f.owner.dispose();
+    policy.mockRestore(); join.mockRestore();
+  }
+});
+
+test("enforced fixed settings disable the selector and send no write", async () => {
+  const join = spyOn(negotiation, "supportsRequest").mockReturnValue(true);
+  const policy = spyOn(negotiation, "approvalHello").mockReturnValue({ enforceApprovals: true, defaultMode: "ask", persistentGrantsAllowed: false });
+  const f = fixedFixture((method) => method === "session_settings" ? { model: "offline", approval_mode: "ask" } : DEFAULT);
+  try {
+    f.owner.select(fixedTarget);
+    const confirmed = await phase(f.owner, "ready");
+    const ui = render(createElement(ChatPane, {
+      owner: f.owner, connection: f.conn, view: connectionView(f.conn.state),
+      keys: { enterSends: true, vim: false }, pageId: "home", sessionId: fixed, adopt() {},
+    }));
+    try {
+      const selector = ui.getByRole("combobox", { name: "Tool access for this chat" }) as HTMLSelectElement;
+      expect(selector.disabled).toBe(true);
+      expect(selector.title).toBe("This server enforces approvals.");
+      expect(selector.value).toBe("ask");
+      const before = [...f.requests];
+      await expect(f.owner.setApprovalMode(fixed, "allow")).rejects.toThrow("cannot change");
+      expect(f.requests).toEqual(before);
+      expect(f.owner.getSnapshot()).toBe(confirmed);
+    } finally { ui.unmount(); }
+  } finally { f.owner.dispose(); policy.mockRestore(); join.mockRestore(); }
 });
 
 test("a refused swap retains the old chat read-only until a retry succeeds", async () => {

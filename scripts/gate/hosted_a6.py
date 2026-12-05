@@ -796,8 +796,8 @@ async def scenario(captured, argv, routing, secrets, local_only):
                             stream is not original for stream in relay._active_streams(address)
                         )
                     )
-                    await fixed_settings_refused_by_zeta(host, fixed)
-                    await yolo_denies(host, captured)
+                    await fixed_settings_round_trip(host, fixed, captured)
+                    await yolo_denies(host, fixed, captured)
                     await browser_journey(host, fixed, captured)
                     await asyncio.wait_for(mcp_tools.wait(), 10)
                     await competing_decisions(host, fixed, captured)
@@ -912,37 +912,83 @@ async def browser_proxy(front, host):
             yield mcp_tools
 
 
-async def fixed_settings_refused_by_zeta(host, fixed):
-    # Probe the upstream directly in the isolated fixture so the gateway's own
-    # refusal cannot mask a change in Zeta's participant support.
-    doc = json.loads(host.discovery.read_text())
-    async with (
-        asyncio.timeout(12),
-        connect(
-            f"ws://127.0.0.1:{doc['port']}",
-            origin=host.origin,
-            proxy=None,
-            subprotocols=["zeta.v1", f"zeta.bearer.{doc['controller_token']}"],
-        ) as socket,
-    ):
-        peer = Client(socket)
-        await peer.rpc("hello", protocol_version="1.2", features=INTERACTION)
-        await peer.rpc("session_interaction_join", session_id=fixed)
-        [reply] = await peer.requests(
-            (
-                "set_settings",
-                {
-                    "session_id": fixed,
-                    "model": MODEL,
-                    "approval_mode": "allow",
-                },
+async def fixed_settings_round_trip(host, fixed, captured):
+    async with asyncio.timeout(12), AsyncExitStack() as stack:
+        peers = []
+        for _ in range(2):
+            peer = Client(
+                await stack.enter_async_context(downstream(host.origin, host.public)), captured
             )
+            await peer.rpc("hello", protocol_version="1.2", features=INTERACTION)
+            joined = await peer.rpc("session_interaction_join", session_id=fixed)
+            assert joined["interaction"] == {"session_id": fixed, "role": "participant"}
+            peers.append(peer)
+        left, right = peers
+        target = {"session_id": fixed}
+        initial = await left.rpc("session_settings", **target)
+        assert initial == await right.rpc("session_settings", **target)
+        assert initial["approval_mode"] == "ask"
+        for peer in peers:
+            status = await peer.rpc("status", **target)
+            assert status["state"] == "idle" and status["session"]["session_id"] == fixed
+        # Start the actual Ask -> Allow round trip from Allow so the first Ask is a change.
+        for writer, mode in ((left, "allow"), (left, "ask"), (right, "allow")):
+            settings = {"model": initial["model"], "approval_mode": mode}
+            applied = await writer.rpc("set_settings", **target, approval_mode=mode)
+            assert {key: applied[key] for key in settings} == settings
+            for peer in peers:
+                event = await peer.event("session_settings_changed")
+                assert {key: event[key] for key in ("event", "session_id", "data")} == {
+                    "event": "session_settings_changed",
+                    **target,
+                    "data": settings,
+                }
+                current = await peer.rpc("session_settings", **target)
+                assert {key: current[key] for key in settings} == settings
+        [denied] = await right.requests(
+            ("set_settings", {**target, "approval_mode": "ask", "model": MODEL})
         )
-        assert "error" in reply, "Zeta now accepts participant set_settings; revisit fixed chat"
-    print("fixed chat: pinned Zeta refuses participant set_settings")
+        assert denied["error"] == {
+            "code": -32602,
+            "message": "Operation unavailable in hosted mode",
+        }
+        other = {"session_id": "0" * 32 if fixed != "0" * 32 else "1" * 32}
+        for peer in peers:
+            for method in ("session_settings", "status"):
+                [wrong_id, extra] = await peer.requests(
+                    (method, other), (method, {**target, "model": MODEL})
+                )
+                assert wrong_id["error"]["code"] == -32003
+                assert extra["error"]["code"] == -32602
+            [wrong_mode_target] = await peer.requests(
+                ("set_settings", {**other, "approval_mode": "ask"})
+            )
+            assert wrong_mode_target["error"]["code"] == -32602
+            assert (await peer.rpc("session_settings", **target))["approval_mode"] == "allow"
+            assert not any(event["event"] == "session_settings_changed" for event in peer.events)
+    async with asyncio.timeout(12), downstream(host.origin, host.public) as socket:
+        reconnected = Client(socket, captured)
+        await reconnected.rpc("hello", protocol_version="1.2", features=INTERACTION)
+
+        async def refuse_without_interaction():
+            replies = await reconnected.requests(
+                ("session_settings", target),
+                ("status", target),
+                ("set_settings", {**target, "approval_mode": "ask"}),
+            )
+            assert [reply["error"]["code"] for reply in replies] == [-32003] * 3
+
+        await refuse_without_interaction()
+        await reconnected.rpc("session_interaction_join", **target)
+        assert (await reconnected.rpc("session_settings", **target))["approval_mode"] == "allow"
+        await reconnected.rpc("session_history_and_subscribe", **target)
+        await refuse_without_interaction()
+    print(
+        "fixed chat: both participants observed Ask and Allow; reconnect, shape and scope checked"
+    )
 
 
-async def yolo_denies(host, captured):
+async def yolo_denies(host, fixed, captured):
     # The command is read-only even if the deny regresses. Assert Zeta's denial,
     # not a shell error (such as caddy missing from PATH).
     host.turns(
@@ -957,6 +1003,10 @@ async def yolo_denies(host, captured):
         assert hello["default_approval_mode"] == "allow"
         chat = (await peer.rpc("new_session", cwd=str(host.pages)))["session"]["session_id"]
         assert (await peer.rpc("session_settings", session_id=chat))["approval_mode"] == "allow"
+        assert (await peer.rpc("status", session_id=chat))["session"]["session_id"] == chat
+        [wrong_status] = await peer.requests(("status", {"session_id": fixed}))
+        assert wrong_status["error"]["code"] == -32003
+        assert (await peer.rpc("status"))["session"]["session_id"] == chat
         await peer.rpc("send", session_id=chat, text="synthetic policy probe")
         for tool, content, denied in (
             ("bash", "synthetic-yolo", False),

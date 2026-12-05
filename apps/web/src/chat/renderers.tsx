@@ -89,4 +89,11 @@ export function AssistantMessage({ id }: { id: string }) {
   return empty ? <div ref={ref} data-part="row-empty" hidden /> : <Message id={id} markdown={RichMarkdown} />;
 }
 
-export const renderers: Renderers = { notification: withChildRecovery(ChatNotification), unknown: withChildRecovery(Fallback), message: AssistantMessage, tool: CompactTool, error: ErrorRow };
+const UnknownEvent = withChildRecovery(Fallback);
+function ChatUnknownEvent({ id }: { id: string }) {
+  const item = useItem(id);
+  return item?.type === "unknown" && item.event.type === "unknown" && item.event.name === "session_settings_changed"
+    ? null : <UnknownEvent id={id} />;
+}
+
+export const renderers: Renderers = { notification: withChildRecovery(ChatNotification), unknown: ChatUnknownEvent, message: AssistantMessage, tool: CompactTool, error: ErrorRow };

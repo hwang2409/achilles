@@ -3,7 +3,7 @@ import type { Transport } from "@fulcrum/zeta";
 import { holdAttached, parkedRows, readHeld, reclaimHeld, refreshParked, stopParked, StopError, subscribeParked, takeParkedEvent } from "./parked";
 import { forgetRowWrites } from "./rowState";
 import { controlledRetry } from "./session";
-import { teeRunEnds } from "./turnEnd";
+import { onSessionSettingsChanged, teeRunEnds } from "./turnEnd";
 
 const event = (sessionId: string, data: object) => JSON.stringify({ jsonrpc: "2.0", method: "event", params: { event: "parked_session_changed", session_id: sessionId, data } });
 let patches: string[] = [];
@@ -17,6 +17,50 @@ beforeEach(() => {
 afterEach(() => { globalThis.fetch = realFetch; });
 
 describe("transport tee", () => {
+  test("the settings tee preserves replay frames and publishes only valid settings to its client", () => {
+    let deliver!: (text: string) => void;
+    const client = {};
+    const other = {};
+    const forwarded: string[] = [];
+    const events: unknown[] = [];
+    const stop = onSessionSettingsChanged(client, (...args) => events.push(args));
+    const stopOther = onSessionSettingsChanged(other, () => { throw new Error("cross-client publication"); });
+    const transport = teeRunEnds({ send() {}, close() {}, onMessage(fn) { deliver = fn; } }, () => client);
+    transport.onMessage((text) => forwarded.push(text));
+    const id = "a".repeat(32);
+    const data = { model: "offline", approval_mode: "ask" };
+    const params = { event: "session_settings_changed", session_id: id, data };
+    const frame = { jsonrpc: "2.0", method: "event", params: { ...params, stream_id: "stream", seq: 2 } };
+    try {
+      deliver(JSON.stringify(frame));
+      expect(events).toEqual([[id, { model: "offline", approvalMode: "ask" }]]);
+      const consumed = [
+        { ...frame, id: 1 }, { ...frame, extra: null },
+        ...[
+          { event: params.event }, { ...params, data: undefined }, { ...params, session_id: undefined }, { ...params, extra: true },
+          ...["", "a", id.toUpperCase(), id + "\n", "g".repeat(32), false, null, {}].map((session_id) => ({ ...params, session_id })),
+          ...[
+            null, true, "offline", [], {}, { model: data.model }, { approval_mode: "ask" }, { ...data, extra: true },
+            ...["", false, null, 1, []].map((model) => ({ ...data, model })),
+            ...["deny", "", false, null, 1, {}].map((approval_mode) => ({ ...data, approval_mode })),
+          ].map((data) => ({ ...params, data })),
+        ].map((params) => ({ ...frame, params })),
+      ];
+      for (const broken of consumed) deliver(JSON.stringify(broken));
+      stop();
+      deliver(JSON.stringify(frame));
+      expect(events).toHaveLength(1);
+      expect(forwarded).toEqual([frame, ...consumed, frame].map((value) => JSON.stringify(value)));
+      const unrelated = ["not json", "null", ...[
+        { ...frame, jsonrpc: undefined }, { ...frame, jsonrpc: 2 }, { ...frame, method: undefined }, { ...frame, method: true },
+        { ...frame, params: undefined }, { ...frame, params: [] }, { ...frame, params: null },
+        ...[undefined, false, "unrelated"].map((event) => ({ ...frame, params: { ...params, event } })),
+      ].map((other) => JSON.stringify(other))];
+      for (const text of unrelated) deliver(text);
+      expect(forwarded.slice(-unrelated.length)).toEqual(unrelated);
+    } finally { stop(); stopOther(); transport.close(); }
+  });
+
   test("a parked_session_changed frame goes to the parked owner and never to fulcrum; other frames pass unchanged", () => {
     let deliver: (text: string) => void = () => {};
     const transport = { send() {}, close() {}, onMessage(callback: (text: string) => void) { deliver = callback; } } as unknown as Transport;

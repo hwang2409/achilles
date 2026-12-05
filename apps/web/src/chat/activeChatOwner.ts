@@ -3,8 +3,8 @@ import { shellFetch } from "../shell";
 import { approvalHello, isApprovalMode, supportsFeature, supportsRequest, type ApprovalMode, type Connection } from "../zeta/connection";
 import { holdAttached, reclaimHeld, refreshParked } from "../zeta/parked";
 import { patchChat, writeRowState, type RowState } from "../zeta/rowState";
-import { applyApprovalMode, ChatBusyError, CONTROLLED_RETRIES, loadSession, openHomeSession, pageBinding, ParkedLimitError, readSessionSettings, SessionControlledError, SessionNotFoundError, TooManyChatsError } from "../zeta/session";
-import { createTurnEndOwner, whenTurnEnds } from "../zeta/turnEnd";
+import { applyApprovalMode, applyParticipantApprovalMode, ChatBusyError, CONTROLLED_RETRIES, loadSession, openHomeSession, pageBinding, ParkedLimitError, readSessionSettings, SessionControlledError, SessionNotFoundError, TooManyChatsError } from "../zeta/session";
+import { createTurnEndOwner, onSessionSettingsChanged, whenTurnEnds } from "../zeta/turnEnd";
 import { findChatRow, paneChatRows, type ChatRow } from "./chatRows";
 
 type Page = { id: string; zeta_session_id: string | null; workspace: string };
@@ -72,7 +72,8 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
   let attempt: AbortController | null = null;
   let socketLifetime = new AbortController();
   let cancelTurnWork: (() => void) | null = null;
-  let retained: { lease: SessionLease; ready: Ready; lastState?: RowState | null } | null = null;
+  type Retained = { lease: SessionLease; ready: Ready; lastState?: RowState | null; stopSettings?: () => void };
+  let retained: Retained | null = null;
   // the last chat of a lost socket: still readable while offline and while it reopens.
   let stale: Ready | null = null;
   let disposed = false;
@@ -82,10 +83,11 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
     snapshot = next;
     for (const listener of [...listeners]) listener();
   };
-  const release = () => { retained?.lease.release(); retained = null; };
+  const release = () => { retained?.stopSettings?.(); retained?.lease.release(); retained = null; };
   const previous = () => { const ready = retained?.ready ?? stale; return ready ? { ...ready, canWrite: false, approvalChanging: false } : null; };
   const lose = () => { stale = retained?.ready ?? stale; release(); };
   const cancel = () => {
+    retained?.stopSettings?.();
     attempt?.abort(); attempt = null;
     cancelTurnWork?.(); cancelTurnWork = null;
   };
@@ -135,7 +137,7 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         rebind: session.rebind, approvalMode: session.approvalMode,
         canWrite: controlled && !session.rebind,
       };
-      const opened = retained = { lease, ready, lastState: row?.last_state };
+      const opened: Retained = retained = { lease, ready, lastState: row?.last_state };
       stale = null;
       delete pending.lease;
       pinned = id;
@@ -157,7 +159,13 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
         signal.throwIfAborted();
         const settings = await observedSettings(id);
         signal.throwIfAborted();
-        publish(retain(page, id, lease, selected, "controller", { ...rowSettings(selected), ...settings }).opened.ready);
+        const { opened } = retain(page, id, lease, selected, "controller", { ...rowSettings(selected), ...settings });
+        opened.stopSettings = onSessionSettingsChanged(socket, (eventId, confirmed) => {
+          if (!current() || connection.client !== socket || retained !== opened || snapshot !== opened.ready || eventId !== id) return;
+          opened.ready = { ...opened.ready, ...confirmed };
+          publish(opened.ready);
+        });
+        publish(opened.ready);
         return;
       }
       const pane = target.sessionId || target.fresh ? [] : await paneChatRows(fetcher, page, signal);
@@ -305,7 +313,8 @@ export function createActiveChatOwner(connection: Connection, { fetcher = fetch,
       const show = (update: Partial<Ready>) => { chat.ready = { ...chat.ready, ...update }; publish(chat.ready); };
       show({ approvalChanging: true });
       try {
-        const result = await applyApprovalMode(socket, sessionId, mode, () => current() && !running());
+        const apply = sessionId === connection.fixedSessionId ? applyParticipantApprovalMode : applyApprovalMode;
+        const result = await apply(socket, sessionId, mode, () => current() && !running());
         if (!current()) return;
         if (!result.approvalMode) throw new Error("zeta did not confirm this chat’s tool access");
         show({ approvalMode: result.approvalMode, model: result.model });
