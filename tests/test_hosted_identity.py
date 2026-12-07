@@ -592,7 +592,7 @@ _NAV = [(b"sec-fetch-mode", b"navigate"), (b"sec-fetch-dest", b"document")]
 
 @pytest.mark.parametrize("method", ["GET", "HEAD"])
 def test_same_site_link_navigation_passes(run, method):
-    # A plain link from a sibling app on another port of the same host.
+    # A plain link from a sibling https app on the same registrable domain.
     headers = [_IDENTITY, (b"Sec-Fetch-Site", b"same-site"), *_NAV]
     _, _, messages = run(_scope(method=method, headers=headers))
     assert messages == _http_response(202)
@@ -613,6 +613,11 @@ def test_same_site_link_navigation_passes(run, method):
 )
 def test_other_same_site_or_cross_site_requests_stay_forbidden(run, method, headers):
     _assert_http_forbidden(run(_scope(method=method, headers=[_IDENTITY, *headers])))
+
+
+def test_same_site_navigation_with_wrong_login_is_forbidden(run):
+    headers = [(b"Tailscale-User-Login", b"other@example.test"), (b"Sec-Fetch-Site", b"same-site")]
+    _assert_http_forbidden(run(_scope(method="GET", headers=[*headers, *_NAV])))
 
 
 def test_same_site_websocket_still_closes(run):
