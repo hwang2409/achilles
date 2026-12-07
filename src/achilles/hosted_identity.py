@@ -56,12 +56,14 @@ def _origin(value: str, *, scheme: str) -> tuple[bytes, tuple[str, int]]:
 def _is_fresh_navigation(
     scope: Scope, headers: list[tuple[bytes, bytes]], sites: list[bytes], origins: list[bytes]
 ) -> bool:
-    # An address-bar or bookmark navigation has no initiator.
+    # An address-bar or bookmark navigation has no initiator ("none"). A link from a
+    # sibling app on another port of the same host is "same-site". "cross-site" stays
+    # refused so a link from an arbitrary website cannot open the app.
     return (
         scope["type"] == "http"
         and scope["method"] in {"GET", "HEAD"}
         and not origins
-        and sites == [b"none"]
+        and sites in ([b"none"], [b"same-site"])
         and [value for name, value in headers if name == b"sec-fetch-mode"] == [b"navigate"]
         and [value for name, value in headers if name == b"sec-fetch-dest"] == [b"document"]
     )
