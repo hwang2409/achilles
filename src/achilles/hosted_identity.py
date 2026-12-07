@@ -56,12 +56,16 @@ def _origin(value: str, *, scheme: str) -> tuple[bytes, tuple[str, int]]:
 def _is_fresh_navigation(
     scope: Scope, headers: list[tuple[bytes, bytes]], sites: list[bytes], origins: list[bytes]
 ) -> bool:
-    # An address-bar or bookmark navigation has no initiator.
+    # An address-bar or bookmark navigation has no initiator ("none"). "same-site" is
+    # any https origin on the same registrable domain (for a tailnet host, the whole
+    # tailnet, any port); it is allowed so links from sibling tailnet apps open the app.
+    # Safe because the inner app refuses same-site on every mutating or shell-guarded
+    # route. "cross-site" stays refused so an arbitrary website cannot open the app.
     return (
         scope["type"] == "http"
         and scope["method"] in {"GET", "HEAD"}
         and not origins
-        and sites == [b"none"]
+        and sites in ([b"none"], [b"same-site"])
         and [value for name, value in headers if name == b"sec-fetch-mode"] == [b"navigate"]
         and [value for name, value in headers if name == b"sec-fetch-dest"] == [b"document"]
     )

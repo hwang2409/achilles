@@ -587,6 +587,48 @@ def test_only_safe_top_level_navigation_may_have_no_initiator(run):
     )
 
 
+_NAV = [(b"sec-fetch-mode", b"navigate"), (b"sec-fetch-dest", b"document")]
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_same_site_link_navigation_passes(run, method):
+    # A plain link from a sibling https app on the same registrable domain.
+    headers = [_IDENTITY, (b"Sec-Fetch-Site", b"same-site"), *_NAV]
+    _, _, messages = run(_scope(method=method, headers=headers))
+    assert messages == _http_response(202)
+
+
+@pytest.mark.parametrize(
+    "method,headers",
+    [
+        ("GET", [(b"Sec-Fetch-Site", b"cross-site"), *_NAV]),
+        ("GET", [(b"Sec-Fetch-Site", b"same-site"), _ORIGIN, *_NAV]),
+        ("GET", [(b"Sec-Fetch-Site", b"same-site"), (b"sec-fetch-mode", b"cors"), _NAV[1]]),
+        ("GET", [(b"Sec-Fetch-Site", b"same-site"), _NAV[0], (b"sec-fetch-dest", b"iframe")]),
+        ("GET", [(b"Sec-Fetch-Site", b"same-site"), _NAV[0], (b"sec-fetch-dest", b"empty")]),
+        ("POST", [(b"Sec-Fetch-Site", b"same-site"), *_NAV]),
+        ("GET", [(b"Sec-Fetch-Site", b"same-site"), (b"sec-fetch-site", b"same-site"), *_NAV]),
+        ("GET", [(b"Sec-Fetch-Site", b"same-site"), (b"sec-fetch-site", b"none"), *_NAV]),
+    ],
+)
+def test_other_same_site_or_cross_site_requests_stay_forbidden(run, method, headers):
+    _assert_http_forbidden(run(_scope(method=method, headers=[_IDENTITY, *headers])))
+
+
+def test_same_site_navigation_with_wrong_login_is_forbidden(run):
+    headers = [(b"Tailscale-User-Login", b"other@example.test"), (b"Sec-Fetch-Site", b"same-site")]
+    _assert_http_forbidden(run(_scope(method="GET", headers=[*headers, *_NAV])))
+
+
+def test_same_site_websocket_still_closes(run):
+    headers = [_IDENTITY, (b"Sec-Fetch-Site", b"same-site"), *_NAV]
+    assert run(_scope(type="websocket", headers=headers)) == (
+        [],
+        [],
+        [{"type": "websocket.close", "code": 1008}],
+    )
+
+
 def test_hosted_readiness_requires_verified_attachment_and_interaction(hosted_client, monkeypatch):
     from achilles.hosted_zeta import HostedZetaGateway, HostedZetaStatus
 
